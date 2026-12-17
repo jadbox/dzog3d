@@ -12,12 +12,25 @@
 
 use crate::field_scene::{SECTION_PRIMITIVE_MASK, SECTION_PRIMITIVE_SPHERE};
 use crate::room::{
-    CHART_EDGE_MARGIN, FIELD_ATLAS_COLUMNS, FIELD_ATLAS_DIMS, FIELD_ATLAS_MIPS, FIELD_ATLAS_ROWS,
-    FIELD_ATLAS_SLOTS, FIELD_ATLAS_TILES, FIELD_CHART_DIMS, FIELD_INDEX_DIMS, FIELD_SLOTS_X,
-    FIELD_TILE_SIZE, MAX_CAPSULES, MAX_FIELD_CHARTS, MAX_MATERIAL_INDICES, MAX_PAGE_RECORDS,
-    MAX_PORTALS, MAX_SPHERES, SYNTH_MATERIALS, SYNTH_SURFACE_FORM_SLOTS, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM,
+    ARCH_PROVENANCE_BASE, CHART_EDGE_MARGIN, FIELD_ATLAS_COLUMNS, FIELD_ATLAS_DIMS,
+    FIELD_ATLAS_LOD_MAX, FIELD_ATLAS_MIPS, FIELD_ATLAS_ROWS, FIELD_ATLAS_SLOTS,
+    FIELD_ATLAS_TILES, FIELD_CHART_DIMS, FIELD_INDEX_DIMS, FIELD_SLOTS_X, FIELD_TILE_SIZE,
+    MAX_CAPSULES, MAX_FIELD_CHARTS, MAX_MATERIAL_INDICES, MAX_PAGE_RECORDS, MAX_PORTALS,
+    MAX_SPHERES, SYNTH_MATERIALS, SYNTH_SURFACE_FORM_SLOTS, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM,
     SURFACE_ATLAS_NONE, SURFACE_FACE_RADIANCE, SURFACE_FACE_REFLECTANCE, SURFACE_FORM_ARCH_BASE,
-    SURFACE_FORM_SLOTS, WITNESS_COLOR_H, WITNESS_COLOR_W, FIELD_ATLAS_LOD_MAX,
+    SURFACE_FORM_SLOTS, WITNESS_COLOR_H, WITNESS_COLOR_W,
+};
+use crate::surface_query::{
+    SurfaceCarrier, SURFACE_CARRIER_KIND_COUNT, SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX,
+    SURFACE_CARRIER_ORIGIN_HYBRID, SURFACE_CARRIER_ORIGIN_HYPOTHESIZED,
+    SURFACE_CARRIER_ORIGIN_IMPORTED, SURFACE_CARRIER_ORIGIN_INFERRED,
+    SURFACE_CARRIER_ORIGIN_MIRRORED, SURFACE_CARRIER_ORIGIN_NEW_INSTANCE,
+    SURFACE_CARRIER_ORIGIN_NONE, SURFACE_CARRIER_ORIGIN_OBSERVED,
+    SURFACE_CARRIER_ORIGIN_RELIT, SURFACE_CARRIER_ORIGIN_UNKNOWN,
+    SURFACE_CARRIER_ORIGIN_UNSUPPORTED, SURFACE_CARRIER_PRODUCER_INFERRED_CLOSURE,
+    SURFACE_CARRIER_PRODUCER_OBSERVED_EVIDENCE, SURFACE_CARRIER_PRODUCER_OBSERVER_HELD,
+    SURFACE_CARRIER_PRODUCER_OBSERVER_VIEWPORT, SURFACE_CARRIER_PRODUCER_SEED_CONTACT,
+    SURFACE_CARRIER_PRODUCER_TEMPLATE_GRAMMAR,
 };
 
 /// Placeholder replaced by the generated prelude in the raw `room.wgsl`.
@@ -232,6 +245,85 @@ pub fn renderer_constants_wgsl() -> String {
         SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM,
     );
 
+    // GPU carrier registry table (binding 66): one fixed row per carrier kind,
+    // indexed by SurfaceCarrier::rank. Generated from the Rust enum/constants.
+    u32_const(&mut out, "SURFACE_CARRIER_SLOTS", SURFACE_CARRIER_KIND_COUNT);
+    out.push_str("const CARRIER_NONE: u32 = 0xFFFFFFFFu;\n");
+    for carrier in SurfaceCarrier::ALL {
+        out.push_str(&format!(
+            "const CARRIER_KIND_{}: u32 = {}u;\n",
+            match carrier {
+                SurfaceCarrier::ObservedWitnessDepth => "OBSERVED_WITNESS_DEPTH",
+                SurfaceCarrier::ObservedMeshLeaf => "OBSERVED_MESH_LEAF",
+                SurfaceCarrier::ExactArchitectureObject => "EXACT_ARCHITECTURE_OBJECT",
+                SurfaceCarrier::HolonFieldDda => "HOLON_FIELD_DDA",
+                SurfaceCarrier::ImplicitShell => "IMPLICIT_SHELL",
+            },
+            carrier.rank()
+        ));
+    }
+    u32_const_value(&mut out, "CARRIER_ORIGIN_OBSERVED", SURFACE_CARRIER_ORIGIN_OBSERVED);
+    u32_const_value(&mut out, "CARRIER_ORIGIN_MIRRORED", SURFACE_CARRIER_ORIGIN_MIRRORED);
+    u32_const_value(&mut out, "CARRIER_ORIGIN_INFERRED", SURFACE_CARRIER_ORIGIN_INFERRED);
+    u32_const_value(
+        &mut out,
+        "CARRIER_ORIGIN_HYPOTHESIZED",
+        SURFACE_CARRIER_ORIGIN_HYPOTHESIZED,
+    );
+    u32_const_value(&mut out, "CARRIER_ORIGIN_RELIT", SURFACE_CARRIER_ORIGIN_RELIT);
+    u32_const_value(&mut out, "CARRIER_ORIGIN_HYBRID", SURFACE_CARRIER_ORIGIN_HYBRID);
+    u32_const_value(&mut out, "CARRIER_ORIGIN_IMPORTED", SURFACE_CARRIER_ORIGIN_IMPORTED);
+    u32_const_value(
+        &mut out,
+        "CARRIER_ORIGIN_NEW_INSTANCE",
+        SURFACE_CARRIER_ORIGIN_NEW_INSTANCE,
+    );
+    u32_const_value(
+        &mut out,
+        "CARRIER_ORIGIN_UNSUPPORTED",
+        SURFACE_CARRIER_ORIGIN_UNSUPPORTED,
+    );
+    u32_const_value(&mut out, "CARRIER_ORIGIN_UNKNOWN", SURFACE_CARRIER_ORIGIN_UNKNOWN);
+    u32_const_value(
+        &mut out,
+        "CARRIER_ORIGIN_EVIDENCE_MAX",
+        SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX,
+    );
+    out.push_str(&format!(
+        "const CARRIER_ORIGIN_NONE: u32 = 0x{SURFACE_CARRIER_ORIGIN_NONE:X}u;\n"
+    ));
+    u32_const_value(
+        &mut out,
+        "CARRIER_PRODUCER_OBSERVED_EVIDENCE",
+        SURFACE_CARRIER_PRODUCER_OBSERVED_EVIDENCE,
+    );
+    u32_const_value(
+        &mut out,
+        "CARRIER_PRODUCER_SEED_CONTACT",
+        SURFACE_CARRIER_PRODUCER_SEED_CONTACT,
+    );
+    u32_const_value(
+        &mut out,
+        "CARRIER_PRODUCER_INFERRED_CLOSURE",
+        SURFACE_CARRIER_PRODUCER_INFERRED_CLOSURE,
+    );
+    u32_const_value(
+        &mut out,
+        "CARRIER_PRODUCER_TEMPLATE_GRAMMAR",
+        SURFACE_CARRIER_PRODUCER_TEMPLATE_GRAMMAR,
+    );
+    u32_const_value(
+        &mut out,
+        "CARRIER_PRODUCER_OBSERVER_VIEWPORT",
+        SURFACE_CARRIER_PRODUCER_OBSERVER_VIEWPORT,
+    );
+    u32_const_value(
+        &mut out,
+        "CARRIER_PRODUCER_OBSERVER_HELD",
+        SURFACE_CARRIER_PRODUCER_OBSERVER_HELD,
+    );
+    f32_const(&mut out, "ARCH_PROVENANCE_BASE", ARCH_PROVENANCE_BASE);
+
     // Field atlas / material atlas geometry and bounded upload sizes.
     u32_const(&mut out, "FIELD_ATLAS_TILES", FIELD_ATLAS_TILES);
     u32_const(&mut out, "FIELD_ATLAS_COLUMNS", FIELD_ATLAS_COLUMNS);
@@ -423,6 +515,28 @@ mod tests {
         assert!(prelude.contains(&format!(
             "const SECTION_PRIMITIVE_SPHERE: u32 = 0x{SECTION_PRIMITIVE_SPHERE:X}u;"
         )));
+        assert!(prelude.contains(&format!(
+            "const SURFACE_CARRIER_SLOTS: u32 = {SURFACE_CARRIER_KIND_COUNT}u;"
+        )));
+        for carrier in SurfaceCarrier::ALL {
+            let name = match carrier {
+                SurfaceCarrier::ObservedWitnessDepth => "OBSERVED_WITNESS_DEPTH",
+                SurfaceCarrier::ObservedMeshLeaf => "OBSERVED_MESH_LEAF",
+                SurfaceCarrier::ExactArchitectureObject => "EXACT_ARCHITECTURE_OBJECT",
+                SurfaceCarrier::HolonFieldDda => "HOLON_FIELD_DDA",
+                SurfaceCarrier::ImplicitShell => "IMPLICIT_SHELL",
+            };
+            assert!(prelude.contains(&format!(
+                "const CARRIER_KIND_{name}: u32 = {}u;",
+                carrier.rank()
+            )));
+        }
+        assert!(prelude.contains("const CARRIER_NONE: u32 = 0xFFFFFFFFu;"));
+        assert!(prelude.contains("const CARRIER_ORIGIN_NONE: u32 = 0xFFFFFFFFu;"));
+        assert!(prelude.contains(&format!(
+            "const CARRIER_ORIGIN_EVIDENCE_MAX: u32 = {SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX}u;"
+        )));
+        assert!(prelude.contains("const ARCH_PROVENANCE_BASE: f32 = -4.0;"));
         assert!(prelude.contains("const GI_DISPLAY_GAIN: f32 = 0.16;"));
         assert_eq!(CAMERA_BYTES, 960);
         assert_eq!(CAMERA_FIELD_COUNT, 60);
@@ -455,6 +569,9 @@ mod tests {
             "const GI_DISPLAY_GAIN:",
             "const FIELD_EDGE:",
             "const SECTION_PRIMITIVE_MASK:",
+            "const SURFACE_CARRIER_SLOTS:",
+            "const CARRIER_KIND_OBSERVED_WITNESS_DEPTH:",
+            "const CARRIER_ORIGIN_OBSERVED:",
         ] {
             assert!(!raw.contains(token), "raw room.wgsl mirrors generated token: {token}");
         }

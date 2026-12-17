@@ -266,6 +266,13 @@ struct Hit {
     roughness: f32,
     /// Per-hit metallic weight for implicit field surfaces.
     metallic: f32,
+    /// Carrier kind rank from the bounded GPU carrier registry (binding 66).
+    carrier: u32,
+    /// Ray-relative orientation parity of this hit (0 front, 1 back).
+    parity: u32,
+    /// Per-hit carrier provenance origin code; CARRIER_ORIGIN_NONE uses the
+    /// carrier table row (registry truth) instead of an implicit path rule.
+    carrier_origin: u32,
 };
 
 @group(0) @binding(0) var<uniform> camera: Camera;
@@ -382,6 +389,23 @@ struct SurfaceForm {
     uv: vec4<f32>,         // u scale, v scale, angle, detail_gain
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
+
+/// One row of the bounded GPU carrier registry (96 bytes, six vec4<u32>):
+/// digest_lo/digest_hi (support digest), identity [kind, enabled, parity,
+/// observed_class], surface [material, form, seed, confidence bits],
+/// provenance [origin code, producer code, generation, writes_evidence],
+/// support [primitive lo, primitive hi, reserved, reserved]. Rows are indexed
+/// by carrier kind rank (ObservedWitnessDepth .. ImplicitShell).
+struct CarrierRecord {
+    digest_lo: vec4<u32>,
+    digest_hi: vec4<u32>,
+    identity: vec4<u32>,
+    surface: vec4<u32>,
+    provenance: vec4<u32>,
+    support: vec4<u32>,
+};
+@group(0) @binding(66) var<storage, read> surface_carriers: array<CarrierRecord, SURFACE_CARRIER_SLOTS>;
+
 @group(0) @binding(46) var gi_aperture_tex: texture_3d<f32>;
 
 // One material map: slot in the high 16 bits (residency), atlas tile in the
@@ -673,6 +697,7 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
         }
     }
     let is_arch_tri = tri.normal.w <= -4100.0;
+    let carrier_parity = hit_parity_for_ray(normal, rd);
     if (is_arch_tri) {
         // Exact continuous architecture primitives are two-sided; face the
         // shading normal toward the ray (keeps the surface facing the ray).
@@ -689,6 +714,17 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     (*hit).p = ro + rd * t;
     (*hit).n = normal;
     (*hit).kind = 9u;
+    (*hit).carrier = select(
+        CARRIER_KIND_OBSERVED_MESH_LEAF,
+        CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT,
+        is_arch_tri,
+    );
+    (*hit).parity = carrier_parity;
+    (*hit).carrier_origin = select(
+        CARRIER_ORIGIN_NONE,
+        architecture_origin_code(tri.p2.w),
+        is_arch_tri,
+    );
     (*hit).color = tri.albedo.rgb;
     (*hit).water = tri.p0.w;
     (*hit).page = 0xFFFFFFFFu;
@@ -742,7 +778,21 @@ struct ShadowHit {
     p: vec3<f32>,
     glass: u32,
     emission: f32,
+    carrier: u32,
+    carrier_origin: u32,
 };
+
+fn empty_shadow_hit(tmax: f32) -> ShadowHit {
+    return ShadowHit(
+        false,
+        tmax,
+        vec3<f32>(0.0),
+        0u,
+        0.0,
+        CARRIER_NONE,
+        CARRIER_ORIGIN_NONE,
+    );
+}
 
 /// The shadow ray's intersection: the same triangle test and the same t/p as
 /// `observed_intersect`, but only the four fields occlusion reads. The whole
@@ -792,28 +842,39 @@ fn observed_intersect_shadow(
     let is_arch_shadow = observed_tris[index].normal.w <= -4100.0;
     (*hit).glass = select(0u, 1u, p2.w <= -1.5 && !is_arch_shadow);
     (*hit).emission = observed_tris[index].albedo.w;
+    (*hit).carrier = select(
+        CARRIER_KIND_OBSERVED_MESH_LEAF,
+        CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT,
+        is_arch_shadow,
+    );
+    (*hit).carrier_origin = select(
+        CARRIER_ORIGIN_NONE,
+        architecture_origin_code(p2.w),
+        is_arch_shadow,
+    );
 }
 
-/// The observed BVH's closest hit for a shadow ray. The traversal is the one
-/// `trace_observed` walks; only the per-triangle work is lean.
+/// The observed BVH's closest hit for a shadow ray, obeying the same carrier
+/// eligibility and precedence as primary visibility: observed mesh/leaf
+/// (rank 1) wins over exact architecture/object (rank 2).
 fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
-    var hit: ShadowHit;
-    hit.valid = false;
-    hit.t = tmax;
-    hit.p = ro;
-    hit.glass = 0u;
-    hit.emission = 0.0;
+    let leaf_eligible = carrier_record_eligible(CARRIER_KIND_OBSERVED_MESH_LEAF);
+    let arch_eligible = carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT);
+    if (!leaf_eligible && !arch_eligible) {
+        return empty_shadow_hit(tmax);
+    }
     let triangle_count = u32(camera.level_params.y);
     let node_count = u32(camera.level_params.z);
     if (triangle_count == 0u || node_count == 0u) {
-        return hit;
+        return empty_shadow_hit(tmax);
     }
     let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
     var stack: array<u32, 32>;
     var top = 0u;
     // Leaf pages are skipped when the observed leaf is hidden (`gi.w`);
     // exact architecture keeps its own BVH root and still shadows.
-    if (holon_params.gi.w == 0u) {
+    if (leaf_eligible && holon_params.gi.w == 0u) {
+        var leaf_hit = empty_shadow_hit(tmax);
         let paged = page_bvh.count > 0u;
         let slot_count = select(1u, page_bvh.count, paged);
         for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
@@ -823,7 +884,7 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
             while (top > 0u) {
                 top = top - 1u;
                 let node = observed_nodes[stack[top]];
-                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, leaf_hit.t)) {
                     continue;
                 }
                 if (node.count > 0u) {
@@ -833,7 +894,7 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
                         if (index >= triangle_count) {
                             break;
                         }
-                        observed_intersect_shadow(&hit, index, ro, rd);
+                        observed_intersect_shadow(&leaf_hit, index, ro, rd);
                     }
                 } else {
                     if (top + 2u > 31u) {
@@ -845,15 +906,19 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
                 }
             }
         }
+        if (leaf_hit.valid) {
+            return leaf_hit;
+        }
     }
-    if (camera.arch_bvh.w != 0u) {
+    if (arch_eligible && camera.arch_bvh.w != 0u) {
+        var arch_hit = empty_shadow_hit(tmax);
         let tri_base = camera.arch_bvh.y;
         stack[0] = camera.arch_bvh.x;
         top = 1u;
         while (top > 0u) {
             top = top - 1u;
             let node = observed_nodes[stack[top]];
-            if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+            if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, arch_hit.t)) {
                 continue;
             }
             if (node.count > 0u) {
@@ -863,7 +928,7 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
                     if (index >= triangle_count) {
                         break;
                     }
-                    observed_intersect_shadow(&hit, index, ro, rd);
+                    observed_intersect_shadow(&arch_hit, index, ro, rd);
                 }
             } else {
                 if (top + 2u > 31u) {
@@ -874,20 +939,19 @@ fn trace_observed_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
                 top = top + 2u;
             }
         }
+        return arch_hit;
     }
-    return hit;
+    return empty_shadow_hit(tmax);
 }
 
 /// Exact-architecture-only shadow query for short-range contact visibility.
 /// It never traverses observed leaf pages, so contact AO measures the visible
 /// architecture support and cannot pick up hidden fit evidence.
 fn trace_architecture_shadow(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> ShadowHit {
-    var hit: ShadowHit;
-    hit.valid = false;
-    hit.t = tmax;
-    hit.p = ro;
-    hit.glass = 0u;
-    hit.emission = 0.0;
+    var hit = empty_shadow_hit(tmax);
+    if (!carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT)) {
+        return hit;
+    }
     let triangle_count = u32(camera.level_params.y);
     let node_count = u32(camera.level_params.z);
     if (camera.arch_bvh.w == 0u || triangle_count == 0u || node_count == 0u) {
@@ -951,6 +1015,9 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.ao = 1.0;
     hit.roughness = -1.0;
     hit.metallic = 0.0;
+    hit.carrier = CARRIER_NONE;
+    hit.parity = 0u;
+    hit.carrier_origin = CARRIER_ORIGIN_NONE;
     return hit;
 }
 
@@ -1092,6 +1159,9 @@ fn implicit_capsule_hit(
         if (capsule.form.w > 0.0) {
             hit.roughness = clamp(capsule.form.w, 0.05, 1.0);
         }
+        hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
+        hit.parity = hit_parity_for_ray(hit.n, rd);
+        hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
     }
     return hit;
 }
@@ -1202,6 +1272,10 @@ fn trace_holon_field(
     count: u32,
 ) -> Hit {
     var hit = empty_hit(tmax);
+    if (!carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT)
+        || !carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)) {
+        return hit;
+    }
     var bmin = vec3<f32>(1.0e9);
     var bmax = vec3<f32>(-1.0e9);
     var has_field = false;
@@ -1269,6 +1343,9 @@ fn trace_holon_field(
             let ao2 = clamp(holon_field_dist(p + n * 0.085, base, count) / 0.085, 0.0, 1.0);
             let ao3 = clamp(holon_field_dist(p + n * 0.180, base, count) / 0.180, 0.0, 1.0);
             hit.ao = clamp(0.24 + 0.76 * (0.45 * ao1 + 0.35 * ao2 + 0.20 * ao3), 0.45, 1.0);
+            hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
+            hit.parity = hit_parity_for_ray(n, rd);
+            hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
             return hit;
         }
         t += max(d * 0.85, 0.002);
@@ -1351,11 +1428,14 @@ fn trace_sphere(
         hit.kind = select(6u, 7u, sphere.medium.x > 0.0);
         hit.color = sphere.albedo_emission.rgb;
         hit.emission = sphere.albedo_emission.w;
+        hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
+        hit.parity = hit_parity_for_ray(hit.n, rd);
+        hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
     }
     return hit;
 }
 
-fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+fn observed_hit_blank(ro: vec3<f32>, tmax: f32) -> Hit {
     var hit: Hit;
     hit.valid = false;
     hit.t = tmax;
@@ -1377,6 +1457,22 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.emission = 0.0;
     hit.base = 0u;
     hit.glass = 0u;
+    hit.ao = 1.0;
+    hit.roughness = -1.0;
+    hit.metallic = 0.0;
+    hit.carrier = CARRIER_NONE;
+    hit.parity = 0u;
+    hit.carrier_origin = CARRIER_ORIGIN_NONE;
+    return hit;
+}
+
+/// Observed mesh/leaf carrier (rank 1). Registry eligibility gates traversal;
+/// observed witness radiance only paints when the carrier row writes evidence.
+fn trace_observed_leaf(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit = observed_hit_blank(ro, tmax);
+    if (!carrier_record_eligible(CARRIER_KIND_OBSERVED_MESH_LEAF)) {
+        return hit;
+    }
     let triangle_count = u32(camera.level_params.y);
     let node_count = u32(camera.level_params.z);
     if (triangle_count == 0u || node_count == 0u) {
@@ -1425,55 +1521,76 @@ fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
             }
         }
     }
-    if (camera.arch_bvh.w != 0u) {
-        let tri_base = camera.arch_bvh.y;
-        stack[0] = camera.arch_bvh.x;
-        top = 1u;
-        while (top > 0u) {
-            top = top - 1u;
-            let node = observed_nodes[stack[top]];
-            if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
-                continue;
-            }
-            if (node.count > 0u) {
-                let start = node.first;
-                for (var i = 0u; i < node.count; i = i + 1u) {
-                    let index = tri_base + start + i;
-                    if (index >= triangle_count) {
-                        break;
-                    }
-                    observed_intersect(&hit, observed_tris[index], ro, rd);
-                }
-            } else {
-                if (top + 2u > 31u) {
-                    break;
-                }
-                stack[top] = node.right;
-                stack[top + 1u] = node.first;
-                top = top + 2u;
-            }
-        }
-    }
     // Inferred mesh triangles (page 0xFFFFFFFD) carry baked colour, not an
     // observed witness. The witness warp must not paint over them.
     if (hit.valid
         && wit.control.z > 0.5
         && hit.page != 0xFFFFFFFDu
-        && hit.arch_form == 0u)
+        && hit.arch_form == 0u
+        && carrier_hit_writes_evidence(hit))
     {
-        // Exact architecture is inferred Holon geometry: its appearance is the
-        // seed material record, never a per-pixel reprojection of observed
-        // footage (provenance separation: observed pages stay on observed).
         // A fused-surface hit carries observed radiance, not reflectance:
         // the photo already holds the light it saw. The page sentinel tells
         // `surface_split_mode` to pass the base through unlit, exactly as a
-        // resident observed page does. Without this the field re-lights the
-        // footage and the world renders dark (measured: render mean 92 vs
-        // source 137 at an observed pose).
+        // resident observed page does.
         hit.color = witness_color(hit.p, hit.color);
         hit.page = 0xFFFFFFFEu;
     }
     return hit;
+}
+
+/// Exact architecture/object carrier (rank 2). Registry eligibility gates the
+/// architecture BVH traversal; per-hit joined origin is carried in `p2.w`.
+fn trace_observed_arch(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    var hit = observed_hit_blank(ro, tmax);
+    if (!carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT)) {
+        return hit;
+    }
+    let triangle_count = u32(camera.level_params.y);
+    let node_count = u32(camera.level_params.z);
+    if (triangle_count == 0u || node_count == 0u || camera.arch_bvh.w == 0u) {
+        return hit;
+    }
+    let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
+    var stack: array<u32, 32>;
+    let tri_base = camera.arch_bvh.y;
+    stack[0] = camera.arch_bvh.x;
+    var top = 1u;
+    while (top > 0u) {
+        top = top - 1u;
+        let node = observed_nodes[stack[top]];
+        if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, hit.t)) {
+            continue;
+        }
+        if (node.count > 0u) {
+            let start = node.first;
+            for (var i = 0u; i < node.count; i = i + 1u) {
+                let index = tri_base + start + i;
+                if (index >= triangle_count) {
+                    break;
+                }
+                observed_intersect(&hit, observed_tris[index], ro, rd);
+            }
+        } else {
+            if (top + 2u > 31u) {
+                break;
+            }
+            stack[top] = node.right;
+            stack[top + 1u] = node.first;
+            top = top + 2u;
+        }
+    }
+    return hit;
+}
+
+/// Observed-mesh/leaf > exact architecture/object precedence: a valid
+/// observed leaf hit wins over any exact hit regardless of distance.
+fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
+    let leaf = trace_observed_leaf(ro, rd, tmax);
+    if (leaf.valid) {
+        return leaf;
+    }
+    return trace_observed_arch(ro, rd, tmax);
 }
 
 /// A ray that crosses an open portal reaches the page beyond the room shell.
@@ -1542,6 +1659,9 @@ fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
     hit.thin = 0.0;
+    hit.carrier = CARRIER_KIND_IMPLICIT_SHELL;
+    hit.parity = hit_parity_for_ray(n, rd);
+    hit.carrier_origin = CARRIER_ORIGIN_NONE;
     if (hit.valid && room_aperture(hit.p)) {
         hit.valid = false;
     }
@@ -1670,6 +1790,9 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
     hit.thin = 0.0;
+    hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
+    hit.parity = 0u;
+    hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
     if (camera.terrain_params.z < 0.5) {
         return hit;
     }
@@ -1690,6 +1813,7 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         hit.p = first;
         hit.n = terrain_normal(first);
         hit.kind = 8u;
+        hit.parity = hit_parity_for_ray(hit.n, rd);
         return hit;
     }
     let steps = 128u;
@@ -1717,6 +1841,7 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
             hit.p = hp;
             hit.n = terrain_normal(hp);
             hit.kind = 8u;
+            hit.parity = hit_parity_for_ray(hit.n, rd);
             return hit;
         }
         previous = t;
@@ -2325,45 +2450,72 @@ fn trace_glass(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         hit.kind = 7u;
         hit.color = sphere.albedo_emission.rgb;
         hit.emission = sphere.albedo_emission.w;
+        hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
+        hit.parity = hit_parity_for_ray(hit.n, rd);
+        hit.carrier_origin = CARRIER_ORIGIN_INFERRED;
     }
     return hit;
 }
 
 fn trace_mode(ro: vec3<f32>, rd: vec3<f32>, primary: bool) -> Hit {
-    // One observed-BVH site for every renderer mode. Mesh instances share the
-    // same page traversal; a per-instance kind 0 is not a second ray query.
+    // Deterministic carrier precedence: observed witness/depth (rank 0, added
+    // by the product/primary wrappers) > observed mesh/leaf (rank 1) > exact
+    // architecture/object (rank 2) > Holon field DDA (rank 3) > implicit shell
+    // (rank 4). Within one rank the nearest hit wins; a stronger rank never
+    // yields to a weaker rank regardless of distance.
     var hit = trace_observed(ro, rd, 1.0e6);
-    if (camera.level_params.x <= 0.5) {
-        let shell = intersect_room(ro, rd);
-        if (shell.valid && shell.t < hit.t) {
-            hit = shell;
-        }
+    if (hit.valid && hit.carrier == CARRIER_KIND_OBSERVED_MESH_LEAF) {
+        return hit;
     }
-    let glass = trace_glass(ro, rd, hit.t);
-    if (glass.valid && glass.t < hit.t) {
-        hit = glass;
-    }
-    let instance_count = min(section_table.count, 32u);
-    for (var i = 0u; i < instance_count; i = i + 1u) {
-        let instance = section_table.instances[i];
-        if (instance.template_index >= section_table.template_count) {
-            continue;
+    // Rank 2: exact architecture/object carriers include the implicit object
+    // sections (capsules, spheres, terrain) and compete by distance with the
+    // exact architecture BVH hit.
+    if (carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT)) {
+        let glass = trace_glass(ro, rd, hit.t);
+        if (glass.valid && glass.t < hit.t) {
+            hit = glass;
         }
-        let section = section_table.templates[instance.template_index];
-        var candidate = empty_hit(hit.t);
-        if (section.kind == 1u) {
-            if ((section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
-                candidate = trace_sphere(ro, rd, hit.t, instance.base, instance.count);
-            } else if (primary) {
-                candidate = trace_implicit(ro, rd, hit.t, instance.base, instance.count);
-            } else {
-                candidate = trace_implicit_rigid(ro, rd, hit.t, instance.base, instance.count);
+        let instance_count = min(section_table.count, 32u);
+        for (var i = 0u; i < instance_count; i = i + 1u) {
+            let instance = section_table.instances[i];
+            if (instance.template_index >= section_table.template_count) {
+                continue;
             }
-        } else if (section.kind == 3u) {
-            candidate = trace_terrain(ro, rd, hit.t);
+            let section = section_table.templates[instance.template_index];
+            var candidate = empty_hit(hit.t);
+            if (section.kind == 1u) {
+                if ((section.flags & SECTION_PRIMITIVE_MASK) == SECTION_PRIMITIVE_SPHERE) {
+                    candidate = trace_sphere(ro, rd, hit.t, instance.base, instance.count);
+                } else if (primary) {
+                    candidate = trace_implicit(ro, rd, hit.t, instance.base, instance.count);
+                } else {
+                    candidate = trace_implicit_rigid(ro, rd, hit.t, instance.base, instance.count);
+                }
+            } else if (section.kind == 3u) {
+                candidate = trace_terrain(ro, rd, hit.t);
+            }
+            if (candidate.valid && candidate.t < hit.t) {
+                hit = candidate;
+            }
         }
-        if (candidate.valid && candidate.t < hit.t) {
-            hit = candidate;
+    }
+    if (hit.valid) {
+        return hit;
+    }
+    // Rank 3: the coarse Holon Field–Region DDA.
+    if (carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)
+        && holon_params.dims_counts.x > 0u) {
+        let holon = trace_holon_complex(ro, rd, 64.0);
+        if (holon.valid) {
+            return holon;
+        }
+    }
+    // Rank 4: implicit room shell / panel fallback.
+    if (camera.level_params.x <= 0.5
+        && carrier_record_eligible(CARRIER_KIND_IMPLICIT_SHELL)) {
+        let shell = intersect_room(ro, rd);
+        if (shell.valid) {
+            return shell;
         }
     }
     return hit;
@@ -2544,6 +2696,16 @@ fn observed_depth_crossing(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> f32 {
 /// is absent and the inferred hit stands.
 fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
     var hit = empty_hit(1.0e4);
+    if (!carrier_record_eligible(CARRIER_KIND_OBSERVED_WITNESS_DEPTH)) {
+        return hit;
+    }
+    // Observed radiance/pages live only on observed supports: the witness row
+    // must be an evidence-writing carrier before any depth crossing is read.
+    if (!carrier_origin_writes_evidence(
+        carrier_row(CARRIER_KIND_OBSERVED_WITNESS_DEPTH).provenance.x,
+    )) {
+        return hit;
+    }
     let limit = 1.0e4;
     let t = observed_depth_crossing(ro, rd, limit);
     if (!(t > 0.0) || t >= limit) {
@@ -2642,6 +2804,9 @@ fn observed_depth_hit(ro: vec3<f32>, rd: vec3<f32>, mesh: Hit) -> Hit {
     hit.kind = 9u;
     hit.color = colour;
     hit.page = 0xFFFFFFFEu;
+    hit.carrier = CARRIER_KIND_OBSERVED_WITNESS_DEPTH;
+    hit.parity = hit_parity_for_ray(hit.n, rd);
+    hit.carrier_origin = CARRIER_ORIGIN_NONE;
     return hit;
 }
 
@@ -3192,7 +3357,101 @@ fn surface_form_at(index: u32) -> SurfaceForm {
 }
 
 fn surface_origin_writes_evidence(form: SurfaceForm) -> bool {
-    return form.seed.y <= 1u;
+    return form.seed.y <= CARRIER_ORIGIN_EVIDENCE_MAX;
+}
+
+fn carrier_row(kind: u32) -> CarrierRecord {
+    return surface_carriers[min(kind, SURFACE_CARRIER_SLOTS - 1u)];
+}
+
+fn carrier_origin_writes_evidence(code: u32) -> bool {
+    return code <= CARRIER_ORIGIN_EVIDENCE_MAX;
+}
+
+fn carrier_origin_rank(code: u32) -> u32 {
+    if (code == CARRIER_ORIGIN_OBSERVED) { return 0u; }
+    if (code == CARRIER_ORIGIN_MIRRORED) { return 1u; }
+    if (code == CARRIER_ORIGIN_RELIT) { return 2u; }
+    if (code == CARRIER_ORIGIN_HYBRID) { return 3u; }
+    if (code == CARRIER_ORIGIN_INFERRED) { return 4u; }
+    if (code == CARRIER_ORIGIN_HYPOTHESIZED) { return 5u; }
+    if (code == CARRIER_ORIGIN_IMPORTED) { return 6u; }
+    if (code == CARRIER_ORIGIN_NEW_INSTANCE) { return 7u; }
+    if (code == CARRIER_ORIGIN_UNSUPPORTED) { return 8u; }
+    return 9u;
+}
+
+/// Join law: the weaker evidence origin wins; observed never upgrades.
+fn carrier_origin_join(a: u32, b: u32) -> u32 {
+    return select(a, b, carrier_origin_rank(a) < carrier_origin_rank(b));
+}
+
+fn carrier_row_valid_provenance(origin: u32, producer: u32) -> bool {
+    if (origin > CARRIER_ORIGIN_UNKNOWN || producer > CARRIER_PRODUCER_OBSERVER_HELD) {
+        return false;
+    }
+    if (origin == CARRIER_ORIGIN_OBSERVED
+        && producer != CARRIER_PRODUCER_OBSERVED_EVIDENCE
+        && producer != CARRIER_PRODUCER_SEED_CONTACT) {
+        return false;
+    }
+    return true;
+}
+
+/// One eligibility check for every carrier path: the bounded registry row must
+/// exist, be in its own slot, be enabled, and carry valid provenance.
+fn carrier_record_eligible(kind: u32) -> bool {
+    if (kind >= SURFACE_CARRIER_SLOTS) {
+        return false;
+    }
+    let row = surface_carriers[kind];
+    if (row.identity.x != kind || row.identity.y == 0u || row.identity.z > 1u) {
+        return false;
+    }
+    return carrier_row_valid_provenance(row.provenance.x, row.provenance.y);
+}
+
+fn hit_carrier_ready(hit: Hit) -> bool {
+    return hit.carrier < SURFACE_CARRIER_SLOTS && carrier_record_eligible(hit.carrier);
+}
+
+/// Per-hit carrier origin: a registered per-hit join (exact architecture
+/// triangle encode) supplies it; otherwise the registry row is the one truth.
+fn carrier_hit_origin(hit: Hit) -> u32 {
+    if (hit.carrier_origin != CARRIER_ORIGIN_NONE) {
+        if (hit.carrier_origin <= CARRIER_ORIGIN_UNKNOWN) {
+            return hit.carrier_origin;
+        }
+        return CARRIER_ORIGIN_UNKNOWN;
+    }
+    if (hit.carrier >= SURFACE_CARRIER_SLOTS) {
+        return CARRIER_ORIGIN_UNKNOWN;
+    }
+    return surface_carriers[hit.carrier].provenance.x;
+}
+
+fn carrier_hit_writes_evidence(hit: Hit) -> bool {
+    if (!hit_carrier_ready(hit)) {
+        return false;
+    }
+    return carrier_origin_writes_evidence(carrier_hit_origin(hit));
+}
+
+/// Ray-relative parity matching `surface_query::parity_for_ray`: 0 = front
+/// (normal faces the ray origin), 1 = back.
+fn hit_parity_for_ray(normal: vec3<f32>, rd: vec3<f32>) -> u32 {
+    return select(1u, 0u, dot(normal, rd) <= 0.0);
+}
+
+fn architecture_origin_code(raw_provenance: f32) -> u32 {
+    if (!(raw_provenance == raw_provenance) || raw_provenance > ARCH_PROVENANCE_BASE) {
+        return CARRIER_ORIGIN_NONE;
+    }
+    let code = round(ARCH_PROVENANCE_BASE - raw_provenance);
+    if (code < 0.0 || code > f32(CARRIER_ORIGIN_UNKNOWN)) {
+        return CARRIER_ORIGIN_NONE;
+    }
+    return u32(code);
 }
 
 struct SurfaceFrame {
@@ -3271,6 +3530,17 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
         0.10 + 0.14 * cloth + 0.10 * metal,
     );
     let bsum = max(dot(bands, vec4<f32>(1.0)), 1.0e-4);
+    // Fallback form provenance comes from the one GPU carrier registry row
+    // (or the registered per-hit join), never a hardcoded inferred label.
+    var form_origin = CARRIER_ORIGIN_UNKNOWN;
+    var form_producer = CARRIER_PRODUCER_INFERRED_CLOSURE;
+    var form_generation = 0u;
+    if (hit_carrier_ready(hit)) {
+        let row = carrier_row(hit.carrier);
+        form_origin = carrier_hit_origin(hit);
+        form_producer = row.provenance.y;
+        form_generation = row.provenance.z;
+    }
     return SurfaceForm(
         vec4<f32>(color, rough),
         vec4<f32>(metal, emission, 0.35, 0.0),
@@ -3282,7 +3552,7 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
             0.0,
         ),
         vec4<f32>(0.35, 0.15 + 0.25 * cloth + 0.15 * metal, rough, 0.0),
-        vec4<u32>(seed, 2u, 2u, 0u),
+        vec4<u32>(seed, form_origin, form_producer, form_generation),
         vec4<u32>(0u, SURFACE_ATLAS_NONE, 0u, 0u),
         vec4<f32>(1.0, 1.0, 0.0, 1.0),
     );
@@ -3301,21 +3571,40 @@ fn surface_form_for_hit(hit: Hit) -> SurfaceForm {
     return surface_fallback_form(hit);
 }
 
-/// Provenance gate for observed pages. Exact architecture carries its own
-/// record provenance; observed carrier triangles are observed unless the page
-/// sentinel or material handle marks them inferred. Inferred supports never
-/// read the observed atlas.
+/// Provenance gate for observed pages. Every path reads the one carrier
+/// registry row for its kind, joins that provenance with the hit's form
+/// provenance under the join law (weaker evidence wins; inferred-on-observed
+/// refused), and refuses observed pages unless the joined record writes
+/// evidence. Inferred supports never read the observed atlas or radiance.
 fn hit_is_observed_support(hit: Hit, form: SurfaceForm) -> bool {
     if (hit.kind != 9u) {
         return false;
     }
-    if (hit.arch_form > 0u) {
-        return surface_origin_writes_evidence(form);
-    }
     if (hit.page == 0xFFFFFFFDu || hit.synth == 4098u) {
         return false;
     }
-    return true;
+    if (!hit_carrier_ready(hit)) {
+        return false;
+    }
+    let row = carrier_row(hit.carrier);
+    let carrier_origin = carrier_hit_origin(hit);
+    if (carrier_origin > CARRIER_ORIGIN_UNKNOWN) {
+        return false;
+    }
+    // An inferred carrier cannot carry an observed form/page.
+    let carrier_writes = carrier_origin_writes_evidence(carrier_origin);
+    let form_writes = surface_origin_writes_evidence(form);
+    if (!carrier_writes && form_writes) {
+        return false;
+    }
+    // Per-hit exact architecture joins are already registered; the carrier
+    // row is still the eligibility/provenance truth for every other path.
+    if (hit.carrier_origin == CARRIER_ORIGIN_NONE
+        && !carrier_row_valid_provenance(row.provenance.x, row.provenance.y)) {
+        return false;
+    }
+    let joined = carrier_origin_join(carrier_origin, form.seed.y);
+    return carrier_origin_writes_evidence(joined);
 }
 
 struct AppearanceSample {
@@ -3659,6 +3948,9 @@ fn evaluate_micro_surface(
 /// no extra buffers.
 fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     var hit = empty_hit(tmax);
+    if (!carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)) {
+        return hit;
+    }
     if (holon_params.dims_counts.x == 0u || holon_params.arch.x != 0u) {
         return hit;
     }
@@ -3771,6 +4063,9 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 hit.page = 0xFFFFFFFDu;
                 hit.synth = 0xFFFFFFFFu;
                 hit.arch_form = 0u;
+                hit.carrier = CARRIER_KIND_HOLON_FIELD_DDA;
+                hit.parity = hit_parity_for_ray(chosen.n, rd);
+                hit.carrier_origin = CARRIER_ORIGIN_NONE;
                 return hit;
             }
         }
@@ -3781,6 +4076,9 @@ fn trace_holon_complex(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
 
 /// path and returns immediately.
 fn holon_transmission(origin: vec3<f32>, dir: vec3<f32>, sealed: bool) -> f32 {
+    if (!carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)) {
+        return 1.0;
+    }
     // The sealed GI projection uses the resident-boundary flag, not the direct
     // DDA count; the two projections share the same tables.
     let count = select(holon_params.dims_counts.w, holon_params.gi.x, sealed);
@@ -3942,6 +4240,9 @@ fn holon_bevel_normal(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 /// one complex. The compact support is sealed at its exit (the room shell), so
 /// a cavity below a full-span wall returns zero instead of a coarse leak.
 fn holon_gi_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
+    if (!carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)) {
+        return 1.0;
+    }
     if (holon_params.gi.x == 0u || holon_params.dims_counts.x == 0u) {
         return 1.0;
     }
@@ -3994,13 +4295,17 @@ fn opaque_occlusion_dir(
     light_index: u32,
     use_field: bool,
 ) -> f32 {
-    if (use_field && field_visibility(origin, light_index) == 0u) {
+    if (use_field
+        && carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)
+        && field_visibility(origin, light_index) == 0u) {
         return 0.0;
     }
     // The one region complex's boundary transmission, read along the same ray.
-    // With no complex uploaded the product path does not enter the DDA.
+    // With no complex uploaded the product path does not enter the DDA; a
+    // disabled Holon carrier row is transparent to GI/shadow occlusion.
     var holon = 1.0;
-    if (holon_params.dims_counts.w > 0u) {
+    if (holon_params.dims_counts.w > 0u
+        && carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)) {
         holon = holon_transmission(origin + dir * SHADOW_EPSILON, dir, false);
         if (holon <= 0.0) {
             return 0.0;
@@ -4028,7 +4333,10 @@ fn opaque_occlusion_dir(
     // One support for every emitter: a lamp ray meets the same point support a
     // sky ray does, so the carrier ladder is a property of the world, not of
     // the emitter that happens to be asking.
-    if (include_panels && camera.sky_params.z > 0.5 && sky_blocked(origin, dir, distance)) {
+    if (include_panels
+        && carrier_record_eligible(CARRIER_KIND_IMPLICIT_SHELL)
+        && camera.sky_params.z > 0.5
+        && sky_blocked(origin, dir, distance)) {
         return 0.0;
     }
     return holon;
@@ -4060,7 +4368,9 @@ fn hemisphere_visibility(p: vec3<f32>, n: vec3<f32>, occupied: bool) -> f32 {
         let r = sqrt(u);
         let d = normalize(t * (r * cos(phi)) + b * (r * sin(phi)) + n * sqrt(max(0.0, 1.0 - u)));
         if (occupied) {
-            open += select(1.0, 0.0, sky_blocked(origin, d, reach));
+            let panel_blocked = carrier_record_eligible(CARRIER_KIND_IMPLICIT_SHELL)
+                && sky_blocked(origin, d, reach);
+            open += select(1.0, 0.0, panel_blocked);
         } else {
             open += opaque_occlusion_dir(origin, d, reach, true, 0xFFFFFFFFu, false);
         }
@@ -6844,9 +7154,21 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     var hit = empty_hit(1.0e4);
     if (id != 0u) {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+        // Observed mesh/leaf outranks exact architecture/object even when the
+        // raster visibility prepass returned an arch triangle.
+        if (hit.valid
+            && hit.carrier == CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT
+            && carrier_record_eligible(CARRIER_KIND_OBSERVED_MESH_LEAF))
+        {
+            let leaf = trace_observed_leaf(ro, dir, 1.0e6);
+            if (leaf.valid) {
+                hit = leaf;
+            }
+        }
         if (hit.valid
             && wit.control.z > 0.5
-            && hit.arch_form == 0u)
+            && hit.arch_form == 0u
+            && carrier_hit_writes_evidence(hit))
         {
             hit.color = witness_color(hit.p, hit.color);
             hit.page = 0xFFFFFFFEu;

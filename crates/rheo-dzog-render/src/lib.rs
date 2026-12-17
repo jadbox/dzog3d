@@ -52,9 +52,10 @@ pub use shade3d::{
     BrickShadeGpu, GBuffer, ShadeCamera, ShadeFrame, ShadeParams, gbuffer_cpu, shade_cpu,
 };
 pub use surface_query::{
-    SURFACE_QUERY_SCHEMA, SupportDigest, SupportKey, SurfaceCarrier, SurfaceCarrierRecord,
-    SurfaceHit, SurfaceQuery, SurfaceQueryRegistry, SurfaceRay, join_provenance,
-    select_surface_hit,
+    SURFACE_CARRIER_GPU_ROW_BYTES, SURFACE_CARRIER_KIND_COUNT, SURFACE_QUERY_SCHEMA, SupportDigest,
+    SupportKey, SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable, SurfaceCarrierRecord,
+    SurfaceHit, SurfaceQuery, SurfaceQueryRegistry, SurfaceRay, carrier_form_placeholder,
+    join_provenance, select_surface_hit,
 };
 
 /// Plugin identity carried by the renderer adapter.

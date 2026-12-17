@@ -21,6 +21,10 @@ use crate::holon_upload::HolonTable;
 use crate::pages::PageLod;
 use crate::renderer_constants::{CameraField, CAMERA_BYTES};
 use crate::residency::{Residency, Resident, ResidentKind};
+use crate::surface_query::{
+    carrier_form_placeholder, SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable,
+    SurfaceCarrierRecord, SURFACE_CARRIER_GPU_ROW_BYTES, SURFACE_CARRIER_KIND_COUNT,
+};
 use rheo_dzog::optics::OpticalField;
 pub use rheo_dzog::optics::SurfaceDetail;
 use rheo_dzog::volumetric::ParticipatingMedium;
@@ -3193,36 +3197,11 @@ pub struct SurfaceFormGpu {
 }
 
 fn origin_form_code(origin: rheo_dzog::provenance::Origin) -> u32 {
-    use rheo_dzog::provenance::Origin;
-    match origin {
-        Origin::Observed => 0,
-        Origin::Mirrored => 1,
-        Origin::Inferred => 2,
-        Origin::Hypothesized => 3,
-        Origin::Relit => 4,
-        Origin::Hybrid => 5,
-        Origin::Imported => 6,
-        Origin::NewInstance => 7,
-        Origin::Unsupported => 8,
-        Origin::Unknown => 9,
-    }
+    crate::surface_query::origin_code(origin)
 }
 
 fn origin_from_form_code(code: u32) -> Option<rheo_dzog::provenance::Origin> {
-    use rheo_dzog::provenance::Origin;
-    Some(match code {
-        0 => Origin::Observed,
-        1 => Origin::Mirrored,
-        2 => Origin::Inferred,
-        3 => Origin::Hypothesized,
-        4 => Origin::Relit,
-        5 => Origin::Hybrid,
-        6 => Origin::Imported,
-        7 => Origin::NewInstance,
-        8 => Origin::Unsupported,
-        9 => Origin::Unknown,
-        _ => return None,
-    })
+    crate::surface_query::origin_from_code(code)
 }
 
 impl Default for SurfaceFormGpu {
@@ -3931,11 +3910,192 @@ impl RoomSurfaceDispatch {
         Self::default()
     }
 
-    pub fn register(
-        &mut self,
-        record: crate::surface_query::SurfaceCarrierRecord,
-    ) -> Result<(), String> {
+    pub fn register(&mut self, record: SurfaceCarrierRecord) -> Result<(), String> {
         self.registry.register(record)
+    }
+
+    /// Register a batch atomically: every record is validated through the
+    /// `SurfaceCarrierRecord` law before the dispatch mutates, so a rejected
+    /// record cannot leave a partial carrier set.
+    pub fn register_atomic(&mut self, records: &[SurfaceCarrierRecord]) -> Result<(), String> {
+        let mut next = self.registry.clone();
+        for (index, record) in records.iter().enumerate() {
+            next.register(record.clone())
+                .map_err(|error| format!("surface carrier batch {index}: {error}"))?;
+        }
+        self.registry = next;
+        Ok(())
+    }
+
+    /// Register every renderer carrier kind in one deterministic pass. This is
+    /// the explicit entry point for observed witness/mesh, exact architecture/
+    /// object, Holon field and implicit shell/panel records.
+    pub fn register_renderer_carriers(
+        &mut self,
+        records: &[SurfaceCarrierRecord],
+    ) -> Result<(), String> {
+        self.register_atomic(records)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn register_kind(
+        &mut self,
+        carrier: SurfaceCarrier,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        carrier_provenance: rheo_dzog::provenance::ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<(), String> {
+        let record = SurfaceCarrierRecord::new(
+            carrier,
+            primitive,
+            material,
+            form,
+            carrier_provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        )?;
+        self.register(record)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_observed_witness_depth(
+        &mut self,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        provenance: rheo_dzog::provenance::ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<(), String> {
+        self.register_kind(
+            SurfaceCarrier::ObservedWitnessDepth,
+            primitive,
+            material,
+            form,
+            provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_observed_mesh_leaf(
+        &mut self,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        provenance: rheo_dzog::provenance::ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<(), String> {
+        self.register_kind(
+            SurfaceCarrier::ObservedMeshLeaf,
+            primitive,
+            material,
+            form,
+            provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_exact_architecture_object(
+        &mut self,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        provenance: rheo_dzog::provenance::ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<(), String> {
+        self.register_kind(
+            SurfaceCarrier::ExactArchitectureObject,
+            primitive,
+            material,
+            form,
+            provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_holon_field_dda(
+        &mut self,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        provenance: rheo_dzog::provenance::ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<(), String> {
+        self.register_kind(
+            SurfaceCarrier::HolonFieldDda,
+            primitive,
+            material,
+            form,
+            provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn register_implicit_shell_panel(
+        &mut self,
+        primitive: u64,
+        material: u32,
+        form: rheo_dzog::surface_form::SurfaceForm,
+        provenance: rheo_dzog::provenance::ProvenanceRecord,
+        confidence: f32,
+        point: [f32; 3],
+        normal: [f32; 3],
+        t: f32,
+    ) -> Result<(), String> {
+        self.register_kind(
+            SurfaceCarrier::ImplicitShell,
+            primitive,
+            material,
+            form,
+            provenance,
+            confidence,
+            point,
+            normal,
+            t,
+        )
+    }
+
+    pub fn entries(&self) -> &[SurfaceCarrierRecord] {
+        self.registry.entries()
+    }
+
+    /// Project the registered carrier set onto the bounded GPU carrier table.
+    pub fn gpu_table(&self) -> Result<SurfaceCarrierGpuTable, String> {
+        self.registry.gpu_table()
     }
 
     pub fn select(
@@ -3978,6 +4138,61 @@ impl crate::surface_query::SurfaceQuery for RoomSurfaceDispatch {
     fn query(&self, ray: crate::surface_query::SurfaceRay) -> Option<crate::surface_query::SurfaceHit> {
         self.select(ray).ok().flatten()
     }
+}
+
+/// Bootstrap the bounded GPU carrier table with one enabled validated row for
+/// every renderer carrier kind. The rows keep the proven-to-render behavior:
+/// observed witness/mesh rows write evidence; Holon and implicit shell rows
+/// are inferred and never claim observed pages. Path uploads replace individual
+/// rows with the registered carrier metadata.
+fn default_renderer_carrier_table() -> SurfaceCarrierGpuTable {
+    use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+    let mut table = SurfaceCarrierGpuTable::new();
+    for carrier in SurfaceCarrier::ALL {
+        let provenance = if carrier.is_observed_carrier() {
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 1)
+        } else if carrier == SurfaceCarrier::ExactArchitectureObject {
+            // Exact architecture/object provenance is per hit (the registered
+            // triangle encodes the joined origin); the class row stays an
+            // observed-capable carrier with an inferred fallback form.
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 1)
+        } else {
+            ProvenanceRecord::inferred_closure(0)
+        };
+        let form = carrier_form_placeholder(provenance, u32::from(carrier.rank()) + 1)
+            .expect("bootstrap carrier form is valid");
+        let row = SurfaceCarrierGpu::from_class(
+            carrier,
+            u64::from(carrier.rank()),
+            0,
+            form,
+            provenance,
+            1.0,
+            0,
+            true,
+        )
+        .expect("bootstrap carrier row is valid");
+        table.set_row(row).expect("bootstrap carrier row validates");
+    }
+    table
+}
+
+/// Deterministically fold registered records of one carrier kind into its GPU
+/// table row, preserving the row's current enabled flag (explicit disable is
+/// never overwritten by a later upload).
+fn carrier_row_from_records(
+    carrier: SurfaceCarrier,
+    records: &[SurfaceCarrierRecord],
+    enabled: bool,
+) -> Result<Option<SurfaceCarrierGpu>, String> {
+    if records.is_empty() {
+        return Ok(None);
+    }
+    let table = SurfaceCarrierGpuTable::from_records(records)?;
+    let mut row = *table.row(carrier);
+    row.identity[1] = u32::from(enabled);
+    row.validate()?;
+    Ok(Some(row))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -6606,6 +6821,11 @@ pub struct RoomRenderer {
     surface_forms: wgpu::Buffer,
     surface_form_table: SurfaceFormTable,
     surface_form_hash: u64,
+    /// Bounded GPU carrier registry (binding 66): one validated row per carrier
+    /// kind, uploaded whenever the table changes.
+    surface_carriers: wgpu::Buffer,
+    surface_carrier_table: SurfaceCarrierGpuTable,
+    surface_carrier_hash: u64,
     observed_texture_hash: u64,
     observed_texture_count: usize,
     /// Material -> texture index from the observed scene (rebuilt on change).
@@ -7552,6 +7772,9 @@ impl RoomRenderer {
                     65,
                     wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                 ),
+                // Bounded GPU carrier registry (one validated row per carrier
+                // kind, indexed by SurfaceCarrier::rank).
+                entry(66, storage(true)),
             ],
         });
         let extra_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -9499,6 +9722,12 @@ impl RoomRenderer {
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let surface_carriers = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog room surface carrier registry"),
+            size: (SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let observed_page_roots = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room observed page roots"),
             size: 528,
@@ -10228,6 +10457,10 @@ impl RoomRenderer {
                 wgpu::BindGroupEntry {
                     binding: 65,
                     resource: wgpu::BindingResource::Sampler(&field_sampler),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 66,
+                    resource: surface_carriers.as_entire_binding(),
                 },
             ],
         });
@@ -11080,6 +11313,9 @@ impl RoomRenderer {
             surface_forms,
             surface_form_table: SurfaceFormTable::new(),
             surface_form_hash: 0,
+            surface_carriers,
+            surface_carrier_table: default_renderer_carrier_table(),
+            surface_carrier_hash: 0,
             observed_texture_hash: 0,
             billboards: Vec::new(),
             billboard_pipeline: None,
@@ -12002,6 +12238,71 @@ impl RoomRenderer {
             queue.write_buffer(&self.surface_forms, 0, bytes);
             self.surface_form_hash = hash;
         }
+    }
+
+    fn upload_surface_carriers(&mut self, queue: &wgpu::Queue) {
+        let bytes = self.surface_carrier_table.bytes();
+        let mut hash = 1469598103934665603u64;
+        for &byte in bytes {
+            hash ^= u64::from(byte);
+            hash = hash.wrapping_mul(1099511628211);
+        }
+        if hash != self.surface_carrier_hash {
+            let mut padded = vec![0u8; SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES];
+            let len = bytes.len().min(padded.len());
+            padded[..len].copy_from_slice(&bytes[..len]);
+            queue.write_buffer(&self.surface_carriers, 0, &padded);
+            self.surface_carrier_hash = hash;
+        }
+    }
+
+    /// The bounded GPU carrier registry currently uploaded by this renderer.
+    pub fn surface_carrier_table(&self) -> &SurfaceCarrierGpuTable {
+        &self.surface_carrier_table
+    }
+
+    /// Replace the GPU carrier registry atomically and upload it.
+    pub fn set_surface_carrier_table(
+        &mut self,
+        queue: &wgpu::Queue,
+        table: &SurfaceCarrierGpuTable,
+    ) -> Result<(), String> {
+        table.validate()?;
+        self.surface_carrier_table = table.clone();
+        self.upload_surface_carriers(queue);
+        Ok(())
+    }
+
+    /// Enable or disable one carrier kind in the GPU registry. Disabled paths
+    /// are skipped by the shader's eligibility checks.
+    pub fn set_surface_carrier_enabled(
+        &mut self,
+        queue: &wgpu::Queue,
+        carrier: SurfaceCarrier,
+        enabled: bool,
+    ) -> Result<(), String> {
+        let mut table = self.surface_carrier_table.clone();
+        table.set_enabled(carrier, enabled);
+        table.validate()?;
+        self.surface_carrier_table = table;
+        self.upload_surface_carriers(queue);
+        Ok(())
+    }
+
+    /// Register one validated carrier record into the GPU table row for its
+    /// kind (re-validated through the `SurfaceCarrierRecord` join law).
+    pub fn register_surface_carrier_record(
+        &mut self,
+        queue: &wgpu::Queue,
+        record: &SurfaceCarrierRecord,
+    ) -> Result<(), String> {
+        let row = SurfaceCarrierGpu::from_record(record, true)?;
+        let mut table = self.surface_carrier_table.clone();
+        table.set_row(row)?;
+        table.validate()?;
+        self.surface_carrier_table = table;
+        self.upload_surface_carriers(queue);
+        Ok(())
     }
 
     /// Upload the de-lit field atlas into its own texture and mip chain.
@@ -15492,20 +15793,36 @@ fn build_architecture_bvh(
         triangles: &[ObservedTriangle],
         field_tiles: &[u32],
     ) {
+        if let Err(error) =
+            self.try_set_architecture_triangles_with_field_tiles(queue, triangles, field_tiles)
+        {
+            eprintln!("architecture carriers refused: {error}");
+        }
+    }
+
+    /// Fallible form of [`Self::set_architecture_triangles_with_field_tiles`].
+    /// The legacy/direct path cannot bypass the unified carrier join law or the
+    /// GPU registry row update; any invalid carrier rejects before mutation.
+    pub fn try_set_architecture_triangles_with_field_tiles(
+        &mut self,
+        queue: &wgpu::Queue,
+        triangles: &[ObservedTriangle],
+        field_tiles: &[u32],
+    ) -> Result<usize, String> {
         let closure = self.architecture_material;
         let field_enabled = self.field_texture_enabled;
-        let (prepared, _) = match prepare_legacy_architecture_carriers(
-            triangles,
-            field_tiles,
-            closure,
-            field_enabled,
-        ) {
-            Ok(prepared) => prepared,
-            Err(error) => {
-                eprintln!("architecture carriers refused: {error}");
-                return;
-            }
-        };
+        let (prepared, _) =
+            prepare_legacy_architecture_carriers(triangles, field_tiles, closure, field_enabled)?;
+        let records: Vec<SurfaceCarrierRecord> =
+            prepared.iter().map(|carrier| carrier.record.clone()).collect();
+        let enabled = self
+            .surface_carrier_table
+            .enabled(SurfaceCarrier::ExactArchitectureObject);
+        let carrier_row = carrier_row_from_records(
+            SurfaceCarrier::ExactArchitectureObject,
+            &records,
+            enabled,
+        )?;
         self.surface_form_table.reset_arch();
         let mut gpu_triangles = Vec::with_capacity(prepared.len());
         for carrier in prepared {
@@ -15525,7 +15842,13 @@ fn build_architecture_bvh(
             }
             gpu_triangles.push(gpu);
         }
+        let uploaded = gpu_triangles.len();
+        if let Some(row) = carrier_row {
+            self.surface_carrier_table.set_row(row)?;
+        }
         self.upload_architecture_prepared(queue, triangles, gpu_triangles);
+        self.upload_surface_carriers(queue);
+        Ok(uploaded)
     }
 
     /// Upload exact architecture/object carrier triangles from direct CPU
@@ -15543,6 +15866,16 @@ fn build_architecture_bvh(
         carriers: &[SurfaceFormCarrierTriangle],
     ) -> Result<usize, String> {
         let (prepared, _) = prepare_surface_form_carriers(forms, carriers)?;
+        let records: Vec<SurfaceCarrierRecord> =
+            prepared.iter().map(|carrier| carrier.record.clone()).collect();
+        let enabled = self
+            .surface_carrier_table
+            .enabled(SurfaceCarrier::ExactArchitectureObject);
+        let carrier_row = carrier_row_from_records(
+            SurfaceCarrier::ExactArchitectureObject,
+            &records,
+            enabled,
+        )?;
         self.surface_form_table.reset_arch();
         let mut gpu_triangles = Vec::with_capacity(prepared.len());
         for carrier in prepared {
@@ -15558,8 +15891,12 @@ fn build_architecture_bvh(
             gpu_triangles.push(triangle);
         }
         let uploaded = gpu_triangles.len();
+        if let Some(row) = carrier_row {
+            self.surface_carrier_table.set_row(row)?;
+        }
         let light_triangles = gpu_triangles.clone();
         self.upload_architecture_prepared(queue, &light_triangles, gpu_triangles);
+        self.upload_surface_carriers(queue);
         Ok(uploaded)
     }
 
@@ -16983,6 +17320,7 @@ fn build_architecture_bvh(
             ],
         );
         queue.write_buffer(&self.camera, 0, &bytes);
+        self.upload_surface_carriers(queue);
         let mut portal_bytes = [0u8; MAX_PORTALS * 32];
         for (index, portal) in portals.iter().take(MAX_PORTALS).enumerate() {
             let offset = index * 32;
@@ -22988,5 +23326,364 @@ mod surface_form_tests {
             true
         )
         .is_err());
+    }
+}
+
+#[cfg(test)]
+mod carrier_registry_tests {
+    use super::*;
+    use crate::surface_query::{
+        SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable, SurfaceCarrierRecord,
+        SurfaceHit, SurfaceRay, SupportKey, SURFACE_CARRIER_GPU_ROW_BYTES,
+        SURFACE_CARRIER_KIND_COUNT, SURFACE_CARRIER_ORIGIN_INFERRED,
+        SURFACE_CARRIER_ORIGIN_OBSERVED,
+    };
+    use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+    fn observed_provenance() -> ProvenanceRecord {
+        ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 1)
+    }
+
+    fn inferred_provenance() -> ProvenanceRecord {
+        ProvenanceRecord::inferred_closure(2)
+    }
+
+    fn observed_form() -> rheo_dzog::surface_form::SurfaceForm {
+        carrier_form_placeholder(observed_provenance(), 0x1111).expect("observed form")
+    }
+
+    fn inferred_form() -> rheo_dzog::surface_form::SurfaceForm {
+        carrier_form_placeholder(inferred_provenance(), 0x2222).expect("inferred form")
+    }
+
+    #[test]
+    fn room_surface_dispatch_registers_every_renderer_carrier_kind() {
+        let ray = SurfaceRay {
+            origin: [0.0; 3],
+            direction: [0.0, 0.0, 1.0],
+            tmax: 100.0,
+        };
+        let mut dispatch = RoomSurfaceDispatch::new();
+        // Stronger carriers are farther: precedence, not distance, selects.
+        dispatch
+            .register_implicit_shell_panel(
+                1,
+                7,
+                inferred_form(),
+                inferred_provenance(),
+                0.20,
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+                1.0,
+            )
+            .unwrap();
+        dispatch
+            .register_holon_field_dda(
+                2,
+                6,
+                inferred_form(),
+                inferred_provenance(),
+                0.30,
+                [0.0, 0.0, 1.5],
+                [0.0, 0.0, -1.0],
+                1.5,
+            )
+            .unwrap();
+        dispatch
+            .register_exact_architecture_object(
+                3,
+                5,
+                observed_form(),
+                observed_provenance(),
+                0.40,
+                [0.0, 0.0, 2.0],
+                [0.0, 0.0, -1.0],
+                2.0,
+            )
+            .unwrap();
+        dispatch
+            .register_observed_mesh_leaf(
+                4,
+                4,
+                observed_form(),
+                observed_provenance(),
+                0.75,
+                [0.0, 0.0, 5.0],
+                [0.0, 0.0, -1.0],
+                5.0,
+            )
+            .unwrap();
+        dispatch
+            .register_observed_witness_depth(
+                5,
+                3,
+                observed_form(),
+                observed_provenance(),
+                0.90,
+                [0.0, 0.0, 6.0],
+                [0.0, 0.0, -1.0],
+                6.0,
+            )
+            .unwrap();
+        assert_eq!(dispatch.entries().len(), SURFACE_CARRIER_KIND_COUNT);
+        let visibility = dispatch.select_visibility(ray).unwrap().unwrap();
+        assert_eq!(visibility.carrier, SurfaceCarrier::ObservedWitnessDepth);
+        assert_eq!(dispatch.select_shadow(ray).unwrap().unwrap(), visibility);
+        assert_eq!(dispatch.select_gi(ray).unwrap().unwrap(), visibility);
+        assert_eq!(dispatch.select_walk(ray).unwrap().unwrap(), visibility);
+        assert_eq!(visibility.material, 3);
+        assert_eq!(visibility.confidence, 0.90);
+        assert_eq!(visibility.support.carrier, SurfaceCarrier::ObservedWitnessDepth);
+        assert_eq!(visibility.support, SupportKey {
+            carrier: SurfaceCarrier::ObservedWitnessDepth,
+            primitive: 5,
+            material: 3,
+            form: observed_form().form,
+            seed: observed_form().seed,
+        });
+        assert_eq!(visibility.parity, 0);
+        // GPU table mirrors all five registered kinds and their metadata.
+        let table = dispatch.gpu_table().unwrap();
+        table.validate().unwrap();
+        assert_eq!(table.bytes().len(), SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES);
+        for carrier in SurfaceCarrier::ALL {
+            let row = table.row(carrier);
+            assert!(row.enabled(), "{carrier:?} row enabled");
+            assert_eq!(row.carrier(), Some(carrier));
+            assert_eq!(row.is_observed_carrier_class(), carrier.is_observed_carrier());
+            let record = dispatch
+                .entries()
+                .iter()
+                .find(|record| record.carrier == carrier)
+                .unwrap();
+            assert_eq!(row.digest(), record.support_digest());
+            assert_eq!(row.provenance(), Some(record.joined_provenance().unwrap()));
+            assert_eq!(row.confidence(), record.confidence);
+            assert_eq!(row.material(), record.material);
+            assert_eq!(row.form_id(), record.form.form);
+        }
+        // Per-hit parity/digest/provenance propagation from a selected hit.
+        let hit: SurfaceHit = visibility;
+        let row = SurfaceCarrierGpu::from_hit(&hit, true).unwrap();
+        assert_eq!(row.parity(), hit.parity);
+        assert_eq!(row.digest(), hit.support_digest);
+        assert_eq!(row.provenance(), Some(hit.provenance));
+        // Rejection rules: inferred-on-observed, observed carrier with
+        // inferred provenance, invalid geometry/confidence, atomic batch.
+        let before = dispatch.entries().len();
+        let error = dispatch
+            .register_holon_field_dda(
+                9,
+                1,
+                observed_form(),
+                inferred_provenance(),
+                0.5,
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        let error = dispatch
+            .register_observed_mesh_leaf(
+                9,
+                1,
+                observed_form(),
+                inferred_provenance(),
+                0.5,
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("observed carrier"), "{error}");
+        let error = dispatch
+            .register_implicit_shell_panel(
+                9,
+                1,
+                inferred_form(),
+                inferred_provenance(),
+                1.5,
+                [0.0, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("confidence"), "{error}");
+        let error = dispatch
+            .register_implicit_shell_panel(
+                9,
+                1,
+                inferred_form(),
+                inferred_provenance(),
+                0.5,
+                [f32::NAN, 0.0, 1.0],
+                [0.0, 0.0, -1.0],
+                1.0,
+            )
+            .unwrap_err();
+        assert!(error.contains("geometry"), "{error}");
+        assert_eq!(dispatch.entries().len(), before, "rejected records do not mutate");
+        // A raw struct that skipped SurfaceCarrierRecord::new still cannot
+        // enter the dispatch or GPU table.
+        let bad = SurfaceCarrierRecord {
+            carrier: SurfaceCarrier::HolonFieldDda,
+            primitive: 9,
+            material: 1,
+            form: observed_form(),
+            carrier_provenance: inferred_provenance(),
+            confidence: 0.5,
+            point: [0.0, 0.0, 1.0],
+            normal: [0.0, 0.0, -1.0],
+            t: 1.0,
+        };
+        let good_shell = SurfaceCarrierRecord::new(
+            SurfaceCarrier::ImplicitShell,
+            10,
+            1,
+            inferred_form(),
+            inferred_provenance(),
+            0.5,
+            [0.0, 0.0, 1.0],
+            [0.0, 0.0, -1.0],
+            1.0,
+        )
+        .unwrap();
+        let error = dispatch
+            .register_renderer_carriers(&[good_shell, bad])
+            .unwrap_err();
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        assert_eq!(dispatch.entries().len(), before, "atomic batch leaves no partial set");
+    }
+
+    #[test]
+    fn legacy_direct_carrier_paths_route_through_registry_table() {
+        let make = |origin: Origin, z: f32| ObservedTriangle {
+            p0: [0.0, 0.0, z, 0.0],
+            p1: [1.0, 0.0, z, 0.0],
+            p2: [0.0, 1.0, z, encode_architecture_provenance(origin)],
+            normal: [0.0, 0.0, 1.0, -4110.0],
+            albedo: [0.42, 0.36, 0.28, 0.0],
+            uv0: [0.5, 45.0, 0.55, 0.0],
+            ..ObservedTriangle::default()
+        };
+        let triangles = vec![make(Origin::Observed, 0.0), make(Origin::Inferred, 1.0)];
+        let (prepared, _) = prepare_legacy_architecture_carriers(
+            &triangles,
+            &[17u32, 19u32],
+            [0.12, 0.88, 1.0, 0.38],
+            true,
+        )
+        .expect("legacy carriers");
+        let records: Vec<SurfaceCarrierRecord> =
+            prepared.iter().map(|carrier| carrier.record.clone()).collect();
+        let mut dispatch = RoomSurfaceDispatch::new();
+        dispatch.register_renderer_carriers(&records).unwrap();
+        let table = dispatch.gpu_table().unwrap();
+        table.validate().unwrap();
+        let row = table.row(SurfaceCarrier::ExactArchitectureObject);
+        assert!(row.enabled());
+        // The class provenance is the join floor across the registered
+        // records: observed + inferred folds to inferred, never observed.
+        assert_eq!(row.provenance().unwrap().origin, Origin::Inferred);
+        assert_eq!(row.provenance().unwrap().origin.writes_evidence(), false);
+        assert_eq!(row.provenance[3], 0);
+        // A raw hand-built record still goes through the join law in the GPU
+        // table builder; direct carrier paths cannot bypass it.
+        let mut raw = records[0].clone();
+        raw.carrier_provenance = inferred_provenance();
+        raw.form = observed_form();
+        assert!(SurfaceCarrierGpuTable::from_records(&[raw]).is_err());
+        // Legacy geometry refusal is atomic and leaves the dispatch intact.
+        let mut bad = triangles.clone();
+        bad[0].p0[0] = f32::NAN;
+        assert!(prepare_legacy_architecture_carriers(
+            &bad,
+            &[17, 19],
+            [0.12, 0.88, 1.0, 0.38],
+            true
+        )
+        .is_err());
+        assert_eq!(dispatch.entries().len(), records.len());
+    }
+
+    #[test]
+    fn gpu_carrier_registry_shader_contract_and_bootstrap_rows() {
+        let source = room_shader_source();
+        naga::front::wgsl::parse_str(&source).expect("room.wgsl parses");
+        assert!(source.contains(
+            "@group(0) @binding(66) var<storage, read> surface_carriers: array<CarrierRecord, SURFACE_CARRIER_SLOTS>;"
+        ));
+        for token in [
+            "struct CarrierRecord",
+            "fn carrier_record_eligible(",
+            "fn carrier_hit_origin(",
+            "fn carrier_hit_writes_evidence(",
+            "fn architecture_origin_code(",
+            "carrier_record_eligible(CARRIER_KIND_OBSERVED_WITNESS_DEPTH)",
+            "carrier_record_eligible(CARRIER_KIND_OBSERVED_MESH_LEAF)",
+            "carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT)",
+            "carrier_record_eligible(CARRIER_KIND_HOLON_FIELD_DDA)",
+            "carrier_record_eligible(CARRIER_KIND_IMPLICIT_SHELL)",
+            "hit.carrier = CARRIER_KIND_OBSERVED_WITNESS_DEPTH;",
+            "hit.carrier = CARRIER_KIND_HOLON_FIELD_DDA;",
+            "hit.carrier = CARRIER_KIND_IMPLICIT_SHELL;",
+            "hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;",
+            "(*hit).carrier = select(",
+            "CARRIER_KIND_OBSERVED_MESH_LEAF,",
+            "CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT,",
+            "hit.carrier == CARRIER_KIND_OBSERVED_MESH_LEAF",
+        ] {
+            assert!(source.contains(token), "missing GPU carrier registry contract: {token}");
+        }
+        assert!(!source.contains("vec4<u32>(seed, 2u, 2u, 0u)"),
+            "fallback form provenance must come from the registry row");
+        // The generated CarrierRecord layout matches the 96-byte Rust row.
+        let module = naga::front::wgsl::parse_str(&source).unwrap();
+        let mut found = false;
+        for (_, ty) in module.types.iter() {
+            let naga::TypeInner::Struct { members, span } = &ty.inner else {
+                continue;
+            };
+            if members.first().and_then(|m| m.name.as_deref()) != Some("digest_lo")
+                || members.len() != 6
+            {
+                continue;
+            }
+            found = true;
+            let names = [
+                "digest_lo", "digest_hi", "identity", "surface", "provenance", "support",
+            ];
+            for (index, name) in names.iter().enumerate() {
+                let member = members
+                    .iter()
+                    .find(|member| member.name.as_deref() == Some(*name))
+                    .unwrap_or_else(|| panic!("missing CarrierRecord.{name}"));
+                assert_eq!(member.offset as usize, index * 16);
+            }
+            assert_eq!(*span as usize, SURFACE_CARRIER_GPU_ROW_BYTES);
+        }
+        assert!(found, "CarrierRecord parsed");
+        assert_eq!(std::mem::size_of::<SurfaceCarrierGpu>(), SURFACE_CARRIER_GPU_ROW_BYTES);
+        // Bootstrap rows: all five kinds enabled, observed/inferred provenance
+        // and forms agree with the registry law.
+        let bootstrap = default_renderer_carrier_table();
+        bootstrap.validate().unwrap();
+        for carrier in SurfaceCarrier::ALL {
+            let row = bootstrap.row(carrier);
+            assert!(row.enabled());
+            assert_eq!(row.carrier(), Some(carrier));
+            assert_eq!(
+                row.provenance().unwrap().origin.writes_evidence(),
+                carrier.is_observed_carrier()
+                    || carrier == SurfaceCarrier::ExactArchitectureObject
+            );
+        }
+        assert_eq!(bootstrap.row(SurfaceCarrier::HolonFieldDda).provenance[0],
+            SURFACE_CARRIER_ORIGIN_INFERRED);
+        assert_eq!(bootstrap.row(SurfaceCarrier::ImplicitShell).provenance[0],
+            SURFACE_CARRIER_ORIGIN_INFERRED);
+        assert_eq!(bootstrap.row(SurfaceCarrier::ObservedMeshLeaf).provenance[0],
+            SURFACE_CARRIER_ORIGIN_OBSERVED);
     }
 }

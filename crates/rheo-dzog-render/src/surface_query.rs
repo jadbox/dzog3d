@@ -9,11 +9,109 @@
 //! (inferred-on-observed is refused); observed evidence never upgrades an
 //! inferred label.
 
-use rheo_dzog::provenance::{Origin, ProvenanceRecord};
+use rheo_dzog::observed_world::{
+    AppearanceFace, AppearanceRecord, SpatialFormStats,
+};
+use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 use rheo_dzog::surface_form::SurfaceForm;
 
 /// Schema label for serialized surface-hit records.
 pub const SURFACE_QUERY_SCHEMA: &str = "rheo-surface-query/1";
+
+/// Carrier-kind provenance origin codes shared with WGSL (same code table as
+/// `SurfaceFormGpu::seed.y` / `architecture_surface_form`). Observed and
+/// mirrored write evidence; the rest are inferred labels.
+pub const SURFACE_CARRIER_ORIGIN_OBSERVED: u32 = 0;
+pub const SURFACE_CARRIER_ORIGIN_MIRRORED: u32 = 1;
+pub const SURFACE_CARRIER_ORIGIN_INFERRED: u32 = 2;
+pub const SURFACE_CARRIER_ORIGIN_HYPOTHESIZED: u32 = 3;
+pub const SURFACE_CARRIER_ORIGIN_RELIT: u32 = 4;
+pub const SURFACE_CARRIER_ORIGIN_HYBRID: u32 = 5;
+pub const SURFACE_CARRIER_ORIGIN_IMPORTED: u32 = 6;
+pub const SURFACE_CARRIER_ORIGIN_NEW_INSTANCE: u32 = 7;
+pub const SURFACE_CARRIER_ORIGIN_UNSUPPORTED: u32 = 8;
+pub const SURFACE_CARRIER_ORIGIN_UNKNOWN: u32 = 9;
+/// Highest origin code that writes evidence (`Observed`, `Mirrored`).
+pub const SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX: u32 = SURFACE_CARRIER_ORIGIN_MIRRORED;
+/// Sentinel for "no per-hit origin override; use the carrier table row".
+pub const SURFACE_CARRIER_ORIGIN_NONE: u32 = u32::MAX;
+
+pub const SURFACE_CARRIER_PRODUCER_OBSERVED_EVIDENCE: u32 = 0;
+pub const SURFACE_CARRIER_PRODUCER_SEED_CONTACT: u32 = 1;
+pub const SURFACE_CARRIER_PRODUCER_INFERRED_CLOSURE: u32 = 2;
+pub const SURFACE_CARRIER_PRODUCER_TEMPLATE_GRAMMAR: u32 = 3;
+pub const SURFACE_CARRIER_PRODUCER_OBSERVER_VIEWPORT: u32 = 4;
+pub const SURFACE_CARRIER_PRODUCER_OBSERVER_HELD: u32 = 5;
+
+/// Number of carrier kinds in the fixed GPU carrier table (one row per kind,
+/// indexed by [`SurfaceCarrier::rank`]).
+pub const SURFACE_CARRIER_KIND_COUNT: usize = SurfaceCarrier::ALL.len();
+/// Byte size of one GPU carrier registry row: six `vec4<u32>` (24 words).
+pub const SURFACE_CARRIER_GPU_ROW_BYTES: usize = 96;
+
+/// Encode an [`Origin`] in the renderer's stable little-endian code table.
+pub const fn origin_code(origin: Origin) -> u32 {
+    match origin {
+        Origin::Observed => SURFACE_CARRIER_ORIGIN_OBSERVED,
+        Origin::Mirrored => SURFACE_CARRIER_ORIGIN_MIRRORED,
+        Origin::Inferred => SURFACE_CARRIER_ORIGIN_INFERRED,
+        Origin::Hypothesized => SURFACE_CARRIER_ORIGIN_HYPOTHESIZED,
+        Origin::Relit => SURFACE_CARRIER_ORIGIN_RELIT,
+        Origin::Hybrid => SURFACE_CARRIER_ORIGIN_HYBRID,
+        Origin::Imported => SURFACE_CARRIER_ORIGIN_IMPORTED,
+        Origin::NewInstance => SURFACE_CARRIER_ORIGIN_NEW_INSTANCE,
+        Origin::Unsupported => SURFACE_CARRIER_ORIGIN_UNSUPPORTED,
+        Origin::Unknown => SURFACE_CARRIER_ORIGIN_UNKNOWN,
+    }
+}
+
+/// Decode an [`Origin`] from the renderer's stable code table.
+pub const fn origin_from_code(code: u32) -> Option<Origin> {
+    Some(match code {
+        SURFACE_CARRIER_ORIGIN_OBSERVED => Origin::Observed,
+        SURFACE_CARRIER_ORIGIN_MIRRORED => Origin::Mirrored,
+        SURFACE_CARRIER_ORIGIN_INFERRED => Origin::Inferred,
+        SURFACE_CARRIER_ORIGIN_HYPOTHESIZED => Origin::Hypothesized,
+        SURFACE_CARRIER_ORIGIN_RELIT => Origin::Relit,
+        SURFACE_CARRIER_ORIGIN_HYBRID => Origin::Hybrid,
+        SURFACE_CARRIER_ORIGIN_IMPORTED => Origin::Imported,
+        SURFACE_CARRIER_ORIGIN_NEW_INSTANCE => Origin::NewInstance,
+        SURFACE_CARRIER_ORIGIN_UNSUPPORTED => Origin::Unsupported,
+        SURFACE_CARRIER_ORIGIN_UNKNOWN => Origin::Unknown,
+        _ => return None,
+    })
+}
+
+pub const fn origin_code_writes_evidence(code: u32) -> bool {
+    code <= SURFACE_CARRIER_ORIGIN_EVIDENCE_MAX
+}
+
+pub const fn producer_code(producer: ProducerRelation) -> u32 {
+    producer.code() as u32
+}
+
+pub fn producer_from_code(code: u32) -> Option<ProducerRelation> {
+    u8::try_from(code)
+        .ok()
+        .and_then(ProducerRelation::from_code)
+}
+
+/// Origin rank used by the join law (Observed strongest, Unknown weakest),
+/// mapped onto the shared code table. Matches [`Origin::rank`].
+pub const fn origin_code_rank(code: u32) -> u8 {
+    match code {
+        SURFACE_CARRIER_ORIGIN_OBSERVED => 0,
+        SURFACE_CARRIER_ORIGIN_MIRRORED => 1,
+        SURFACE_CARRIER_ORIGIN_RELIT => 2,
+        SURFACE_CARRIER_ORIGIN_HYBRID => 3,
+        SURFACE_CARRIER_ORIGIN_INFERRED => 4,
+        SURFACE_CARRIER_ORIGIN_HYPOTHESIZED => 5,
+        SURFACE_CARRIER_ORIGIN_IMPORTED => 6,
+        SURFACE_CARRIER_ORIGIN_NEW_INSTANCE => 7,
+        SURFACE_CARRIER_ORIGIN_UNSUPPORTED => 8,
+        _ => 9,
+    }
+}
 
 /// Explicit carrier precedence, strongest first. Lower rank wins a query; ties
 /// within a carrier class resolve by distance, then support digest, then parity.
@@ -106,6 +204,34 @@ impl SupportDigest {
             out.push_str(&format!("{byte:02x}"));
         }
         out
+    }
+
+    /// First 128 bits as little-endian 32-bit words (GPU row `digest_lo`).
+    pub fn low_words(&self) -> [u32; 4] {
+        let mut words = [0u32; 4];
+        for (index, word) in words.iter_mut().enumerate() {
+            *word = u32::from_le_bytes(self.0[index * 4..index * 4 + 4].try_into().unwrap());
+        }
+        words
+    }
+
+    /// Second 128 bits as little-endian 32-bit words (GPU row `digest_hi`).
+    pub fn high_words(&self) -> [u32; 4] {
+        let mut words = [0u32; 4];
+        for (index, word) in words.iter_mut().enumerate() {
+            let at = 16 + index * 4;
+            *word = u32::from_le_bytes(self.0[at..at + 4].try_into().unwrap());
+        }
+        words
+    }
+
+    /// Reconstruct a digest from the two GPU word lanes.
+    pub fn from_words(lo: [u32; 4], hi: [u32; 4]) -> Self {
+        let mut bytes = [0u8; 32];
+        for (index, word) in lo.iter().chain(hi.iter()).enumerate() {
+            bytes[index * 4..index * 4 + 4].copy_from_slice(&word.to_le_bytes());
+        }
+        Self(bytes)
     }
 }
 
@@ -484,6 +610,11 @@ impl SurfaceQueryRegistry {
         &self.entries
     }
 
+    /// Project the registry onto the bounded GPU carrier table.
+    pub fn gpu_table(&self) -> Result<SurfaceCarrierGpuTable, String> {
+        SurfaceCarrierGpuTable::from_registry(self)
+    }
+
     pub fn select(&self, ray: SurfaceRay) -> Result<Option<SurfaceHit>, String> {
         ray.validate()?;
         let mut hits = Vec::with_capacity(self.entries.len());
@@ -566,6 +697,508 @@ pub fn carrier_is_eligible(carrier: SurfaceCarrier, provenance: ProvenanceRecord
 /// Origin helper used by tests and adapters: the weaker of carrier and form.
 pub fn joined_origin(carrier: Origin, form: Origin) -> Origin {
     carrier.join(form)
+}
+
+/// One GPU carrier registry row (96 bytes, six `vec4<u32>` in WGSL).
+///
+/// The row is the one GPU-side provenance/digest/parity/confidence/material/
+/// form/enabled record for its carrier kind. `surface_carriers[rank]` is the
+/// single truth the shader reads: it gates carrier paths, supplies fallback
+/// form provenance and carries the support digest/parity metadata.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct SurfaceCarrierGpu {
+    /// Support digest bytes 0..16 as little-endian words.
+    pub digest_lo: [u32; 4],
+    /// Support digest bytes 16..32 as little-endian words.
+    pub digest_hi: [u32; 4],
+    /// `[carrier_kind, enabled, parity, observed_carrier_class]`.
+    pub identity: [u32; 4],
+    /// `[material, form, seed, confidence.to_bits()]`.
+    pub surface: [u32; 4],
+    /// `[origin_code, producer_code, generation, writes_evidence]`.
+    pub provenance: [u32; 4],
+    /// `[primitive_lo, primitive_hi, reserved, reserved]`.
+    pub support: [u32; 4],
+}
+
+impl SurfaceCarrierGpu {
+    /// Disabled placeholder row for a carrier kind.
+    pub fn disabled(carrier: SurfaceCarrier) -> Self {
+        let digest = SupportKey {
+            carrier,
+            primitive: 0,
+            material: u32::MAX,
+            form: 0,
+            seed: 0,
+        }
+        .digest();
+        Self {
+            digest_lo: digest.low_words(),
+            digest_hi: digest.high_words(),
+            identity: [
+                u32::from(carrier.rank()),
+                0,
+                0,
+                u32::from(carrier.is_observed_carrier()),
+            ],
+            surface: [u32::MAX, 0, 0, 0.0f32.to_bits()],
+            provenance: [
+                SURFACE_CARRIER_ORIGIN_UNKNOWN,
+                SURFACE_CARRIER_PRODUCER_INFERRED_CLOSURE,
+                0,
+                0,
+            ],
+            support: [0; 4],
+        }
+    }
+
+    /// Build a row directly from one validated carrier record. The record is
+    /// re-validated through [`SurfaceCarrierRecord::new`] so a hand-built
+    /// struct cannot bypass eligibility or the provenance join law.
+    pub fn from_record(record: &SurfaceCarrierRecord, enabled: bool) -> Result<Self, String> {
+        Self::from_record_with_parity(record, enabled, 0)
+    }
+
+    /// As [`Self::from_record`] with an explicit orientation parity bit.
+    pub fn from_record_with_parity(
+        record: &SurfaceCarrierRecord,
+        enabled: bool,
+        parity: u8,
+    ) -> Result<Self, String> {
+        if parity > 1 {
+            return Err("surface carrier GPU parity must be 0 or 1".into());
+        }
+        let validated = SurfaceCarrierRecord::new(
+            record.carrier,
+            record.primitive,
+            record.material,
+            record.form,
+            record.carrier_provenance,
+            record.confidence,
+            record.point,
+            record.normal,
+            record.t,
+        )?;
+        let joined = validated.joined_provenance()?;
+        let key = validated.support_key();
+        let digest = key.digest();
+        let row = Self {
+            digest_lo: digest.low_words(),
+            digest_hi: digest.high_words(),
+            identity: [
+                u32::from(validated.carrier.rank()),
+                u32::from(enabled),
+                u32::from(parity),
+                u32::from(validated.carrier.is_observed_carrier()),
+            ],
+            surface: [
+                validated.material,
+                validated.form.form,
+                validated.form.seed,
+                validated.confidence.to_bits(),
+            ],
+            provenance: [
+                origin_code(joined.origin),
+                producer_code(joined.producer),
+                joined.generation,
+                u32::from(joined.origin.writes_evidence()),
+            ],
+            support: [
+                validated.primitive as u32,
+                (validated.primitive >> 32) as u32,
+                0,
+                0,
+            ],
+        };
+        row.validate()?;
+        Ok(row)
+    }
+
+    /// Build a row from a validated protocol hit. The hit's parity, support
+    /// digest and joined provenance propagate verbatim into the GPU table.
+    pub fn from_hit(hit: &SurfaceHit, enabled: bool) -> Result<Self, String> {
+        hit.validate()?;
+        let row = Self {
+            digest_lo: hit.support_digest.low_words(),
+            digest_hi: hit.support_digest.high_words(),
+            identity: [
+                u32::from(hit.carrier.rank()),
+                u32::from(enabled),
+                u32::from(hit.parity),
+                u32::from(hit.carrier.is_observed_carrier()),
+            ],
+            surface: [
+                hit.material,
+                hit.form.form,
+                hit.form.seed,
+                hit.confidence.to_bits(),
+            ],
+            provenance: [
+                origin_code(hit.provenance.origin),
+                producer_code(hit.provenance.producer),
+                hit.provenance.generation,
+                u32::from(hit.provenance.origin.writes_evidence()),
+            ],
+            support: [
+                hit.support.primitive as u32,
+                (hit.support.primitive >> 32) as u32,
+                0,
+                0,
+            ],
+        };
+        row.validate()?;
+        Ok(row)
+    }
+
+    /// Build a class-level row from one carrier provenance/form record. Used
+    /// by renderer bootstrap rows and adapter tests.
+    #[allow(clippy::too_many_arguments)]
+    pub fn from_class(
+        carrier: SurfaceCarrier,
+        primitive: u64,
+        material: u32,
+        form: SurfaceForm,
+        carrier_provenance: ProvenanceRecord,
+        confidence: f32,
+        parity: u8,
+        enabled: bool,
+    ) -> Result<Self, String> {
+        let record = SurfaceCarrierRecord::new(
+            carrier,
+            primitive,
+            material,
+            form,
+            carrier_provenance,
+            confidence,
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            0.0,
+        )?;
+        Self::from_record_with_parity(&record, enabled, parity)
+    }
+
+    pub fn carrier(&self) -> Option<SurfaceCarrier> {
+        SurfaceCarrier::ALL
+            .into_iter()
+            .find(|carrier| u32::from(carrier.rank()) == self.identity[0])
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.identity[1] != 0
+    }
+
+    pub fn parity(&self) -> u8 {
+        self.identity[2] as u8
+    }
+
+    pub fn is_observed_carrier_class(&self) -> bool {
+        self.identity[3] != 0
+    }
+
+    pub fn material(&self) -> u32 {
+        self.surface[0]
+    }
+
+    pub fn form_id(&self) -> u32 {
+        self.surface[1]
+    }
+
+    pub fn form_seed(&self) -> u32 {
+        self.surface[2]
+    }
+
+    pub fn confidence(&self) -> f32 {
+        f32::from_bits(self.surface[3])
+    }
+
+    pub fn digest(&self) -> SupportDigest {
+        SupportDigest::from_words(self.digest_lo, self.digest_hi)
+    }
+
+    pub fn primitive(&self) -> u64 {
+        u64::from(self.support[0]) | (u64::from(self.support[1]) << 32)
+    }
+
+    pub fn support_key(&self) -> Option<SupportKey> {
+        Some(SupportKey {
+            carrier: self.carrier()?,
+            primitive: self.primitive(),
+            material: self.surface[0],
+            form: self.surface[1],
+            seed: self.surface[2],
+        })
+    }
+
+    pub fn provenance(&self) -> Option<ProvenanceRecord> {
+        let origin = origin_from_code(self.provenance[0])?;
+        let producer = producer_from_code(self.provenance[1])?;
+        Some(ProvenanceRecord::new(
+            origin,
+            producer,
+            self.provenance[2],
+        ))
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let carrier = self
+            .carrier()
+            .ok_or_else(|| "surface carrier GPU kind is invalid".to_string())?;
+        if self.identity[1] > 1 || self.identity[2] > 1 || self.identity[3] > 1 {
+            return Err("surface carrier GPU flags are invalid".into());
+        }
+        if self.identity[3] != u32::from(carrier.is_observed_carrier()) {
+            return Err("surface carrier GPU observed flag does not match its kind".into());
+        }
+        let confidence = self.confidence();
+        if !confidence.is_finite() || !(0.0..=1.0).contains(&confidence) {
+            return Err("surface carrier GPU confidence is invalid".into());
+        }
+        let provenance = self
+            .provenance()
+            .ok_or_else(|| "surface carrier GPU provenance code is invalid".to_string())?;
+        provenance.validate()?;
+        let expected_flag = u32::from(provenance.origin.writes_evidence());
+        if self.provenance[3] != expected_flag {
+            return Err("surface carrier GPU provenance evidence flag is inconsistent".into());
+        }
+        if self.digest() != self.support_key().unwrap().digest() {
+            return Err("surface carrier GPU digest does not match its support".into());
+        }
+        Ok(())
+    }
+}
+
+/// Fixed bounded GPU carrier registry: one validated row per carrier kind in
+/// deterministic [`SurfaceCarrier::rank`] order. This is the table uploaded
+/// to `room.wgsl` binding 66.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SurfaceCarrierGpuTable {
+    rows: [SurfaceCarrierGpu; SURFACE_CARRIER_KIND_COUNT],
+}
+
+impl Default for SurfaceCarrierGpuTable {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SurfaceCarrierGpuTable {
+    pub fn new() -> Self {
+        let mut rows = [SurfaceCarrierGpu::disabled(SurfaceCarrier::ObservedWitnessDepth); SURFACE_CARRIER_KIND_COUNT];
+        for (index, carrier) in SurfaceCarrier::ALL.into_iter().enumerate() {
+            rows[index] = SurfaceCarrierGpu::disabled(carrier);
+        }
+        Self { rows }
+    }
+
+    pub fn row(&self, carrier: SurfaceCarrier) -> &SurfaceCarrierGpu {
+        &self.rows[carrier.rank() as usize]
+    }
+
+    pub fn rows(&self) -> &[SurfaceCarrierGpu] {
+        &self.rows
+    }
+
+    pub fn set_row(&mut self, row: SurfaceCarrierGpu) -> Result<(), String> {
+        row.validate()?;
+        let carrier = row
+            .carrier()
+            .ok_or_else(|| "surface carrier GPU kind is invalid".to_string())?;
+        self.rows[carrier.rank() as usize] = row;
+        Ok(())
+    }
+
+    pub fn set_enabled(&mut self, carrier: SurfaceCarrier, enabled: bool) -> &mut Self {
+        self.rows[carrier.rank() as usize].identity[1] = u32::from(enabled);
+        self
+    }
+
+    pub fn enabled(&self, carrier: SurfaceCarrier) -> bool {
+        self.rows[carrier.rank() as usize].enabled()
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        for (index, row) in self.rows.iter().enumerate() {
+            row.validate()?;
+            if row.identity[0] as usize != index {
+                return Err(format!(
+                    "surface carrier GPU row {index} has kind {} in the wrong slot",
+                    row.identity[0]
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.rows)
+    }
+
+    /// Project a list of validated carrier records onto the bounded table.
+    /// Multiple records of one kind fold deterministically: the lowest
+    /// support digest is the representative row (digest/form/material/seed/
+    /// primitive), confidence is the minimum and provenance is the join floor
+    /// across all records. Input order never changes the result.
+    pub fn from_records(records: &[SurfaceCarrierRecord]) -> Result<Self, String> {
+        let mut grouped: [Vec<SurfaceCarrierGpu>; SURFACE_CARRIER_KIND_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        for (index, record) in records.iter().enumerate() {
+            let row = SurfaceCarrierGpu::from_record(record, true)
+                .map_err(|error| format!("surface carrier record {index}: {error}"))?;
+            grouped[row.carrier().unwrap().rank() as usize].push(row);
+        }
+        let mut table = Self::new();
+        for (index, rows) in grouped.iter_mut().enumerate() {
+            if rows.is_empty() {
+                continue;
+            }
+            rows.sort_by(|a, b| {
+                a.digest()
+                    .cmp(&b.digest())
+                    .then_with(|| a.primitive().cmp(&b.primitive()))
+                    .then_with(|| a.surface.cmp(&b.surface))
+            });
+            let mut merged = rows[0];
+            merged.identity[1] = u32::from(rows.iter().any(|row| row.enabled()));
+            let mut provenance = merged.provenance().unwrap();
+            let mut confidence = merged.confidence();
+            for row in rows.iter().skip(1) {
+                let next = row.provenance().unwrap();
+                let origin = provenance.origin.join(next.origin);
+                let producer = if provenance.origin.rank() >= next.origin.rank() {
+                    provenance.producer
+                } else {
+                    next.producer
+                };
+                provenance = ProvenanceRecord::new(
+                    origin,
+                    producer,
+                    provenance.generation.max(next.generation),
+                );
+                confidence = confidence.min(row.confidence());
+            }
+            provenance.validate()?;
+            merged.provenance = [
+                origin_code(provenance.origin),
+                producer_code(provenance.producer),
+                provenance.generation,
+                u32::from(provenance.origin.writes_evidence()),
+            ];
+            merged.surface[3] = confidence.to_bits();
+            merged.validate()?;
+            if merged.identity[0] as usize != index {
+                return Err("surface carrier GPU table slot mismatch".into());
+            }
+            table.rows[index] = merged;
+        }
+        table.validate()?;
+        Ok(table)
+    }
+
+    pub fn from_registry(registry: &SurfaceQueryRegistry) -> Result<Self, String> {
+        Self::from_records(registry.entries())
+    }
+
+    /// Project hit records onto the table; `enabled` selects which carrier
+    /// kinds participate. Used by CPU mirrors and tests to prove hit parity /
+    /// digest / provenance metadata propagation.
+    pub fn from_hits(
+        hits: &[SurfaceHit],
+        enabled: [bool; SURFACE_CARRIER_KIND_COUNT],
+    ) -> Result<Self, String> {
+        let mut grouped: [Vec<SurfaceCarrierGpu>; SURFACE_CARRIER_KIND_COUNT] =
+            std::array::from_fn(|_| Vec::new());
+        for (index, hit) in hits.iter().enumerate() {
+            let kind = hit.carrier.rank() as usize;
+            let row = SurfaceCarrierGpu::from_hit(hit, enabled[kind])
+                .map_err(|error| format!("surface query hit {index}: {error}"))?;
+            grouped[kind].push(row);
+        }
+        let mut table = Self::new();
+        for (index, rows) in grouped.iter_mut().enumerate() {
+            if rows.is_empty() {
+                continue;
+            }
+            rows.sort_by(|a, b| {
+                a.digest()
+                    .cmp(&b.digest())
+                    .then_with(|| a.identity[2].cmp(&b.identity[2]))
+                    .then_with(|| a.support.cmp(&b.support))
+            });
+            let mut merged = rows[0];
+            merged.identity[1] = u32::from(rows.iter().any(|row| row.enabled()));
+            let mut provenance = merged.provenance().unwrap();
+            let mut confidence = merged.confidence();
+            for row in rows.iter().skip(1) {
+                let next = row.provenance().unwrap();
+                let origin = provenance.origin.join(next.origin);
+                let producer = if provenance.origin.rank() >= next.origin.rank() {
+                    provenance.producer
+                } else {
+                    next.producer
+                };
+                provenance =
+                    ProvenanceRecord::new(origin, producer, provenance.generation.max(next.generation));
+                confidence = confidence.min(row.confidence());
+            }
+            provenance.validate()?;
+            merged.provenance = [
+                origin_code(provenance.origin),
+                producer_code(provenance.producer),
+                provenance.generation,
+                u32::from(provenance.origin.writes_evidence()),
+            ];
+            merged.surface[3] = confidence.to_bits();
+            merged.validate()?;
+            table.rows[index] = merged;
+        }
+        table.validate()?;
+        Ok(table)
+    }
+}
+
+/// Neutral validated `SurfaceForm` used only to bootstrap a carrier-class GPU
+/// row when no primitive form is registered yet. It owns no observed page.
+pub fn carrier_form_placeholder(
+    provenance: ProvenanceRecord,
+    seed: u32,
+) -> Result<SurfaceForm, String> {
+    provenance.validate()?;
+    let form = SurfaceForm {
+        albedo: [0.35, 0.33, 0.30],
+        roughness: 0.70,
+        metallic: 0.0,
+        emission: 0.0,
+        form: 0,
+        form_scale: 0.5,
+        spatial: SpatialFormStats {
+            band_energy: [0.25, 0.25, 0.25, 0.25],
+            orientation_anisotropy: 0.0,
+            edge_density: 0.05,
+            contrast: 0.10,
+            periodicity_scale: 0.0,
+            component_size_mean: 0.45,
+            relief: 0.10,
+            roughness: 0.70,
+        },
+        appearance: AppearanceRecord {
+            face: AppearanceFace::Reflectance,
+            coverage: 0.0,
+            uv_u: [1.0, 0.0, 0.0],
+            uv_v: [0.0, 1.0, 0.0],
+            atlas_owner: 0,
+            atlas_slot: 0,
+            mip_owner: 0,
+            sample_before_form: false,
+        },
+        coverage: 0.0,
+        confidence: 0.5,
+        seed,
+        provenance,
+    };
+    form.validate()?;
+    Ok(form)
 }
 
 #[cfg(test)]
@@ -989,5 +1622,161 @@ mod tests {
         let selected = registry.select(ray()).unwrap().expect("selected");
         assert_eq!(selected, hit);
         assert_eq!(registry.query(ray()).unwrap(), hit);
+    }
+
+    fn kind_record(carrier: SurfaceCarrier, material: u32, confidence: f32) -> SurfaceCarrierRecord {
+        let (form, provenance) = if carrier.is_observed_carrier() {
+            (observed_form(), observed_provenance())
+        } else {
+            (inferred_form(), ProvenanceRecord::inferred_closure(2))
+        };
+        SurfaceCarrierRecord::new(
+            carrier,
+            carrier.rank() as u64 + 10,
+            material,
+            form,
+            provenance,
+            confidence,
+            [0.0, 0.0, carrier.rank() as f32 + 1.0],
+            [0.0, 0.0, -1.0],
+            carrier.rank() as f32 + 1.0,
+        )
+        .expect("valid carrier class record")
+    }
+
+    #[test]
+    fn gpu_carrier_table_serializes_layout_and_propagates_metadata() {
+        assert_eq!(std::mem::size_of::<SurfaceCarrierGpu>(), SURFACE_CARRIER_GPU_ROW_BYTES);
+        assert_eq!(SURFACE_CARRIER_GPU_ROW_BYTES, 96);
+        assert_eq!(SURFACE_CARRIER_KIND_COUNT, 5);
+        let records: Vec<SurfaceCarrierRecord> = SurfaceCarrier::ALL
+            .into_iter()
+            .enumerate()
+            .map(|(index, carrier)| kind_record(carrier, index as u32 + 2, 0.4 + 0.1 * index as f32))
+            .collect();
+        let table = SurfaceCarrierGpuTable::from_records(&records).expect("table");
+        table.validate().unwrap();
+        assert_eq!(table.bytes().len(), SURFACE_CARRIER_KIND_COUNT * SURFACE_CARRIER_GPU_ROW_BYTES);
+        for (index, carrier) in SurfaceCarrier::ALL.into_iter().enumerate() {
+            let record = &records[index];
+            let row = table.row(carrier);
+            assert_eq!(row.carrier(), Some(carrier));
+            assert_eq!(row.identity[0], u32::from(carrier.rank()));
+            assert_eq!(row.identity[1], 1, "registered row is enabled");
+            assert_eq!(row.parity(), 0);
+            assert!(row.enabled());
+            assert_eq!(row.is_observed_carrier_class(), carrier.is_observed_carrier());
+            assert_eq!(row.material(), record.material);
+            assert_eq!(row.form_id(), record.form.form);
+            assert_eq!(row.form_seed(), record.form.seed);
+            assert_eq!(row.confidence(), record.confidence);
+            assert_eq!(row.digest(), record.support_digest());
+            assert_eq!(row.primitive(), record.primitive);
+            assert_eq!(row.provenance(), Some(record.joined_provenance().unwrap()));
+            assert_eq!(row.support_key(), Some(record.support_key()));
+        }
+        // Input order is not part of the projection.
+        let mut reversed = records.clone();
+        reversed.reverse();
+        assert_eq!(SurfaceCarrierGpuTable::from_records(&reversed).unwrap(), table);
+        // Bytes are deterministic and sensitive to any row field.
+        let mut changed = table.clone();
+        changed.set_enabled(SurfaceCarrier::HolonFieldDda, false);
+        assert_ne!(changed.bytes(), table.bytes());
+        assert!(!changed.enabled(SurfaceCarrier::HolonFieldDda));
+        // Hit parity/digest/provenance propagate verbatim (front vs back ray).
+        let record = &records[SurfaceCarrier::ObservedMeshLeaf.rank() as usize];
+        let front_hit = record.to_hit(ray().direction).unwrap();
+        assert_eq!(front_hit.parity, 0);
+        let front = SurfaceCarrierGpu::from_hit(&front_hit, true).unwrap();
+        assert_eq!(front.parity(), 0);
+        assert_eq!(front.digest(), front_hit.support_digest);
+        assert_eq!(front.provenance(), Some(front_hit.provenance));
+        assert_eq!(front.confidence(), front_hit.confidence);
+        assert_eq!(front.material(), front_hit.material);
+        assert_eq!(front.form_id(), front_hit.form.form);
+        let back_dir = [0.0, 0.0, -1.0];
+        let back_hit = record.to_hit(back_dir).unwrap();
+        assert_eq!(back_hit.parity, 1);
+        let back = SurfaceCarrierGpu::from_hit(&back_hit, true).unwrap();
+        assert_eq!(back.parity(), 1);
+        assert_eq!(back.digest(), front.digest());
+        assert_eq!(back.provenance(), front.provenance());
+        // Table from hits respects the enabled mask per kind.
+        let hits = vec![front_hit, back_hit];
+        let mut enabled = [true; SURFACE_CARRIER_KIND_COUNT];
+        enabled[SurfaceCarrier::ObservedMeshLeaf.rank() as usize] = false;
+        let hit_table = SurfaceCarrierGpuTable::from_hits(&hits, enabled).unwrap();
+        assert!(!hit_table.enabled(SurfaceCarrier::ObservedMeshLeaf));
+        assert_eq!(hit_table.row(SurfaceCarrier::ObservedMeshLeaf).digest(), front_hit.support_digest);
+    }
+
+    #[test]
+    fn gpu_carrier_registry_rejects_bypass_and_inferred_on_observed() {
+        let observed = kind_record(SurfaceCarrier::ObservedMeshLeaf, 4, 0.8);
+        let mut tampered = observed.clone();
+        tampered.carrier_provenance = ProvenanceRecord::inferred_closure(0);
+        let error = SurfaceCarrierGpu::from_record(&tampered, true).unwrap_err();
+        assert!(error.contains("observed carrier"), "{error}");
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        let error = SurfaceCarrierGpuTable::from_records(&[tampered]).unwrap_err();
+        assert!(error.contains("surface carrier record 0"), "{error}");
+        let mut inferred_claiming_observed = observed.clone();
+        inferred_claiming_observed.carrier = SurfaceCarrier::HolonFieldDda;
+        inferred_claiming_observed.carrier_provenance = ProvenanceRecord::inferred_closure(0);
+        let error = SurfaceCarrierGpu::from_record(&inferred_claiming_observed, true)
+            .expect_err("inferred carrier with observed form must be refused");
+        assert!(error.contains("inferred-on-observed"), "{error}");
+        // Raw disabled placeholder is valid, but a hand-edited provenance code
+        // or digest cannot pass validation.
+        let mut row = SurfaceCarrierGpu::disabled(SurfaceCarrier::ImplicitShell);
+        row.validate().unwrap();
+        row.provenance[0] = 99;
+        assert!(row.validate().is_err());
+        let mut bad_digest = SurfaceCarrierGpu::disabled(SurfaceCarrier::ImplicitShell);
+        bad_digest.digest_lo[0] ^= 0xFFFF_FFFF;
+        assert!(bad_digest.validate().is_err());
+        let holon_row = SurfaceCarrierGpu::disabled(SurfaceCarrier::HolonFieldDda);
+        let mut table = SurfaceCarrierGpuTable::new();
+        table.set_row(holon_row).unwrap();
+        assert_eq!(table.row(SurfaceCarrier::HolonFieldDda), &holon_row);
+        // Feeding a row through a mismatched slot is caught by table validate.
+        let mut manual = SurfaceCarrierGpuTable::new();
+        manual.rows[0] = SurfaceCarrierGpu::disabled(SurfaceCarrier::HolonFieldDda);
+        assert!(manual.validate().is_err());
+    }
+
+    #[test]
+    fn origin_and_producer_codes_match_the_join_law() {
+        for origin in [
+            Origin::Observed,
+            Origin::Mirrored,
+            Origin::Inferred,
+            Origin::Hypothesized,
+            Origin::Relit,
+            Origin::Hybrid,
+            Origin::Imported,
+            Origin::NewInstance,
+            Origin::Unsupported,
+            Origin::Unknown,
+        ] {
+            let code = origin_code(origin);
+            assert_eq!(origin_from_code(code), Some(origin));
+            assert_eq!(origin_code_writes_evidence(code), origin.writes_evidence());
+            assert_eq!(origin_code_rank(code), origin.rank());
+        }
+        for producer in [
+            ProducerRelation::ObservedEvidence,
+            ProducerRelation::SeedContact,
+            ProducerRelation::InferredClosure,
+            ProducerRelation::TemplateGrammar,
+            ProducerRelation::ObserverViewport,
+            ProducerRelation::ObserverHeld,
+        ] {
+            let code = producer_code(producer);
+            assert_eq!(producer_from_code(code), Some(producer));
+        }
+        assert_eq!(origin_from_code(99), None);
+        assert_eq!(producer_from_code(99), None);
     }
 }
