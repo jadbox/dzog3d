@@ -142,8 +142,8 @@ pub struct PlayOptions {
 /// closure needs the ambient lowered and the direct luminaires raised to keep
 /// the same exposure while restoring pools and crevice contrast. Named
 /// priors (recorded in the transport-moment registry).
-const ARCH_AMBIENT_CONTRAST: f32 = 0.45;
-const ARCH_LIGHT_CONTRAST: f32 = 7.0;
+const ARCH_AMBIENT_CONTRAST: f32 = 1.50;
+const ARCH_LIGHT_CONTRAST: f32 = 4.63;
 
 /// One excitation read from the scene record. The radius is the canonical
 /// `rheo_dzog::pulse::FieldPulse::radius` value on the delivered-frame clock.
@@ -9271,6 +9271,135 @@ fn interpolate_evidence_poses(
     out
 }
 
+/// Central world band of an observed frame (same generic border/UI prior as
+/// `observed_level::world_bounds`): the screen chrome and bottom observer/UI
+/// band are not world evidence. Returns the mean display luma (0..255) of
+/// world pixels (alpha >= 128 when the observer mask is present).
+fn observed_view_central_luma(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<f32> {
+    if width < 16 || height < 16 || rgba.len() != width * height * 4 {
+        return None;
+    }
+    let x0 = (width as f32 * 0.10).floor() as usize;
+    let x1 = (width as f32 * 0.90).ceil().min(width as f32) as usize;
+    let y0 = (height as f32 * 0.08).floor() as usize;
+    let y1 = (height as f32 * 0.70).ceil().min(height as f32) as usize;
+    if x1 <= x0 + 8 || y1 <= y0 + 8 {
+        return None;
+    }
+    let mut sum = 0.0f64;
+    let mut count = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let at = (y * width + x) * 4;
+            if rgba[at + 3] < 128 {
+                continue;
+            }
+            sum += 0.2126 * rgba[at] as f64
+                + 0.7152 * rgba[at + 1] as f64
+                + 0.0722 * rgba[at + 2] as f64;
+            count += 1;
+        }
+    }
+    (count > 0).then(|| (sum / count as f64) as f32)
+}
+
+fn nearest_observed_world_luma(
+    views: &[ObservedView],
+    camera: &rheo_dzog_render::room::RoomCamera,
+) -> Option<f32> {
+    let mut best: Option<(f32, f32)> = None;
+    for view in views {
+        if view.width < 16 || view.height < 16 || view.rgba.len() != view.width * view.height * 4 {
+            continue;
+        }
+        let Some(luma) = observed_view_central_luma(&view.rgba, view.width, view.height) else {
+            continue;
+        };
+        let dx = view.position[0] - camera.position[0];
+        let dy = view.position[1] - camera.position[1];
+        let dz = view.position[2] - camera.position[2];
+        let yaw = (view.yaw - camera.yaw + std::f32::consts::PI)
+            .rem_euclid(std::f32::consts::TAU)
+            - std::f32::consts::PI;
+        let distance = dx * dx + dy * dy + dz * dz + 0.25 * yaw * yaw;
+        if best.is_none_or(|(best_d, _)| distance < best_d) {
+            best = Some((distance, luma));
+        }
+    }
+    best.map(|(_, luma)| luma)
+}
+
+fn rgba_central_luma(rgba: &[u8], width: usize, height: usize) -> Option<f32> {
+    if width < 16 || height < 16 || rgba.len() != width * height * 4 {
+        return None;
+    }
+    let x0 = (width as f32 * 0.10).floor() as usize;
+    let x1 = (width as f32 * 0.90).ceil().min(width as f32) as usize;
+    let y0 = (height as f32 * 0.08).floor() as usize;
+    let y1 = (height as f32 * 0.70).ceil().min(height as f32) as usize;
+    let mut sum = 0.0f64;
+    let mut count = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let at = (y * width + x) * 4;
+            sum += 0.2126 * rgba[at] as f64
+                + 0.7152 * rgba[at + 1] as f64
+                + 0.0722 * rgba[at + 2] as f64;
+            count += 1;
+        }
+    }
+    (count > 0).then(|| (sum / count as f64) as f32)
+}
+
+fn srgb_decode_unit(c: f32) -> f32 {
+    let c = c.clamp(0.0, 1.0);
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// Inverse of the display pass filmic curve (fxaa.wgsl `tonemap`).
+fn inverse_filmic(y: f32) -> f32 {
+    let y = y.clamp(0.0, 1.0);
+    if y <= 1.0e-5 {
+        return 0.0;
+    }
+    let a = 2.51f32;
+    let b = 0.03f32;
+    let c = 2.43f32;
+    let d = 0.59f32;
+    let e = 0.14f32;
+    let qa = y * c - a;
+    let qb = y * d - b;
+    let qc = y * e;
+    if qa.abs() < 1.0e-7 {
+        return (-qc / qb).clamp(0.0, 64.0);
+    }
+    let disc = (qb * qb - 4.0 * qa * qc).max(0.0).sqrt();
+    let r0 = (-qb + disc) / (2.0 * qa);
+    let r1 = (-qb - disc) / (2.0 * qa);
+    let mut best = f32::INFINITY;
+    for root in [r0, r1] {
+        if root.is_finite() && root > 0.0 {
+            best = best.min(root);
+        }
+    }
+    if best.is_finite() { best.min(64.0) } else { 0.0 }
+}
+
+/// Display luminance (0..255) -> linear scene radiance before `tonemap`/sRGB.
+fn display_luma_radiance(luma: f32) -> f32 {
+    let encoded = (luma / 255.0).clamp(0.0, 1.0);
+    let linear_display = srgb_decode_unit(encoded);
+    inverse_filmic(linear_display)
+}
+
 fn evidence_pose_sequence(
     bundle: &std::path::Path,
     frames: usize,
@@ -9912,9 +10041,11 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 // floor): RHEO_WALK_FLOOR="y,down" (+1 = floor at larger Y).
                 let mut floor_override: Option<(f32, f32)> = env_walk_floor
                     .or_else(|| measured_floor.map(|(y, down, _)| (y, down)));
-                let mut eye = std::env::var("RHEO_WALK_EYE")
+                let explicit_eye: Option<f32> = std::env::var("RHEO_WALK_EYE")
                     .ok()
                     .and_then(|v| v.parse().ok())
+                    .filter(|v: &f32| v.is_finite() && *v > 0.0);
+                let mut eye = explicit_eye
                     .unwrap_or_else(|| measured_floor.map(|(_, _, eye)| eye).unwrap_or(0.0f32));
                 if std::env::var("RHEO_WALK_DEBUG").is_ok() {
                     let mut hs: Vec<(f32, f32)> = authored
@@ -10066,6 +10197,27 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         "walk support tiled: {count} windows, {before} -> {} cells deep, step {:?}",
                         support.height, step
                     );
+                }
+                // Certified capture poses give the eye height directly: the
+                // median observed camera height above the shared floor datum
+                // beats a single bottom-centre depth ray (Wolf's depth eye read
+                // 2.44 m against 2.05 m from the views and lifted the walker
+                // into the ceiling pendants on the first steps). An explicit
+                // RHEO_WALK_EYE still wins.
+                if explicit_eye.is_none() && !observed_views.is_empty() {
+                    let mut ys: Vec<f32> =
+                        observed_views.iter().map(|v| v.position[1]).collect();
+                    ys.sort_by(f32::total_cmp);
+                    let median = ys[ys.len() / 2];
+                    let observed_eye = ((median - floor_y) * down_y).abs();
+                    if (0.3..=2.6).contains(&observed_eye) {
+                        if (eye - observed_eye).abs() > 0.05 {
+                            eprintln!(
+                                "walk: eye {eye:.2} -> observed median {observed_eye:.2} (median Y {median:.2}, floor {floor_y:.2})"
+                            );
+                        }
+                        eye = observed_eye;
+                    }
                 }
                 if eye <= 0.0 {
                     let mut ys: Vec<f32> =
@@ -10336,17 +10488,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // leaving the exact inferred architecture carrier in charge.
     let observed_depth_pass =
         has_depth_views && std::env::var_os("RHEO_NO_OBSERVED_DEPTH").is_none();
-    // A video-derived world is display-referred: its radiance already holds
-    // the exposure and grade it was captured with. Present it as-is.
-    if !observed_field.views.is_empty() {
-        // Exact observed frames are display-referred footage; the inferred
-        // continuation needs the filmic curve and linear radiance.
-        renderer.set_display_identity(true);
-    }
+    // Display identity is per-frame carrier state: observed-radiance frames
+    // are display-referred footage; inferred reflectance frames take the one
+    // filmic display curve and linear radiance.
     if witness_warp {
         upload_witness_views(&mut renderer, &queue, &observed_field.views);
     }
     renderer.set_observed_depth(observed_depth_pass);
+    renderer.set_shadow_mask(std::env::var_os("RHEO_SHADOW_MASK").is_some());
     // The fused surface's own quantisation, read from the support the bundle
     // carries: a depth crossing within two cells of the mesh is the same
     // surface, so the crossing (not the quantised mesh) is the hit.
@@ -10771,7 +10920,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     // The world's door leaves, read once: a leaf is a slab in an aperture.
     let door_leaves = load_doors(&options.bundle);
     let mut roll = 0.0f32;
+    let mut lighting_calibrated = false;
+    let mut inferred_exposure = std::env::var("RHEO_OPT_exposure")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+        .filter(|v: &f32| v.is_finite() && *v > 0.0)
+        .unwrap_or(1.0);
     for frame in 0..total_frames {
+        let mut pose_exposure_override: Option<f32> = None;
         if let Some(path) = control.as_ref() {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if text != control_last {
@@ -10824,10 +10980,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         let frame_start = std::time::Instant::now();
         let mut scene = authored.clone();
         if !observed_field.views.is_empty() {
-            // Video-derived radiance is display-referred: the seed exposure
-            // belongs to inferred shading, not to the footage. Applying it in
-            // the renderer darkened non-blitted (interpolated) poses (mid-pose
-            // mean 31.9 vs source 44.5 at seed exposure 0.78).
+            // Observed radiance is display-referred; the per-frame carrier
+            // block below selects identity (observed) or the measured
+            // inferred exposure (reflectance architecture).
             scene.options.exposure = 1.0;
         }
         // The exact architecture carrier is a reflectance world: its sky/sun,
@@ -11036,6 +11191,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let pose_index = if frame < warmup { 0 } else { frame - warmup } as usize;
             scene.camera = still_poses[pose_index.min(still_poses.len() - 1)].clone();
             if let Some(exposure) = still_exposures.get(pose_index).copied().flatten() {
+                pose_exposure_override = Some(exposure);
                 scene.options.exposure = exposure;
             }
             roll = still_rolls.get(pose_index).copied().unwrap_or(0.0);
@@ -11432,6 +11588,15 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // observed leaf triangles when `observed_hidden` is set.
         scene.observed = Some(observed);
         renderer.set_observed_hidden(observed_hidden);
+        if !observed_field.views.is_empty() {
+            let display_identity = observed_playback || !observed_hidden;
+            renderer.set_display_identity(display_identity);
+            scene.options.exposure = if display_identity {
+                1.0
+            } else {
+                pose_exposure_override.unwrap_or(inferred_exposure)
+            };
+        }
         if witness_warp || mesh_geometry.is_some() {
             // The carrier is always radiance; the warp only adds per-pixel
             // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).
@@ -11484,6 +11649,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
             renderer.set_architecture_haze(architecture_haze);
             renderer.set_architecture_material(architecture_material);
+            let stone_surface_family = stream_state.as_ref().is_some_and(|stream| {
+                !stream
+                    .seed
+                    .materials
+                    .iter()
+                    .any(|m| m.form == rheo_dzog::observed_level::MATERIAL_FORM_PANEL)
+            });
+            renderer.set_architecture_surface_family(&queue, stone_surface_family);
             renderer.set_architecture_triangles(&queue, &architecture_triangles);
             architecture_uploaded = true;
         }
@@ -11529,6 +11702,94 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         renderer.set_pulse(spec.frame(time));
     }
     let render_start = std::time::Instant::now();
+    // Observed-radiance closure: when the exact architecture carrier is the
+    // frame, calibrate its display exposure against the nearest observed
+    // view's world luminance. Reflectance radiance takes the one filmic
+    // display curve; exposure scales all inferred light uniformly without
+    // touching observed-radiance playback (which keeps exposure 1 and display
+    // identity). Diagnostic env overrides skip this.
+    let calibration_allowed = frame == 0
+        && !lighting_calibrated
+        && !observed_playback
+        && !stream_disabled
+        && authored.options.holon_pack.is_some()
+        && !observed_field.views.is_empty()
+        && std::env::var_os("RHEO_NO_LIGHT_CALIB").is_none()
+        && std::env::var_os("RHEO_OPT_ambient").is_none()
+        && std::env::var_os("RHEO_OPT_exposure").is_none()
+        && std::env::var_os("RHEO_FIT_LIGHTING").is_none()
+        && std::env::var_os("RHEO_ARCH_LIGHT_GAIN").is_none()
+        && std::env::var_os("RHEO_FIT_LIGHT_GAIN").is_none()
+        && std::env::var_os("RHEO_FIT_AMBIENT_R").is_none()
+        && std::env::var_os("RHEO_FIT_AMBIENT_G").is_none()
+        && std::env::var_os("RHEO_FIT_AMBIENT_B").is_none()
+        && !still_exposures.iter().any(Option::is_some);
+    if calibration_allowed
+        && let Some(target) = nearest_observed_world_luma(&observed_field.views, &scene.camera)
+    {
+        let base_ambient = scene.options.ambient;
+        let base_light = bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST;
+        let mut exposure = 1.0f32;
+        renderer.set_observed_hidden_now(&queue, true);
+        renderer.set_display_identity(false);
+        // Settle the field's GI cascade before measuring: the first rendered
+        // frames of a cold world are its convergence, not its scene (measured:
+        // Q2 central luma 67 -> 107 -> 107.8 over three renders).
+        scene.options.ambient = base_ambient;
+        scene.options.exposure = exposure;
+        renderer.set_architecture_light_gain(base_light);
+        for _ in 0..3 {
+            renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
+            let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+        }
+        for iter in 0..5 {
+            scene.options.ambient = base_ambient;
+            scene.options.exposure = exposure;
+            renderer.set_architecture_light_gain(base_light);
+            renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
+            let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+            let probe = readback_rgba(
+                &device,
+                &queue,
+                &texture,
+                &readback,
+                render_w,
+                render_h,
+                padded,
+                options,
+                ssaa,
+            )?;
+            let measured = rgba_central_luma(&probe, options.width as usize, options.height as usize)
+                .unwrap_or(0.0);
+            eprintln!(
+                "lighting closure: iter {iter} target {target:.2} probe {measured:.2} exposure {exposure:.3}"
+            );
+            if (measured - target).abs() <= 0.012 * target.max(1.0) {
+                break;
+            }
+            let want = display_luma_radiance(target);
+            let have = display_luma_radiance(measured);
+            if have <= 1.0e-5 || want <= 0.0 {
+                break;
+            }
+            let next = (exposure * (want / have)).clamp(0.02, 8.0);
+            if (next - exposure).abs() <= 0.005 * exposure {
+                break;
+            }
+            exposure = next;
+        }
+        inferred_exposure = exposure;
+        let display_identity = observed_playback || !observed_hidden;
+        scene.options.exposure = if display_identity {
+            1.0
+        } else {
+            pose_exposure_override.unwrap_or(inferred_exposure)
+        };
+        renderer.set_observed_hidden_now(&queue, observed_hidden);
+        renderer.set_display_identity(display_identity);
+        lighting_calibrated = true;
+        eprintln!("lighting closure: settled exposure {exposure:.3}");
+    }
     // Cross-fade reference: during the observed->inferred handoff, render the
     // pure inferred Holon carrier into a second frame so the observed frame
     // can dissolve into it over the transition interval instead of popping.
@@ -13793,5 +14054,60 @@ mod overlay_tests {
         hole.blocked[9] = false;
         hole.ground[9] = None;
         assert!(crate::play::observed_support_obstacle(&hole, 2.0, 2.0, 0.75, 1.25));
+    }
+}
+
+#[cfg(test)]
+mod lighting_closure_tests {
+    use super::*;
+
+    #[test]
+    fn inverse_filmic_round_trips_the_display_curve() {
+        let curve = |x: f32| {
+            let v = x.max(0.0);
+            clamp_f((v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14), 0.0, 1.0)
+        };
+        for target in [0.005f32, 0.02, 0.08, 0.2, 0.5, 0.85, 0.99] {
+            let x = inverse_filmic(target);
+            assert!((curve(x) - target).abs() < 2.0e-3, "target {target} x {x} curve {}", curve(x));
+        }
+        assert!(display_luma_radiance(46.0) > 0.0);
+        assert!(display_luma_radiance(71.0) > display_luma_radiance(46.0));
+    }
+
+    #[test]
+    fn observed_world_luma_uses_central_band_and_ignores_masked_pixels() {
+        let (w, h) = (32usize, 32usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        // World central band (x 10..29, y 3..23) at 128; outside is chrome 255.
+        for y in 0..h {
+            for x in 0..w {
+                let at = (y * w + x) * 4;
+                let central = x >= 3 && x < 29 && y >= 2 && y < 23;
+                let v = if central { 128 } else { 255 };
+                rgba[at] = v;
+                rgba[at + 1] = v;
+                rgba[at + 2] = v;
+                rgba[at + 3] = 255;
+            }
+        }
+        let luma = observed_view_central_luma(&rgba, w, h).expect("central luma");
+        assert!((luma - 128.0).abs() < 0.5, "luma {luma}");
+        // Mask one central pixel block as observer; it is excluded.
+        for y in 10..14 {
+            for x in 10..14 {
+                let at = (y * w + x) * 4;
+                rgba[at + 3] = 0;
+                rgba[at] = 255;
+                rgba[at + 1] = 255;
+                rgba[at + 2] = 255;
+            }
+        }
+        let masked = observed_view_central_luma(&rgba, w, h).expect("masked luma");
+        assert!((masked - 128.0).abs() < 0.5, "masked luma {masked}");
+    }
+
+    fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {
+        v.max(lo).min(hi)
     }
 }

@@ -453,7 +453,7 @@ struct HolonParams {
     arch: vec4<u32>,          // x active, y/z progression-axis bits
     arch2: vec4<f32>,         // floor_y, ceil_y, half_w, has_ceiling
     arch3: vec4<f32>,         // u_center, v_stage, pitch, lamp_y_offset
-    arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z/w reserved
+    arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z reserved, w surface-family flag
     arch5: vec4<f32>,         // x haze start, y extinction, z max scatter, w gain
     arch6: vec4<f32>,         // x lamp white mix, y lamp radiance, z trim level, w trim neutral mix
 };
@@ -3578,6 +3578,8 @@ const ARCH_FORM_WALL_PANEL: u32 = 39u;
 const ARCH_FORM_SCREEN: u32 = 40u;
 const ARCH_FORM_RIB: u32 = 41u;
 const ARCH_FORM_ACCENT: u32 = 42u;
+const ARCH_FORM_VENT: u32 = 43u;
+const ARCH_FORM_MACHINE: u32 = 44u;
 const TRIM_REFLECTANCE_GAIN: f32 = 1.16;
 // Named material/reflectance priors (mirrored in transport_moment registry).
 const ROLE_LUMA_FLOOR: f32 = 1.12;
@@ -3650,6 +3652,15 @@ fn q2_role_reflectance(
     // albedo; the one transport (lamps, sun, sky, GI, emission) applies
     // light later.
     if ((is_floor || role == 1u || role == 9u) && role != 8u && descriptor != ARCH_FORM_DECAL) {
+        if (holon_params.arch4.w > 0.5) {
+            // Masonry/timber closure floor: smooth cast stone slab in the
+            // seed floor material (no panel grid joints, no hard tile patches).
+            let base = role_luma_base(seed_rgb, ROLE_LUMA_FLOOR);
+            let slab = holon_fbm3(vec3<f32>(p_hit.x * 2.7, 1.0, p_hit.z * 2.7));
+            let fine = value_noise2(p_hit.xz * 13.0);
+            radiance = base * (0.92 + 0.12 * (slab - 0.5) + 0.05 * (fine - 0.5))
+                * (0.96 + 0.06 * (mottle - 0.5));
+        } else {
         // Q2 sandstone tile floor: large square tiles, recessed dark
         // grout, warm mottled face and a slight bevel.
         var uv = p_hit.xz * 0.78;
@@ -3698,9 +3709,15 @@ fn q2_role_reflectance(
         let bz = smoothstep(0.040, 0.008, tv) - smoothstep(0.040, 0.008, 1.0 - tv);
         n_bump = normalize(n + vec3<f32>(bx, 0.0, bz) * 0.14 + grain_bump * 0.22);
         radiance = c;
+        }
     } else if ((is_ceiling || role == 3u) && role != 8u && descriptor != ARCH_FORM_DECAL) {
-        // Dark coffered ceiling: ribbed panel grid with rust hints.
         let base = role_luma_base(seed_rgb, ROLE_LUMA_CEILING);
+        if (holon_params.arch4.w > 0.5) {
+            // Plain dark stone/timber ceiling: no industrial coffer grid.
+            let cfine = value_noise2(p_hit.xz * 3.0);
+            radiance = base * (0.94 + 0.10 * (mottle - 0.5) + 0.04 * (cfine - 0.5));
+        } else {
+        // Dark coffered ceiling: ribbed panel grid with rust hints.
         let gx1 = fract(p_hit.x * 1.55);
         let gz1 = fract(p_hit.z * 1.55);
         let ex = min(gx1, 1.0 - gx1);
@@ -3714,6 +3731,7 @@ fn q2_role_reflectance(
             * (0.90 + 0.16 * (mottle - 0.5));
         c = mix(c, c * vec3<f32>(1.22, 0.88, 0.62), 0.30);
         radiance = c;
+        }
     } else if (role == 4u) {
         // Courtyard facade louver blades: warm orange-brown slat reflectance;
         // real tilted slat geometry supplies depth, dark gaps and shading.
@@ -3805,7 +3823,9 @@ fn q2_role_reflectance(
         let field = value_noise2(vec2<f32>(wall_coord * 6.0, p_hit.y * 8.0));
         let glow = 0.78 + 0.14 * scan + 0.12 * (field - 0.5);
         let bars = step(0.72, fract(p_hit.y * 9.0 + wall_coord * 0.3));
-        radiance = clamp(rgb * glow * (0.72 + 0.14 * bars) + vec3<f32>(0.010), vec3<f32>(0.0), vec3<f32>(1.10));
+        // Reflectance ceiling: exact architecture screens are still lit by
+        // the active direct set, so keep headroom below the display clip.
+        radiance = clamp(rgb * glow * (0.40 + 0.08 * bars) + vec3<f32>(0.005), vec3<f32>(0.0), vec3<f32>(0.55));
     } else if (descriptor == ARCH_FORM_RIB) {
         // Ribbed structural member: vertical flutes, horizontal collars and
         // a dark painted metal/stone response driven by the seed material.
@@ -3824,11 +3844,73 @@ fn q2_role_reflectance(
         // Painted accent / hanging banner panel. Cloth weave and edge fade
         // come from world coordinates; colour is the seed material p-set.
         let sl = dot(seed_rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-        let base = clamp((vec3<f32>(sl) + (seed_rgb - vec3<f32>(sl)) * 1.45) * 1.05, vec3<f32>(0.03), vec3<f32>(0.80));
+        let painted = clamp((vec3<f32>(sl) + (seed_rgb - vec3<f32>(sl)) * 1.25) * 0.86, vec3<f32>(0.03), vec3<f32>(0.48));
+        let cloth = clamp(mix(vec3<f32>(sl), seed_rgb, 0.65) * 0.62, vec3<f32>(0.03), vec3<f32>(0.42));
+        let base = select(painted, cloth, holon_params.arch4.w > 0.5);
         let fold = resolved_wave(wall_coord * 22.0) * 0.5 + 0.5;
         let weave = value_noise2(vec2<f32>(wall_coord * 46.0, p_hit.y * 36.0));
         var c = base * (0.78 + 0.20 * fold) * (0.90 + 0.14 * (weave - 0.5));
         c *= 0.92 + 0.12 * (mottle - 0.5);
+        radiance = c;
+    } else if (descriptor == ARCH_FORM_VENT) {
+        // Recessed louver/vent grille: dark frame and hood with horizontal
+        // slats carrying the seed accent material. Detail is band-limited.
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_WALL_PANEL);
+        let u = wall_coord / 0.16;
+        let v = p_hit.y / 0.12;
+        let slat = smoothstep(0.18, 0.28, abs(fract(v) - 0.5));
+        let fw = max(fwidth(v), 1.0e-4);
+        let slat_fade = 1.0 - smoothstep(0.25, 0.85, fw);
+        let ribs = mix(0.5, slat, slat_fade);
+        let fx = min(fract(u), 1.0 - fract(u));
+        let fy = min(fract(p_hit.y / 0.42), 1.0 - fract(p_hit.y / 0.42));
+        let frame = 1.0 - smoothstep(0.045, 0.085, min(fx, fy));
+        let tint = mix(vec3<f32>(1.0), seed_rgb / max(max(seed_rgb.r, max(seed_rgb.g, seed_rgb.b)), 0.08), 0.78);
+        var c = base * tint * (0.26 + 0.92 * ribs);
+        c = mix(c, base * 0.18, frame * 0.88);
+        c *= 0.94 + 0.12 * (mottle - 0.5);
+        radiance = c;
+    } else if (descriptor == ARCH_FORM_MACHINE) {
+        // Coated machinery cabinet: large painted panels, recessed seams,
+        // bolt rows, a recessed slot and worn panel edges. Colour stays on
+        // the seed material; detail is band-limited by pixel footprint.
+        let base = role_luma_base(seed_rgb, ROLE_LUMA_BEAM);
+        let u = wall_coord / 0.62;
+        let v = p_hit.y / 0.46;
+        let fu = fract(u);
+        let fv = fract(v);
+        let fwu = max(fwidth(u), 1.0e-4);
+        let fwv = max(fwidth(v), 1.0e-4);
+        let detail = 1.0 - smoothstep(0.10, 0.32, max(fwu, fwv));
+        let ex = min(fu, 1.0 - fu);
+        let ey = min(fv, 1.0 - fv);
+        let seam = max(
+            1.0 - smoothstep(0.012, 0.028 + fwu, ex),
+            1.0 - smoothstep(0.014, 0.030 + fwv, ey),
+        ) * detail;
+        let pid = vec2<f32>(floor(u), floor(v));
+        let tone = 0.86 + 0.28 * hash21(pid + vec2<f32>(5.0, 9.0));
+        let brushed = value_noise2(vec2<f32>(wall_coord * 26.0, p_hit.y * 2.4));
+        var c = base * tone
+            * (0.94 + 0.12 * (mottle - 0.5))
+            * (1.0 + 0.07 * (brushed - 0.5) * detail);
+        // Recessed service slot in alternating panels.
+        let slot_sel = step(0.55, hash21(pid + vec2<f32>(17.0, 3.0)));
+        let slot = slot_sel
+            * step(0.16, fu) * step(fu, 0.84)
+            * step(0.36, fv) * step(fv, 0.64) * detail;
+        c = mix(c, c * 0.30, slot * 0.85);
+        let slat = smoothstep(0.20, 0.34, abs(fract(fv * 5.0) - 0.5));
+        c = mix(c, c * (0.45 + 0.55 * slat), slot * 0.45);
+        // Corner bolt heads and edge wear.
+        let bx = min(fu, 1.0 - fu) * 0.62;
+        let by = min(fv, 1.0 - fv) * 0.46;
+        let bolt = (1.0 - smoothstep(0.010, 0.020, length(vec2<f32>(bx - 0.055, by - 0.055))))
+            * detail;
+        c = mix(c, c * 1.45 + vec3<f32>(0.010), bolt * 0.55);
+        let edge = smoothstep(0.02, 0.08, min(ex, ey)) * detail;
+        c *= mix(0.72, 1.0, edge);
+        c = mix(c, c * 0.22, seam * 0.85);
         radiance = c;
     } else if (descriptor == ARCH_FORM_WALL_PANEL) {
         // Observed industrial wall panelling: flat coated modules with dark
@@ -3839,8 +3921,8 @@ fn q2_role_reflectance(
         let floor_y = holon_params.arch2.x;
         let ceil_y = holon_params.arch2.y;
         let wall_height = max(ceil_y - floor_y, 1.0e-3);
-        let pw = clamp(select(2.4, form_scale, form_scale > 0.0), 1.4, 3.6);
-        let ph = pw * 0.56;
+        let pw = clamp(select(1.9, form_scale, form_scale > 0.0), 1.2, 3.2);
+        let ph = pw * 0.58;
         let u = wall_coord / pw;
         let v = (p_hit.y - floor_y) / ph;
         let fu = fract(u);
@@ -3868,16 +3950,16 @@ fn q2_role_reflectance(
         let rail_low = 1.0 - smoothstep(0.0, 0.035, abs(rel_y - 0.18));
         let rail_high = 1.0 - smoothstep(0.0, 0.030, abs(rel_y - 0.86));
         let band = clamp(kick * 0.55 + rail_low * 0.75 + rail_high * 0.65, 0.0, 1.0);
-        let accent = base * vec3<f32>(0.52, 0.56, 0.68);
-        c = mix(c, accent, band * 0.72);
-        let vent_sel = step(0.72, hash21(pid + vec2<f32>(13.0, 7.0)));
-        let in_vent = step(0.18, fu) * step(fu, 0.82) * step(0.24, fv) * step(fv, 0.76);
+        let accent = base * vec3<f32>(0.68, 0.74, 0.88);
+        c = mix(c, accent, band * 0.78);
+        let vent_sel = step(0.46, hash21(pid + vec2<f32>(13.0, 7.0)));
+        let in_vent = step(0.15, fu) * step(fu, 0.85) * step(0.22, fv) * step(fv, 0.78);
         let slat_phase = fract(v * 5.0);
         let slat_aa = max(fwidth(v * 5.0), 1.0e-4);
-        let slat = smoothstep(0.36 - slat_aa, 0.42 + slat_aa, min(slat_phase, 1.0 - slat_phase));
+        let slat = smoothstep(0.34 - slat_aa, 0.42 + slat_aa, min(slat_phase, 1.0 - slat_phase));
         let vent = vent_sel * in_vent * pdetail;
-        let vent_col = base * mix(0.16, 0.58, slat * 0.85 + 0.15);
-        c = mix(c, vent_col, vent * 0.92);
+        let vent_col = base * mix(0.18, 0.82, slat * 0.85 + 0.15);
+        c = mix(c, vent_col, vent * 0.94);
         let rv = length(vec2<f32>((ex - 0.055) * pw, (ey - 0.055) * ph));
         let rivet = (1.0 - smoothstep(0.010, 0.019, rv)) * pdetail;
         c = mix(c, c * 1.35 + vec3<f32>(0.015), rivet * 0.55);
@@ -4889,6 +4971,15 @@ fn appearance_albedo(
 /// is not an entry in the delta loop.
 fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     var flux = gi_at_surface(p, n) * GI_DISPLAY_GAIN;
+    if (holon_params.arch4.w > 0.5) {
+        // Masonry/timber closure: the local sparse chart leaves cell-sized
+        // steps on unpatterned slabs; the trilinear global support field
+        // carries the same bounce without the grid patch.
+        let span = (camera.room_max.xyz - camera.room_min.xyz)
+            / max(camera.gi_dims.xyz, vec3<f32>(1.0));
+        let gy = gi_global_at(p + n * span * 1.5);
+        flux = gy * GI_DISPLAY_GAIN;
+    }
     flux += albedo * receiver_caustic(p);
     return flux;
 }
@@ -4897,6 +4988,13 @@ fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
 /// direction. A face that already carries the sky it saw does not receive it
 /// twice, so the face is the emitter's membership, not a shading branch.
 fn sky_flux(p: vec3<f32>, n: vec3<f32>, observed_light: bool) -> vec3<f32> {
+    // A closed interior roof blocks the direct sky hemisphere: the support
+    // voxel grid is not a sky aperture, and leaking it painted rectangular
+    // cell patches on smooth floors (measured by sky_debug). Open worlds keep
+    // the sky measure.
+    if (holon_params.arch2.w > 0.5) {
+        return vec3<f32>(0.0);
+    }
     if (camera.sky_params.x > 0.5 && camera.sky_sun.w > 0.5 && !observed_light) {
         let sky = 0.6 * camera.sky_zenith.rgb + 0.4 * camera.sky_horizon.rgb;
         return sky * sky_occlusion(p, n);
@@ -4927,6 +5025,9 @@ fn shade(
     // Architecture passes the seed material colour so procedural mortar and
     // bevel variation cannot flip the material page mid-surface.
     field_material_lum: f32,
+    // Exact architecture uses its procedural seed material forms; the tiled
+    // source swatches are for observed/projected carriers only.
+    use_field_texture: bool,
 ) -> Shade {
     var albedo = albedo_in;
     // An appearance face that already carries the light it saw (a page, a
@@ -4958,7 +5059,7 @@ fn shade(
     var base = camera.ambient.rgb;
     // The per-plane orthographic material bake: floor (0), wall (1), ceiling
     // (2) tiles, sampled by the surface's own orientation. Not a view paste.
-    if (camera.field_tex.x > 0.5) {
+    if (camera.field_tex.x > 0.5 && use_field_texture) {
         var tile = 0.0;
         if (n.y < -0.5) {
             tile = 2.0;
@@ -6403,6 +6504,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
                 !cheap,
                 field_uv,
                 field_material_lum,
+                hit.arch_role == 0u,
             );
         }
     }
@@ -6993,6 +7095,41 @@ fn resolve_shade_out(
     base_color_in: vec3<f32>,
     field_color_in: vec3<f32>,
 ) -> FsOut {
+    // Diagnostic evidence view: exact-architecture shadow mask from the
+    // strongest active ceiling key through the arch BVH. Blue background,
+    // black occluded surface, warm white lit surface.
+    if (camera.arch_bvh.z != 0u) {
+        if (!hit.valid) {
+            return FsOut(vec4<f32>(0.0, 0.0, 0.12, 1.0), vec4<u32>(0u));
+        }
+        if (hit.arch_role == 0u) {
+            return FsOut(vec4<f32>(0.0, 0.12, 0.35, 1.0), vec4<u32>(0u));
+        }
+        let count = u32(camera.light_split.x);
+        var best = 0xFFFFFFFFu;
+        var best_weight = 0.0;
+        for (var i = 0u; i < count; i = i + 1u) {
+            let li = lights[i];
+            if (li.spot_inner.w < 4095.0 || li.direction_outer.y > -0.5) {
+                continue;
+            }
+            let off = li.position.xyz - hit.p;
+            let d2 = max(dot(off, off), 0.25);
+            let ndotl = max(dot(hit.n, normalize(off)), 0.0);
+            let spot = spot_factor(li, hit.p);
+            let weight = li.color.w * ndotl / (0.6 + d2) * spot;
+            if (weight > best_weight) {
+                best_weight = weight;
+                best = i;
+            }
+        }
+        if (best == 0xFFFFFFFFu) {
+            return FsOut(vec4<f32>(0.5, 0.5, 0.5, 1.0), vec4<u32>(0u));
+        }
+        let occ = architecture_occlusion(hit.p, lights[best].position.xyz, hit.n, best);
+        let lit = select(0.03, 1.0, occ > 0.5);
+        return FsOut(vec4<f32>(lit, lit * 0.86, lit * 0.62, 1.0), vec4<u32>(0u));
+    }
     var base_color = base_color_in;
     var field_color = field_color_in;
 

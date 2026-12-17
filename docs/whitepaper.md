@@ -1033,12 +1033,20 @@ source, 1 fps observation pass (`rheo-dzog::observed_level`) filters screen-
 border UI cards, clusters world frames by wall-band material total variation,
 and records each room's spatial material p-sets (wall, accent, floor,
 ceiling) in `ImplicateSeed.rooms` and bundle section `observed/rooms`. The
-inference closure repeats that whole observed room motif across the lattice
-(`room_theme_index = (i + j) mod N`), emits each cell's own inset wall faces
-plus floor/ceiling/lamp from its room theme, and carries the observed wall
-micro-form (`form`) via the carrier `uv0.y` into the shader (timber planks
-measured from wall gradient anisotropy vs running-bond block masonry); the
-fixed role-10 blue hue weighting is removed. The static lawful-projection
+inference closure reads that observed room/biome set: `SeedRoom` extents
+drive variable chamber width/length/height (with bounded calibration/jitter),
+observed `neighbors` transitions drive the chamber sequence with a
+low-discrepancy weighted fallback, portals alternate open height-transition
+bays, wide low arches and narrower segmental arches, and alternating chambers
+open into side annexes. Seed `SeedFeature` records drive support-anchored
+machinery placement/size/material: ribbed service pylons with sloped console
+decks, screens/indicator bars, monitor banks, louvers (`ARCH_FORM_VENT`),
+coated machinery forms (`ARCH_FORM_MACHINE`), faceted service tubes/ducts and
+diagonal braces; the observed wall micro-form (`form`) still reaches the
+shader via carrier `uv0.y` (timber planks vs running-bond masonry vs industrial
+panels). Exact architecture uses the seed material procedural forms instead of
+the tiled source field texture; the fixed role-10 blue hue weighting is
+removed. The static lawful-projection
 gate (`scripts/lawful_projection_gate.py`) currently passes 30/30 (static
 token/test checks; not proof of conformance). **Foundation audit
 (2026-12-15):** the demo is a **provisional hybrid, not pure Holon law**.
@@ -2677,6 +2685,78 @@ holon conformance 9/9; Rust rheo-dzog 450, rheo-dzog-render 231, dzog-seed 50,
 dzog-play 114 pass. Residual: plan remains repeated orthogonal bays (curves
 come from arched portals and faceted columns, not a fully varied floorplan);
 bright display materials can clip highlights. Pending user review before P1.
+
+**Q2 level-design closure + P0 evidence pass (2026-12-16).** The inferred
+closure now consumes observed room/biome extents, neighbor transitions and
+support-anchored features for a varied multi-room facility (variable chamber
+width/length/height, open height-transition bays, wide/narrow arches, side
+annexes, ribbed pylon console banks with sloped decks/screens/indicator bars,
+monitor stacks, slatted vents, faceted service tubes/ducts, diagonal and
+overhead braces; `ARCH_FORM_VENT`/`ARCH_FORM_MACHINE` shader forms). Exact
+architecture uses its seed-material procedural forms instead of fragmented
+field-texture tiles. `out/1318_q2_holon_free_6s.mp4` (1280×720, 144 f, 24 fps,
+SSAA2): luma 33.5–51.2 mean 43.3, all-channel clipped max 0.21% (close
+console frames only), frame-delta mean 6.66 / p95 8.84 / max 10.75; Rheo clip
+verdict clean. P0 evidence: moment agreement gate PASS with contrast priors
+frozen in `transport_moment`; screen spill A/B shows local colored lift
+(MAE 5.41, ratio 1.042, 0% clipped, no global wash); shadow-mask frames show
+column/console/portal occlusion parity.
+
+**Observed-radiance display/exposure closure + material-form architecture
+(2026-12-16).** Display identity is per-frame carrier state, not per-bundle:
+frames carrying observed radiance keep identity (footage display-referred,
+exposure 1), while inferred reflectance architecture takes the one filmic
+display curve and sRGB encode. On the first inferred frame the engine closes
+a per-bundle display exposure against the nearest observed view's central
+world luminance (generic 10–90% x, 8–70% y band, alpha ≥ 128): three GI-settle
+renders precede inverse-filmic exposure iterations (cold Q2 central luma
+67→107→107.8 before the first probe), so exposure is calibrated to the steady
+scene. Measured on the final closure bundles: Q2 settles exposure 0.398
+(central 46.1 vs target 46.1), Wolf3D 1.295 (70.1 vs 71.3), both 0% clipped; diagnostic env overrides skip
+the calibration. An enclosed roof (`has_ceiling`) blocks the direct sky
+hemisphere in `sky_flux`: the support voxel grid is not a sky aperture (its
+`sky_debug` showed rectangular cell leaks on smooth floors). Stone/wood
+surfaces also read the trilinear global GI support instead of the sparse local
+chart, removing cell-sized GI patches on unpatterned slabs. This replaces Q2-only brightness tuning with one
+source-closed law. Architecture closure also branches only on observed seed
+material form: panel p-sets keep the industrial chamber/annex/console/vents/
+segmental-arch closure, while stone/wood p-sets use post-and-lintel openings,
+no free-standing ribbed columns, a thin wall-material crown cornice, and
+feature-driven banners/pilasters/plinth instead of consoles, screens or
+service ducts. The same seed material-form family selects smooth cast floor
+slabs and plain dark ceilings (with muted cloth accents) for stone/wood worlds
+while panel worlds keep the tiled/coffered industrial floor and painted
+accent law.
+
+**Final Q2/Wolf P0 showcase clips + evidence (2026-12-16/17).**
+`out/1319_q2_holon_free_6s.mp4` (1280×720, 144 f, 24 fps, 6 s, SSAA2,
+exposure 0.398, final closure bundle): luma 54.9–72.6 mean 63.8, clipping
+0.0%, frame-delta mean 7.46 / p95 10.62 / max 11.4; Rheo clip verdict
+**clean** (industrial consoles/vents/columns/arches/lighting present; no
+floating decks, lamps over doorways, clipping, holes, tearing or flicker;
+advisory temporal scan notes fast close-console parallax deltas at 40–44 and
+65–66, crops smooth). `out/1320_wolf3d_holon_free_6s.mp4` (same format,
+exposure 1.295): luma 80.4–97.4 mean 84.9, clipping 0.0%, frame-delta mean
+1.05 / p95 1.44 / max 1.53; Rheo clip verdict **clean** (temporal scan no
+spikes). Walk eye height uses the certified observed-view median above the
+shared floor (Wolf 2.44 m depth ray -> 2.05 m), removing the first-step
+ceiling clip. Q2/Wolf closure fixes close the sloped console deck as a solid
+wedge onto its cabinet+pylon and skip inferred side lamps where an annex
+doorway opens. Canonical bundles rebuilt: Q2 `q2rtx_1280.lvl` SHA
+`40c950f8db79` (124,284 regions / 2,870 FormSpec planes, seed SHA
+`f84b7f64...` unchanged) and Wolf `wolf3d_1280.lvl` SHA `fffce6c62cef`
+(38,266 regions / 573 FormSpec planes, seed SHA `f59849b1...` unchanged).
+Neon source-clip review
+(`../implicatemodel/docs/brainstorming/2026-12-17-walk-showcase-final-neon-{prompt,reply}.md`)
+returns **PASS for P1 (W5/W6/W7 blockers cleared)** with clear Q2 industrial
+vs Wolf stone/wood differentiation, coherent opening and seamless slides;
+the two close-view defects it flagged are fixed in the final closure, and
+Wolf accent-palette masking is carried as a P1 observer-mask check. Rerun P0
+evidence: screen spill fixed-exposure A/B luma 54.20→56.36 / 66.51→67.87
+(ratio 1.040/1.021), MAE 4.29/4.97, colored delta
+`[2.88,2.54,1.75]`/`[1.48,1.57,0.53]`, 0% clipped; shadow mask lit/shadow
+99.12/0.88% and 98.20/1.80%, background 0%; moment agreement gate PASS (Q2
+contact_ao 0.0536, GPU cascade parity 0.001042).
 
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed

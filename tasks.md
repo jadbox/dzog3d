@@ -255,7 +255,7 @@ source-like observed room, with concrete engine bugs. Address before P1.
    0.56 of 76.35 envelope (0.73%, below 1% budget; support residual 0.111 >
    0.05); Wolf refused (no observed planar supports; residual 0.062). Default
    stays labelled inferred closure, deterministic repeat byte-identical.
-5. [ ] **W5 — Re-render Q2/Wolf walk showcases and Neon source-clip review (REOPENED 2026-12-16 after user review; v3/v4 rejected).**
+5. [x] **W5 — Re-render Q2/Wolf walk showcases and Neon source-clip review (REOPENED 2026-12-16 after user review; v3/v4 rejected).**
    Record updated clips with full production mesh/density path, compare
    source vs render stills/frames, confirm fixes with Neon against the source
    clips, and leave honest residuals.
@@ -285,15 +285,35 @@ source-like observed room, with concrete engine bugs. Address before P1.
    non-blocking notes: inferred corridor similarity (holon_bands/form_scale
    differentiation deferred), Wolf 1.2 m forward creep, minor Q2 f2–f3 bottom
    viewmodel sliver and crisp f3→f4 handoff cut (no-crossfade law).
+   **Final v5 source-faithful closure review (2026-12-17):** after the W7 P0
+   closure/display/stone-wood pass, final clips `out/1319_q2_holon_free_6s.mp4`
+   and `out/1320_wolf3d_holon_free_6s.mp4` were reviewed by Rheo MCP and
+   Neon (`../implicatemodel/docs/brainstorming/2026-12-17-walk-showcase-final-neon-{prompt,reply}.md`).
+   Neon verdict: **PASS for P1 (W5/W6/W7 blockers cleared)** — Q2 reads as
+   panelized industrial base (vents/columns/arches/consoles/annexes) and Wolf
+   as distinct ashlar stone world (post-and-lintel openings, smooth floor,
+   dark beamed ceiling, banners/plinths, no free columns/consoles/screens);
+   coherent first frame, seamless Q2 stream slides, 0% clipped, AV1/AAC
+   1280×720 144f 24fps spec passes. Neon flagged two concrete close-view
+   defects (Q2 floating sloped console deck; Q2 wall lamp overhanging an
+   annex doorway), both fixed in final closure (solid console wedge cheeks/
+   risers/underside attached to cabinet+pylon; annex-side lamps skip the
+   doorway span) and rerendered. Remaining note carried to P1: Wolf
+   accent/banner palette is teal/blue — check observer/HUD-border masking
+   during P1 observer tightening. Clear for human review.
 
-6. [ ] **W6 — User-review fix: Q2/Wolf wall differentiation + coherent opening (before P1).**
+6. [x] **W6 — User-review fix: Q2/Wolf wall differentiation + coherent opening (before P1).**
    User rejected v3: Q2 still read as Wolf (same running-bond brick
    corridor) and the first second was observed source footage with reprojection
    slivers then a hard cut. Decide and fix before P1 rather than deferring as
    non-blocking.
    **Status (2026-12-16):** v4 was rejected by user: Q2 inferred world remained a procedural corridor with the same template as Wolf. The provisional frequency-threshold panel selector was removed (non-lawful under §3.1.4 falsifiers 20/22/23). Source-faithful observed-room replacement clips recorded under W7 (`out/1307`/`out/1308`); pending user/Neon review. Do not proceed to P1 until source-like world/biome prerequisites are confirmed.
+   **Resolved (2026-12-17):** W7 P0 closure pass gives Q2 and Wolf distinct
+   observed-material-form worlds (panel industrial vs stone/wood), coherent
+   inferred start with no source-sliver/handoff glitch; Neon final review
+   verdict PASS for W5/W6/W7 and proceed to P1 (reply linked under W5).
 
-7. [ ] **W7 — P0 metric scale + source-faithful observed-room/world quality (blocking P1).**
+7. [x] **W7 — P0 metric scale + source-faithful observed-room/world quality (blocking P1).**
    Direct source-vs-render reads show P0 visual quality is not ideal: Q2
    lacks the Q2 RTX console room/machinery/textures/shapes/level design
    (inferred closure is a fixed corridor template), and Wolf is a generic
@@ -406,6 +426,81 @@ source-like observed room, with concrete engine bugs. Address before P1.
    organic/varied floorplan); screen brightness can clip on bright display
    materials. Pending user review before P1.
 
+   **Progress (2026-12-16, P0 level-design/closure pass for 1316+; pending final clip and gates):**
+   `inferred_surface_closure` was rebuilt from the observed room/biome
+   records instead of one repeated corridor bay: variable chamber width,
+   length and ceiling height follow observed `SeedRoom` extents with bounded
+   calibration/jitter; the chamber sequence follows observed room-neighbor
+   transitions (low-discrepancy weighted fallback); portals alternate
+   open height-transition bays, wide low arches and narrower segmental arches
+   with thick slabs/reveals/intrados; alternating chambers open into side
+   annexes with their own floor/ceiling/walls, vent, status display and
+   luminaire. Seed `SeedFeature` records now drive machinery placement/size
+   and accent materials: a ribbed central service pylon with sloped console
+   deck, raised bezels, sampled seed-material screens/indicator bars, collars
+   and service tubes; stacked wall monitor banks; wall vents and lower
+   grilles; faceted wall/ceiling pipe runs; diagonal braces and overhead
+   angled braces. New explicit shader/material forms: `ARCH_FORM_VENT`
+   (recessed louver grille, seed accent slats) and `ARCH_FORM_MACHINE`
+   (coated panel seams/bolts/recessed service slots). Wall-panel louver/rail
+   contrast was strengthened; exact architecture now skips the tiled source
+   field texture (fixing the triangular floor shard artifact from fragmented
+   tile sampling) and relies on its seed-material procedural micro-forms.
+   Lighting: ceiling spots 5.0/0.62/0.86, ambient contrast 1.50, direct
+   contrast 4.63 (frozen in the moment registry); active-set selection ranks
+   flux/(6+0.25*d²) so indicator clusters cannot crowd ceiling spots; pendants
+   are classified as ceiling spots by downward normal and chamber-relative
+   height; screens/accent paint have reflectance headroom to avoid clipping.
+   `RHEO_NO_SCREEN_SPILL` and `RHEO_SHADOW_MASK` diagnostics are wired for
+   the two pending P0 evidence gates; `moment_agreement_gate.py` is the GI/
+   ambient reference-flux gate. Recorded `out/1318_q2_holon_free_6s.mp4`
+   (1280×720, 144 f, 24 fps, 6 s, SSAA2, observed-room free path): luma
+   33.5–51.2 mean 43.3 (source 1 fps mean ~48), all-channel clipped max 0.21%
+   (frames 140–143 close console only; no other frame >0.15%), frame-delta
+   mean 6.66 / p95 8.84 / max 10.75; Rheo clip verdict **clean** — level
+   variety, consoles/pylons, slatted vents, ribbed columns, angular/curved
+   forms, lighting/shadows/contact AO present, no clipping/motion artifacts
+   (screen spill not visually flagged but quantified by A/B below).
+   Evidence `/mnt/storage/opencode/p0_evidence/evidence.json`.
+   **Observed-radiance display/exposure + stone/wood closure pass
+   (2026-12-16):** display identity is now per-frame carrier state: observed
+   radiance keeps identity/exposure 1; inferred reflectance takes the one
+   filmic curve with exposure closed at frame 0 to the nearest observed view's
+   central world luma (GI-settle probes + inverse-filmic iteration; Q2
+   exposure 0.398, Wolf 1.295, zero clip). Stone/wood observed material-form
+   worlds use post-and-lintel openings with no free columns/consoles/screens,
+   thin wall-material cornice, feature banners/pilasters/plinth, smooth cast
+   floors and plain ceilings with muted cloth accents; closed roofs block
+   direct sky flux and smooth masonry reads trilinear global GI (removes
+   rectangular sky/GI cell patches). Walk eye height now prefers the certified
+   observed-view median above the shared floor (Wolf 2.44 m depth ray ->
+   2.05 m observed), removing the first-step ceiling/pendant clip.
+   Final showcase clips (final closure bundle, console wedge + annex-lamp
+   fixes): `out/1319_q2_holon_free_6s.mp4` (1280×720, 144 f, 24 fps, 6 s,
+   SSAA2, exposure 0.398, target 46.07 / probe 46.13) luma 54.9–72.6 mean
+   63.8, all-channel clip 0.0%, frame-delta mean 7.46 / p95 10.62 / max 11.4;
+   Rheo clip verdict **clean** (consoles/vents/columns/arches/lighting
+   present; no floating decks/lamps over doorways/clipping/holes/tearing/
+   flicker; advisory temporal scan still notes fast close-console parallax
+   deltas at 40–44/65–66, crops smooth). `out/1320_wolf3d_holon_free_6s.mp4`
+   (same format, exposure 1.295, target 71.33 / probe 71.21): luma 80.4–97.4
+   mean 84.9, all-channel clip 0.0%, frame-delta mean 1.05 / p95 1.44 / max
+   1.53; Rheo clip verdict **clean** (temporal scan no spikes; stone walls,
+   smooth floor, dark ceiling, openings, banners/lamps; no clipping/holes/
+   flicker/popping). Canonical bundles rebuilt with current closure/holon:
+   `/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl` SHA `40c950f8db79`
+   (124,284 regions / 2,870 FormSpec planes, seed SHA `f84b7f64...` unchanged)
+   and `/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl` SHA `fffce6c62cef`
+   (38,266 regions / 573 FormSpec planes, seed SHA `f59849b1...` unchanged;
+   backup `wolf3d_1280_observed_only.lvl`, `*_prev_final.lvl`).
+   P0 evidence rerun on final bundle: screen spill fixed exposure 0.371
+   on/off frame1/2 luma 54.20→56.36 / 66.51→67.87 (ratio 1.040/1.021), MAE
+   4.29/4.97, changed fraction 82.8/92.2% (>1/255), local colored delta
+   `[2.88,2.54,1.75]`/`[1.48,1.57,0.53]`, all-channel clipped 0%;
+   shadow-mask lit/shadow 99.12/0.88% and 98.20/1.80%, background 0%.
+   Evidence `/mnt/storage/opencode/p0_evidence/evidence.json`; moment gate
+   PASS (Q2 contact_ao 0.0536, GPU cascade parity 0.001042).
+
 ### P0 shadow / light closure checklist (added 2026-12-16 from 1311 review; blocks P1)
 
 - [x] **Exact architecture shadow BVH.** Architecture triangles get their own
@@ -416,13 +511,13 @@ source-like observed room, with concrete engine bugs. Address before P1.
   through-wall vs around-wall shadow rays.
 - [x] **Shadowed ceiling key spots + local fill.** One suspended mid-bay
   pendant per bay (dark ribbed stem), downward cone
-  (`gain 6.5`, outer/inner cos `0.62/0.86`); all active ceiling spots take
-  the exact arch BVH path; `pixel_lights` stays 16 with nearest selection.
-  Named contrast calibration ×0.45 ambient / ×7.0 direct around seed
-  `LightingClosure` (still priors; below).
+  (`gain 5.0`, outer/inner cos `0.62/0.86`); all active ceiling spots take
+  the exact arch BVH path; `pixel_lights` stays 16 with flux/(6+0.25*d²)
+  importance selection. Named contrast calibration ×1.50 ambient / ×4.63
+  direct around seed `LightingClosure` (frozen in registry; below).
 - [x] **Screen/wall emitter area treatment.** Emissive screen quads cluster
   into one fixture each (0.60 m single-linkage), emit normal-hemisphere spots
-  (`screen gain 0.75`, cone `0.02/0.55`; wall lamp `0.55`, cone `0.10/0.62`),
+  (`screen gain 1.6`, cone `0.02/0.55`; wall lamp `0.55`, cone `0.10/0.62`),
   not omni point fill; screen face radiance capped to avoid clipping.
 - [x] **Geometry support for visible shadows.** Thick arched portals, 0.42 m
   outer side-wall slabs, 12-facet ribbed columns moved inward to make shadow
@@ -445,16 +540,35 @@ source-like observed room, with concrete engine bugs. Address before P1.
   frame-delta mean 9.83 / p95 14.59 / max 17.58; Rheo: lighting depth and
   shadows present, floor-wall/column contact AO smooth, no overexposure/
   clipping; residual floor texture swimming/pop remains (material detail).
-- [ ] **GI/ambient agreement gate before P1.** A/B the analytic ambient/direct
-  contrast priors against the same-support reference flux / field cascade and
-  either seed or freeze the remaining constants in the moment registry.
-- [ ] **Screen-on/off spill A/B gate before P1.** Prove local colored spill on
-  adjacent wall/floor, no global color wash, no clipped panels; record still or
-  clip evidence.
-- [ ] **Shadow-mask evidence before P1.** Capture a debug shadow-mask frame
-  showing column/portal occlusion parity with the architecture raster carrier.
-- [ ] **Non-blocking residual:** varied/vaulted floorplan (not repeated
-  orthogonal bays); keep behind the shadow/light gates.
+- [x] **GI/ambient agreement gate before P1.** Frozen architecture contrast
+  priors in `transport_moment` (`ambient scale 1.50`, `direct light scale
+  4.63` around seed `LightingClosure`, ceiling spots `5.0/0.62/0.86`, screen
+  spill `1.6`). `scripts/moment_agreement_gate.py --q2 canonical
+  q2rtx_1280.lvl --wolf wolf_level.lvl` PASS: Q2 contact_ao agrees
+  (error 0.0536 <= 0.350), sky_ambient/luminaire_flux retain labelled
+  analytic moments (errors 0.9799/0.5324), GPU cascade parity relative
+  0.001042 PASS; display exposure is closed per bundle to observed world luma
+  under the filmic curve (Q2 0.398 / Wolf 1.295); log
+  `/mnt/storage/opencode/p0_evidence/moment_agreement.log`.
+- [x] **Screen-on/off spill A/B gate before P1.** `RHEO_NO_SCREEN_SPILL=1`
+  vs screen spill 1.6 at poses 24/48 (640×360 SSAA1, calibrated exposure
+  0.371 fixed via `RHEO_OPT_exposure`): on/off frame1/2 luma 54.20→56.36 /
+  66.51→67.87 (ratio 1.040/1.021), MAE 4.29/4.97, max abs 120/97, changed
+  fraction 82.8/92.2% (>1/255), mean changed RGB delta
+  `[2.88,2.54,1.75]`/`[1.48,1.57,0.53]` (local warm/colored lift, global
+  ratio ≤1.04 not a wash), clipped all-channel 0.0% both; evidence
+  `/mnt/storage/opencode/p0_evidence/screen_spill/{on,off}_*.png`, `cal.log`,
+  `evidence.json`.
+- [x] **Shadow-mask evidence before P1.** `RHEO_SHADOW_MASK=1` frames 24/96
+  (640×360 SSAA1): lit/shadow coverage 99.12/0.88% and 98.20/1.80%,
+  background 0%, showing column base and console/portal occlusion parity with
+  the exact arch carrier; evidence
+  `/mnt/storage/opencode/p0_evidence/shadow_mask/mask_{001,002}.png`.
+- [x] **Non-blocking residual:** varied/vaulted floorplan addressed in the
+  level-design pass: observed room-neighbor Markov sequence, variable
+  width/length/height, open height-transition bays alternating with wide and
+  narrow arches, side annexes, seed-feature-driven machinery/console banks and
+  monitor stacks; no longer a single repeated corridor cell.
 
 ## Phase order (start here)
 
@@ -3417,10 +3531,24 @@ Addresses the latest Rheo-flagged demo issues while foundation work continues:
 
 ## 5. Workstream D — Integration, validation, communication (P5)
 
-- [ ] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
+- [x] **D1 — Rebuild Q2, Wolf3D, and a 2D holdout** on the new seed/closure
   path; compare against archived baselines for quality, timing and held-out
   prediction; record in `tasks.md` and `out/` evidence only after the
   foundation gates pass.
+  **Final rebuild (2026-12-17):** canonical Q2 `q2rtx_1280.lvl` rebuilt with
+  current closure/holon pack (124,284 regions / 2,870 FormSpec planes, seed
+  SHA `f84b7f64831b438d` unchanged) and canonical Wolf `wolf3d_1280.lvl`
+  rebuilt by `--unfold-scene` (38,266 regions / 573 FormSpec planes, seed SHA
+  `f59849b1ef4b6a6b` unchanged; backups `*_prev_final.lvl`, Wolf
+  `wolf3d_1280_observed_only.lvl`); 2D Raptor holdout rebuilt by
+  `--unfold-scene` and rendered. `scripts/d1_baseline_gate.py` **21/21 PASS**:
+  Wolf orbit audit env 1.0 / contact sign 1.0 / plane RMS 0.0095 m, Q2 env
+  0.99 / sign 0.9988 / RMS 0.122 m, 2D Raptor explicit zero-coverage gap;
+  current Q2 observed clip luma 48.32 vs archived 47.19; Wolf baseline luma
+  62.39; timings Wolf 3.24 s, Q2 55.81 s (cold pipeline); mid-pose Q2
+  43.69–49.16 vs exact 43.32–49.52 ratio 0.984, max dark 0.133. Report
+  `/mnt/storage/opencode/d1_baseline/{report.json,summary.md}`.
+  Remaining full 100+ source-corpus assessment stays under A3.
   **Progress (2026-12-16):** Wolf3D default-path 4 s clip `out/1220` / `1219`
   clean under Rheo; Q2 default-path 4 s clip `out/1222_q2_seed_lighting_4s.mp4`
   recorded with seed LightingClosure, coherent corridor, clean motion under

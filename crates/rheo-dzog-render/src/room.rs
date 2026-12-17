@@ -3042,12 +3042,12 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 /// Ceiling luminaires in the inferred architecture are downward spots: the
 /// cone bounds the pool, boosts the direct-to-ambient contrast and lets the
 /// shared structural shadow stratum throw real column/portal shadows.
-pub const ARCH_CEILING_SPOT_GAIN: f32 = 6.5;
+pub const ARCH_CEILING_SPOT_GAIN: f32 = 5.0;
 pub const ARCH_CEILING_OUTER_COS: f32 = 0.62;
 pub const ARCH_CEILING_INNER_COS: f32 = 0.86;
 /// Display panels are local area emitters: a hemisphere lobe along the
 /// observed/constructed panel normal with modest spill, not an omni bulb.
-pub const ARCH_SCREEN_SPILL_GAIN: f32 = 0.75;
+pub const ARCH_SCREEN_SPILL_GAIN: f32 = 1.60;
 pub const ARCH_SCREEN_OUTER_COS: f32 = 0.02;
 pub const ARCH_SCREEN_INNER_COS: f32 = 0.55;
 /// Wall sconces use the same hemisphere relation with a smaller lobe.
@@ -4670,6 +4670,7 @@ pub struct RoomRenderer {
     gbuffer_layout: wgpu::BindGroupLayout,
     gbuffer_bind: Option<wgpu::BindGroup>,
     debug_gbuffer: bool,
+    shadow_mask_debug: bool,
     gbuffer_views: Vec<wgpu::TextureView>,
     /// Per-pixel residual legibility: two channels on the one support.
     residual_tex: wgpu::Texture,
@@ -9076,6 +9077,7 @@ impl RoomRenderer {
             gbuffer_layout,
             gbuffer_bind: None,
             debug_gbuffer: false,
+            shadow_mask_debug: false,
             gbuffer_views: Vec::new(),
             residual_tex,
             residual_params,
@@ -11509,18 +11511,24 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         // ceiling spot takes the exact arch-BVH shadow path.
         if !self.architecture_lights.is_empty() {
             let cam = scene.camera.position;
-            let mut nearby: Vec<(f32, RoomLight)> = self
+            let mut nearby: Vec<(f32, f32, RoomLight)> = self
                 .architecture_lights
                 .iter()
                 .map(|light| {
                     let dx = light.position[0] - cam[0];
                     let dy = light.position[1] - cam[1];
                     let dz = light.position[2] - cam[2];
-                    (dx * dx + dy * dy + dz * dz, *light)
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    // Distance alone lets clusters of tiny indicator emitters
+                    // crowd out the ceiling key spots. Weight by emitted flux
+                    // so the active set keeps the room's key lights while
+                    // still favouring nearby fixtures.
+                    let score = light.intensity / (6.0 + d2 * 0.25);
+                    (d2, score, *light)
                 })
-                .filter(|(d2, _)| *d2 < 45.0 * 45.0)
+                .filter(|(d2, _, _)| *d2 < 45.0 * 45.0)
                 .collect();
-            nearby.sort_by(|a, b| a.0.total_cmp(&b.0));
+            nearby.sort_by(|a, b| b.1.total_cmp(&a.1));
             let budget = scene
                 .options
                 .pixel_lights
@@ -11528,7 +11536,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 .saturating_sub(active_lights.len() as u32)
                 .min(16) as usize;
             let near_n = nearby.len();
-            active_lights.extend(nearby.into_iter().take(budget).map(|(_, light)| light));
+            active_lights.extend(nearby.into_iter().take(budget).map(|(_, _, light)| light));
             active_lights.truncate(MAX_LIGHTS);
             if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
                 eprintln!("  active {} ({near_n} nearby, budget {budget})", active_lights.len());
@@ -13395,6 +13403,17 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
     /// Publish the seed metric frame (floor/ceiling/width/bay phase) used by
     /// analytic contact AO and lighting on exact architecture surfaces.
     /// Publish the fitted flux gain applied to architecture luminaire records.
+    /// Select the architecture surface material family from the seed's
+    /// dominant observed material form: `true` = stone/timber smooth floor
+    /// and plain ceiling; `false` = panel/industrial tiled floor and coffers.
+    pub fn set_architecture_surface_family(&mut self, queue: &wgpu::Queue, stone_family: bool) {
+        queue.write_buffer(
+            &self.holons.params,
+            108,
+            &(if stone_family { 1.0f32 } else { 0.0f32 }).to_le_bytes(),
+        );
+    }
+
     pub fn set_architecture_light_gain(&mut self, gain: f32) {
         self.architecture_light_gain = if gain.is_finite() { gain.max(0.0) } else { 1.0 };
     }
@@ -13695,6 +13714,11 @@ fn build_architecture_bvh(
                 entry.color[axis] += f64::from(sample.color[axis]) * w;
             }
         }
+        let suppress_screen_spill = std::env::var_os("RHEO_NO_SCREEN_SPILL").is_some();
+        let screen_spill_override: Option<f32> = std::env::var("RHEO_ARCH_SCREEN_SPILL_GAIN")
+            .ok()
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value: &f32| value.is_finite() && *value >= 0.0);
         let source_gain: f32 = std::env::var("RHEO_ARCH_LIGHT_GAIN")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
@@ -13750,9 +13774,17 @@ fn build_architecture_bvh(
                     }
                 }
                 let height = (self.architecture_ceil_y - self.architecture_floor_y).max(0.5);
+                // A ceiling spot is a downward-facing luminaire above the
+                // fixture band, independent of the seed-frame maximum height:
+                // multi-height chambers hang pendants below the tallest frame
+                // ceiling and were misclassified as narrow wall lamps.
                 let ceiling_lamp = self.architecture_ceil_y > self.architecture_floor_y + 0.2
-                    && py > self.architecture_floor_y + 0.72 * height;
+                    && py > self.architecture_floor_y + 0.25 * height
+                    && (normal_len <= 1.0e-5 || normal[1] < -0.5);
                 let is_screen = entry.role == 13;
+                if is_screen && suppress_screen_spill {
+                    return None;
+                }
                 let is_wall_lamp =
                     entry.role == 8 && !ceiling_lamp && normal_len > 1.0e-5;
                 let (direction, outer_cos, inner_cos, spot_gain) = if ceiling_lamp {
@@ -13767,7 +13799,7 @@ fn build_architecture_bvh(
                         normal,
                         ARCH_SCREEN_OUTER_COS,
                         ARCH_SCREEN_INNER_COS,
-                        ARCH_SCREEN_SPILL_GAIN,
+                        screen_spill_override.unwrap_or(ARCH_SCREEN_SPILL_GAIN),
                     )
                 } else if is_wall_lamp {
                     (
@@ -13939,6 +13971,14 @@ fn build_architecture_bvh(
 
     pub fn set_debug_gbuffer(&mut self, debug: bool) {
         self.debug_gbuffer = debug;
+    }
+
+    /// Render the architecture shadow-mask evidence view: the primary
+    /// carrier is white where the strongest active ceiling key reaches the
+    /// exact arch surface and black where a column/portal/partition occludes
+    /// it. Background stays blue; non-architecture hits are excluded.
+    pub fn set_shadow_mask(&mut self, debug: bool) {
+        self.shadow_mask_debug = debug;
     }
 
     fn ensure_gbuffer(
@@ -14966,7 +15006,7 @@ fn build_architecture_bvh(
             self.architecture_nodes > 0 && self.architecture_triangles > 0;
         bytes[944..948].copy_from_slice(&self.architecture_root.to_le_bytes());
         bytes[948..952].copy_from_slice(&(self.observed_leaf_triangles as u32).to_le_bytes());
-        bytes[952..956].copy_from_slice(&0u32.to_le_bytes());
+        bytes[952..956].copy_from_slice(&u32::from(self.shadow_mask_debug).to_le_bytes());
         bytes[956..960].copy_from_slice(&u32::from(architecture_bvh_active).to_le_bytes());
         write_vec4(
             &mut bytes[688..704],
@@ -19540,6 +19580,9 @@ mod architecture_closure_tests {
         assert!(source.contains("let architectural_ceiling_spot"));
         assert!(source.contains("camera.arch_bvh.x"));
         assert!(source.contains("camera.arch_bvh.y"));
+        assert!(source.contains("camera.arch_bvh.z"));
+        assert!(source.contains("ARCH_FORM_VENT"));
+        assert!(source.contains("ARCH_FORM_MACHINE"));
     }
 
     #[test]

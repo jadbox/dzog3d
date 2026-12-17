@@ -1963,6 +1963,10 @@ pub const ARCH_FORM_SCREEN: u32 = 40;
 pub const ARCH_FORM_RIB: u32 = 41;
 /// Inferred closure painted accent / hanging banner panel.
 pub const ARCH_FORM_ACCENT: u32 = 42;
+/// Explicit recessed louver/vent grille panel form.
+pub const ARCH_FORM_VENT: u32 = 43;
+/// Painted/coated machinery cabinet and bezel form (seams, bolts, slots).
+pub const ARCH_FORM_MACHINE: u32 = 44;
 
 /// Map an architecture surface role + seed material form to its explicit
 /// material-form descriptor. Roles 10/11/12 become descriptors; all other
@@ -1977,6 +1981,8 @@ pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
         13 => ARCH_FORM_SCREEN,
         14 => ARCH_FORM_RIB,
         15 => ARCH_FORM_ACCENT,
+        16 => ARCH_FORM_VENT,
+        17 => ARCH_FORM_MACHINE,
         _ => material_form,
     }
 }
@@ -4768,56 +4774,86 @@ fn mixed_observed_support_conforms(
 ) -> bool {
     let plane_tol = scale * MIXED_ENVELOPE_PLANE_TOL_CELLS;
     let pad = scale * MIXED_ENVELOPE_EXTENT_PAD_CELLS;
-    for base in inferred {
-        let dot_n = observed.normal[0] * base.normal[0]
-            + observed.normal[1] * base.normal[1]
-            + observed.normal[2] * base.normal[2];
-        if dot_n.abs() < MIXED_ENVELOPE_ALIGN_COS {
-            continue;
-        }
-        let base_offset = -(base.normal[0] * base.corners[0][0]
-            + base.normal[1] * base.corners[0][1]
-            + base.normal[2] * base.corners[0][2]);
-        let edge_u = [
-            base.corners[1][0] - base.corners[0][0],
-            base.corners[1][1] - base.corners[0][1],
-            base.corners[1][2] - base.corners[0][2],
-        ];
-        let edge_v = [
-            base.corners[3][0] - base.corners[0][0],
-            base.corners[3][1] - base.corners[0][1],
-            base.corners[3][2] - base.corners[0][2],
-        ];
-        let len_u = (edge_u[0] * edge_u[0] + edge_u[1] * edge_u[1] + edge_u[2] * edge_u[2]).sqrt();
-        let len_v = (edge_v[0] * edge_v[0] + edge_v[1] * edge_v[1] + edge_v[2] * edge_v[2]).sqrt();
-        if len_u <= 1.0e-6 || len_v <= 1.0e-6 {
-            continue;
-        }
-        let u = [edge_u[0] / len_u, edge_u[1] / len_u, edge_u[2] / len_u];
-        let v = [edge_v[0] / len_v, edge_v[1] / len_v, edge_v[2] / len_v];
-        let all_inside = observed.corners.iter().all(|corner| {
-            let plane_distance = (base.normal[0] * corner[0]
-                + base.normal[1] * corner[1]
-                + base.normal[2] * corner[2]
-                + base_offset)
-                .abs();
-            if plane_distance > plane_tol {
+    // A split closure (floor strips, thresholds, wall panels around openings)
+    // may cover one observed support with several coplanar quads. Sample the
+    // observed quad on a 3x3 grid and require every sample to fall inside a
+    // coplanar inferred quad, rejecting holes such as open portals.
+    for si in 0..3 {
+        for ti in 0..3 {
+            let s = si as f32 * 0.5;
+            let t = ti as f32 * 0.5;
+            let corner = |p: [f32; 3], q: [f32; 3], r: f32| -> [f32; 3] {
+                [
+                    p[0] + (q[0] - p[0]) * r,
+                    p[1] + (q[1] - p[1]) * r,
+                    p[2] + (q[2] - p[2]) * r,
+                ]
+            };
+            let bottom = corner(observed.corners[0], observed.corners[1], s);
+            let top = corner(observed.corners[3], observed.corners[2], s);
+            // Mixed c0..c3 may be oriented either way; the bilinear two-edge
+            // interpolation is insensitive to the winding order for coverage.
+            let p = [
+                bottom[0] + (top[0] - bottom[0]) * t,
+                bottom[1] + (top[1] - bottom[1]) * t,
+                bottom[2] + (top[2] - bottom[2]) * t,
+            ];
+            let mut covered = false;
+            for base in inferred {
+                let dot_n = observed.normal[0] * base.normal[0]
+                    + observed.normal[1] * base.normal[1]
+                    + observed.normal[2] * base.normal[2];
+                if dot_n.abs() < MIXED_ENVELOPE_ALIGN_COS {
+                    continue;
+                }
+                let base_offset = -(base.normal[0] * base.corners[0][0]
+                    + base.normal[1] * base.corners[0][1]
+                    + base.normal[2] * base.corners[0][2]);
+                let plane_distance = (base.normal[0] * p[0]
+                    + base.normal[1] * p[1]
+                    + base.normal[2] * p[2]
+                    + base_offset)
+                    .abs();
+                if plane_distance > plane_tol {
+                    continue;
+                }
+                let edge_u = [
+                    base.corners[1][0] - base.corners[0][0],
+                    base.corners[1][1] - base.corners[0][1],
+                    base.corners[1][2] - base.corners[0][2],
+                ];
+                let edge_v = [
+                    base.corners[3][0] - base.corners[0][0],
+                    base.corners[3][1] - base.corners[0][1],
+                    base.corners[3][2] - base.corners[0][2],
+                ];
+                let len_u =
+                    (edge_u[0] * edge_u[0] + edge_u[1] * edge_u[1] + edge_u[2] * edge_u[2]).sqrt();
+                let len_v =
+                    (edge_v[0] * edge_v[0] + edge_v[1] * edge_v[1] + edge_v[2] * edge_v[2]).sqrt();
+                if len_u <= 1.0e-6 || len_v <= 1.0e-6 {
+                    continue;
+                }
+                let u = [edge_u[0] / len_u, edge_u[1] / len_u, edge_u[2] / len_u];
+                let v = [edge_v[0] / len_v, edge_v[1] / len_v, edge_v[2] / len_v];
+                let rel = [
+                    p[0] - base.corners[0][0],
+                    p[1] - base.corners[0][1],
+                    p[2] - base.corners[0][2],
+                ];
+                let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+                let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+                if cu >= -pad && cu <= len_u + pad && cv >= -pad && cv <= len_v + pad {
+                    covered = true;
+                    break;
+                }
+            }
+            if !covered {
                 return false;
             }
-            let rel = [
-                corner[0] - base.corners[0][0],
-                corner[1] - base.corners[0][1],
-                corner[2] - base.corners[0][2],
-            ];
-            let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
-            let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
-            cu >= -pad && cu <= len_u + pad && cv >= -pad && cv <= len_v + pad
-        });
-        if all_inside {
-            return true;
         }
     }
-    false
+    true
 }
 
 /// Build the mixed observed + labelled-inferred closure plan: coherent planar/// Build the mixed observed + labelled-inferred closure plan: coherent planar
@@ -5612,14 +5648,660 @@ fn observed_contact_coherence(seed: &ImplicateSeed, quads: &[ArchQuad]) -> (bool
 /// observed opening share and seed materials) and emits labelled
 /// `InferredClosure` quads; it never calls the archived template grammar
 /// builders (`plan_masonry`/`plan_corridor`).
+fn closure_wp(frame: &SeedFrame, u: f32, v: f32, y: f32) -> [f32; 3] {
+    [
+        frame.axis_u[0] * u + frame.axis_v[0] * v,
+        y,
+        frame.axis_u[2] * u + frame.axis_v[2] * v,
+    ]
+}
+
+fn closure_n_u(frame: &SeedFrame) -> [f32; 3] {
+    [frame.axis_u[0], 0.0, frame.axis_u[2]]
+}
+
+fn closure_n_v(frame: &SeedFrame) -> [f32; 3] {
+    [frame.axis_v[0], 0.0, frame.axis_v[2]]
+}
+
+fn closure_cross(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn closure_normalize(v: [f32; 3]) -> [f32; 3] {
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1.0e-5);
+    [v[0] / len, v[1] / len, v[2] / len]
+}
+
+fn closure_sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn closure_add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn closure_scale(a: [f32; 3], s: f32) -> [f32; 3] {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn closure_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn closure_emit(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    mut c: [[f32; 3]; 4],
+    normal: [f32; 3],
+    role: u32,
+    material: u16,
+    emission: f32,
+) {
+    c = oriented_quad(c, normal);
+    let mat = seed.materials.get(material as usize);
+    out.push(ArchQuad {
+        corners: c,
+        normal,
+        color: if role == 8 {
+            seed_lamp_color(seed)
+        } else {
+            mat.map(|m| m.albedo).unwrap_or([0.45; 3])
+        },
+        emission,
+        role,
+        material,
+        roughness: mat.map(|m| m.roughness).unwrap_or(0.75),
+        metallic: 0.0,
+        form_scale: 0.0,
+        form: surface_form_descriptor(role, mat.map(|m| m.form).unwrap_or(0)),
+        provenance: ProvenanceRecord::inferred_closure(0),
+    });
+}
+
+fn closure_quad_hint(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    corners: [[f32; 3]; 4],
+    hint: [f32; 3],
+    role: u32,
+    material: u16,
+    emission: f32,
+) {
+    let mut normal = closure_normalize(closure_cross(
+        closure_sub(corners[1], corners[0]),
+        closure_sub(corners[2], corners[0]),
+    ));
+    if closure_dot(normal, hint) < 0.0 {
+        normal = closure_scale(normal, -1.0);
+    }
+    closure_emit(out, seed, corners, normal, role, material, emission);
+}
+
+fn closure_box(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+    y0: f32,
+    y1: f32,
+    material: u16,
+    role: u32,
+    emission: f32,
+) {
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let n_u = closure_n_u(frame);
+    let n_v = closure_n_v(frame);
+    let neg_u = closure_scale(n_u, -1.0);
+    let neg_v = closure_scale(n_v, -1.0);
+    closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v0, y1), wp(u0, v0, y1)], neg_v, role, material, emission);
+    closure_emit(out, seed, [wp(u0, v1, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u0, v1, y1)], n_v, role, material, emission);
+    closure_emit(out, seed, [wp(u0, v0, y0), wp(u0, v1, y0), wp(u0, v1, y1), wp(u0, v0, y1)], neg_u, role, material, emission);
+    closure_emit(out, seed, [wp(u1, v0, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u1, v0, y1)], n_u, role, material, emission);
+    closure_emit(out, seed, [wp(u0, v0, y1), wp(u1, v0, y1), wp(u1, v1, y1), wp(u0, v1, y1)], [0.0, 1.0, 0.0], role, material, emission);
+    closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v1, y0), wp(u0, v1, y0)], [0.0, -1.0, 0.0], role, material, emission);
+}
+
+fn closure_strut(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    a: [f32; 3],
+    b: [f32; 3],
+    half_w: f32,
+    half_h: f32,
+    material: u16,
+    role: u32,
+    emission: f32,
+) {
+    let dir = closure_normalize(closure_sub(b, a));
+    let hint = if dir[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let side_axis = closure_normalize(closure_cross(dir, hint));
+    let up_axis = closure_normalize(closure_cross(side_axis, dir));
+    let side = closure_scale(side_axis, half_w);
+    let up = closure_scale(up_axis, half_h);
+    let corner = |base: [f32; 3], s: f32, t: f32| {
+        closure_add(base, closure_add(closure_scale(side, s), closure_scale(up, t)))
+    };
+    let a00 = corner(a, -1.0, -1.0);
+    let a10 = corner(a, 1.0, -1.0);
+    let a11 = corner(a, 1.0, 1.0);
+    let a01 = corner(a, -1.0, 1.0);
+    let b00 = corner(b, -1.0, -1.0);
+    let b10 = corner(b, 1.0, -1.0);
+    let b11 = corner(b, 1.0, 1.0);
+    let b01 = corner(b, -1.0, 1.0);
+    closure_quad_hint(out, seed, [a00, a10, b10, b00], closure_scale(up_axis, -1.0), role, material, emission);
+    closure_quad_hint(out, seed, [a01, a11, b11, b01], up_axis, role, material, emission);
+    closure_quad_hint(out, seed, [a00, a01, b01, b00], closure_scale(side_axis, -1.0), role, material, emission);
+    closure_quad_hint(out, seed, [a10, a11, b11, b10], side_axis, role, material, emission);
+    closure_quad_hint(out, seed, [a00, a10, a11, a01], closure_scale(dir, -1.0), role, material, emission);
+    closure_quad_hint(out, seed, [b00, b10, b11, b01], dir, role, material, emission);
+}
+
+fn closure_tube(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    a: [f32; 3],
+    b: [f32; 3],
+    radius: f32,
+    sides: usize,
+    material: u16,
+    role: u32,
+    emission: f32,
+) {
+    let dir = closure_normalize(closure_sub(b, a));
+    let hint = if dir[1].abs() < 0.9 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let u_axis = closure_normalize(closure_cross(dir, hint));
+    let v_axis = closure_normalize(closure_cross(dir, u_axis));
+    let ring = |base: [f32; 3], angle: f32| {
+        closure_add(
+            base,
+            closure_add(
+                closure_scale(u_axis, angle.cos() * radius),
+                closure_scale(v_axis, angle.sin() * radius),
+            ),
+        )
+    };
+    for side in 0..sides {
+        let a0 = std::f32::consts::TAU * side as f32 / sides as f32;
+        let a1 = std::f32::consts::TAU * (side + 1) as f32 / sides as f32;
+        let p0 = ring(a, a0);
+        let p1 = ring(a, a1);
+        let p2 = ring(b, a1);
+        let p3 = ring(b, a0);
+        let amid = 0.5 * (a0 + a1);
+        let normal = closure_normalize(closure_add(
+            closure_scale(u_axis, amid.cos()),
+            closure_scale(v_axis, amid.sin()),
+        ));
+        closure_quad_hint(out, seed, [p0, p1, p2, p3], normal, role, material, emission);
+    }
+    let mut cap = |center: [f32; 3], normal: [f32; 3]| {
+        let p0 = closure_add(center, closure_add(closure_scale(u_axis, radius), closure_scale(v_axis, radius)));
+        let p1 = closure_add(center, closure_add(closure_scale(u_axis, -radius), closure_scale(v_axis, radius)));
+        let p2 = closure_add(center, closure_add(closure_scale(u_axis, -radius), closure_scale(v_axis, -radius)));
+        let p3 = closure_add(center, closure_add(closure_scale(u_axis, radius), closure_scale(v_axis, -radius)));
+        closure_emit(out, seed, [p0, p1, p2, p3], normal, role, material, emission);
+    };
+    cap(a, closure_scale(dir, -1.0));
+    cap(b, dir);
+}
+
+fn closure_detail_material(seed: &ImplicateSeed, ordinal: i32) -> u16 {
+    let count = seed.materials.len().max(1);
+    let pick = (cell_hash01(seed, ordinal, 29, 73) * count as f32).floor() as usize;
+    pick.min(count - 1) as u16
+}
+
+/// Wall-mounted industrial console station: stepped cabinet, sloped
+/// monitor/control deck, tall ribbed service pylon and sampled seed-material
+/// indicator strips. Built entirely from seed material p-sets and inferred
+/// closure provenance; no game-specific asset path.
+fn closure_console_bank(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    wall_u: f32,
+    inward: f32,
+    v_center: f32,
+    bank_len: f32,
+    floor_y: f32,
+    ceil_y: f32,
+    mat_rib: u16,
+    mat_accent: u16,
+    ordinal: i32,
+) {
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let n_u = closure_n_u(frame);
+    let n_v = closure_n_v(frame);
+    let neg_v = closure_scale(n_v, -1.0);
+    let inward_n = closure_scale(n_u, inward);
+    let v0 = v_center - 0.5 * bank_len;
+    let v1 = v_center + 0.5 * bank_len;
+    let front_u = wall_u + inward * 1.02;
+    let base_top = floor_y + 0.92;
+    let tower_front = wall_u + inward * 0.62;
+    let (u_min, u_max) = if wall_u <= front_u { (wall_u, front_u) } else { (front_u, wall_u) };
+    closure_box(out, seed, frame, u_min, u_max, v0, v1, floor_y, base_top, mat_rib, 17, 0.0);
+    // Front kick/control panels on the cabinet face.
+    let panel_u = front_u + inward * 0.012;
+    for slot in 0..3 {
+        let frac = (slot as f32 + 0.5) / 3.0;
+        let vc = v0 + bank_len * frac;
+        let half = bank_len * 0.10;
+        let yc = floor_y + 0.52;
+        closure_emit(
+            out,
+            seed,
+            [
+                wp(panel_u, vc - half, yc - 0.16),
+                wp(panel_u, vc + half, yc - 0.16),
+                wp(panel_u, vc + half, yc + 0.16),
+                wp(panel_u, vc - half, yc + 0.16),
+            ],
+            inward_n,
+            13,
+            closure_detail_material(seed, ordinal * 17 + slot as i32),
+            0.16,
+        );
+    }
+    // Sloped control deck from the front edge up to the pylon face, closed
+    // as a solid wedge over the cabinet (no floating thin slab).
+    let u_back = tower_front + inward * 0.02;
+    let u_front = wall_u + inward * 1.06;
+    let y_back = floor_y + 1.50;
+    let y_front = floor_y + 1.06;
+    let deck = [
+        wp(u_back, v0, y_back),
+        wp(u_front, v0, y_front),
+        wp(u_front, v1, y_front),
+        wp(u_back, v1, y_back),
+    ];
+    let deck_hint = closure_add(inward_n, [0.0, 0.65, 0.0]);
+    closure_quad_hint(out, seed, deck, deck_hint, 17, mat_accent, 0.0);
+    // Wedge cheeks, back riser, front fascia and underside close the deck
+    // onto the cabinet base so no open gap or overhang shows from eye level.
+    let wedge_side_l = [
+        wp(u_back, v0, base_top),
+        wp(u_front, v0, base_top),
+        wp(u_front, v0, y_front),
+        wp(u_back, v0, y_back),
+    ];
+    let wedge_side_r = [
+        wp(u_back, v1, base_top),
+        wp(u_front, v1, base_top),
+        wp(u_front, v1, y_front),
+        wp(u_back, v1, y_back),
+    ];
+    closure_emit(out, seed, wedge_side_l, neg_v, 17, mat_rib, 0.0);
+    closure_emit(out, seed, wedge_side_r, n_v, 17, mat_rib, 0.0);
+    closure_emit(
+        out,
+        seed,
+        [
+            wp(u_back, v0, y_back),
+            wp(u_back, v1, y_back),
+            wp(u_back, v1, base_top),
+            wp(u_back, v0, base_top),
+        ],
+        inward_n,
+        17,
+        mat_rib,
+        0.0,
+    );
+    closure_emit(
+        out,
+        seed,
+        [
+            wp(u_front, v0, base_top),
+            wp(u_front, v1, base_top),
+            wp(u_front, v1, y_front),
+            wp(u_front, v0, y_front),
+        ],
+        inward_n,
+        17,
+        mat_rib,
+        0.0,
+    );
+    closure_emit(
+        out,
+        seed,
+        [
+            wp(u_back, v0, y_back),
+            wp(u_back, v1, y_back),
+            wp(u_front, v1, y_front),
+            wp(u_front, v0, y_front),
+        ],
+        {
+            let raw = closure_normalize(closure_cross(
+                closure_sub(deck[1], deck[0]),
+                closure_sub(deck[2], deck[0]),
+            ));
+            closure_scale(if closure_dot(raw, deck_hint) < 0.0 { closure_scale(raw, -1.0) } else { raw }, -1.0)
+        },
+        17,
+        mat_rib,
+        0.0,
+    );
+    // Thin painted accent lip along the cabinet top edge.
+    let lip_u = front_u + inward * 0.014;
+    closure_emit(
+        out,
+        seed,
+        [
+            wp(lip_u, v0 + 0.04, base_top - 0.07),
+            wp(lip_u, v1 - 0.04, base_top - 0.07),
+            wp(lip_u, v1 - 0.04, base_top),
+            wp(lip_u, v0 + 0.04, base_top),
+        ],
+        inward_n,
+        15,
+        mat_accent,
+        0.0,
+    );
+    // Two or three displays on the sloped deck.
+    let slots = ((bank_len / 1.05).floor() as usize).clamp(1, 3);
+    let deck_normal = closure_normalize(closure_cross(
+        closure_sub(deck[1], deck[0]),
+        closure_sub(deck[2], deck[0]),
+    ));
+    let deck_normal = if closure_dot(deck_normal, deck_hint) < 0.0 {
+        closure_scale(deck_normal, -1.0)
+    } else {
+        deck_normal
+    };
+    for slot in 0..slots {
+        let f0 = slot as f32 / slots as f32 + 0.08 / slots as f32;
+        let f1 = (slot + 1) as f32 / slots as f32 - 0.08 / slots as f32;
+        let va = v0 + bank_len * f0;
+        let vb = v0 + bank_len * f1;
+        let t0 = 0.14f32;
+        let t1 = 0.86f32;
+        let lerp_u = |t: f32| u_front + (u_back - u_front) * t;
+        let lerp_y = |t: f32| y_front + (y_back - y_front) * t;
+        let off = closure_scale(deck_normal, 0.022);
+        let p = |t: f32, v: f32| {
+            closure_add(
+                wp(lerp_u(t), v, lerp_y(t)),
+                off,
+            )
+        };
+        // Raised dark bezel frame around the deck display.
+        let f0v = va - 0.045;
+        let f1v = vb + 0.045;
+        let ft0 = (t0 - 0.035).max(0.02);
+        let ft1 = (t1 + 0.035).min(0.98);
+        let foff = closure_scale(deck_normal, 0.012);
+        let pf = |t: f32, v: f32| closure_add(wp(lerp_u(t), v, lerp_y(t)), foff);
+        closure_emit(
+            out,
+            seed,
+            [pf(ft0, f0v), pf(ft0, f1v), pf(ft1, f1v), pf(ft1, f0v)],
+            deck_normal,
+            17,
+            mat_rib,
+            0.0,
+        );
+        let mat = closure_detail_material(seed, ordinal * 37 + 11 + slot as i32);
+        closure_emit(
+            out,
+            seed,
+            [p(t0, va), p(t0, vb), p(t1, vb), p(t1, va)],
+            deck_normal,
+            13,
+            mat,
+            0.20,
+        );
+    }
+    // Tall ribbed service pylon rising to the ceiling behind the deck.
+    let tower_w = (bank_len * 0.42).clamp(0.85, 1.55);
+    let tv0 = v_center - 0.5 * tower_w;
+    let tv1 = v_center + 0.5 * tower_w;
+    let tower_top = (ceil_y - 0.02).max(floor_y + 2.4);
+    let (tu_min, tu_max) = if wall_u <= tower_front { (wall_u, tower_front) } else { (tower_front, wall_u) };
+    closure_box(out, seed, frame, tu_min, tu_max, tv0, tv1, floor_y, tower_top, mat_rib, 14, 0.0);
+    // Angular painted collar bands break the pylon into service sections.
+    for band_y in [floor_y + 1.38, (floor_y + tower_top) * 0.68] {
+        if band_y + 0.08 < tower_top {
+            closure_box(
+                out,
+                seed,
+                frame,
+                tu_min - 0.025,
+                tu_max + 0.025,
+                tv0 - 0.025,
+                tv1 + 0.025,
+                band_y,
+                band_y + 0.11,
+                mat_rib,
+                17,
+                0.0,
+            );
+        }
+    }
+    // Colored indicator bands on the pylon face.
+    let face_u = tower_front + inward * 0.015;
+    for row in 0..4 {
+        let y = floor_y + 1.55 + row as f32 * 0.34;
+        if y + 0.08 >= tower_top {
+            break;
+        }
+        let vc = 0.5 * (tv0 + tv1);
+        let half = tower_w * 0.30;
+        closure_emit(
+            out,
+            seed,
+            [
+                wp(face_u, vc - half, y - 0.055),
+                wp(face_u, vc + half, y - 0.055),
+                wp(face_u, vc + half, y + 0.055),
+                wp(face_u, vc - half, y + 0.055),
+            ],
+            inward_n,
+            13,
+            closure_detail_material(seed, ordinal * 53 + 3 + row),
+            0.16,
+        );
+    }
+    // Curved service tubes flanking the pylon.
+    for sign in [-1.0f32, 1.0] {
+        let pv = v_center + sign * (0.5 * tower_w + 0.17);
+        let pu = wall_u + inward * 0.22;
+        let a = closure_wp(frame, pu, pv, floor_y + 0.05);
+        let b = closure_wp(frame, pu, pv, tower_top - 0.18);
+        closure_tube(out, seed, a, b, 0.075, 10, mat_rib, 17, 0.0);
+    }
+}
+
+/// Tall stacked wall display: dark ribbed frame with a column of sampled
+/// seed-material monitors and small indicator lamps.
+fn closure_monitor_stack(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    wall_u: f32,
+    inward: f32,
+    v_center: f32,
+    floor_y: f32,
+    ceil_y: f32,
+    mat_rib: u16,
+    ordinal: i32,
+) {
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let n_u = closure_n_u(frame);
+    let inward_n = closure_scale(n_u, inward);
+    let half_w = 0.53;
+    let bottom = floor_y + 1.15;
+    let top = (ceil_y - 0.65).min(bottom + 2.45);
+    if top - bottom < 1.2 {
+        return;
+    }
+    let frame_u = wall_u + inward * 0.18;
+    let (fu0, fu1) = if wall_u <= frame_u { (wall_u, frame_u) } else { (frame_u, wall_u) };
+    closure_box(out, seed, frame, fu0, fu1, v_center - half_w, v_center + half_w, bottom - 0.08, top + 0.08, mat_rib, 17, 0.0);
+    let face_u = frame_u + inward * 0.015;
+    let rows = 4usize;
+    let row_h = (top - bottom) / rows as f32;
+    for row in 0..rows {
+        let y0 = bottom + row as f32 * row_h + 0.07;
+        let y1 = bottom + (row + 1) as f32 * row_h - 0.07;
+        let mat = closure_detail_material(seed, ordinal * 67 + 19 + row as i32);
+        closure_emit(
+            out,
+            seed,
+            [
+                wp(face_u, v_center - half_w + 0.11, y0),
+                wp(face_u, v_center + half_w - 0.11, y0),
+                wp(face_u, v_center + half_w - 0.11, y1),
+                wp(face_u, v_center - half_w + 0.11, y1),
+            ],
+            inward_n,
+            13,
+            mat,
+            0.20,
+        );
+    }
+    // Small lamp/status bar at the bottom of the stack.
+    let y_stat = bottom - 0.12;
+    closure_box(
+        out,
+        seed,
+        frame,
+        fu0,
+        fu1,
+        v_center - half_w * 0.7,
+        v_center + half_w * 0.7,
+        y_stat - 0.05,
+        y_stat + 0.05,
+        mat_rib,
+        17,
+        0.0,
+    );
+    let stat_u = frame_u + inward * 0.02;
+    closure_emit(
+        out,
+        seed,
+        [
+            wp(stat_u, v_center - half_w * 0.55, y_stat - 0.025),
+            wp(stat_u, v_center + half_w * 0.55, y_stat - 0.025),
+            wp(stat_u, v_center + half_w * 0.55, y_stat + 0.025),
+            wp(stat_u, v_center - half_w * 0.55, y_stat + 0.025),
+        ],
+        inward_n,
+        13,
+        closure_detail_material(seed, ordinal * 71 + 5),
+        0.14,
+    );
+}
+
+fn closure_vent_panel(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    wall_u: f32,
+    inward: f32,
+    v0: f32,
+    v1: f32,
+    y0: f32,
+    y1: f32,
+    material: u16,
+) {
+    if v1 - v0 < 0.25 || y1 - y0 < 0.25 {
+        return;
+    }
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let inward_n = closure_scale(closure_n_u(frame), inward);
+    let u = wall_u + inward * 0.018;
+    closure_emit(
+        out,
+        seed,
+        [wp(u, v0, y0), wp(u, v1, y0), wp(u, v1, y1), wp(u, v0, y1)],
+        inward_n,
+        16,
+        material,
+        0.0,
+    );
+}
+
+#[derive(Clone, Copy)]
+struct ClosureAnnex {
+    side: f32,
+    v0: f32,
+    v1: f32,
+    open_top: f32,
+    annex_ceil: f32,
+    wall_u: f32,
+    outer_u: f32,
+    far_u: f32,
+}
+
+fn closure_wall_face(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    u_plane: f32,
+    normal: [f32; 3],
+    material: u16,
+    v0: f32,
+    v1: f32,
+    y0: f32,
+    y1: f32,
+) {
+    if v1 <= v0 + 1.0e-4 || y1 <= y0 + 1.0e-4 {
+        return;
+    }
+    let p0 = closure_wp(frame, u_plane, v0, y0);
+    let p1 = closure_wp(frame, u_plane, v1, y0);
+    let p2 = closure_wp(frame, u_plane, v1, y1);
+    let p3 = closure_wp(frame, u_plane, v0, y1);
+    closure_emit(out, seed, [p0, p1, p2, p3], normal, 10, material, 0.0);
+}
+
+fn closure_wall_face_opening(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    u_plane: f32,
+    normal: [f32; 3],
+    material: u16,
+    v0: f32,
+    v1: f32,
+    y0: f32,
+    y1: f32,
+    opening: Option<(f32, f32, f32)>,
+) {
+    if let Some((o0, o1, top)) = opening {
+        closure_wall_face(out, seed, frame, u_plane, normal, material, v0, o0, y0, y1);
+        closure_wall_face(out, seed, frame, u_plane, normal, material, o1, v1, y0, y1);
+        closure_wall_face(out, seed, frame, u_plane, normal, material, o0, o1, top, y1);
+    } else {
+        closure_wall_face(out, seed, frame, u_plane, normal, material, v0, v1, y0, y1);
+    }
+}
+
 fn inferred_surface_closure(
     seed: &ImplicateSeed,
     _options: UnfoldOptions,
     frame: &SeedFrame,
 ) -> Vec<ArchQuad> {
     let SeedFrame {
-        axis_u,
-        axis_v,
+        axis_u: _,
+        axis_v: _,
         u_center,
         v_anchor,
         floor_y,
@@ -5636,59 +6318,20 @@ fn inferred_surface_closure(
         mat_ceil,
         ..
     } = *frame;
-    let wp = |u: f32, v: f32, y: f32| -> [f32; 3] {
-        [
-            axis_u[0] * u + axis_v[0] * v,
-            y,
-            axis_u[2] * u + axis_v[2] * v,
-        ]
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let n_u = closure_n_u(frame);
+    let n_v = closure_n_v(frame);
+    let neg_u = closure_scale(n_u, -1.0);
+    let neg_v = closure_scale(n_v, -1.0);
+    let push = |out: &mut Vec<ArchQuad>,
+                c: [[f32; 3]; 4],
+                normal: [f32; 3],
+                role: u32,
+                material: u16,
+                emission: f32| {
+        closure_emit(out, seed, c, normal, role, material, emission);
     };
-    let n_u = [axis_u[0], 0.0, axis_u[2]];
-    let n_v = [axis_v[0], 0.0, axis_v[2]];
-    let mat_color = |material: u16| -> [f32; 3] {
-        seed.materials
-            .get(material as usize)
-            .map(|m| m.albedo)
-            .unwrap_or([0.45; 3])
-    };
-    let mat_roughness = |material: u16| -> f32 {
-        seed.materials
-            .get(material as usize)
-            .map(|m| m.roughness)
-            .unwrap_or(0.75)
-    };
-    let mat_form = |material: u16| -> u32 {
-        seed.materials
-            .get(material as usize)
-            .map(|m| m.form)
-            .unwrap_or(0)
-    };
-    let lamp_color = seed_lamp_color(seed);
     let mut out = Vec::new();
-    let mut push = |mut c: [[f32; 3]; 4],
-                    normal: [f32; 3],
-                    role: u32,
-                    material: u16,
-                    emission: f32| {
-        c = oriented_quad(c, normal);
-        out.push(ArchQuad {
-            corners: c,
-            normal,
-            color: if role == 8 { lamp_color } else { mat_color(material) },
-            emission,
-            role,
-            material,
-            roughness: mat_roughness(material),
-            metallic: 0.0,
-            form_scale: 0.0,
-            form: surface_form_descriptor(role, mat_form(material)),
-            provenance: ProvenanceRecord::inferred_closure(0),
-        });
-    };
-    // Observed theme materials / opening share where present. SeedBiome is
-    // the whole-video authority when carried; legacy seeds fall back to the
-    // observed room records. Every theme carries the whole observed room
-    // motif (wall/accent/floor/ceiling) and repeats by its observed weight.
     let biome_themes: Vec<SeedRoom> = seed
         .biome
         .as_ref()
@@ -5730,24 +6373,12 @@ fn inferred_surface_closure(
     } else {
         vec![default_theme]
     };
-    let room = themes
-        .iter()
-        .max_by(|a, b| a.weight.total_cmp(&b.weight))
-        .copied();
-    let theme_for = |k: i32| -> SeedRoom {
-        if themes.len() == 1 {
-            return themes[0];
-        }
-        let total: f32 = themes.iter().map(|t| t.weight.max(1.0e-6)).sum();
-        let unit = cell_hash01(seed, k, 17, 113) * total;
-        let mut cursor = 0.0f32;
-        for theme in &themes {
-            cursor += theme.weight.max(1.0e-6);
-            if unit < cursor {
-                return *theme;
-            }
-        }
-        *themes.last().unwrap_or(&themes[0])
+    let feature_for = |room_index: usize, support: u16| -> Option<SeedFeature> {
+        seed.features
+            .iter()
+            .filter(|feature| feature.room as usize == room_index && feature.support == support)
+            .max_by(|a, b| a.weight.total_cmp(&b.weight))
+            .copied()
     };
     let opening_share = if let Some(biome) = seed.biome.as_ref().filter(|b| !b.regions.is_empty()) {
         let total: f32 = biome.regions.iter().map(|r| r.weight.max(0.0)).sum();
@@ -5775,56 +6406,244 @@ fn inferred_surface_closure(
             seed.rooms[0].opening_share.clamp(0.02, 0.6)
         }
     };
-    let wall_material = room.map(|r| r.wall).unwrap_or(mat_wall_dark);
-    let u_lo = u_center - half_w;
-    let u_hi = u_center + half_w;
-    let bay_pitch = pitch.max(1.0);
     let height = (ceil_y - floor_y).max(1.0);
-    let normalize3 = |v: [f32; 3]| -> [f32; 3] {
-        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1.0e-5);
-        [v[0] / len, v[1] / len, v[2] / len]
-    };
-    let cross3 = |a: [f32; 3], b: [f32; 3]| -> [f32; 3] {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
-    // Structural members use the observed wall material p-set (spatial mode,
-    // no colour threshold). Display panels are an underdetermined colour slot:
-    // sample the seed's material p-sets uniformly by deterministic hash; no
-    // palette-hue selection.
     let rib_material = mat_wall_dark;
-    let material_count = seed.materials.len().max(1);
-    let screen_material = |ordinal: usize| -> u16 {
-        let pick = (cell_hash01(seed, ordinal as i32, 29, 73) * material_count as f32)
-            .floor() as usize;
-        pick.min(material_count - 1) as u16
+    let detail_material = |ordinal: i32| -> u16 { closure_detail_material(seed, ordinal) };
+    let mat_form = |material: u16| -> u32 {
+        seed.materials
+            .get(material as usize)
+            .map(|m| m.form)
+            .unwrap_or(0)
     };
+    // Observed material-form phase: industrial panel p-sets carry machinery
+    // and service dressing; masonry/timber p-sets keep stone/wood closure
+    // forms (plinth, banners, pilasters, sconces) instead of consoles.
+    let industrial_world = themes
+        .iter()
+        .any(|theme| mat_form(theme.wall) == crate::observed_level::MATERIAL_FORM_PANEL);
+    let observed_ceiling_luminaire = seed
+        .features
+        .iter()
+        .any(|feature| feature.support == 2 && feature.emission > 0.1);
+    let lamp_material = seed
+        .materials
+        .iter()
+        .enumerate()
+        .max_by(|(_, a), (_, b)| {
+            let la = 0.2126 * a.albedo[0] + 0.7152 * a.albedo[1] + 0.0722 * a.albedo[2];
+            let lb = 0.2126 * b.albedo[0] + 0.7152 * b.albedo[1] + 0.0722 * b.albedo[2];
+            la.total_cmp(&lb)
+        })
+        .map(|(index, _)| index as u16)
+        .unwrap_or(mat_wall_dark);
     let margin = (u_max - u_min).abs().max((v_max - v_min).abs()) * 0.02;
-    // Carry the closure two seed bays beyond the active window so nested
-    // doorway sightlines terminate in continuation, not open sky.
-    let v_lo = v_min - margin - bay_pitch * 2.0;
-    let v_hi = v_max + margin + bay_pitch * 2.0;
-    let k_min = ((v_lo - v_anchor) / bay_pitch).floor() as i32;
-    let k_max = ((v_hi - v_anchor) / bay_pitch).ceil() as i32;
-    // Floor and ceiling strips per bay carry the observed room theme of that
-    // bay (whole-video biome weights), not one flat material forever.
-    for k in k_min..=k_max {
-        let v0 = (v_anchor + k as f32 * bay_pitch).max(v_lo);
-        let v1 = (v_anchor + (k + 1) as f32 * bay_pitch).min(v_hi);
-        if v1 <= v0 + 1.0e-4 {
+    let v_lo = v_min - margin - pitch * 2.0;
+    let v_hi = v_max + margin + pitch * 2.0;
+    let min_bay = (pitch * 1.15 * 0.75 * 0.92).max(1.2);
+    let max_bay = (pitch * 1.15 * 1.35 * 1.08).max(min_bay);
+    let search_lo = ((v_lo - v_anchor) / max_bay).floor() as i32 - 4;
+    let search_hi = ((v_hi - v_anchor) / min_bay).ceil() as i32 + 4;
+    let k_lo = search_lo.min(0) - 1;
+    let k_hi = search_hi.max(0) + 1;
+    // Observed room adjacency walk: the room motif sequence follows the seed's
+    // measured room-neighbor transitions where present, falling back to a
+    // low-discrepancy weighted sequence. This keeps the observed level's
+    // room-to-room variety instead of repeating the dominant room forever.
+    let weighted_theme = |ordinal: i32| -> usize {
+        if themes.len() == 1 {
+            return 0;
+        }
+        let total: f32 = themes.iter().map(|t| t.weight.max(1.0e-6)).sum();
+        let phase = cell_hash01(seed, 0, 0, 211);
+        let unit = (ordinal as f32 * 0.61803399 + phase).rem_euclid(1.0) * total;
+        let mut cursor = 0.0f32;
+        for (index, theme) in themes.iter().enumerate() {
+            cursor += theme.weight.max(1.0e-6);
+            if unit < cursor {
+                return index;
+            }
+        }
+        themes.len().saturating_sub(1)
+    };
+    let seq_len = (k_hi - k_lo + 1) as usize;
+    let mut theme_seq = vec![0usize; seq_len];
+    let seq_idx = |k: i32| (k - k_lo) as usize;
+    theme_seq[seq_idx(0)] = weighted_theme(0);
+    for k in 1..=k_hi {
+        let prev = theme_seq[seq_idx(k - 1)];
+        let mut candidates: Vec<usize> = themes[prev]
+            .neighbors
+            .iter()
+            .filter_map(|neighbor| {
+                if *neighbor == u16::MAX {
+                    None
+                } else {
+                    let index = *neighbor as usize;
+                    (index < themes.len() && index != prev).then_some(index)
+                }
+            })
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        let chosen = if candidates.is_empty() {
+            weighted_theme(k)
+        } else if candidates.len() == 1 {
+            candidates[0]
+        } else {
+            let total: f32 = candidates
+                .iter()
+                .map(|index| themes[*index].weight.max(1.0e-6))
+                .sum();
+            let mut cursor = cell_hash01(seed, k, 11, 29) * total;
+            let mut pick = candidates[0];
+            for index in candidates {
+                cursor -= themes[index].weight.max(1.0e-6);
+                if cursor <= 0.0 {
+                    pick = index;
+                    break;
+                }
+            }
+            pick
+        };
+        theme_seq[seq_idx(k)] = chosen;
+    }
+    for k in (k_lo..0).rev() {
+        let current = theme_seq[seq_idx(k + 1)];
+        let mut candidates: Vec<usize> = themes
+            .iter()
+            .enumerate()
+            .filter(|(index, theme)| {
+                *index != current
+                    && theme
+                        .neighbors
+                        .iter()
+                        .any(|neighbor| *neighbor != u16::MAX && *neighbor as usize == current)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        candidates.sort_unstable();
+        candidates.dedup();
+        theme_seq[seq_idx(k)] = if candidates.is_empty() {
+            weighted_theme(k)
+        } else {
+            candidates[(cell_hash01(seed, k, 13, 31) * candidates.len() as f32) as usize
+                % candidates.len()]
+        };
+    }
+    let theme_index_for = |k: i32| -> usize { theme_seq[seq_idx(k)] };
+    let theme_for = |k: i32| -> SeedRoom { themes[theme_index_for(k)] };
+    // Observed room motifs vary footprint and height; the extent scales are
+    // the measured module variation, amplified only through a named bounded
+    // calibration so chambers read at the observed room scale instead of the
+    // old single repeated corridor cell.
+    let bay_len = |k: i32| -> f32 {
+        let theme = theme_for(k);
+        let jitter = 1.0 + (cell_hash01(seed, k, 43, 19) - 0.5) * 0.14;
+        (pitch * 1.15 * theme.depth_scale.clamp(0.75, 1.35) * jitter).clamp(3.2, 11.0)
+    };
+    let room_half_w = |k: i32| -> f32 {
+        let theme = theme_for(k);
+        let jitter = 1.0 + (cell_hash01(seed, k, 47, 23) - 0.5) * 0.10;
+        (half_w * (1.02 + 0.82 * (theme.width_scale.clamp(0.78, 1.32) - 1.0)) * jitter)
+            .clamp(1.4, 6.4)
+    };
+    let room_ceil = |k: i32| -> f32 {
+        let theme = theme_for(k);
+        let jitter = 1.0 + (cell_hash01(seed, k, 53, 29) - 0.5) * 0.10;
+        let h = (height * (0.64 + 0.58 * (theme.height_scale.clamp(0.80, 1.25) - 1.0)) * jitter)
+            .max(3.0);
+        floor_y + h
+    };
+    // Variable bay wall positions anchored at the certified v_anchor.
+    let mut wall_pos = vec![0.0f32; (k_hi - k_lo + 2) as usize];
+    let widx = |k: i32| (k - k_lo) as usize;
+    wall_pos[widx(0)] = v_anchor;
+    for k in 0..=k_hi {
+        wall_pos[widx(k + 1)] = wall_pos[widx(k)] + bay_len(k);
+    }
+    for k in (k_lo..0).rev() {
+        wall_pos[widx(k)] = wall_pos[widx(k + 1)] - bay_len(k);
+    }
+    let wall_v = |k: i32| -> f32 { wall_pos[widx(k)] };
+    let mut room_ks: Vec<i32> = Vec::new();
+    for k in search_lo..=search_hi {
+        let v0 = wall_v(k);
+        let v1 = wall_v(k + 1);
+        if v1 > v_lo + 0.05 && v0 < v_hi - 0.05 {
+            room_ks.push(k);
+        }
+    }
+    if room_ks.is_empty() {
+        return Vec::new();
+    }
+    let first_k = *room_ks.first().unwrap();
+    let last_k = *room_ks.last().unwrap();
+    let wall_thickness = (pitch * 0.065).clamp(0.34, 0.48);
+    let trim_inset = 0.012;
+    let pylon_side_for = |k: i32| -> f32 {
+        if cell_hash01(seed, k, 61, 37) > 0.5 { 1.0 } else { -1.0 }
+    };
+    // Side annexes open off alternating chambers, giving the continuation a
+    // branching facility plan instead of a single repeating hallway cell.
+    let mut annexes: BTreeMap<i32, ClosureAnnex> = BTreeMap::new();
+    for &k in &room_ks {
+        let want = k == 0 || cell_hash01(seed, k, 83, 47) > 0.40;
+        if !want {
             continue;
         }
+        let hw = room_half_w(k);
+        let v0 = wall_v(k);
+        let v1 = wall_v(k + 1);
+        let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
+        let f1 = if k == last_k { v1 } else { v1 - wall_thickness * 0.5 };
+        let room_len = (v1 - v0).max(1.0);
+        let cy = room_ceil(k);
+        let room_h = (cy - floor_y).max(1.0);
+        let side = -pylon_side_for(k);
+        let vc = f0 + room_len * (0.58 + (cell_hash01(seed, k, 97, 59) - 0.5) * 0.10);
+        let open_len = (room_len * 0.42).clamp(2.2, 3.4);
+        let ov0 = (vc - 0.5 * open_len).max(f0 + 0.35);
+        let ov1 = (vc + 0.5 * open_len).min(f1 - 0.35);
+        if ov1 - ov0 < 1.2 {
+            continue;
+        }
+        let open_top = (floor_y + room_h * 0.68).clamp(floor_y + 2.4, cy - 0.55);
+        let depth = (2.8 + 2.0 * cell_hash01(seed, k, 101, 61)).clamp(2.6, 4.6);
+        let annex_ceil = (open_top + 0.35).min(cy - 0.35);
+        let wall_u = if side > 0.0 { u_center + hw } else { u_center - hw };
+        let outer_u = wall_u + side * 0.42;
+        let far_u = outer_u + side * depth;
+        annexes.insert(
+            k,
+            ClosureAnnex {
+                side,
+                v0: ov0,
+                v1: ov1,
+                open_top,
+                annex_ceil,
+                wall_u,
+                outer_u,
+                far_u,
+            },
+        );
+    }
+    // Shell per chamber: floor/ceiling, thick side slabs, crown trim.
+    for &k in &room_ks {
         let theme = theme_for(k);
+        let v0 = wall_v(k);
+        let v1 = wall_v(k + 1);
+        let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
+        let f1 = if k == last_k { v1 } else { v1 - wall_thickness * 0.5 };
+        if f1 <= f0 + 1.0e-4 {
+            continue;
+        }
+        let hw = room_half_w(k);
+        let u_lo = u_center - hw;
+        let u_hi = u_center + hw;
+        let cy = room_ceil(k);
         push(
-            [
-                wp(u_lo, v0, floor_y),
-                wp(u_hi, v0, floor_y),
-                wp(u_hi, v1, floor_y),
-                wp(u_lo, v1, floor_y),
-            ],
+            &mut out,
+            [wp(u_lo, f0, floor_y), wp(u_hi, f0, floor_y), wp(u_hi, f1, floor_y), wp(u_lo, f1, floor_y)],
             [0.0, 1.0, 0.0],
             1,
             theme.floor,
@@ -5832,594 +6651,743 @@ fn inferred_surface_closure(
         );
         if has_ceiling {
             push(
-                [
-                    wp(u_lo, v0, ceil_y),
-                    wp(u_hi, v0, ceil_y),
-                    wp(u_hi, v1, ceil_y),
-                    wp(u_lo, v1, ceil_y),
-                ],
+                &mut out,
+                [wp(u_lo, f0, cy), wp(u_hi, f0, cy), wp(u_hi, f1, cy), wp(u_lo, f1, cy)],
                 [0.0, -1.0, 0.0],
                 3,
                 theme.ceiling,
                 0.0,
             );
         }
-    }
-    // End walls close the longitudinal closure so sightlines terminate in
-    // the seed wall material instead of open sky/background.
-    if v_hi > v_lo + 1.0e-3 {
-        push(
-            [
-                wp(u_lo, v_lo, floor_y),
-                wp(u_hi, v_lo, floor_y),
-                wp(u_hi, v_lo, ceil_y),
-                wp(u_lo, v_lo, ceil_y),
-            ],
-            n_v,
-            10,
-            theme_for(k_min).wall,
-            0.0,
-        );
-        push(
-            [
-                wp(u_lo, v_hi, floor_y),
-                wp(u_hi, v_hi, floor_y),
-                wp(u_hi, v_hi, ceil_y),
-                wp(u_lo, v_hi, ceil_y),
-            ],
-            [-n_v[0], 0.0, -n_v[2]],
-            10,
-            theme_for(k_max).wall,
-            0.0,
-        );
-    }
-    // Side walls per bay at the observed seed-frame half width, carrying each
-    // bay's observed room theme material.
-    for k in k_min..=k_max {
-        let v0 = (v_anchor + k as f32 * bay_pitch).max(v_lo);
-        let v1 = (v_anchor + (k + 1) as f32 * bay_pitch).min(v_hi);
-        if v1 <= v0 + 1.0e-4 {
-            continue;
-        }
-        let wall_mat = theme_for(k).wall;
         let side_thickness = 0.42f32;
         let outer_lo = u_lo - side_thickness;
         let outer_hi = u_hi + side_thickness;
-        let neg_u_dir = [-n_u[0], 0.0, -n_u[2]];
-        // Inner and outer side-wall faces form a thick wall slab; the depth
-        // shows at portals, carries solid-shadow volume and removes the
-        // paper-thin plane read.
-        push(
-            [
-                wp(u_lo, v0, floor_y),
-                wp(u_lo, v1, floor_y),
-                wp(u_lo, v1, ceil_y),
-                wp(u_lo, v0, ceil_y),
-            ],
-            n_u,
-            10,
-            wall_mat,
-            0.0,
-        );
-        push(
-            [
-                wp(u_hi, v0, floor_y),
-                wp(u_hi, v1, floor_y),
-                wp(u_hi, v1, ceil_y),
-                wp(u_hi, v0, ceil_y),
-            ],
-            neg_u_dir,
-            10,
-            wall_mat,
-            0.0,
-        );
-        push(
-            [
-                wp(outer_lo, v0, floor_y),
-                wp(outer_lo, v1, floor_y),
-                wp(outer_lo, v1, ceil_y),
-                wp(outer_lo, v0, ceil_y),
-            ],
-            neg_u_dir,
-            10,
-            wall_mat,
-            0.0,
-        );
-        push(
-            [
-                wp(outer_hi, v0, floor_y),
-                wp(outer_hi, v1, floor_y),
-                wp(outer_hi, v1, ceil_y),
-                wp(outer_hi, v0, ceil_y),
-            ],
-            n_u,
-            10,
-            wall_mat,
-            0.0,
-        );
+        let annex_here = annexes.get(&k).copied();
+        let left_open = annex_here.filter(|a| a.side < 0.0).map(|a| (a.v0, a.v1, a.open_top));
+        let right_open = annex_here.filter(|a| a.side > 0.0).map(|a| (a.v0, a.v1, a.open_top));
+        closure_wall_face_opening(&mut out, seed, frame, u_lo, n_u, theme.wall, f0, f1, floor_y, cy, left_open);
+        closure_wall_face_opening(&mut out, seed, frame, u_hi, neg_u, theme.wall, f0, f1, floor_y, cy, right_open);
+        closure_wall_face_opening(&mut out, seed, frame, outer_lo, neg_u, theme.wall, f0, f1, floor_y, cy, left_open);
+        closure_wall_face_opening(&mut out, seed, frame, outer_hi, n_u, theme.wall, f0, f1, floor_y, cy, right_open);
+        if let Some(a) = annex_here {
+            let inward_side = -a.side;
+            let uw0 = a.wall_u;
+            let uw1 = a.outer_u;
+            let (uw_min, uw_max) = if uw0 <= uw1 { (uw0, uw1) } else { (uw1, uw0) };
+            // Opening reveals through the thick side wall.
+            push(&mut out, [wp(uw_min, a.v0, floor_y), wp(uw_max, a.v0, floor_y), wp(uw_max, a.v0, a.open_top), wp(uw_min, a.v0, a.open_top)], n_v, 14, rib_material, 0.0);
+            push(&mut out, [wp(uw_min, a.v1, floor_y), wp(uw_max, a.v1, floor_y), wp(uw_max, a.v1, a.open_top), wp(uw_min, a.v1, a.open_top)], neg_v, 14, rib_material, 0.0);
+            push(&mut out, [wp(uw_min, a.v0, a.open_top), wp(uw_max, a.v0, a.open_top), wp(uw_max, a.v1, a.open_top), wp(uw_min, a.v1, a.open_top)], [0.0, -1.0, 0.0], 14, rib_material, 0.0);
+            push(&mut out, [wp(uw_min, a.v0, floor_y), wp(uw_max, a.v0, floor_y), wp(uw_max, a.v1, floor_y), wp(uw_min, a.v1, floor_y)], [0.0, 1.0, 0.0], 1, theme.floor, 0.0);
+            // Annex floor, ceiling, far wall and side walls.
+            let (au0, au1) = if a.outer_u <= a.far_u { (a.outer_u, a.far_u) } else { (a.far_u, a.outer_u) };
+            push(&mut out, [wp(au0, a.v0, floor_y), wp(au1, a.v0, floor_y), wp(au1, a.v1, floor_y), wp(au0, a.v1, floor_y)], [0.0, 1.0, 0.0], 1, theme.floor, 0.0);
+            if has_ceiling {
+                push(&mut out, [wp(au0, a.v0, a.annex_ceil), wp(au1, a.v0, a.annex_ceil), wp(au1, a.v1, a.annex_ceil), wp(au0, a.v1, a.annex_ceil)], [0.0, -1.0, 0.0], 3, theme.ceiling, 0.0);
+            }
+            let far_normal = closure_scale(n_u, inward_side);
+            push(&mut out, [wp(a.far_u, a.v0, floor_y), wp(a.far_u, a.v1, floor_y), wp(a.far_u, a.v1, a.annex_ceil), wp(a.far_u, a.v0, a.annex_ceil)], far_normal, 10, theme.wall, 0.0);
+            push(&mut out, [wp(au0, a.v0, floor_y), wp(au1, a.v0, floor_y), wp(au1, a.v0, a.annex_ceil), wp(au0, a.v0, a.annex_ceil)], n_v, 10, theme.wall, 0.0);
+            push(&mut out, [wp(au0, a.v1, floor_y), wp(au1, a.v1, floor_y), wp(au1, a.v1, a.annex_ceil), wp(au0, a.v1, a.annex_ceil)], neg_v, 10, theme.wall, 0.0);
+            // Annex far wall dressing.
+            let screen_u = a.far_u + inward_side * 0.02;
+            let screen_half = ((a.v1 - a.v0) * 0.22).clamp(0.30, 0.55);
+            let sv = 0.5 * (a.v0 + a.v1);
+            if industrial_world {
+                closure_vent_panel(&mut out, seed, frame, a.far_u, inward_side, a.v0 + 0.18, a.v1 - 0.18, floor_y + 1.45, floor_y + 1.95, theme.accent);
+                push(
+                    &mut out,
+                    [
+                        wp(screen_u, sv - screen_half, floor_y + 1.05),
+                        wp(screen_u, sv + screen_half, floor_y + 1.05),
+                        wp(screen_u, sv + screen_half, floor_y + 1.38),
+                        wp(screen_u, sv - screen_half, floor_y + 1.38),
+                    ],
+                    far_normal,
+                    13,
+                    detail_material(k * 113 + 31),
+                    0.18,
+                );
+                // A low equipment cabinet against the annex side wall.
+                let cab_u0 = if a.outer_u <= a.far_u { a.outer_u + 0.25 } else { a.far_u + 0.25 };
+                let cab_u1 = if a.outer_u <= a.far_u { a.far_u - 0.25 } else { a.outer_u - 0.25 };
+                let cab_v0 = a.v1 - 0.42;
+                let cab_v1 = a.v1 - 0.08;
+                let (cu0, cu1) = if cab_u0 <= cab_u1 { (cab_u0, cab_u1) } else { (cab_u1, cab_u0) };
+                if cu1 - cu0 > 0.4 {
+                    closure_box(&mut out, seed, frame, cu0, cu1, cab_v0, cab_v1, floor_y + 0.05, floor_y + 0.95, rib_material, 17, 0.0);
+                }
+            } else {
+                // Stone/wood annex: emblem slab and a low stone bench/plinth.
+                let feature_mat = seed
+                    .features
+                    .iter()
+                    .find(|f| f.room as usize == theme_index_for(k) && f.support == 1)
+                    .map(|f| f.material)
+                    .filter(|m| (*m as usize) < seed.materials.len())
+                    .unwrap_or(theme.accent);
+                push(
+                    &mut out,
+                    [
+                        wp(screen_u, sv - screen_half, floor_y + 1.12),
+                        wp(screen_u, sv + screen_half, floor_y + 1.12),
+                        wp(screen_u, sv + screen_half, floor_y + 1.78),
+                        wp(screen_u, sv - screen_half, floor_y + 1.78),
+                    ],
+                    far_normal,
+                    15,
+                    feature_mat,
+                    0.0,
+                );
+                let cab_u0 = if a.outer_u <= a.far_u { a.outer_u + 0.25 } else { a.far_u + 0.25 };
+                let cab_u1 = if a.outer_u <= a.far_u { a.far_u - 0.25 } else { a.outer_u - 0.25 };
+                let (cu0, cu1) = if cab_u0 <= cab_u1 { (cab_u0, cab_u1) } else { (cab_u1, cab_u0) };
+                if cu1 - cu0 > 0.4 {
+                    closure_box(&mut out, seed, frame, cu0, cu1, a.v0 + 0.10, a.v0 + 0.55, floor_y, floor_y + 0.62, theme.wall, 10, 0.0);
+                }
+            }
+            if !observed_ceiling_luminaire && has_ceiling {
+                let lu = 0.5 * (a.outer_u + a.far_u);
+                let lv = 0.5 * (a.v0 + a.v1);
+                let half_v = ((a.v1 - a.v0) * 0.10).clamp(0.18, 0.28);
+                let half_u = 0.22f32;
+                let ly = a.annex_ceil - 0.12;
+                push(
+                    &mut out,
+                    [
+                        wp(lu - half_u, lv - half_v, ly),
+                        wp(lu + half_u, lv - half_v, ly),
+                        wp(lu + half_u, lv + half_v, ly),
+                        wp(lu - half_u, lv + half_v, ly),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    8,
+                    lamp_material,
+                    INFERRED_CEILING_LUMINAIRE_EMISSION,
+                );
+                let stem = 0.05f32;
+                closure_box(
+                    &mut out,
+                    seed,
+                    frame,
+                    lu - stem,
+                    lu + stem,
+                    lv - stem,
+                    lv + stem,
+                    ly + 0.02,
+                    a.annex_ceil,
+                    rib_material,
+                    14,
+                    0.0,
+                );
+            }
+        }
+        // Crown trim band per chamber (thinner stone/wood cornice band,
+        // coated painted profile on panel motifs).
+        let trim_scale = if industrial_world { 1.0 } else { 0.55 };
+        let trim_h = ((cy - floor_y) * (0.09 + 0.25 * theme.opening_share.clamp(0.02, 0.6)) * trim_scale).clamp(0.08, 0.42);
+        let trim_y0 = (cy - trim_h).max(floor_y + trim_h * 0.25);
+        if trim_y0 < cy - 1.0e-4 {
+            let trim_material = if industrial_world { theme.accent } else { theme.wall };
+            let trim_proj = (trim_h * 0.65).clamp(0.05, 0.16);
+            let u_out_l = u_lo + trim_inset + trim_proj;
+            let u_out_r = u_hi - trim_inset - trim_proj;
+            push(&mut out, [wp(u_lo + trim_inset, f0, trim_y0), wp(u_lo + trim_inset, f1, trim_y0), wp(u_lo + trim_inset, f1, cy), wp(u_lo + trim_inset, f0, cy)], n_u, 11, trim_material, 0.0);
+            push(&mut out, [wp(u_hi - trim_inset, f0, trim_y0), wp(u_hi - trim_inset, f1, trim_y0), wp(u_hi - trim_inset, f1, cy), wp(u_hi - trim_inset, f0, cy)], neg_u, 11, trim_material, 0.0);
+            push(&mut out, [wp(u_lo + trim_inset, f0, trim_y0), wp(u_lo + trim_inset, f1, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
+            push(&mut out, [wp(u_hi - trim_inset, f0, trim_y0), wp(u_hi - trim_inset, f1, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
+            push(&mut out, [wp(u_out_l, f0, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f1, cy), wp(u_out_l, f0, cy)], neg_u, 11, trim_material, 0.0);
+            push(&mut out, [wp(u_out_r, f0, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f1, cy), wp(u_out_r, f0, cy)], n_u, 11, trim_material, 0.0);
+        }
     }
-    // Inferred crown/trim band derived from the seed frame height and observed
-    // opening share, on both side-wall ceiling junctions. The material is the
-    // observed accent/seed material (role 11 trim shading).
-    let trim_h = ((ceil_y - floor_y) * (0.09 + 0.25 * opening_share))
-        .clamp(0.12, 0.42);
-    let trim_material = room.map(|r| r.accent).unwrap_or(mat_wall_dark);
-    let trim_y0 = (ceil_y - trim_h).max(floor_y + trim_h * 0.25);
-    let trim_inset = 0.012;
-    if trim_y0 < ceil_y - 1.0e-4 {
-        push(
-            [
-                wp(u_lo + trim_inset, v_lo, trim_y0),
-                wp(u_lo + trim_inset, v_hi, trim_y0),
-                wp(u_lo + trim_inset, v_hi, ceil_y),
-                wp(u_lo + trim_inset, v_lo, ceil_y),
-            ],
-            n_u,
-            11,
-            trim_material,
-            0.0,
-        );
-        push(
-            [
-                wp(u_hi - trim_inset, v_lo, trim_y0),
-                wp(u_hi - trim_inset, v_hi, trim_y0),
-                wp(u_hi - trim_inset, v_hi, ceil_y),
-                wp(u_hi - trim_inset, v_lo, ceil_y),
-            ],
-            [-n_u[0], 0.0, -n_u[2]],
-            11,
-            trim_material,
-            0.0,
-        );
-        // Projecting cornice profile: underside soffit and inner fascia give
-        // the trim an architectural read instead of a flat wall stripe.
-        let trim_proj = (trim_h * 0.65).clamp(0.05, 0.16);
-        let u_out_l = u_lo + trim_inset + trim_proj;
-        let u_out_r = u_hi - trim_inset - trim_proj;
-        push(
-            [
-                wp(u_lo + trim_inset, v_lo, trim_y0),
-                wp(u_lo + trim_inset, v_hi, trim_y0),
-                wp(u_out_l, v_hi, trim_y0),
-                wp(u_out_l, v_lo, trim_y0),
-            ],
-            [0.0, -1.0, 0.0],
-            11,
-            trim_material,
-            0.0,
-        );
-        push(
-            [
-                wp(u_hi - trim_inset, v_lo, trim_y0),
-                wp(u_hi - trim_inset, v_hi, trim_y0),
-                wp(u_out_r, v_hi, trim_y0),
-                wp(u_out_r, v_lo, trim_y0),
-            ],
-            [0.0, -1.0, 0.0],
-            11,
-            trim_material,
-            0.0,
-        );
-        push(
-            [
-                wp(u_out_l, v_lo, trim_y0),
-                wp(u_out_l, v_hi, trim_y0),
-                wp(u_out_l, v_hi, ceil_y),
-                wp(u_out_l, v_lo, ceil_y),
-            ],
-            [-n_u[0], 0.0, -n_u[2]],
-            11,
-            trim_material,
-            0.0,
-        );
-        push(
-            [
-                wp(u_out_r, v_lo, trim_y0),
-                wp(u_out_r, v_hi, trim_y0),
-                wp(u_out_r, v_hi, ceil_y),
-                wp(u_out_r, v_lo, ceil_y),
-            ],
-            n_u,
-            11,
-            trim_material,
-            0.0,
-        );
+    // Solid end walls at the window extremes.
+    for (k, at_end) in [(first_k, false), (last_k, true)] {
+        let theme = theme_for(k);
+        let hw = room_half_w(k);
+        let u_lo = u_center - hw;
+        let u_hi = u_center + hw;
+        let cy = room_ceil(k);
+        let v = if at_end { wall_v(k + 1) } else { wall_v(k) };
+        let normal = if at_end { neg_v } else { n_v };
+        push(&mut out, [wp(u_lo, v, floor_y), wp(u_hi, v, floor_y), wp(u_hi, v, cy), wp(u_lo, v, cy)], normal, 10, theme.wall, 0.0);
     }
-    // Portal/bay walls at seed-frame pitch intervals with openings derived
-    // from the observed opening share (no fixed template door constants).
-    // Each partition is a thick slab with a segmental arched opening, splayed
-    // angled reveals and a metal intrados, so doorways have real depth and
-    // curved/angled geometry instead of zero-thickness rectangles.
-    let door_half = (half_w * (2.0 * opening_share).sqrt().clamp(0.25, 0.75))
-        .clamp(0.35, half_w * 0.65);
-    let door_top = floor_y
-        + (ceil_y - floor_y) * (1.0 - opening_share - 0.16).clamp(0.55, 0.82);
-    let portal_normal = [-n_v[0], 0.0, -n_v[2]];
-    let door_l = u_center - door_half;
-    let door_r = u_center + door_half;
-    let wall_thickness = (bay_pitch * 0.065).clamp(0.34, 0.48);
-    let arch_rise = (height * 0.105).clamp(0.45, 0.95);
-    let shoulder = (door_top - arch_rise).max(floor_y + height * 0.50);
-    let arch_segments = 8usize;
-    let arch_points: Vec<[f32; 2]> = (0..=arch_segments)
-        .map(|index| {
-            let theta = std::f32::consts::PI
-                * (1.0 - index as f32 / arch_segments as f32);
-            [
-                u_center + door_half * theta.cos(),
-                shoulder + arch_rise * theta.sin(),
-            ]
-        })
-        .collect();
-    for k in k_min..=k_max {
-        let v_wall = v_anchor + k as f32 * bay_pitch;
-        if v_wall < v_lo || v_wall > v_hi {
+    // Interior thick partition slabs and arched portals between chambers.
+    for &k in &room_ks {
+        if k == first_k {
             continue;
         }
-        let bay_wall = theme_for(k).wall;
-        let v_front = v_wall - wall_thickness * 0.5;
-        let v_back = v_wall + wall_thickness * 0.5;
-        for (v_face, face_normal) in [(v_front, portal_normal), (v_back, n_v)] {
+        let prev = k - 1;
+        let t_prev = theme_for(prev);
+        let t_cur = theme_for(k);
+        let vw = wall_v(k);
+        let v_front = vw - wall_thickness * 0.5;
+        let v_back = vw + wall_thickness * 0.5;
+        let hw_prev = room_half_w(prev);
+        let hw_cur = room_half_w(k);
+        let u_lo = (u_center - hw_prev).min(u_center - hw_cur);
+        let u_hi = (u_center + hw_prev).max(u_center + hw_cur);
+        let cy_prev = room_ceil(prev);
+        let cy_cur = room_ceil(k);
+        let top = cy_prev.max(cy_cur);
+        let min_cy = cy_prev.min(cy_cur);
+        let opening = 0.5 * (t_prev.opening_share + t_cur.opening_share).clamp(0.02, 0.6);
+        let base_hw = hw_prev.min(hw_cur);
+        let min_h = (min_cy - floor_y).max(1.2);
+        // Three portal relations alternate around the facility: open ceiling-
+        // transition bays, wide low-arch bays and narrower segmental arches.
+        let portal_kind = k.rem_euclid(3);
+        let open_portal = portal_kind == 1;
+        let wide_arch = portal_kind == 2;
+        let door_half = if open_portal {
+            base_hw
+        } else if wide_arch {
+            (base_hw * 0.64).clamp(0.5, base_hw * 0.72)
+        } else {
+            (base_hw * (2.0 * opening).sqrt().clamp(0.25, 0.68)).clamp(0.35, base_hw * 0.55)
+        };
+        let door_top = if open_portal {
+            min_cy
+        } else {
+            floor_y + min_h * (1.0 - opening - 0.16).clamp(0.55, 0.82)
+        };
+        let arch_rise = if open_portal || !industrial_world {
+            0.0
+        } else if wide_arch {
+            (min_h * 0.085).clamp(0.32, 0.70)
+        } else {
+            (min_h * 0.105).clamp(0.45, 0.95)
+        };
+        let shoulder = (door_top - arch_rise).max(floor_y + min_h * 0.50);
+        let arch_segments = if open_portal || arch_rise <= 1.0e-4 { 0usize } else { 8usize };
+        let arch_points: Vec<[f32; 2]> = if arch_segments == 0 {
+            vec![[u_center - door_half, door_top], [u_center + door_half, door_top]]
+        } else {
+            (0..=arch_segments)
+                .map(|index| {
+                    let theta = std::f32::consts::PI * (1.0 - index as f32 / arch_segments as f32);
+                    [u_center + door_half * theta.cos(), shoulder + arch_rise * theta.sin()]
+                })
+                .collect()
+        };
+        let door_l = u_center - door_half;
+        let door_r = u_center + door_half;
+        for (v_face, face_normal, wall_mat) in [
+            (v_front, neg_v, t_prev.wall),
+            (v_back, n_v, t_cur.wall),
+        ] {
             if door_l > u_lo + 1.0e-4 {
-                push(
-                    [
-                        wp(u_lo, v_face, floor_y),
-                        wp(door_l, v_face, floor_y),
-                        wp(door_l, v_face, ceil_y),
-                        wp(u_lo, v_face, ceil_y),
-                    ],
-                    face_normal,
-                    10,
-                    bay_wall,
-                    0.0,
-                );
+                push(&mut out, [wp(u_lo, v_face, floor_y), wp(door_l, v_face, floor_y), wp(door_l, v_face, top), wp(u_lo, v_face, top)], face_normal, 10, wall_mat, 0.0);
             }
             if door_r < u_hi - 1.0e-4 {
-                push(
-                    [
-                        wp(door_r, v_face, floor_y),
-                        wp(u_hi, v_face, floor_y),
-                        wp(u_hi, v_face, ceil_y),
-                        wp(door_r, v_face, ceil_y),
-                    ],
-                    face_normal,
-                    10,
-                    bay_wall,
-                    0.0,
-                );
+                push(&mut out, [wp(door_r, v_face, floor_y), wp(u_hi, v_face, floor_y), wp(u_hi, v_face, top), wp(door_r, v_face, top)], face_normal, 10, wall_mat, 0.0);
             }
-            for i in 0..arch_segments {
-                let [u0, y0] = arch_points[i];
-                let [u1, y1] = arch_points[i + 1];
-                if ceil_y - y0.max(y1) > 1.0e-4 {
-                    push(
-                        [
-                            wp(u0, v_face, y0),
-                            wp(u1, v_face, y1),
-                            wp(u1, v_face, ceil_y),
-                            wp(u0, v_face, ceil_y),
-                        ],
-                        face_normal,
-                        10,
-                        bay_wall,
-                        0.0,
-                    );
+            if open_portal || arch_segments == 0 {
+                if top - door_top > 1.0e-4 {
+                    push(&mut out, [wp(door_l, v_face, door_top), wp(door_r, v_face, door_top), wp(door_r, v_face, top), wp(door_l, v_face, top)], face_normal, 10, wall_mat, 0.0);
                 }
-            }
-        }
-        // Vertical jamb reveals and curved arch intrados across the wall
-        // thickness, in the dark structural metal p-set.
-        push(
-            [
-                wp(door_l, v_front, floor_y),
-                wp(door_l, v_front, shoulder),
-                wp(door_l, v_back, shoulder),
-                wp(door_l, v_back, floor_y),
-            ],
-            n_u,
-            14,
-            rib_material,
-            0.0,
-        );
-        push(
-            [
-                wp(door_r, v_front, floor_y),
-                wp(door_r, v_front, shoulder),
-                wp(door_r, v_back, shoulder),
-                wp(door_r, v_back, floor_y),
-            ],
-            [-n_u[0], 0.0, -n_u[2]],
-            14,
-            rib_material,
-            0.0,
-        );
-        for i in 0..arch_segments {
-            let [u0, y0] = arch_points[i];
-            let [u1, y1] = arch_points[i + 1];
-            let p0 = wp(u0, v_front, y0);
-            let p1 = wp(u1, v_front, y1);
-            let p2 = wp(u1, v_back, y1);
-            let p3 = wp(u0, v_back, y0);
-            let edge = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-            let thick = [p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]];
-            let mut normal = normalize3(cross3(edge, thick));
-            let mid_u = 0.5 * (u0 + u1);
-            let mid_y = 0.5 * (y0 + y1);
-            let inward = [
-                axis_u[0] * (u_center - mid_u),
-                shoulder - mid_y,
-                axis_u[2] * (u_center - mid_u),
-            ];
-            if normal[0] * inward[0] + normal[1] * inward[1] + normal[2] * inward[2] < 0.0 {
-                normal = [-normal[0], -normal[1], -normal[2]];
-            }
-            push([p0, p1, p2, p3], normal, 14, rib_material, 0.0);
-        }
-    }
-    // Structural rhythm and surface dressing from the seed's own material
-    // p-sets and feature records: ribbed columns/beams, seed-material display
-    // panels and hanging accent banners. Geometry is inferred closure; colours
-    // and micro-forms come only from seed materials/features.
-    // Structural members use the observed wall material p-set (spatial mode,
-    // no colour threshold). Display panels are an underdetermined colour slot:
-    // sample the seed's material p-sets uniformly by deterministic hash; no
-    // palette-hue selection.
-    let banner_material = seed
-        .features
-        .iter()
-        .filter(|feature| feature.support == 1)
-        .max_by(|a, b| a.weight.total_cmp(&b.weight))
-        .map(|feature| feature.material)
-        .filter(|material| (*material as usize) < seed.materials.len())
-        .unwrap_or(trim_material);
-    let column_radius = (bay_pitch * 0.070).clamp(0.34, 0.46);
-    let column_inset = (half_w * 0.46).clamp(1.80, 2.60);
-    let column_u_l = u_lo + column_inset;
-    let column_u_r = u_hi - column_inset;
-    let column_sides = 12usize;
-    let beam_half_v = (bay_pitch * 0.055).clamp(0.18, 0.34);
-    let beam_depth = (height * 0.045).clamp(0.18, 0.36);
-    let beam_y_bot = ceil_y - beam_depth;
-    let screen_half_v = (bay_pitch * 0.095).clamp(0.45, 0.85);
-    let screen_half_h = (height * 0.045).clamp(0.26, 0.46);
-    let screen_y = floor_y + height * 0.34;
-    let frame_pad = 0.055;
-    let banner_half_u = (bay_pitch * 0.055).clamp(0.16, 0.34);
-    let banner_half_h = (height * 0.10).clamp(0.32, 1.00);
-    let banner_y = floor_y + height * 0.60;
-    let part_screen_half_u = (bay_pitch * 0.085).clamp(0.35, 0.65);
-    let part_screen_half_h = (height * 0.052).clamp(0.30, 0.50);
-    let part_screen_y = floor_y + height * 0.31;
-    let neg_u = [-n_u[0], 0.0, -n_u[2]];
-    let neg_v = [-n_v[0], 0.0, -n_v[2]];
-    for k in k_min..=k_max {
-        let v_wall = v_anchor + k as f32 * bay_pitch;
-        let v_mid = v_wall + bay_pitch * 0.5;
-        // Mid-bay ribbed columns and ceiling cross-beams.
-        if v_mid >= v_lo && v_mid <= v_hi {
-            // Twelve-sided ribbed columns: faceted cylindrical geometry with
-            // real curved silhouette instead of square box posts.
-            for center_u in [column_u_l, column_u_r] {
-                for side in 0..column_sides {
-                    let a0 = std::f32::consts::TAU * side as f32 / column_sides as f32;
-                    let a1 = std::f32::consts::TAU * (side + 1) as f32 / column_sides as f32;
-                    let u0 = center_u + column_radius * a0.cos();
-                    let v0 = v_mid + column_radius * a0.sin();
-                    let u1 = center_u + column_radius * a1.cos();
-                    let v1 = v_mid + column_radius * a1.sin();
-                    let amid = 0.5 * (a0 + a1);
-                    let normal = normalize3([
-                        n_u[0] * amid.cos() + n_v[0] * amid.sin(),
-                        0.0,
-                        n_u[2] * amid.cos() + n_v[2] * amid.sin(),
-                    ]);
-                    push(
-                        [
-                            wp(u0, v0, floor_y),
-                            wp(u1, v1, floor_y),
-                            wp(u1, v1, ceil_y),
-                            wp(u0, v0, ceil_y),
-                        ],
-                        normal,
-                        14,
-                        rib_material,
-                        0.0,
-                    );
-                }
-            }
-            if has_ceiling && beam_y_bot > floor_y + 0.5 {
-                let bv0 = v_mid - beam_half_v;
-                let bv1 = v_mid + beam_half_v;
-                push(
-                    [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_lo, bv1, beam_y_bot)],
-                    [0.0, -1.0, 0.0],
-                    14,
-                    rib_material,
-                    0.0,
-                );
-                push(
-                    [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv0, ceil_y), wp(u_lo, bv0, ceil_y)],
-                    neg_v,
-                    14,
-                    rib_material,
-                    0.0,
-                );
-                push(
-                    [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, ceil_y), wp(u_lo, bv1, ceil_y)],
-                    n_v,
-                    14,
-                    rib_material,
-                    0.0,
-                );
-            }
-        }
-        // Side-wall display panels (alternating seed accent material p-sets).
-        let v_screen = v_wall + bay_pitch * 0.26;
-        if v_screen >= v_lo + screen_half_v && v_screen <= v_hi - screen_half_v {
-            let sy0 = screen_y - screen_half_h;
-            let sy1 = screen_y + screen_half_h;
-            let sv0 = v_screen - screen_half_v;
-            let sv1 = v_screen + screen_half_v;
-            for (side, wall_u, normal) in [
-                (0usize, u_lo, n_u),
-                (1usize, u_hi, neg_u),
-            ] {
-                let inward = if normal == n_u { 1.0f32 } else { -1.0f32 };
-                let uf = wall_u + inward * 0.030;
-                let us = wall_u + inward * 0.050;
-                let fv0 = sv0 - frame_pad;
-                let fv1 = sv1 + frame_pad;
-                let fy0 = sy0 - frame_pad;
-                let fy1 = sy1 + frame_pad;
-                push(
-                    [wp(uf, fv0, fy0), wp(uf, fv1, fy0), wp(uf, fv1, fy1), wp(uf, fv0, fy1)],
-                    normal,
-                    14,
-                    rib_material,
-                    0.0,
-                );
-                let mat = screen_material(k.unsigned_abs() as usize * 2 + side);
-                push(
-                    [wp(us, sv0, sy0), wp(us, sv1, sy0), wp(us, sv1, sy1), wp(us, sv0, sy1)],
-                    normal,
-                    13,
-                    mat,
-                    0.20,
-                );
-            }
-        }
-        // Partition-wall display panels and hanging accent banners (forward
-        // face, so they read during forward motion through the portals).
-        if v_wall >= v_lo && v_wall <= v_hi && door_l > u_lo + 0.5 && door_r < u_hi - 0.5 {
-            let vb = v_wall - wall_thickness * 0.5 - 0.035;
-            let vf = v_wall - wall_thickness * 0.5 - 0.022;
-            for (strip, center_u) in [
-                (0usize, 0.5 * (u_lo + door_l)),
-                (1usize, 0.5 * (door_r + u_hi)),
-            ] {
-                // Lower-mid screen with dark frame.
-                let su0 = (center_u - part_screen_half_u).max(u_lo + 0.25);
-                let su1 = (center_u + part_screen_half_u).min(u_hi - 0.25);
-                let sy0 = (part_screen_y - part_screen_half_h).max(floor_y + 0.7);
-                let sy1 = (part_screen_y + part_screen_half_h).min(ceil_y - 1.2);
-                if su1 - su0 >= 0.30 && sy1 - sy0 >= 0.25 {
-                    let pad = 0.055;
-                    push(
-                        [
-                            wp(su0 - pad, vf, sy0 - pad),
-                            wp(su1 + pad, vf, sy0 - pad),
-                            wp(su1 + pad, vf, sy1 + pad),
-                            wp(su0 - pad, vf, sy1 + pad),
-                        ],
-                        neg_v,
-                        14,
-                        rib_material,
-                        0.0,
-                    );
-                    let mat = screen_material(k.unsigned_abs() as usize * 2 + strip + 1);
-                    push(
-                        [wp(su0, vb, sy0), wp(su1, vb, sy0), wp(su1, vb, sy1), wp(su0, vb, sy1)],
-                        neg_v,
-                        13,
-                        mat,
-                        0.20,
-                    );
-                }
-                // High hanging accent banner.
-                let u0 = (center_u - banner_half_u).max(u_lo + 0.06);
-                let u1 = (center_u + banner_half_u).min(u_hi - 0.06);
-                if u1 - u0 >= 0.20 {
-                    let y0 = (banner_y - banner_half_h).max(floor_y + 0.45);
-                    let y1 = (banner_y + banner_half_h).min(ceil_y - 0.45);
-                    if y1 - y0 >= 0.30 {
-                        push(
-                            [wp(u0, vb, y0), wp(u1, vb, y0), wp(u1, vb, y1), wp(u0, vb, y1)],
-                            neg_v,
-                            15,
-                            banner_material,
-                            0.0,
-                        );
+            } else {
+                for i in 0..arch_segments {
+                    let [u0, y0] = arch_points[i];
+                    let [u1, y1] = arch_points[i + 1];
+                    if top - y0.max(y1) > 1.0e-4 {
+                        push(&mut out, [wp(u0, v_face, y0), wp(u1, v_face, y1), wp(u1, v_face, top), wp(u0, v_face, top)], face_normal, 10, wall_mat, 0.0);
                     }
                 }
             }
         }
-    }
-    // When the seed carries no observed rooms or features, the closure is
-    // underdetermined; add seed-derived side-wall luminaires from the frame
-    // geometry so the inferred corridor is visibly lit. Labelled
-    // InferredClosure like every other closure quad.
-    let observed_ceiling_luminaire = seed
-        .features
-        .iter()
-        .any(|feature| feature.support == 2 && feature.emission > 0.1);
-    if !observed_ceiling_luminaire && half_w > 0.05 {
-        let lamp_material = seed
-            .materials
-            .iter()
-            .enumerate()
-            .max_by(|(_, a), (_, b)| {
-                let la = 0.2126 * a.albedo[0] + 0.7152 * a.albedo[1] + 0.0722 * a.albedo[2];
-                let lb = 0.2126 * b.albedo[0] + 0.7152 * b.albedo[1] + 0.0722 * b.albedo[2];
-                la.total_cmp(&lb)
-            })
-            .map(|(index, _)| index as u16)
-            .unwrap_or(wall_material);
-        let lamp_half_w = (bay_pitch * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.12, 0.34);
-        let lamp_half_h = ((ceil_y - floor_y) * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.12, 0.34);
-        let lamp_y = floor_y + (ceil_y - floor_y) * 0.42;
-        let inset = 0.018;
-        for k in k_min..=k_max {
-            let v = v_anchor + k as f32 * bay_pitch;
-            if v < v_lo || v > v_hi {
+        // Threshold floor between the two room finishes under the slab.
+        push(&mut out, [wp(u_lo, v_front, floor_y), wp(u_hi, v_front, floor_y), wp(u_hi, v_back, floor_y), wp(u_lo, v_back, floor_y)], [0.0, 1.0, 0.0], 1, t_prev.floor, 0.0);
+        let reveal_role = if industrial_world { 14 } else { 10 };
+        let reveal_mat = if industrial_world { rib_material } else { t_prev.wall };
+        if open_portal {
+            // Open bay: a structural header beam and soffit close the height
+            // change; no wall blocks the sightline between chambers.
+            if door_l > u_lo + 1.0e-4 {
+                push(&mut out, [wp(door_l, v_front, floor_y), wp(door_l, v_front, top), wp(door_l, v_back, top), wp(door_l, v_back, floor_y)], n_u, reveal_role, reveal_mat, 0.0);
+            }
+            if door_r < u_hi - 1.0e-4 {
+                push(&mut out, [wp(door_r, v_front, floor_y), wp(door_r, v_front, top), wp(door_r, v_back, top), wp(door_r, v_back, floor_y)], neg_u, reveal_role, reveal_mat, 0.0);
+            }
+            let beam_h = 0.20f32;
+            closure_box(
+                &mut out,
+                seed,
+                frame,
+                door_l,
+                door_r,
+                v_front - 0.04,
+                v_back + 0.04,
+                (door_top - beam_h).max(floor_y + 1.8),
+                door_top,
+                reveal_mat,
+                reveal_role,
+                0.0,
+            );
+            if top - door_top > 1.0e-4 {
+                push(&mut out, [wp(u_lo, v_front, door_top), wp(u_hi, v_front, door_top), wp(u_hi, v_back, door_top), wp(u_lo, v_back, door_top)], [0.0, -1.0, 0.0], reveal_role, reveal_mat, 0.0);
+            }
+        } else {
+            // Jamb reveals and intrados across the slab thickness. Stone/wood
+            // closure uses a flat post-and-lintel opening; industrial panel
+            // closure carries the segmental arch.
+            push(&mut out, [wp(door_l, v_front, floor_y), wp(door_l, v_front, shoulder), wp(door_l, v_back, shoulder), wp(door_l, v_back, floor_y)], n_u, reveal_role, reveal_mat, 0.0);
+            push(&mut out, [wp(door_r, v_front, floor_y), wp(door_r, v_front, shoulder), wp(door_r, v_back, shoulder), wp(door_r, v_back, floor_y)], neg_u, reveal_role, reveal_mat, 0.0);
+            if arch_segments == 0 {
+                push(&mut out, [wp(door_l, v_front, door_top), wp(door_r, v_front, door_top), wp(door_r, v_back, door_top), wp(door_l, v_back, door_top)], [0.0, -1.0, 0.0], reveal_role, reveal_mat, 0.0);
+            } else {
+                for i in 0..arch_segments {
+                    let [u0, y0] = arch_points[i];
+                    let [u1, y1] = arch_points[i + 1];
+                    let p0 = wp(u0, v_front, y0);
+                    let p1 = wp(u1, v_front, y1);
+                    let p2 = wp(u1, v_back, y1);
+                    let p3 = wp(u0, v_back, y0);
+                    let mid_u = 0.5 * (u0 + u1);
+                    let mid_y = 0.5 * (y0 + y1);
+                    let inward = [n_u[0] * (u_center - mid_u), shoulder - mid_y, n_u[2] * (u_center - mid_u)];
+                    closure_quad_hint(&mut out, seed, [p0, p1, p2, p3], inward, 14, rib_material, 0.0);
+                }
+            }
+        }
+        // Display panel and hanging accent banner on the approaching face,
+        // placed in both side strips when width permits.
+        let vb = v_front - 0.022;
+        let vf = v_front - 0.035;
+        let strip_centers = [0.5 * (u_lo + door_l), 0.5 * (door_r + u_hi)];
+        for (strip, center_u) in strip_centers.into_iter().enumerate() {
+            let strip_half = 0.5 * if strip == 0 { door_l - u_lo } else { u_hi - door_r };
+            if strip_half < 0.55 {
                 continue;
             }
-            // Side-wall luminaires sit mid-bay away from the partition slabs;
-            // placing them on the bay boundary buried half the fixture inside
-            // the thick wall.
-            let v_side = v + bay_pitch * 0.74;
-            if v_side >= v_lo + lamp_half_w && v_side <= v_hi - lamp_half_w {
-                let v0 = v_side - lamp_half_w;
-                let v1 = v_side + lamp_half_w;
-                let y0 = lamp_y - lamp_half_h;
-                let y1 = lamp_y + lamp_half_h;
-                push(
-                    [
-                        wp(u_lo + inset, v0, y0),
-                        wp(u_lo + inset, v1, y0),
-                        wp(u_lo + inset, v1, y1),
-                        wp(u_lo + inset, v0, y1),
-                    ],
-                    n_u,
-                    8,
-                    lamp_material,
-                    INFERRED_LUMINAIRE_EMISSION,
+            let part_screen_half_u = (strip_half * 0.65).clamp(0.25, 0.62);
+            let part_screen_half_h = ((min_cy - floor_y) * 0.07).clamp(0.26, 0.48);
+            let center_y = floor_y + (min_cy - floor_y) * 0.33;
+            let su0 = center_u - part_screen_half_u;
+            let su1 = center_u + part_screen_half_u;
+            let sy0 = center_y - part_screen_half_h;
+            let sy1 = center_y + part_screen_half_h;
+            let pad = 0.055;
+            let screen_mat = if industrial_world {
+                detail_material(k * 41 + strip as i32)
+            } else {
+                seed.features
+                    .iter()
+                    .find(|f| f.room as usize == theme_index_for(prev) && f.support == 1)
+                    .map(|f| f.material)
+                    .filter(|m| (*m as usize) < seed.materials.len())
+                    .unwrap_or(t_prev.accent)
+            };
+            let screen_em = if industrial_world { 0.20 } else { 0.10 };
+            let _ = (screen_mat, screen_em);
+            if industrial_world {
+                push(&mut out, [wp(su0 - pad, vf, sy0 - pad), wp(su1 + pad, vf, sy0 - pad), wp(su1 + pad, vf, sy1 + pad), wp(su0 - pad, vf, sy1 + pad)], neg_v, 14, rib_material, 0.0);
+                push(&mut out, [wp(su0, vb, sy0), wp(su1, vb, sy0), wp(su1, vb, sy1), wp(su0, vb, sy1)], neg_v, 13, screen_mat, screen_em);
+            }
+            let banner_half_u = (strip_half * 0.38).clamp(0.14, 0.32);
+            let banner_y = floor_y + (min_cy - floor_y) * 0.62;
+            let banner_half_h = ((min_cy - floor_y) * 0.12).clamp(0.28, 0.85);
+            let bu0 = center_u - banner_half_u;
+            let bu1 = center_u + banner_half_u;
+            let by0 = banner_y - banner_half_h;
+            let by1 = banner_y + banner_half_h;
+            if strip_half > 0.7 && by1 - by0 > 0.3 {
+                let mat = seed
+                    .features
+                    .iter()
+                    .filter(|feature| feature.support == 1)
+                    .max_by(|a, b| a.weight.total_cmp(&b.weight))
+                    .map(|feature| feature.material)
+                    .filter(|material| (*material as usize) < seed.materials.len())
+                    .unwrap_or(t_prev.accent);
+                push(&mut out, [wp(bu0, vb, by0), wp(bu1, vb, by0), wp(bu1, vb, by1), wp(bu0, vb, by1)], neg_v, 15, mat, 0.0);
+            }
+        }
+    }
+    // Chamber structure, machinery, vents and luminaires.
+    for &k in &room_ks {
+        let theme = theme_for(k);
+        let v0 = wall_v(k);
+        let v1 = wall_v(k + 1);
+        let f0 = if k == first_k { v0 } else { v0 + wall_thickness * 0.5 };
+        let f1 = if k == last_k { v1 } else { v1 - wall_thickness * 0.5 };
+        let room_len = (v1 - v0).max(1.0);
+        let v_mid = 0.5 * (v0 + v1);
+        let hw = room_half_w(k);
+        let u_lo = u_center - hw;
+        let u_hi = u_center + hw;
+        let cy = room_ceil(k);
+        let room_h = (cy - floor_y).max(1.0);
+        // Structural columns and ceiling beam per chamber.
+        let column_radius = (hw * 0.095).clamp(0.34, 0.54);
+        let column_inset = (hw * 0.52).max(0.75).min((hw - 0.85).max(0.75));
+        let column_u_l = u_center - column_inset;
+        let column_u_r = u_center + column_inset;
+        let column_sides = 12usize;
+        let free_columns = industrial_world && hw >= 2.1;
+        if free_columns {
+        for center_u in [column_u_l, column_u_r] {
+            for side in 0..column_sides {
+                let a0 = std::f32::consts::TAU * side as f32 / column_sides as f32;
+                let a1 = std::f32::consts::TAU * (side + 1) as f32 / column_sides as f32;
+                let u0 = center_u + column_radius * a0.cos();
+                let v0c = v_mid + column_radius * a0.sin();
+                let u1 = center_u + column_radius * a1.cos();
+                let v1c = v_mid + column_radius * a1.sin();
+                let amid = 0.5 * (a0 + a1);
+                let normal = closure_normalize([
+                    n_u[0] * amid.cos() + n_v[0] * amid.sin(),
+                    0.0,
+                    n_u[2] * amid.cos() + n_v[2] * amid.sin(),
+                ]);
+                push(&mut out, [wp(u0, v0c, floor_y), wp(u1, v1c, floor_y), wp(u1, v1c, cy), wp(u0, v0c, cy)], normal, 14, if industrial_world { rib_material } else { theme.wall }, 0.0);
+            }
+        }
+        }
+        // Colored LED bands on one column face (industrial panel motifs only).
+        if free_columns && industrial_world {
+        let led_center_u = if cell_hash01(seed, k, 23, 57) > 0.5 { column_u_l } else { column_u_r };
+        for row in 0..3 {
+            let y = floor_y + room_h * (0.42 + 0.11 * row as f32);
+            if y + 0.1 > cy - 0.4 {
+                break;
+            }
+            let radius = column_radius + 0.012;
+            for side in 0..8usize {
+                let a0 = std::f32::consts::TAU * side as f32 / 8.0;
+                let a1 = std::f32::consts::TAU * (side + 1) as f32 / 8.0;
+                if side % 2 == 1 {
+                    continue;
+                }
+                let p0 = wp(led_center_u + radius * a0.cos(), v_mid + radius * a0.sin(), y - 0.055);
+                let p1 = wp(led_center_u + radius * a1.cos(), v_mid + radius * a1.sin(), y - 0.055);
+                let p2 = wp(led_center_u + radius * a1.cos(), v_mid + radius * a1.sin(), y + 0.055);
+                let p3 = wp(led_center_u + radius * a0.cos(), v_mid + radius * a0.sin(), y + 0.055);
+                let amid = 0.5 * (a0 + a1);
+                let normal = closure_normalize([
+                    n_u[0] * amid.cos() + n_v[0] * amid.sin(),
+                    0.0,
+                    n_u[2] * amid.cos() + n_v[2] * amid.sin(),
+                ]);
+                push(&mut out, [p0, p1, p2, p3], normal, 13, detail_material(k * 59 + row as i32 * 7 + side as i32), 0.15);
+            }
+        }
+        }
+        if has_ceiling && room_h > 1.2 {
+            let beam_depth = (room_h * 0.045).clamp(0.18, 0.36);
+            let beam_y_bot = cy - beam_depth;
+            let beam_half_v = (room_len * 0.045).clamp(0.18, 0.34);
+            let bv0 = v_mid - beam_half_v;
+            let bv1 = v_mid + beam_half_v;
+            push(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_lo, bv1, beam_y_bot)], [0.0, -1.0, 0.0], 14, rib_material, 0.0);
+            push(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv0, cy), wp(u_lo, bv0, cy)], neg_v, 14, rib_material, 0.0);
+            push(&mut out, [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, cy), wp(u_lo, bv1, cy)], n_v, 14, rib_material, 0.0);
+        }
+        // Curved overhead service duct running beside the monitor wall.
+        if industrial_world && has_ceiling && room_h > 2.2 {
+            let duct_u = u_center - pylon_side_for(k) * (hw - 0.72);
+            let duct_y = cy - 0.40;
+            let da = wp(duct_u, f0 + 0.22, duct_y);
+            let db = wp(duct_u, f1 - 0.22, duct_y);
+            closure_tube(&mut out, seed, da, db, 0.115, 12, rib_material, 17, 0.0);
+        }
+        // Central ribbed service pylon with the sloped console deck wrapped
+        // at its base. Placement, size and accent material read the observed
+        // support-anchored feature records for this room motif.
+        let theme_idx = theme_index_for(k);
+        let floor_feature = feature_for(theme_idx, 0);
+        let wall_feature = feature_for(theme_idx, 1);
+        let ceiling_feature = feature_for(theme_idx, 2);
+        let bank_side = pylon_side_for(k);
+        let pylon_center_u = if bank_side > 0.0 { column_u_r } else { column_u_l };
+        let bank_inward = -bank_side;
+        let bank_wall_u = pylon_center_u - bank_inward * 0.15;
+        let extent_scale = floor_feature
+            .map(|f| (0.80 + 2.4 * f.half_extent[0].clamp(0.02, 0.20)).clamp(0.80, 1.25))
+            .unwrap_or(1.0);
+        let available = (f1 - f0 - 0.8).max(0.8);
+        let bank_len = ((room_len * 0.40).clamp(2.4, 3.5) * extent_scale)
+            .clamp(1.4, 3.8)
+            .min(available);
+        let bank_margin = bank_len * 0.5 + 0.25;
+        let (bank_lo, bank_hi) = if f1 - f0 > 2.0 * bank_margin {
+            (f0 + bank_margin, f1 - bank_margin)
+        } else {
+            (v_mid, v_mid)
+        };
+        let bank_v = if let Some(f) = floor_feature {
+            (f0 + f.anchor[1].clamp(0.18, 0.82) * room_len).clamp(bank_lo, bank_hi)
+        } else {
+            (v_mid + (cell_hash01(seed, k, 67, 41) - 0.5) * room_len * 0.08)
+                .clamp(bank_lo, bank_hi)
+        };
+        let accent_mat = floor_feature
+            .map(|f| f.material)
+            .filter(|m| (*m as usize) < seed.materials.len())
+            .unwrap_or(theme.accent);
+        if industrial_world {
+            closure_console_bank(
+                &mut out,
+                seed,
+                frame,
+                bank_wall_u,
+                bank_inward,
+                bank_v,
+                bank_len,
+                floor_y,
+                cy,
+                rib_material,
+                accent_mat,
+                k * 97 + 3,
+            );
+        }
+        let stack_side = -bank_side;
+        let stack_wall_u = if stack_side > 0.0 { u_hi } else { u_lo };
+        let stack_inward = -stack_side;
+        let mut stack_v = if let Some(f) = wall_feature {
+            f0 + ((0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len)
+        } else {
+            v_mid + (cell_hash01(seed, k, 71, 43) - 0.5) * room_len * 0.20
+        };
+        if let Some(a) = annexes.get(&k) {
+            // Keep the monitor stack on a clear stretch of wall beside the
+            // annex opening instead of floating inside it.
+            if a.v0 - f0 > 1.55 {
+                stack_v = f0 + 0.78;
+            } else if f1 - a.v1 > 1.55 {
+                stack_v = f1 - 0.78;
+            } else {
+                stack_v = f0 - 10.0;
+            }
+        }
+        if industrial_world && stack_v > f0 + 0.6 && stack_v < f1 - 0.6 {
+            closure_monitor_stack(
+                &mut out,
+                seed,
+                frame,
+                stack_wall_u,
+                stack_inward,
+                stack_v,
+                floor_y,
+                cy,
+                rib_material,
+                k * 101 + 7,
+            );
+        }
+        if industrial_world {
+        // Large louvered wall vents (upper wall) and lower grilles.
+        for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
+            let mut vc = v_mid + if side == 0 { -0.17 } else { 0.17 } * room_len;
+            let mut region_lo = f0 + 0.22;
+            let mut region_hi = f1 - 0.22;
+            if let Some(a) = annexes.get(&k) {
+                let side_sign = if side == 0 { -1.0 } else { 1.0 };
+                if (a.side - side_sign).abs() < 0.5 {
+                    if f1 - a.v1 > a.v0 - f0 {
+                        region_lo = a.v1 + 0.16;
+                        vc = 0.5 * (region_lo + region_hi);
+                    } else {
+                        region_hi = a.v0 - 0.16;
+                        vc = 0.5 * (region_lo + region_hi);
+                    }
+                }
+            }
+            let vent_len = (room_len * 0.24).clamp(1.15, 2.15).min((region_hi - region_lo).max(0.0));
+            let vent_lo = (vc - vent_len * 0.5).max(region_lo);
+            let vent_hi = (vc + vent_len * 0.5).min(region_hi);
+            if vent_hi - vent_lo > 0.5 {
+                closure_vent_panel(
+                    &mut out,
+                    seed,
+                    frame,
+                    wall_u,
+                    inward,
+                    vent_lo,
+                    vent_hi,
+                    floor_y + room_h * 0.60,
+                    floor_y + room_h * 0.82,
+                    theme.accent,
                 );
-                push(
-                    [
-                        wp(u_hi - inset, v0, y0),
-                        wp(u_hi - inset, v1, y0),
-                        wp(u_hi - inset, v1, y1),
-                        wp(u_hi - inset, v0, y1),
-                    ],
-                    [-n_u[0], 0.0, -n_u[2]],
-                    8,
-                    lamp_material,
-                    INFERRED_LUMINAIRE_EMISSION,
+                closure_vent_panel(
+                    &mut out,
+                    seed,
+                    frame,
+                    wall_u,
+                    inward,
+                    vent_lo + 0.2,
+                    vent_hi - 0.2,
+                    floor_y + 0.62,
+                    floor_y + 1.04,
+                    theme.accent,
                 );
             }
+        }
+        }
+        if industrial_world {
+        // Wall conduits/pipes on both sides and one diagonal structural brace.
+        for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
+            let pipe_v = f0 + if side == 0 { 0.34 } else { room_len - 0.34 };
+            let pu = wall_u + inward * 0.14;
+            let pa = wp(pu, pipe_v, floor_y + 0.08);
+            let pb = wp(pu, pipe_v, cy - 0.12);
+            closure_tube(&mut out, seed, pa, pb, 0.072, 10, rib_material, 17, 0.0);
+            let hu = wall_u + inward * 0.13;
+            let hy = cy - 0.46;
+            let ha = wp(hu, f0 + 0.18, hy);
+            let hb = wp(hu, f1 - 0.18, hy);
+            closure_tube(&mut out, seed, ha, hb, 0.062, 10, rib_material, 17, 0.0);
+            // Angled overhead braces from the column heads to the wall plate.
+            let brace_u = if side == 0 { u_lo + 0.18 } else { u_hi - 0.18 };
+            let col_u = if side == 0 { column_u_l } else { column_u_r };
+            let top_a = wp(col_u, v_mid, cy - 0.24);
+            let top_b = wp(brace_u, v_mid, cy - 1.25);
+            closure_strut(&mut out, seed, top_a, top_b, 0.075, 0.11, rib_material, 14, 0.0);
+            // Diagonal brace on the clean wall side near the entry partition.
+            let side_sign = if side == 0 { -1.0 } else { 1.0 };
+            let annex_here = annexes.get(&k).is_some_and(|a| (a.side - side_sign).abs() < 0.5);
+            let brace_side = if !annex_here && (k + side as i32) % 2 == 0 { 1.0 } else { 0.0 };
+            if brace_side > 0.5 {
+                let u_in = wall_u + inward * 0.30;
+                let a = wp(u_in, f0 + 0.48, floor_y + 0.12);
+                let b = wp(u_in, f0 + 1.62, (cy - 0.42).max(floor_y + 1.5));
+                closure_strut(&mut out, seed, a, b, 0.13, 0.20, rib_material, 14, 0.0);
+            }
+        }
+        }
+        if !industrial_world {
+            // Stone/wood closure dressing derived from the room's observed
+            // feature records: wall pilasters, cloth/emblem banners, a low
+            // feature plinth and warm sconces (no consoles or service ducts).
+            let side = bank_side;
+            let wall_u = if side > 0.0 { u_hi } else { u_lo };
+            let inward = -side;
+            let banner_mat = wall_feature
+                .map(|f| f.material)
+                .filter(|m| (*m as usize) < seed.materials.len())
+                .unwrap_or(theme.accent);
+            let banner_v = if let Some(f) = wall_feature {
+                (f0 + f.anchor[1].clamp(0.18, 0.82) * room_len)
+                    .clamp(f0 + 0.75, f1 - 0.75)
+            } else {
+                v_mid
+            };
+            let banner_half = (room_len * 0.12).clamp(0.22, 0.48);
+            let banner_h = (room_h * 0.22).clamp(0.45, 1.15);
+            let banner_y = floor_y + room_h * 0.45;
+            let bu = wall_u + inward * 0.020;
+            let bn = closure_scale(n_u, inward);
+            let b0 = (banner_v - banner_half).max(f0 + 0.28);
+            let b1 = (banner_v + banner_half).min(f1 - 0.28);
+            if b1 - b0 > 0.25 {
+                push(
+                    &mut out,
+                    [
+                        wp(bu, b0, banner_y - banner_h),
+                        wp(bu, b1, banner_y - banner_h),
+                        wp(bu, b1, banner_y + banner_h),
+                        wp(bu, b0, banner_y + banner_h),
+                    ],
+                    bn,
+                    15,
+                    banner_mat,
+                    0.0,
+                );
+                // Central emblem plaque on the banner in the observed room
+                // accent material (contrast, no self-luminous screen).
+                let ec = 0.5 * (b0 + b1);
+                let eh_u = ((b1 - b0) * 0.28).clamp(0.12, 0.28);
+                let eh_y = (banner_h * 0.28).clamp(0.16, 0.36);
+                let eu = bu + inward * 0.012;
+                push(
+                    &mut out,
+                    [
+                        wp(eu, ec - eh_u, banner_y - eh_y),
+                        wp(eu, ec + eh_u, banner_y - eh_y),
+                        wp(eu, ec + eh_u, banner_y + eh_y),
+                        wp(eu, ec - eh_u, banner_y + eh_y),
+                    ],
+                    bn,
+                    15,
+                    theme.accent,
+                    0.0,
+                );
+            }
+            // Stone wall pilasters at both sides of the room.
+            let pil_v = f0 + (room_len * 0.20);
+            let pil_v2 = f1 - (room_len * 0.20);
+            if room_len > 2.6 {
+                for pv in [pil_v, pil_v2] {
+                    for (w_u, inw) in [(u_lo, 1.0f32), (u_hi, -1.0f32)] {
+                        let u0 = w_u;
+                        let u1 = w_u + inw * 0.24;
+                        let (umin, umax) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
+                        closure_box(&mut out, seed, frame, umin, umax, pv - 0.20, pv + 0.20, floor_y, cy, theme.wall, 10, 0.0);
+                    }
+                }
+            }
+            // Floor feature plinth / offering block against the side wall.
+            if let Some(f) = floor_feature {
+                let pv = (f0 + f.anchor[1].clamp(0.22, 0.78) * room_len)
+                    .clamp(f0 + 0.55, f1 - 0.55);
+                let depth = (hw * 0.22).clamp(0.32, 0.55);
+                let u0 = wall_u;
+                let u1 = wall_u + inward * depth;
+                let (umin, umax) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
+                let half_v = (room_len * 0.10).clamp(0.26, 0.44);
+                closure_box(&mut out, seed, frame, umin, umax, pv - half_v, pv + half_v, floor_y, floor_y + 0.72, theme.wall, 10, 0.0);
+                let top_u = wall_u + inward * (depth * 0.55);
+                push(
+                    &mut out,
+                    [
+                        wp(top_u, pv - half_v * 0.65, floor_y + 0.74),
+                        wp(top_u, pv + half_v * 0.65, floor_y + 0.74),
+                        wp(top_u, pv + half_v * 0.65, floor_y + 0.80),
+                        wp(top_u, pv - half_v * 0.65, floor_y + 0.80),
+                    ],
+                    bn,
+                    15,
+                    f.material,
+                    0.0,
+                );
+            }
+        }
+        // Inferred side luminaires and suspended pendant per room.
+        if !observed_ceiling_luminaire {
+            let lamp_half_w = (room_len * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.14, 0.34);
+            let lamp_half_h = (room_h * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.14, 0.34);
+            let lamp_y = floor_y + room_h * 0.58;
+            let inset = 0.018;
+            let v_side = f0 + room_len * 0.80;
+            if v_side >= f0 + lamp_half_w && v_side <= f1 - lamp_half_w {
+                let v0l = v_side - lamp_half_w;
+                let v1l = v_side + lamp_half_w;
+                let y0 = lamp_y - lamp_half_h;
+                let y1 = lamp_y + lamp_half_h;
+                let annex_here = annexes.get(&k).copied();
+                let left_blocked = annex_here.is_some_and(|a| {
+                    a.side < 0.0 && v1l + 0.10 > a.v0 && v0l - 0.10 < a.v1
+                });
+                let right_blocked = annex_here.is_some_and(|a| {
+                    a.side > 0.0 && v1l + 0.10 > a.v0 && v0l - 0.10 < a.v1
+                });
+                if !left_blocked {
+                    push(&mut out, [wp(u_lo + inset, v0l, y0), wp(u_lo + inset, v1l, y0), wp(u_lo + inset, v1l, y1), wp(u_lo + inset, v0l, y1)], n_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
+                }
+                if !right_blocked {
+                    push(&mut out, [wp(u_hi - inset, v0l, y0), wp(u_hi - inset, v1l, y0), wp(u_hi - inset, v1l, y1), wp(u_hi - inset, v0l, y1)], neg_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
+                }
+            }
             if has_ceiling {
-                let ceil_half_u = (half_w * 0.12).clamp(0.22, 0.46);
-                let ceil_half_v = (bay_pitch * 0.085).clamp(0.22, 0.42);
-                // One suspended pendant fixture per bay, alternating either
-                // side of the cross-beam. Lowering the emitter creates a
-                // stronger pool and larger crisp shadows from columns/beams;
-                // a dark ribbed stem joins it to the ceiling.
-                let frac = if k.rem_euclid(2) == 0 { 0.28f32 } else { 0.72f32 };
-                let v_lamp = v + bay_pitch * frac;
-                if v_lamp >= v_lo + ceil_half_v && v_lamp <= v_hi - ceil_half_v {
-                    let suspend = (height * 0.22).clamp(1.2, 2.2);
-                    let lamp_quad_y = ceil_y - suspend;
+                let ceil_half_u = (hw * 0.12).clamp(0.22, 0.46);
+                let ceil_half_v = (room_len * 0.07).clamp(0.22, 0.42);
+                let frac = if k.rem_euclid(2) == 0 { 0.32f32 } else { 0.68f32 };
+                let v_lamp = ceiling_feature
+                    .map(|f| f0 + f.anchor[1].clamp(0.18, 0.82) * room_len)
+                    .unwrap_or(f0 + room_len * frac);
+                if v_lamp >= f0 + ceil_half_v && v_lamp <= f1 - ceil_half_v {
+                    let suspend = (room_h * 0.10).clamp(0.60, 1.10);
+                    let lamp_quad_y = cy - suspend;
                     push(
+                        &mut out,
                         [
                             wp(u_center - ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
                             wp(u_center + ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
@@ -6437,36 +7405,11 @@ fn inferred_surface_closure(
                     let sv0 = v_lamp - stem;
                     let sv1 = v_lamp + stem;
                     let sy0 = lamp_quad_y + 0.03;
-                    let neg_v_dir = [-n_v[0], 0.0, -n_v[2]];
-                    let neg_u_dir = [-n_u[0], 0.0, -n_u[2]];
-                    push(
-                        [wp(su0, sv0, sy0), wp(su1, sv0, sy0), wp(su1, sv0, ceil_y), wp(su0, sv0, ceil_y)],
-                        neg_v_dir,
-                        14,
-                        rib_material,
-                        0.0,
-                    );
-                    push(
-                        [wp(su0, sv1, sy0), wp(su1, sv1, sy0), wp(su1, sv1, ceil_y), wp(su0, sv1, ceil_y)],
-                        n_v,
-                        14,
-                        rib_material,
-                        0.0,
-                    );
-                    push(
-                        [wp(su0, sv0, sy0), wp(su0, sv1, sy0), wp(su0, sv1, ceil_y), wp(su0, sv0, ceil_y)],
-                        neg_u_dir,
-                        14,
-                        rib_material,
-                        0.0,
-                    );
-                    push(
-                        [wp(su1, sv0, sy0), wp(su1, sv1, sy0), wp(su1, sv1, ceil_y), wp(su1, sv0, ceil_y)],
-                        n_u,
-                        14,
-                        rib_material,
-                        0.0,
-                    );
+                    let sy1 = cy;
+                    push(&mut out, [wp(su0, sv0, sy0), wp(su1, sv0, sy0), wp(su1, sv0, sy1), wp(su0, sv0, sy1)], neg_v, 14, rib_material, 0.0);
+                    push(&mut out, [wp(su0, sv1, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su0, sv1, sy1)], n_v, 14, rib_material, 0.0);
+                    push(&mut out, [wp(su0, sv0, sy0), wp(su0, sv1, sy0), wp(su0, sv1, sy1), wp(su0, sv0, sy1)], neg_u, 14, rib_material, 0.0);
+                    push(&mut out, [wp(su1, sv0, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su1, sv0, sy1)], n_u, 14, rib_material, 0.0);
                 }
             }
         }
@@ -9923,15 +10866,87 @@ mod tests {
         assert_eq!(surface_form_descriptor(13, 0), ARCH_FORM_SCREEN);
         assert_eq!(surface_form_descriptor(14, 0), ARCH_FORM_RIB);
         assert_eq!(surface_form_descriptor(15, 0), ARCH_FORM_ACCENT);
+        assert_eq!(surface_form_descriptor(16, 0), ARCH_FORM_VENT);
+        assert_eq!(surface_form_descriptor(17, 0), ARCH_FORM_MACHINE);
     }
 
     #[test]
-    fn inferred_closure_dressing_uses_seed_materials_and_inferred_provenance() {
+    fn inferred_closure_masonry_uses_lintels_and_no_industrial_dressing() {
         let seed = feature_closure_seed();
+        let mut options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        options.arch_fit.half_width = Some(3.2);
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        assert!(!closure.is_empty());
+        // Stone/wood material-form worlds carry no industrial consoles,
+        // screens, vents or sloped arch intrados; openings are post-and-lintel.
+        assert!(!closure.iter().any(|q| q.role == 13));
+        assert!(!closure.iter().any(|q| q.role == 16 || q.role == 17));
+        // No sloped arch-intrados faces (beam/lintel undersides stay flat).
+        let sloped: Vec<_> = closure
+            .iter()
+            .filter(|q| {
+                q.role == 14 && q.normal[1].abs() > 0.08 && q.normal[1].abs() < 0.92
+            })
+            .map(|q| (q.normal, q.corners[0], q.material))
+            .collect();
+        assert!(sloped.is_empty(), "sloped role-14 quads: {sloped:?}");
+        // Feature-driven banners/pilasters/plinth still dress the masonry room.
+        assert!(closure.iter().any(|q| q.role == 15 && q.form == ARCH_FORM_ACCENT));
+    }
+
+    #[test]
+    fn inferred_closure_builds_seed_feature_driven_machinery_and_vent_forms() {
+        let mut seed = feature_closure_seed();
+        for material in &mut seed.materials {
+            material.form = crate::observed_level::MATERIAL_FORM_PANEL;
+        }
         let options = UnfoldOptions {
             observed_projection: false,
             ..UnfoldOptions::default()
         };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        assert!(closure.iter().any(|q| q.role == 17 && q.form == ARCH_FORM_MACHINE));
+        assert!(closure.iter().any(|q| q.role == 16 && q.form == ARCH_FORM_VENT));
+        // Feature-driven closure: moving the observed floor/wall feature
+        // anchors changes machinery placement rather than emitting a fixed
+        // hash-only template.
+        let mut moved = seed.clone();
+        moved.features.push(SeedFeature {
+            room: 0,
+            support: 0,
+            material: 0,
+            anchor: [0.25, 0.25],
+            half_extent: [0.08, 0.06],
+            emission: 0.0,
+            weight: 1.0,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        let moved_closure = inferred_surface_closure(&moved, options, &frame);
+        assert_ne!(closure, moved_closure);
+        assert!(moved_closure.iter().all(|q| q.provenance.origin == Origin::Inferred
+            && q.provenance.producer == ProducerRelation::InferredClosure));
+    }
+
+    #[test]
+    fn inferred_closure_dressing_uses_seed_materials_and_inferred_provenance() {
+        let mut seed = feature_closure_seed();
+        for material in &mut seed.materials {
+            material.form = crate::observed_level::MATERIAL_FORM_PANEL;
+        }
+        let mut options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        options.arch_fit.half_width = Some(3.2);
         let origin = [-1.0, -1.0, -1.0];
         let high = [8.0, 4.0, 8.0];
         let frame = derive_seed_frame(&seed, options, origin, high);
