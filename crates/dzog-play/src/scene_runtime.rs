@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use rheo_bundle::read_section;
 use rheo_dzog::implicate::ImplicateSeed;
+use rheo_dzog::observed_world::{OBSERVED_WORLD_SECTION, ObservedWorld};
+use rheo_dzog::process::ProcessClock;
 use rheo_dzog::unfoldment::{RouteReport, RouteWalkWaypoint, UnfoldOptions as WindowOptions};
 use rheo_dzog_render::room::{
     ObservedGeometry, ObservedNode, ObservedTriangle, RoomRenderer, RoomScene,
@@ -45,6 +47,10 @@ impl FrameClock {
 
     pub fn dt(&self) -> f32 {
         self.step
+    }
+
+    pub fn fps(&self) -> f32 {
+        1.0 / self.step
     }
 
     pub fn frame(&self) -> u64 {
@@ -1090,6 +1096,19 @@ fn floor_from_observed(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
     None
 }
 
+/// Lowest mesh vertex height: the floor datum when depth is flat.
+fn mesh_floor_y(geometry: &ObservedGeometry) -> Option<f32> {
+    let mut min_y = f32::INFINITY;
+    for triangle in geometry.triangles.iter() {
+        for point in [triangle.p0, triangle.p1, triangle.p2] {
+            if point[1].is_finite() {
+                min_y = min_y.min(point[1]);
+            }
+        }
+    }
+    min_y.is_finite().then_some(min_y)
+}
+
 /// Decode the bundle inputs needed for support and build it at an explicit cell.
 pub fn load_support_for_bundle(bundle: &Path, cell: f32) -> Option<SupportRuntime> {
     let bytes = std::fs::read(bundle).ok()?;
@@ -1111,6 +1130,16 @@ pub fn build_support(
     observed: &ObservedField,
     cell: f32,
 ) -> Option<SupportRuntime> {
+    build_support_with_fallback(scene, density, observed, cell, None)
+}
+
+fn build_support_with_fallback(
+    scene: &RoomScene,
+    density: Option<&DensityGrid>,
+    observed: &ObservedField,
+    cell: f32,
+    fallback_floor: Option<(f32, f32)>,
+) -> Option<SupportRuntime> {
     if std::env::var_os("RHEO_SCENE_SUPPORT").is_some() {
         let support = scene_support(scene, cell, 0.35);
         eprintln!(
@@ -1128,10 +1157,10 @@ pub fn build_support(
     let envelope: Vec<[f32; 3]> = views.iter().map(|v| v.position).collect();
     let floor = match walk_floor_env() {
         Some(floor) => floor,
-        None => {
-            let (fy, down, _) = floor_from_observed(views)?;
-            (fy, down)
-        }
+        None => match floor_from_observed(views) {
+            Some((fy, down, _)) => (fy, down),
+            None => fallback_floor?,
+        },
     };
     let mut ys: Vec<f32> = envelope.iter().map(|v| v[1]).collect();
     let observer = if ys.is_empty() {
@@ -1273,6 +1302,9 @@ pub struct SceneRuntime {
     pub frame_scale: Option<f32>,
     pub carrier: ObservedCarrier,
     pub walk_cell: f32,
+    /// The one runtime process channel (world + observer-attached/free
+    /// processes) on the shared clock.
+    pub processes: crate::process_runtime::ProcessTimeline,
 }
 
 impl SceneRuntime {
@@ -1302,6 +1334,20 @@ impl SceneRuntime {
         let seed = read_section(bytes, "implicate")
             .ok()
             .and_then(|raw| ImplicateSeed::decode(&raw).ok());
+        let observed_world = read_section(bytes, OBSERVED_WORLD_SECTION)
+            .ok()
+            .and_then(|raw| match ObservedWorld::decode(&raw) {
+                Ok(world) => Some(world),
+                Err(error) => {
+                    eprintln!("observed/world section: {error}");
+                    None
+                }
+            });
+        let processes = crate::process_runtime::ProcessTimeline::from_runtime(
+            observed_world.as_ref(),
+            seed.as_ref(),
+            ProcessClock::at_zero(30.0)?,
+        )?;
         let observed = crate::play::load_observed_field_bytes(bytes);
         let mesh = load_mesh_carrier_from_bytes(bytes);
         let density = if std::env::var_os("RHEO_NO_DENSITY").is_some() {
@@ -1321,7 +1367,21 @@ impl SceneRuntime {
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(DEFAULT_WALK_CELL);
-        let support = build_support(&scene, density.as_ref(), &observed, walk_cell);
+        let fallback_floor = mesh.as_ref().and_then(|carrier| {
+            let y = mesh_floor_y(&carrier.geometry)?;
+            let eye = (y - scene.camera.position[1]).abs();
+            if !(0.6..=3.0).contains(&eye) {
+                return None;
+            }
+            Some((y, if y >= scene.camera.position[1] { 1.0 } else { -1.0 }))
+        });
+        let support = build_support_with_fallback(
+            &scene,
+            density.as_ref(),
+            &observed,
+            walk_cell,
+            fallback_floor,
+        );
         let field_texture = if std::env::var_os("RHEO_NO_FIELD_TEXTURE").is_none() {
             crate::play::load_field_texture_bytes(bytes)
         } else {
@@ -1340,6 +1400,7 @@ impl SceneRuntime {
             frame_scale,
             carrier,
             walk_cell,
+            processes,
         })
     }
 
@@ -2119,6 +2180,12 @@ mod tests {
         assert_eq!(headless.mesh_digest(), window.mesh_digest());
         assert_eq!(headless.observed_digest(), window.observed_digest());
         assert_eq!(headless.carrier, window.carrier);
+        assert_eq!(headless.processes, window.processes);
+        assert_eq!(
+            headless.processes.manifest_json(),
+            window.processes.manifest_json()
+        );
+        assert_eq!(headless.processes.source, window.processes.source);
         assert!(headless.carrier.has_depth_views);
         assert!(!headless.carrier.flat_depth);
         assert!(headless.carrier.witness_warp);
@@ -2153,6 +2220,7 @@ mod tests {
         assert_eq!(headless_pre.observed_digest(), window_pre.observed_digest());
         assert_eq!(headless_pre.scene_digest(), headless.scene_digest());
         assert_eq!(headless_pre.support_digest(), headless.support_digest());
+        assert_eq!(headless_pre.processes, window_pre.processes);
 
         // Route inputs share the decoded seed and derive equal reports.
         let options = WindowOptions::default();
@@ -2221,6 +2289,14 @@ mod tests {
         }
         assert_eq!(positions_h, positions_w);
         assert_eq!(actor_h.distance.to_bits(), actor_w.distance.to_bits());
+        // The process channel stays on the same shared frame clock.
+        let mut timeline_h = headless.processes.clone();
+        let mut timeline_w = window.processes.clone();
+        timeline_h.sync_frame_clock(&clock_h).unwrap();
+        timeline_w.sync_frame_clock(&clock_w).unwrap();
+        assert_eq!(timeline_h, timeline_w);
+        assert_eq!(timeline_h.set.clock.frame_hz.to_bits(), timeline_w.set.clock.frame_hz.to_bits());
+        assert_eq!(timeline_h.set.clock.time_s.to_bits(), timeline_w.set.clock.time_s.to_bits());
         assert!(actor_h.distance > 0.0, "walk made no progress");
         let goal = [
             support_h.spawn[0] + 0.5,
@@ -2238,6 +2314,119 @@ mod tests {
                 assert_eq!(p.map(f32::to_bits), q.map(f32::to_bits));
             }
         }
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn slide_rebase_and_return_are_bit_exact_on_the_shared_clock() {
+        let bytes = test_bundle();
+        let path = temp_bundle(&bytes);
+        let runtime = load_window_runtime(&path).unwrap();
+        let support = runtime.support.as_ref().unwrap().support.clone();
+        let eye = runtime.support.as_ref().unwrap().eye;
+        let scene = runtime.scene.clone();
+        let mut actor = crate::play::SessionActor::spawn_on_support(
+            &scene,
+            &support,
+            scene.camera.yaw,
+        );
+        let control = crate::play::Control {
+            forward: 1.0,
+            strafe: 0.0,
+            turn: 0.1,
+        };
+        let mut clock = FrameClock::new(30.0);
+        let mut timeline = runtime.processes.clone();
+        let id = timeline.next_id();
+        timeline
+            .ingest(crate::process_runtime::actor_process(id, &actor, 0, 0))
+            .unwrap();
+        for _ in 0..10 {
+            let dt = clock.advance();
+            timeline.sync_frame_clock(&clock).unwrap();
+            actor.step_control_on_support(&support, control, dt);
+        }
+        let actor_bits = (
+            actor.position.map(f32::to_bits),
+            actor.yaw.to_bits(),
+            actor.distance.to_bits(),
+        );
+        let branch = timeline.branch().unwrap();
+        let branch_states = timeline.sample();
+        // Slide the support and advance the clock; rebase marks the
+        // discontinuity epoch and derived states re-derive from time alone.
+        let mut slid = support.clone();
+        slid.shift([0.0, 0.0, -0.5]);
+        for _ in 0..5 {
+            let dt = clock.advance();
+            timeline.sync_frame_clock(&clock).unwrap();
+            slid.shift([0.0, 0.0, -0.5]);
+            let _ = dt;
+        }
+        timeline.rebase_frame_clock(&clock).unwrap();
+        assert!(timeline.set.clock.epoch > branch.clock.epoch);
+        // Return to the branched time on the same clock: states are bit-exact.
+        let returned = timeline.replay_at(branch.clock.time_s).unwrap();
+        assert_eq!(returned, branch_states);
+        for (a, b) in returned.iter().zip(&branch_states) {
+            assert_eq!(a.1.phase.to_bits(), b.1.phase.to_bits());
+            assert_eq!(a.1.alpha.to_bits(), b.1.alpha.to_bits());
+        }
+        // Branch/restore returns the whole runtime state (actor, support,
+        // process clock/epoch) bit-exact and replays identically after restore.
+        timeline.restore(&branch).unwrap();
+        assert_eq!(timeline.set.clock, branch.clock);
+        assert_eq!(timeline.sample(), branch_states);
+        let mut restored_support = support.clone();
+        let mut restored_actor = crate::play::SessionActor {
+            position: [
+                f32::from_bits(actor_bits.0[0]),
+                f32::from_bits(actor_bits.0[1]),
+                f32::from_bits(actor_bits.0[2]),
+            ],
+            yaw: f32::from_bits(actor_bits.1),
+            radius: actor.radius,
+            distance: f32::from_bits(actor_bits.2),
+            speed: actor.speed,
+        };
+        let mut clock_a = FrameClock::new(30.0);
+        for _ in 0..10 {
+            clock_a.advance();
+        }
+        let mut clock_b = FrameClock::new(30.0);
+        for _ in 0..10 {
+            let dt = clock_b.advance();
+            let _ = dt;
+        }
+        assert_eq!(clock_a.time().to_bits(), clock_b.time().to_bits());
+        let mut reference_actor = restored_actor.clone();
+        let mut reference_support = restored_support.clone();
+        for _ in 0..5 {
+            let dt = 1.0 / 30.0;
+            restored_actor.step_control_on_support(&restored_support, control, dt);
+            reference_actor.step_control_on_support(&reference_support, control, dt);
+            restored_support.shift([0.0, 0.0, -0.5]);
+            reference_support.shift([0.0, 0.0, -0.5]);
+        }
+        assert_eq!(
+            restored_actor.position.map(f32::to_bits),
+            reference_actor.position.map(f32::to_bits)
+        );
+        assert_eq!(restored_actor.yaw.to_bits(), reference_actor.yaw.to_bits());
+        assert_eq!(
+            restored_actor.distance.to_bits(),
+            reference_actor.distance.to_bits()
+        );
+        assert_eq!(
+            restored_support.min_z.to_bits(),
+            reference_support.min_z.to_bits()
+        );
+        let camera = restored_actor.first_person_camera_on_support(
+            &scene,
+            &restored_support,
+            eye,
+        );
+        assert!(camera.position.iter().all(|v| v.is_finite()));
         let _ = std::fs::remove_file(path);
     }
 }

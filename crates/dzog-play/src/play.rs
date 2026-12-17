@@ -842,7 +842,7 @@ pub fn poll_actor_plan() -> bool {
     true
 }
 
-fn actor_plan() -> crate::body::BodyPlan {
+pub(crate) fn actor_plan() -> crate::body::BodyPlan {
     PLAN.lock()
         .ok()
         .and_then(|slot| slot.as_ref().map(|state| state.plan.clone()))
@@ -7528,6 +7528,30 @@ pub fn viewmodel_capsules_for(actor: &SessionActor, phase: f32, spec: &WeaponSpe
     )
 }
 
+/// One hand/support point for the weapon relation. The viewmodel process and
+/// the rendered capsules share this transform; no second support path exists.
+pub(crate) fn weapon_hand_point(
+    actor: &SessionActor,
+    phase: f32,
+    forward_offset: f32,
+    side_offset: f32,
+    height: f32,
+    cant: f32,
+) -> [f32; 3] {
+    let phase = phase.clamp(0.0, 1.0);
+    let yaw = actor.yaw + cant;
+    let forward = [yaw.sin(), 0.0, yaw.cos()];
+    let right = [forward[2], 0.0, -forward[0]];
+    // Recoil is one relation: the whole weapon kicks back and lifts with the
+    // fire phase, whether it is a pistol, a shotgun or a pulse rifle.
+    let kick = 0.06 * phase;
+    [
+        actor.position[0] + right[0] * side_offset + forward[0] * (forward_offset - kick),
+        actor.position[1] + height + 0.015 * phase,
+        actor.position[2] + right[2] * side_offset + forward[2] * (forward_offset - kick),
+    ]
+}
+
 fn weapon_capsules_at(
     actor: &SessionActor,
     phase: f32,
@@ -7541,14 +7565,14 @@ fn weapon_capsules_at(
     let yaw = actor.yaw + cant;
     let forward = [yaw.sin(), 0.0, yaw.cos()];
     let right = [forward[2], 0.0, -forward[0]];
-    // Recoil is one relation: the whole weapon kicks back and lifts with the
-    // fire phase, whether it is a pistol, a shotgun or a pulse rifle.
-    let kick = 0.06 * phase;
-    let hand = [
-        actor.position[0] + right[0] * side_offset + forward[0] * (forward_offset - kick),
-        actor.position[1] + height + 0.015 * phase,
-        actor.position[2] + right[2] * side_offset + forward[2] * (forward_offset - kick),
-    ];
+    let hand = weapon_hand_point(
+        actor,
+        phase,
+        forward_offset,
+        side_offset,
+        height,
+        cant,
+    );
     if !spec.parts.is_empty() {
         let mut capsules = Vec::new();
         let mut muzzle_end = None;
@@ -9505,6 +9529,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         bundle: _,
         scene: _,
         walk_cell: _,
+        processes: mut process_timeline,
     } = runtime;
     let observed_first_pose = runtime_observed
         .views
@@ -10075,227 +10100,33 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // fixed creep. `RHEO_WALK_SPEED` overrides for experiments.
         walk_speed = source_walk_speed(&options.bundle, observer_record.as_ref());
         let walk_duration = options.frames.max(1) as f32 / options.fps.max(1.0e-3);
-        let walk_apron = (walk_speed * walk_duration * 1.25).max(5.0);
-        match density_grid.as_ref() {
-            Some((cells, lo, dims, voxel, gain)) => {
-                let cell = std::env::var("RHEO_WALK_CELL")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .unwrap_or(0.5);
+        // One support authority for headless and window: SceneRuntime already
+        // merged density field + observed envelope + scene floor + Holon pack.
+        match runtime_support.as_ref() {
+            Some(runtime) => {
+                let mut support = runtime.support.clone();
+                let floor_y = support.floor_y;
+                let down_y = support.down_y;
+                let eye = runtime.eye;
                 walk_roll = std::env::var("RHEO_WALK_ROLL")
                     .ok()
                     .and_then(|v| v.parse().ok())
                     .unwrap_or(0.0);
-                // The floor is the dominant horizontal plane the field
-                // observed below the eye. Both up-hypotheses are voted; the
-                // observer's own height picks between them (a floor below the
-                // camera, never a ceiling above it).
-                let cam = authored.camera.position;
-                // The capture measures its own floor: the bottom-centre dense
-                // depth of a recorded view is a floor point. This settles the
-                // world's up and the capture's eye height together, with no
-                // convention assumed (the two bundles differ).
-                // A measured datum may be supplied explicitly (the field's
-                // floor when the seed's plane is a scaffold base, not a room
-                // floor): RHEO_WALK_FLOOR="y,down" (+1 = floor at larger Y).
-                let floor_override: Option<(f32, f32)> = env_walk_floor
-                    .or_else(|| measured_floor.map(|(y, down, _)| (y, down)));
-                let explicit_eye: Option<f32> = std::env::var("RHEO_WALK_EYE")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .filter(|v: &f32| v.is_finite() && *v > 0.0);
-                let mut eye = explicit_eye
-                    .unwrap_or_else(|| measured_floor.map(|(_, _, eye)| eye).unwrap_or(0.0f32));
-                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
-                    let mut hs: Vec<(f32, f32)> = authored
-                        .panels
-                        .iter()
-                        .filter(|p| (p.max[1] - p.min[1]) < 0.3)
-                        .map(|p| {
-                            (
-                                (p.max[0] - p.min[0]) * (p.max[2] - p.min[2]),
-                                0.5 * (p.min[1] + p.max[1]),
-                            )
-                        })
-                        .collect();
-                    hs.sort_by(|a, b| b.0.total_cmp(&a.0));
-                    eprintln!("walk: camera Y {:.2} room {:?}..{:?}", cam[1], authored.room_min, authored.room_max);
-                    for (area, y) in hs.iter().take(6) {
-                        eprintln!("walk: seed panel area {area:.1} y {y:.2}");
-                    }
-                }
-                let envelope: Vec<[f32; 3]> =
-                    observed_views.iter().map(|v| v.position).collect();
-                // The seed proposes floor planes; the field chooses which one
-                // it actually observed as a walkable surface. A ledge and the
-                // ground are both horizontal panels; only the field's coverage
-                // says which one carries a body.
-                let mut candidates: Vec<(f32, f32)> = Vec::new();
-                if let Some((y, _)) = floor_override {
-                    // A measured datum is authoritative: the support is the
-                    // field at that plane, filled across the observed
-                    // envelope. The seed's planes only propose when no
-                    // measurement exists.
-                    candidates.push((y, 1.0e6));
-                }
-                if floor_override.is_none() {
-                for panel in &authored.panels {
-                    if (panel.max[1] - panel.min[1]) >= 0.3 {
-                        continue;
-                    }
-                    let area = (panel.max[0] - panel.min[0]) * (panel.max[2] - panel.min[2]);
-                    if area < 1.0 {
-                        continue;
-                    }
-                    let y = 0.5 * (panel.min[1] + panel.max[1]);
-                    let dy = (y - cam[1]).abs();
-                    if (0.3..=2.3).contains(&dy) {
-                        if let Some(existing) =
-                            candidates.iter_mut().find(|(c, _)| (*c - y).abs() < 0.15)
-                        {
-                            existing.1 = existing.1.max(area);
-                        } else {
-                            candidates.push((y, area));
-                        }
-                    }
-                }
-                }
-                candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
-                let mut best: Option<(f32, crate::nav::FieldSupport, f32, f32)> = None;
-                for (y, area) in &candidates {
-                    let down = if *y >= cam[1] { 1.0 } else { -1.0 };
-                    let support = crate::nav::field_support(
-                        cells, *dims, *lo, *voxel, *gain, cam[1], cell, Some((*y, down)),
-                    );
-                    let ground_n = support.ground.iter().filter(|g| g.is_some()).count();
-                    let score = area * ground_n as f32;
-                    eprintln!(
-                        "walk: candidate floor {y:.2} down {down:+.0} seed area {area:.0} field ground {ground_n} score {score:.0}"
-                    );
-                    if best.as_ref().map_or(true, |(b, _, _, _)| score > *b) {
-                        best = Some((score, support, *y, down));
-                    }
-                }
-                let (mut support, floor_y, down_y) = match best {
-                    Some((_, support, y, down)) => (support, y, down),
-                    None => {
-                        eprintln!("walk: no candidate floor");
-                        (crate::nav::field_support(
-                            cells, *dims, *lo, *voxel, *gain, cam[1], cell, None,
-                        ), 0.0, 1.0)
-                    }
-                };
-                support.expand_to(
-                    authored.room_min[0],
-                    authored.room_max[0],
-                    authored.room_min[2],
-                    authored.room_max[2],
-                );
-                if envelope.len() >= 2 {
-                    support.fill_floor(floor_y, &envelope, walk_apron);
-                    support.restrict_to_path(&envelope, walk_apron);
-                    if std::env::var_os("RHEO_NO_SCENE_SUPPORT").is_none() {
-                        support.add_floor_rect(
-                            authored.room_min[0],
-                            authored.room_max[0],
-                            authored.room_min[2],
-                            authored.room_max[2],
-                            floor_y,
-                        );
-                    }
-                }
-                if let Some(pack) = authored.options.holon_pack.as_deref() {
-                    apply_holon_support(pack, &mut support, floor_y)?;
-                    // The pack is the floor/obstacle authority; the observed
-                    // envelope plus the source-paced walk apron supplies the
-                    // entry floor. It fills holes, never displaces a blocked cell.
-                    support.fill_floor(floor_y, &envelope, walk_apron);
-                    support.recompute_walkable();
-                    eprintln!(
-                        "walk: support authority is the Holon pack ({} regions)",
-                        pack.region_count
-                    );
-                }
-                if std::env::var("RHEO_WALK_DEBUG").is_ok() {
-                    let sx = support.spawn[0];
-                    let sz = support.spawn[2];
-                    let near_walk = (0..support.height)
-                        .flat_map(|iz| (0..support.width).map(move |ix| (ix, iz)))
-                        .filter(|&(ix, iz)| {
-                            let x = support.min_x + (ix as f32 + 0.5) * support.cell;
-                            let z = support.min_z + (iz as f32 + 0.5) * support.cell;
-                            (x * x + z * z).sqrt() <= 1.5 && support.walkable[iz * support.width + ix]
-                        })
-                        .count();
-                    eprintln!(
-                        "walk: post-merge grid {}x{} cell {:.3} origin {:.2},{:.2} walkable near origin {near_walk} (seed ground {:?})",
-                        support.width, support.height, support.cell, support.min_x, support.min_z,
-                        support.ground_at(0.0, 0.0)
-                    );
-                    let _ = (sx, sz);
-                }
-                support.floor_y = floor_y;
-                support.down_y = down_y;
-                if let Ok(value) = std::env::var("RHEO_WALK_TILE")
-                    && let Ok(count) = value.parse::<usize>()
-                    && count > 1
-                {
-                    let step = std::env::var("RHEO_WALK_STEP")
-                        .ok()
-                        .and_then(|value| {
-                            let parts: Vec<f32> = value
-                                .split(',')
-                                .filter_map(|part| part.trim().parse().ok())
-                                .collect();
-                            (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
-                        })
-                        .unwrap_or([0.0, 0.0, support.cell * 32.0]);
-                    let before = support.height;
-                    support = support.tiled(count, step);
-                    eprintln!(
-                        "walk support tiled: {count} windows, {before} -> {} cells deep, step {:?}",
-                        support.height, step
-                    );
-                }
-                // Certified capture poses give the eye height directly: the
-                // median observed camera height above the shared floor datum
-                // beats a single bottom-centre depth ray (Wolf's depth eye read
-                // 2.44 m against 2.05 m from the views and lifted the walker
-                // into the ceiling pendants on the first steps). An explicit
-                // RHEO_WALK_EYE still wins.
-                if explicit_eye.is_none() && !observed_views.is_empty() {
-                    let mut ys: Vec<f32> =
-                        observed_views.iter().map(|v| v.position[1]).collect();
-                    ys.sort_by(f32::total_cmp);
-                    let median = ys[ys.len() / 2];
-                    let observed_eye = ((median - floor_y) * down_y).abs();
-                    if (0.3..=2.6).contains(&observed_eye) {
-                        if (eye - observed_eye).abs() > 0.05 {
-                            eprintln!(
-                                "walk: eye {eye:.2} -> observed median {observed_eye:.2} (median Y {median:.2}, floor {floor_y:.2})"
-                            );
-                        }
-                        eye = observed_eye;
-                    }
-                }
-                if eye <= 0.0 {
-                    let mut ys: Vec<f32> =
-                        observed_views.iter().map(|v| v.position[1]).collect();
-                    if !ys.is_empty() {
-                        ys.sort_by(f32::total_cmp);
-                        let median = ys[ys.len() / 2];
-                        eye = ((median - floor_y) * down_y).abs().clamp(0.3, 2.6);
-                    } else {
-                        eye = 1.6;
-                    }
-                    eprintln!("walk: measured eye {eye:.2} (capture median Y {:.2}, floor {floor_y:.2})",
-                        if ys.is_empty() { 0.0 } else { *ys.last().unwrap() });
-                }
                 eprintln!(
-                    "walk: dims {:?} lo {:?} voxel {:.3} gain {:.2} cell {:.2} floor {:.2} down {:+.0}",
-                    dims, lo, voxel, gain, cell, support.floor_y, support.down_y
+                    "walk: support authority {} ({}x{} cell {:.2} floor {:.2} down {:+.0} eye {:.2})",
+                    runtime.source,
+                    support.width,
+                    support.height,
+                    support.cell,
+                    floor_y,
+                    down_y,
+                    eye
                 );
                 if std::env::var("RHEO_WALK_DEBUG").is_ok() {
+                    eprintln!(
+                        "walk: camera Y {:.2} room {:?}..{:?}",
+                        authored.camera.position[1], authored.room_min, authored.room_max
+                    );
                     let hs: Vec<f32> = support.ground.iter().flatten().copied().collect();
                     if let (Some(lo_y), Some(hi_y)) = (
                         hs.iter().copied().reduce(f32::min),
@@ -10317,6 +10148,28 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                         eprintln!("walk map {row}");
                     }
                 }
+                if let Ok(value) = std::env::var("RHEO_WALK_TILE")
+                    && let Ok(count) = value.parse::<usize>()
+                    && count > 1
+                {
+                    let step = std::env::var("RHEO_WALK_STEP")
+                        .ok()
+                        .and_then(|value| {
+                            let parts: Vec<f32> = value
+                                .split(',')
+                                .filter_map(|part| part.trim().parse().ok())
+                                .collect();
+                            (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
+                        })
+                        .unwrap_or([0.0, 0.0, support.cell * 32.0]);
+                    let before = support.height;
+                    support = support.tiled(count, step);
+                    eprintln!(
+                        "walk support tiled: {count} windows, {before} -> {} cells deep, step {:?}",
+                        support.height, step
+                    );
+                }
+                let _ = (floor_y, down_y, eye);
                 let (walk_start, observed_end) = match (observed_views.first(), observed_views.last()) {
                     (Some(a), Some(b)) => (a.position, b.position),
                     _ => (authored.camera.position, authored.camera.position),
@@ -10675,7 +10528,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     }
                 }
             }
-            None => eprintln!("walk: needs a density grid section"),
+            None => eprintln!("walk: needs shared support authority (no measured floor)"),
         }
     }
     if density_carrier.is_some() {
@@ -11138,6 +10991,59 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         }
         combat.select_weapon(options.weapon);
     }
+    // Runtime actor/HUD/viewmodel/interactable/billboard/body-plan layers
+    // collapse onto the one process normal form. They stay runtime processes:
+    // never injected into world seed/pages/GI.
+    {
+        let mut next_id = process_timeline.next_id();
+        let mut layers = Vec::new();
+        layers.push(crate::process_runtime::hud_process(
+            next_id,
+            &style.hud,
+            options.width,
+            options.height,
+            0,
+        ));
+        next_id = next_id.saturating_add(1);
+        if let Some(actor) = actor.as_ref() {
+            for spec in &style.weapons {
+                layers.push(crate::process_runtime::viewmodel_process(
+                    next_id, actor, spec, 0,
+                ));
+                next_id = next_id.saturating_add(1);
+            }
+            layers.push(crate::process_runtime::actor_process(
+                next_id, actor, 0, 0,
+            ));
+            next_id = next_id.saturating_add(1);
+            layers.push(crate::process_runtime::body_plan_process(
+                next_id,
+                &actor_plan(),
+                actor.position,
+                actor.yaw,
+                0,
+            ));
+            next_id = next_id.saturating_add(1);
+        }
+        for item in interactables.iter().flatten() {
+            layers.push(crate::process_runtime::interactable_process(
+                next_id, item, 0,
+            ));
+            next_id = next_id.saturating_add(1);
+        }
+        for board in &style.billboards {
+            layers.push(crate::process_runtime::billboard_process(
+                next_id, board, 0,
+            ));
+            next_id = next_id.saturating_add(1);
+        }
+        for record in layers {
+            if let Err(error) = process_timeline.ingest(record) {
+                eprintln!("process layer: {error}");
+            }
+        }
+        trace.event("process", process_timeline.trace_fields());
+    }
     let mut mission = options.mission.then(MissionBot::new);
     let learned = options.learned.then(|| {
         let spawned = Interactable::spawn_all(authored);
@@ -11198,6 +11104,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
     for frame in 0..total_frames {
         let dt = clock.advance();
+        process_timeline
+            .sync_frame_clock(&clock)
+            .map_err(|error| format!("process clock: {error}"))?;
         let mut pose_exposure_override: Option<f32> = None;
         if let Some(path) = control.as_ref() {
             if let Ok(text) = std::fs::read_to_string(path) {
@@ -12905,6 +12814,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "components": stream_state.as_ref().map_or(0, |stream| stream.route.components),
         },
         "implicate_sha256": implicate_sha256,
+        "processes": process_timeline.manifest_json(),
         "render": {
             "width": options.width,
             "height": options.height,
@@ -12937,6 +12847,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         .map_err(|error| format!("{}: {error}", path.display()))?;
         eprintln!("manifest: {}", path.display());
     }
+    trace.event("process_complete", process_timeline.trace_fields());
     trace.event(
         "complete",
         serde_json::json!({
@@ -12948,6 +12859,10 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             "route_digest": manifest["route"]["digest"],
             "visited_stops": route_visited.len(),
             "total_seconds": record_start.elapsed().as_secs_f64(),
+            "process_world": process_timeline.summary().world,
+            "process_observer_attached": process_timeline.summary().observer_attached,
+            "process_free": process_timeline.summary().free,
+            "process_epoch": process_timeline.set.clock.epoch,
         }),
     );
     Ok(())

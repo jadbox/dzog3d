@@ -321,6 +321,8 @@ struct WindowState {
     gpu_observed_frames: u32,
     started: std::time::Instant,
     clock: FrameClock,
+    /// One runtime process channel (world + observer-attached/free layers).
+    processes: crate::process_runtime::ProcessTimeline,
     walk_speed: f32,
     stream_step: Option<f32>,
     stream_min_z: f32,
@@ -745,6 +747,7 @@ impl WindowState {
             carrier,
             walk_cell: _,
             bundle: _,
+            processes: process_timeline,
         } = runtime;
         let (gi_dims, optics_dims, scatter_dims, local_dims) =
             crate::scene_runtime::render_dims();
@@ -938,6 +941,7 @@ impl WindowState {
             gpu_observed_frames: 0,
             started: std::time::Instant::now(),
             clock: FrameClock::new(options.fps),
+            processes: process_timeline,
             stream_step,
             stream_min_z,
             stream_offset: 0.0,
@@ -1010,6 +1014,7 @@ impl WindowState {
             padded,
             _instance: instance,
         };
+        state.ingest_runtime_processes(style.as_ref());
         if std::env::var("RHEO_WARP_DEBUG").is_ok() {
             eprintln!(
                 "window spawn: camera pos {:?} yaw {:.3} pitch {:.3} fov {:.2} actor {}",
@@ -1202,6 +1207,9 @@ impl WindowState {
         // One fixed frame clock shared with headless playback: no wall-clock
         // dt nondeterminism between frames or between adapters.
         let dt = self.clock.advance();
+        if let Err(error) = self.processes.sync_frame_clock(&self.clock) {
+            eprintln!("window process clock: {error}");
+        }
         // Walking speed in world units/s (1.4 m/s through the bundle's frame
         // scale, cached at creation; authored scenes keep 2 units/s).
         let walk_speed = self.walk_speed;
@@ -1462,6 +1470,9 @@ impl WindowState {
                     }
                     self.stream_offset -= step;
                     self.stream_min_z -= step;
+                    if let Err(error) = self.processes.rebase_frame_clock(&self.clock) {
+                        eprintln!("window process rebase: {error}");
+                    }
                     eprintln!(
                         "window scene slide: offset {:.2} m, camera {:.2}",
                         self.stream_offset, self.scene.camera.position[2]
@@ -1477,6 +1488,9 @@ impl WindowState {
                 // room clamp no longer pins it against the trigger.
                 self.stream_offset -= step;
                 self.stream_min_z -= step;
+                if let Err(error) = self.processes.rebase_frame_clock(&self.clock) {
+                    eprintln!("window process rebase: {error}");
+                }
                 if let Some((support, _)) = self.support.as_mut() {
                     // Treadmill: the support slides -step with the world, so
                     // the module wall ahead moves away. The actor stays and
@@ -2276,6 +2290,7 @@ impl WindowState {
             carrier,
             walk_cell: _,
             bundle: _,
+            processes: process_timeline,
         } = runtime;
         let mut complex = FieldComplex::from_scene_sections(&scene, 16.0, 24, GI_DIMS)?;
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
@@ -2354,7 +2369,68 @@ impl WindowState {
         self.bot = (self.session && !self.interactables.is_empty())
             .then(|| SessionBot::new(self.interactables.len()));
         self.combat = (self.session && self.combat.is_some()).then(|| Combat::new(&self.scene));
+        self.processes = process_timeline;
+        let style = crate::play::load_style(path).ok();
+        self.ingest_runtime_processes(style.as_ref());
         Ok(())
+    }
+
+    /// Collapse runtime actor/HUD/viewmodel/interactable/billboard/body-plan
+    /// layers onto the one process normal form. They remain runtime processes:
+    /// never injected into the world seed/pages/GI.
+    fn ingest_runtime_processes(&mut self, style: Option<&crate::play::StyleData>) {
+        let mut next_id = self.processes.next_id();
+        let mut layers = Vec::new();
+        let hud = style.map(|s| &s.hud).cloned().unwrap_or_default();
+        layers.push(crate::process_runtime::hud_process(
+            next_id,
+            &hud,
+            self.config.width,
+            self.config.height,
+            0,
+        ));
+        next_id = next_id.saturating_add(1);
+        if let Some(actor) = self.actor.as_ref() {
+            if let Some(style) = style {
+                for spec in &style.weapons {
+                    layers.push(crate::process_runtime::viewmodel_process(
+                        next_id, actor, spec, 0,
+                    ));
+                    next_id = next_id.saturating_add(1);
+                }
+            }
+            layers.push(crate::process_runtime::actor_process(
+                next_id, actor, 0, 0,
+            ));
+            next_id = next_id.saturating_add(1);
+            layers.push(crate::process_runtime::body_plan_process(
+                next_id,
+                &crate::play::actor_plan(),
+                actor.position,
+                actor.yaw,
+                0,
+            ));
+            next_id = next_id.saturating_add(1);
+        }
+        for item in &self.interactables {
+            layers.push(crate::process_runtime::interactable_process(
+                next_id, item, 0,
+            ));
+            next_id = next_id.saturating_add(1);
+        }
+        if let Some(style) = style {
+            for board in &style.billboards {
+                layers.push(crate::process_runtime::billboard_process(
+                    next_id, board, 0,
+                ));
+                next_id = next_id.saturating_add(1);
+            }
+        }
+        for record in layers {
+            if let Err(error) = self.processes.ingest(record) {
+                eprintln!("window process layer: {error}");
+            }
+        }
     }
 
     fn finish_recording(&mut self) {
