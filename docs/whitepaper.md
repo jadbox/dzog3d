@@ -2758,6 +2758,27 @@ evidence: screen spill fixed-exposure A/B luma 54.20→56.36 / 66.51→67.87
 99.12/0.88% and 98.20/1.80%, background 0%; moment agreement gate PASS (Q2
 contact_ao 0.0536, GPU cascade parity 0.001042).
 
+**Observer world-frame overlay mask + unified corpus metrics (2026-12-17).**
+`observed_level::observe_room_set` now filters screen-space non-world frames
+using only generic image statistics over the central world window: spatial
+luma standard deviation for flat frames, a 16-level coarse modal color share
+with glyph-edge density or shared top/bottom background for UI/intermission/
+high-score cards, and a transient single-channel dominance test against the
+neighbouring sampled frames for damage/fade washes. On Wolf's whole-video
+300-frame scan it keeps 286 frames (drops flat 4, border 2, card 6, overlay
+2), preserving genuine world closeups while removing intermission/title/red-
+flash contaminant frames; the remaining teal/blue observed materials are
+confirmed authentic source world materials (blue stone rooms, teal steel
+doors), not HUD/border leak. Architecture material-form family selection now
+uses the weighted majority of observed room themes (`panel_weight >= 0.5 *
+total_theme_weight`) so one minor panel-form room cannot flip a stone world
+into the industrial closure. `capture_corpus_gate.py` emits a unified
+`metrics_summary` (subspace counts, selected projection hypotheses,
+confidence/incidence/motor/route residual quartiles, failure/refusal reasons,
+source-video coverage/gap); latest gate 7/7 controls and 29/29 local bundles
+assessed. Representative 100-source corpus remains open (4 source videos
+currently, gap 96).
+
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed
 views/bounds) from envelope-gated coverage, and the D1 baseline gate records

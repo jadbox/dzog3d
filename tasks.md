@@ -715,6 +715,26 @@ renderer.
   failure/refusal reasons); seed motifs distinct across four sources. Same-
   window shuffle remains order-insensitive under repetitive texture; logged
   for P1. Remaining A3 gap: representative 100+ corpus.
+  **A3 unified metrics + observer overlay mask slice (2026-12-17):**
+  `capture_corpus_gate.py` now writes a top-level `metrics_summary` with
+  subspace counts, selected projection hypotheses, confidence/incidence/
+  motor/route closure quartiles, explicit failure/refusal reasons, and the
+  source-video corpus coverage (`4` videos, registration `3/4`, seed assessed
+  `4/4`, representative 100-source gap `96`). Latest gate: **7/7 controls,
+  29/29 local bundles assessed** (confidence max 0.858; incidence p50
+  0.0145 m; failure/refusal records 1). `observed_level` gained a generic
+  world-frame overlay filter (flat/spatial-std, coarse-modal UI cards with
+  glyph edges or shared top/bottom background, transient single-channel color
+  washes); Wolf whole-video scan keeps **286/300** frames (drops flat 4,
+  border 2, card 6, overlay 2), removing intermission/high-score/red-flash
+  contaminant frames while preserving genuine world closeups (25, 120, 149).
+  The remaining Wolf teal/blue observation palette was verified as authentic
+  source material (blue stone rooms, e.g. level frame `0001.png`; teal steel
+  doors, e.g. `0021.png`/`0120.png`), not HUD/border leak; `industrial_world`
+  panel-form selection now requires weighted majority so one minor panel-form
+  room cannot flip a stone world industrial. Evidence
+  `/mnt/storage/opencode/capture_model/wolf_observer_mask_2026-12-17.log`
+  and `wolf_rooms_masked_2026-12-17.bin`; tests lock card/wash rejection.
 - [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select
@@ -1724,6 +1744,14 @@ whole scene's biome/order, not a single-frame palette heuristic.
   unchanged from `out/1173_wolf3d_masked_trim.mp4`; foundation work is observer/
   capture only.
 - [ ] **C2b2 — Full multi-model/flow/matte/observed-page layer inference (partial).**
+  **Observer-mask tightening progress (2026-12-17):** whole-video room frame
+  mask rejects flat/spatial-std, coarse-modal UI cards (glyph edges or
+  shared top/bottom background) and transient single-channel color washes;
+  generic image statistics only, no game/palette branch. Wolf source scan
+  keeps 286/300 frames and preserves world closeups while dropping
+  intermission/high-score/damage cards; Wolf's teal/blue accent materials
+  were verified as genuine blue-stone-room/teal-door observations rather than
+  HUD-border leak. See A3 slice evidence.
   Add bidirectional optical flow + feature tracks and a hypothesis bank
   (viewport identity/affine, camera-local held motion, world homography/affine/
   epipolar/depth-aware), MLESAC/multi-model (J-Linkage/T-Linkage) plus temporal

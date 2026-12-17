@@ -154,10 +154,129 @@ def main() -> int:
             bundles.append({"path": str(path), "status": "error", "error": str(result)})
 
     assessed = [row for row in bundles if row["status"] == "assessed"]
+    # Unified algebraic metrics summary: one assessor, explicit confidence,
+    # closure residuals, subspace allocation and failure/refusal reasons.
+    def finite(value) -> bool:
+        return isinstance(value, (int, float)) and value == value and abs(value) != float("inf")
+
+    subspace_counts: dict[str, int] = {}
+    confidences: list[float] = []
+    incidences: list[float] = []
+    motor_closures: list[float] = []
+    route_closures: list[float] = []
+    failures: list[dict] = []
+    selected_hypotheses: dict[str, int] = {}
+    for row in bundles:
+        if row["status"] != "assessed":
+            failures.append({"bundle": row["path"], "kind": "error", "reason": row.get("error")})
+            continue
+        model = row["model"]
+        subspace_kind = row["subspace"]
+        subspace_counts[subspace_kind] = subspace_counts.get(subspace_kind, 0) + 1
+        if model.get("refusal"):
+            failures.append({
+                "bundle": row["path"],
+                "kind": "refusal",
+                "reason": model.get("refusal"),
+            })
+        if finite(model.get("confidence")):
+            confidences.append(float(model["confidence"]))
+        if finite(model.get("incidence_rms_m")):
+            incidences.append(float(model["incidence_rms_m"]))
+        if finite(model.get("motor_closure")):
+            motor_closures.append(float(model["motor_closure"]))
+        if finite(model.get("route_closure")):
+            route_closures.append(float(model["route_closure"]))
+        hypotheses = model.get("projection_hypotheses") or []
+        if hypotheses and isinstance(hypotheses[0], dict):
+            label = str(hypotheses[0].get("kind") or "unknown")
+            selected_hypotheses[label] = selected_hypotheses.get(label, 0) + 1
+    def quartiles(values: list[float]) -> dict:
+        if not values:
+            return {"count": 0, "min": None, "p50": None, "p90": None, "max": None}
+        ordered = sorted(values)
+        def pick(q: float) -> float:
+            return ordered[min(len(ordered) - 1, int(q * (len(ordered) - 1)))]
+        return {
+            "count": len(ordered),
+            "min": round(ordered[0], 6),
+            "p50": round(pick(0.5), 6),
+            "p90": round(pick(0.9), 6),
+            "max": round(ordered[-1], 6),
+        }
+    source_report_path = OUT / "source_corpus" / "report.json"
+    source_video_summary = None
+    if source_report_path.exists():
+        try:
+            source_report = json.loads(source_report_path.read_text())
+            video_rows = source_report.get("sources", [])
+            source_video_summary = {
+                "sources": len(video_rows),
+                "registration_certified": sum(
+                    1 for row in video_rows if row.get("registration", {}).get("registered")
+                ),
+                "seed_assessed": sum(
+                    1 for row in video_rows if row.get("seed", {}).get("status") == "assessed"
+                ),
+                "refused_or_failed": [
+                    {
+                        "name": row.get("name"),
+                        "registration_reason": row.get("registration", {}).get("reason"),
+                        "seed_error": row.get("seed", {}).get("error"),
+                    }
+                    for row in video_rows
+                    if not row.get("registration", {}).get("registered")
+                    or row.get("seed", {}).get("status") != "assessed"
+                ],
+            }
+        except (OSError, json.JSONDecodeError):
+            source_video_summary = None
+    metrics_summary = {
+        "assessor": "rheo_dzog::capture::assess_capture",
+        "bundles_discovered": len(bundles),
+        "bundles_assessed": len(assessed),
+        "subspace_counts": dict(sorted(subspace_counts.items())),
+        "selected_projection_hypothesis": dict(sorted(selected_hypotheses.items())),
+        "confidence": quartiles(confidences),
+        "incidence_rms_m": quartiles(incidences),
+        "motor_closure": quartiles(motor_closures),
+        "route_closure": quartiles(route_closures),
+        "failure_or_refusal_count": len(failures),
+        "failure_or_refusal_reasons": failures,
+        "source_video_corpus": source_video_summary,
+        "representative_corpus_target": 100,
+        "representative_corpus_gap": max(
+            0, 100 - (source_video_summary.get("sources", 0) if source_video_summary else 0)
+        ),
+    }
     check(
         "at least two distinct real captures assessed",
         len(assessed) >= 2,
         f"{len(assessed)}/{len(bundles)} assessed",
+    )
+    check(
+        "assessed captures report algebraic model, confidence and closure residuals",
+        all(
+            finite(row["model"].get("confidence"))
+            and finite(row["model"].get("incidence_rms_m"))
+            and "plane_rank" in row["model"]
+            and "geometry_rank" in row["model"]
+            and "motion_rank" in row["model"]
+            for row in assessed
+        ),
+        f"confidence {metrics_summary['confidence']} incidence {metrics_summary['incidence_rms_m']}",
+    )
+    check(
+        "errors/refusals carry explicit reasons and subspace",
+        all(
+            row.get("error") for row in bundles if row["status"] != "assessed"
+        )
+        and all(
+            row["model"].get("refusal")
+            for row in assessed
+            if row["subspace"] == "Refused"
+        ),
+        f"failure/refusal records: {len(failures)}",
     )
     check(
         "different-game control: distinct captures have different residuals/models",
@@ -173,6 +292,7 @@ def main() -> int:
         "assessor": "rheo_dzog::capture::assess_capture",
         "controls": controls,
         "bundles": bundles,
+        "metrics_summary": metrics_summary,
         "checks": [
             {"label": label, "ok": ok, "detail": detail}
             for label, ok, detail in checks
@@ -184,6 +304,20 @@ def main() -> int:
     lines = ["# Unified capture corpus assessment", ""]
     lines.append(f"- controls: {len(controls)}, bundles discovered: {len(bundles)}, assessed: {len(assessed)}")
     lines.append(f"- assessor: `{report['assessor']}`")
+    lines.append(
+        f"- subspace counts: {metrics_summary['subspace_counts']}; "
+        f"confidence p50/p90 {metrics_summary['confidence']['p50']}/{metrics_summary['confidence']['p90']}; "
+        f"incidence p50 {metrics_summary['incidence_rms_m']['p50']} m; "
+        f"motor closure p50 {metrics_summary['motor_closure']['p50']}"
+    )
+    if source_video_summary:
+        lines.append(
+            f"- source-video corpus: {source_video_summary['sources']} videos "
+            f"(registration certified {source_video_summary['registration_certified']}, "
+            f"seed assessed {source_video_summary['seed_assessed']}); "
+            f"representative 100-source gap {metrics_summary['representative_corpus_gap']}"
+        )
+    lines.append(f"- failure/refusal reasons: {len(failures)} recorded")
     lines.append("")
     lines.append("## Controls")
     lines.append("")

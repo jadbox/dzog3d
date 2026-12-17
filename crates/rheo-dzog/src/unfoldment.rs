@@ -6418,9 +6418,14 @@ fn inferred_surface_closure(
     // Observed material-form phase: industrial panel p-sets carry machinery
     // and service dressing; masonry/timber p-sets keep stone/wood closure
     // forms (plinth, banners, pilasters, sconces) instead of consoles.
-    let industrial_world = themes
+    let panel_weight: f32 = themes
         .iter()
-        .any(|theme| mat_form(theme.wall) == crate::observed_level::MATERIAL_FORM_PANEL);
+        .filter(|theme| mat_form(theme.wall) == crate::observed_level::MATERIAL_FORM_PANEL)
+        .map(|theme| theme.weight.max(0.0))
+        .sum();
+    let total_theme_weight: f32 = themes.iter().map(|theme| theme.weight.max(0.0)).sum();
+    let industrial_world = total_theme_weight > 0.0
+        && panel_weight >= 0.5 * total_theme_weight;
     let observed_ceiling_luminaire = seed
         .features
         .iter()

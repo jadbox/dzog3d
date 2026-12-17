@@ -49,6 +49,20 @@ const BORDER_DISTANCE: u8 = 14;
 const BORDER_FRACTION_LIMIT: f32 = 0.25;
 const MIN_MEAN: f32 = 10.0;
 const MIN_STD: f32 = 5.0;
+/// A screen card/title/intermission frame has one coarse background color
+/// covering nearly half the world window (measured on a 16-level RGB cube).
+/// A 3D view's ceiling, walls and floor split that mass; a card keeps one
+/// background color with glyphs/art on top and either shares it across the
+/// top/bottom bands or carries sparse low-edge lettering.
+const CARD_MODAL_SHARE: f32 = 0.48;
+const CARD_EDGE_FRACTION: f32 = 0.20;
+const CARD_BAND_MODAL_SHARE: f32 = 0.30;
+/// A full-screen color wash (damage flash / fade overlay) is one channel
+/// dominating the whole world window without the same-chroma persistence of a
+/// real coloured room in the adjacent sampled frames.
+const OVERLAY_CHANNEL_MARGIN: i32 = 30;
+const OVERLAY_MONO_FRACTION: f32 = 0.72;
+const OVERLAY_NEIGHBOR_LIMIT: f32 = 0.35;
 /// Colours this close to the global floor/ceiling support p-set are support
 /// (not wall) materials when selecting a room's wall p-set.
 const SUPPORT_COLOUR_DISTANCE: f32 = 28.0;
@@ -196,23 +210,136 @@ fn world_bounds(frame: &RoomFrame) -> Option<(usize, usize, usize, usize)> {
     Some((x0, x1.min(frame.width), y0, y1.min(frame.height)))
 }
 
+fn frame_luma(rgb: [u8; 3]) -> f32 {
+    0.2126 * rgb[0] as f32 + 0.7152 * rgb[1] as f32 + 0.0722 * rgb[2] as f32
+}
+
 fn frame_stats(frame: &RoomFrame, x0: usize, x1: usize, y0: usize, y1: usize) -> (f32, f32, f32) {
     let count = ((x1 - x0) * (y1 - y0)) as f64;
     let mut sum = 0.0f64;
     let mut sum2 = 0.0f64;
     for y in y0..y1 {
         for x in x0..x1 {
+            let v = frame_luma(frame.at(x, y)) as f64;
+            sum += v;
+            sum2 += v * v;
+        }
+    }
+    let mean = sum / count.max(1.0);
+    let variance = (sum2 / count.max(1.0) - mean * mean).max(0.0);
+    (mean as f32, variance.sqrt() as f32, count as f32)
+}
+
+/// Per-frame screen-world metrics used to reject UI/menu/damage overlay frames
+/// before room motif clustering. All quantities are generic image statistics
+/// over the central world window, not game or palette branches.
+#[derive(Clone, Copy, Debug)]
+struct WorldFrameMetrics {
+    modal_share: f32,
+    modal_top_share: f32,
+    modal_bottom_share: f32,
+    edge_fraction: f32,
+    mono_channel: usize,
+    mono_fraction: f32,
+}
+
+fn world_frame_metrics(
+    frame: &RoomFrame,
+    x0: usize,
+    x1: usize,
+    y0: usize,
+    y1: usize,
+) -> WorldFrameMetrics {
+    let mut bins = [0u64; 4096];
+    let mut mono = [0u64; 3];
+    let mut total = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
             let rgb = frame.at(x, y);
-            for v in rgb {
-                sum += v as f64;
-                sum2 += (v as f64) * (v as f64);
+            let code = ((rgb[0] >> 4) as usize) * 256
+                + ((rgb[1] >> 4) as usize) * 16
+                + (rgb[2] >> 4) as usize;
+            bins[code] += 1;
+            let r = rgb[0] as i32;
+            let g = rgb[1] as i32;
+            let b = rgb[2] as i32;
+            let margin = OVERLAY_CHANNEL_MARGIN;
+            if r > g + margin && r > b + margin {
+                mono[0] += 1;
+            } else if g > r + margin && g > b + margin {
+                mono[1] += 1;
+            } else if b > r + margin && b > g + margin {
+                mono[2] += 1;
+            }
+            total += 1;
+        }
+    }
+    let modal_bin = bins
+        .iter()
+        .enumerate()
+        .max_by_key(|(_, count)| **count)
+        .map(|(index, _)| index)
+        .unwrap_or(0);
+    let modal = bins[modal_bin] as f32 / total.max(1) as f32;
+    let mut mono_channel = 0usize;
+    for c in 1..3 {
+        if mono[c] > mono[mono_channel] {
+            mono_channel = c;
+        }
+    }
+    let mono_fraction = mono[mono_channel] as f32 / total.max(1) as f32;
+    // 3x3 local luma standard deviation over interior pixels: glyph strokes
+    // and UI icons produce dense high-contrast transitions.
+    let mut edges = 0u64;
+    let mut interior = 0u64;
+    if x1 >= x0 + 3 && y1 >= y0 + 3 {
+        for y in y0 + 1..y1 - 1 {
+            for x in x0 + 1..x1 - 1 {
+                let mut sum = 0.0f32;
+                let mut sum2 = 0.0f32;
+                for dy in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let l = frame_luma(frame.at((x as i32 + dx) as usize, (y as i32 + dy) as usize));
+                        sum += l;
+                        sum2 += l * l;
+                    }
+                }
+                let m = sum / 9.0;
+                let var = (sum2 / 9.0 - m * m).max(0.0);
+                if var.sqrt() > 12.0 {
+                    edges += 1;
+                }
+                interior += 1;
             }
         }
     }
-    let n = count * 3.0;
-    let mean = sum / n;
-    let variance = (sum2 / n - mean * mean).max(0.0);
-    (mean as f32, variance.sqrt() as f32, n as f32)
+    let edge_fraction = edges as f32 / interior.max(1) as f32;
+    let band = ((y1 - y0) / 6).max(1);
+    let band_share = |by0: usize, by1: usize| -> f32 {
+        let mut matching = 0u64;
+        let mut count = 0u64;
+        for y in by0..by1 {
+            for x in x0..x1 {
+                let rgb = frame.at(x, y);
+                let code = ((rgb[0] >> 4) as usize) * 256
+                    + ((rgb[1] >> 4) as usize) * 16
+                    + (rgb[2] >> 4) as usize;
+                if code == modal_bin {
+                    matching += 1;
+                }
+                count += 1;
+            }
+        }
+        matching as f32 / count.max(1) as f32
+    };
+    WorldFrameMetrics {
+        modal_share: modal,
+        modal_top_share: band_share(y0, (y0 + band).min(y1)),
+        modal_bottom_share: band_share(y1.saturating_sub(band).max(y0), y1),
+        edge_fraction,
+        mono_channel,
+        mono_fraction,
+    }
 }
 
 fn border_fraction(
@@ -353,8 +480,19 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         return Err("observed level: no frames supplied".into());
     }
     let mut valid: Vec<ValidFrame> = Vec::new();
+    let mut dropped_flat = 0usize;
+    let mut dropped_border = 0usize;
+    let mut dropped_card = 0usize;
+    let mut dropped_overlay = 0usize;
     let mut global_floor: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
     let mut global_ceil: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+    let frame_metrics: Vec<Option<WorldFrameMetrics>> = frames
+        .iter()
+        .map(|frame| {
+            let (x0, x1, y0, y1) = world_bounds(frame)?;
+            Some(world_frame_metrics(frame, x0, x1, y0, y1))
+        })
+        .collect();
     for (index, frame) in frames.iter().enumerate() {
         let Some((x0, x1, y0, y1)) = world_bounds(frame) else {
             continue;
@@ -362,10 +500,57 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
         let border = border_color(frame);
         let (mean, std, _) = frame_stats(frame, x0, x1, y0, y1);
         if mean < MIN_MEAN || std < MIN_STD {
+            dropped_flat += 1;
             continue;
         }
         if border_fraction(frame, border, x0, x1, y0, y1) > BORDER_FRACTION_LIMIT {
+            dropped_border += 1;
             continue;
+        }
+        let metrics = frame_metrics[index].unwrap_or(WorldFrameMetrics {
+            modal_share: 0.0,
+            modal_top_share: 0.0,
+            modal_bottom_share: 0.0,
+            edge_fraction: 0.0,
+            mono_channel: 0,
+            mono_fraction: 0.0,
+        });
+        // Screen cards/menus: one coarse flat background color dominates and
+        // either carries dense glyph/art edges or spans both the top and
+        // bottom screen bands (a world view splits its bands across distinct
+        // ceiling/floor materials).
+        if metrics.modal_share > CARD_MODAL_SHARE
+            && (metrics.edge_fraction > CARD_EDGE_FRACTION
+                || (metrics.modal_top_share > CARD_BAND_MODAL_SHARE
+                    && metrics.modal_bottom_share > CARD_BAND_MODAL_SHARE))
+        {
+            dropped_card += 1;
+            continue;
+        }
+        // Full-screen color wash (damage/fade overlay): one channel dominates
+        // a single frame, unlike a genuinely colored room that persists in its
+        // sampled neighbors.
+        if metrics.mono_fraction > OVERLAY_MONO_FRACTION {
+            let neighbor_fraction = |neighbor: Option<&Option<WorldFrameMetrics>>| -> f32 {
+                neighbor
+                    .and_then(|m| m.as_ref())
+                    .filter(|m| m.mono_channel == metrics.mono_channel)
+                    .map_or(0.0, |m| m.mono_fraction)
+            };
+            let prev = if index == 0 {
+                1.0
+            } else {
+                neighbor_fraction(frame_metrics.get(index - 1))
+            };
+            let next = if index + 1 >= frames.len() {
+                1.0
+            } else {
+                neighbor_fraction(frame_metrics.get(index + 1))
+            };
+            if prev < OVERLAY_NEIGHBOR_LIMIT && next < OVERLAY_NEIGHBOR_LIMIT {
+                dropped_overlay += 1;
+                continue;
+            }
         }
         let feature = coarse_feature(frame, x0, x1, y0, y1);
         let h = y1 - y0;
@@ -381,6 +566,17 @@ pub fn observe_room_set(frames: &[RoomFrame]) -> Result<ObservedRoomSet, String>
             y1,
             feature,
         });
+    }
+    if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
+        eprintln!(
+            "observed rooms: {} kept / {} sampled (dropped flat {} border {} card {} overlay {})",
+            valid.len(),
+            frames.len(),
+            dropped_flat,
+            dropped_border,
+            dropped_card,
+            dropped_overlay,
+        );
     }
     if valid.is_empty() {
         return Err("observed level: no world frames survived overlay filtering".into());
@@ -1079,7 +1275,9 @@ mod tests {
         let mut frames = Vec::new();
         for _ in 0..4 {
             let mut frame = synthetic_room([150, 90, 30], [112, 112, 112], [55, 55, 55]);
-            for y in 16..140 {
+            // Plank texture on the wall band only; ceiling/floor remain
+            // distinct world support bands.
+            for y in 42..116 {
                 for x in 32..288 {
                     if (x / 6) % 2 == 0 {
                         frame.rgb[y * frame.width + x] = [150, 90, 30];
@@ -1162,6 +1360,76 @@ mod tests {
         let biome_b = extract_seed_biome(&seed_b, &set_b, &bytes_b).unwrap();
         assert_ne!(biome_a.observer_digest, biome_b.observer_digest);
         assert_ne!(biome_a.summary(), biome_b.summary());
+    }
+
+    fn world_with_dynamic_detail(wall: [u8; 3], floor: [u8; 3], ceiling: [u8; 3], seed: u32) -> RoomFrame {
+        let (width, height) = (320usize, 200usize);
+        let border = [0u8, 56, 66];
+        let mut rgb = vec![border; width * height];
+        let (x0, x1, y0, y1) = (32, 288, 16, 140);
+        for y in y0..y1 {
+            for x in x0..x1 {
+                let rel = (y - y0) as f32 / (y1 - y0) as f32;
+                let base = if rel < 0.12 {
+                    ceiling
+                } else if rel > 0.88 {
+                    floor
+                } else {
+                    wall
+                };
+                // Non-flat world texture so the spatial-contrast floor and
+                // edge density match a real rendered room.
+                let n = ((x as u32 * 17 + y as u32 * 31 + seed * 7) % 23) as i32 - 11;
+                rgb[y * width + x] = [
+                    (base[0] as i32 + n).clamp(0, 255) as u8,
+                    (base[1] as i32 + n).clamp(0, 255) as u8,
+                    (base[2] as i32 + n).clamp(0, 255) as u8,
+                ];
+            }
+        }
+        RoomFrame {
+            width,
+            height,
+            rgb,
+        }
+    }
+
+    #[test]
+    fn screen_cards_and_transient_color_washes_are_not_world_observations() {
+        let wall = [150, 150, 150];
+        let floor = [112, 112, 112];
+        let ceiling = [55, 55, 55];
+        let mut frames = Vec::new();
+        for k in 0..8 {
+            frames.push(world_with_dynamic_detail(wall, floor, ceiling, k as u32));
+        }
+        // Teal intermission card: flat two-band background with dense glyphs.
+        let (width, height) = (320usize, 200usize);
+        let mut card = vec![[0u8, 60, 60]; width * height];
+        for y in (24..126).step_by(9) {
+            for x in 44..276 {
+                card[y * width + x] = [220, 255, 255];
+                card[(y + 1) * width + x] = [220, 255, 255];
+            }
+        }
+        let card = RoomFrame { width, height, rgb: card };
+        // Transient red damage wash between two normal world frames.
+        let mut wash = world_with_dynamic_detail(wall, floor, ceiling, 99);
+        for rgb in &mut wash.rgb {
+            rgb[0] = (rgb[0] as u16 * 2).min(255) as u8;
+            rgb[1] /= 3;
+            rgb[2] /= 3;
+        }
+        frames.insert(4, card);
+        frames.insert(6, wash);
+        let set = observe_room_set(&frames).expect("world room survives");
+        assert_eq!(set.rooms.len(), 1);
+        let wall_rgb = set.materials[set.rooms[0].wall as usize].albedo;
+        assert!(
+            (wall_rgb[0] - wall_rgb[1]).abs() < 0.08
+                && (wall_rgb[1] - wall_rgb[2]).abs() < 0.08,
+            "room wall must remain neutral world wall, got {wall_rgb:?}"
+        );
     }
 
     #[test]
