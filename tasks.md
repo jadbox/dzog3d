@@ -11,6 +11,28 @@
 > Read `AGENTS.md`, the book, the whitepaper and the spirit document before a
 > slice. Every landed law updates the whitepaper in the same work.
 
+## Current status (2026-12-17, final f7 pass)
+
+- **21/25 tasks checked**; **all 11 standard gates pass**; crate tests:
+  `rheo-dzog` 526, `rheo-dzog-render` 262, `dzog-play` 148, `rheo-bundle` 12.
+- Final f7 canonical rebuilds: Q2 world `4848ead96f2c…` / clip
+  `82ec6e394ffb…`; Wolf `fcca20b65d0a…` / `e03537ad9cbe…`; 2D holdout
+  `becb4348482d…` / `07c3b9ad8505…`; clips `out/1327`–`1329`;
+  `frame_audit.py` PASS Q2/Wolf (floor residual `0.000 m`, clearance
+  `0.5625 m`).
+- Source fidelity 39/39: Q2 `0.6071` / gap `0.3929`, Wolf `0.6088` / gap
+  `0.3912`; controls reject margins `0.0258`/`0.0278`. Half-baseline gap
+  target not reached (ratios `0.774`/`0.707`); Wolf surface residual `-0.0098`
+  and chronology regression recorded; Rheo f7 review Q2/Wolf
+  usable-with-defects (seams/kiosk clipping, no floating panels/black
+  cutouts), 2D grey-box.
+- **Unchecked residuals in active integration:** F2.1 host form descriptors /
+  actor rows; F3.3 final HUD/billboard GPU transport collapse; F5.1 GPU
+  SurfaceQueryRegistry/RoomSurfaceDispatch carrier registration; F5.2
+  SceneRuntime env compatibility / bundle config composer / full switch
+  retirement. `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`) and
+  `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `1.7G`.
+
 ## Mission
 
 Close the measured source-fidelity gap in **surface details, materials, objects
@@ -706,7 +728,7 @@ attested measurement.
   single-axis frame clamping and discarded `portal_width`/`light`/contact
   weights. Pure plan exposed in diagnostics and computed once per
   seed/options; synthetic topology tests.
-  **Progress (2026-12-17):** `unfoldment.rs` adds pure deterministic
+  **Evidence (2026-12-17):** `unfoldment.rs` adds pure deterministic
   `RegionComplexPlan` (`region_complex_plan[_for_frame]`) with nodes carrying
   measured extents/aspect/openness/ceiling-openness/sky/floor-level/materials/
   features/objects/provenance and edges carrying contact weight/aperture/
@@ -724,7 +746,7 @@ attested measurement.
   consume the plan. Tests: branch/loop/level/outdoor synthetic worlds; no
   game/name/hue branches or template kit; regenerate diversity checks on the
   new plan.
-  **Progress (2026-12-17):** closure emission is plan-driven: thick shared/
+  **Evidence (2026-12-17):** closure emission is plan-driven: thick shared/
   exterior walls with multi-opening intervals, lintel/portal reveal/intrados,
   open-sky ceiling omission, level-change stair/ramp geometry, preserved
   dressings/material-form/feature ownership and one provenance law (observed
