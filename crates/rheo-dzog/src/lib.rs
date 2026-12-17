@@ -47,6 +47,7 @@ pub mod material;
 pub mod multi_view;
 pub mod observed_level;
 pub mod observed_world;
+pub mod surface_form;
 pub mod observer;
 pub mod plane_fit;
 pub mod wholeness;
@@ -140,6 +141,7 @@ pub use projection::{
     FieldProjections, FieldSupport, Projection, ProjectionKind, ProjectionReport, SimClock,
 };
 pub use provenance::{Authority, Origin, Role, authority_for};
+pub use surface_form::{SURFACE_FORM_SCHEMA, SurfaceForm};
 pub use pulse::{FieldPulse, PulseSample};
 pub use radiance::{CliffordRadiance, RadianceError};
 pub use rheo_algebra::pga::{Line3, Plane3};

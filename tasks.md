@@ -275,7 +275,7 @@ attested measurement.
 
 ### F1 — One observed world on one support
 
-- [ ] **F1.1 — Single observer pass, 3D-capable regions.** Fuse
+- [x] **F1.1 — Single observer pass, 3D-capable regions.** Fuse
   `ObserverRecord` (poses, masks/layers, flow/tracks), `capture` PGA
   observability, robust plane/contact fitting and whole-video appearance into
   one observer pass feeding the record. Drop the separate ~1 fps/≤320 px RGB
@@ -289,6 +289,27 @@ attested measurement.
   Tests: synthetic dark/bright/outdoor/multi-room scenes; Q2/Wolf coverage and
   region counts; frame-shuffle/static/other-source refusal controls; headless/
   observer mask alignment.
+  **Evidence (2026-12-17):** `observe_world_with_observer` is now the one
+  observer pass: per-scan-frame HUD/overlay masks (`observer_masks` on the same
+  level frames; Q2 coverage 0.002, Wolf 0.139) exclude masked pixels from all
+  bands, statistics, features and spatial forms; appearance feature vectors
+  now include frame-change motion and spatial-edge descriptors alongside the
+  form histograms (not colour alone). Evidence views loaded from the same work
+  directory (`evidence.json`, frames, `dp2_depth`, `observer_masks`, 20
+  cameras) fuse pose+depth+masks through `fit_plane_positions` into
+  `SurfacePatch`es, measured floor/ceiling levels, wall `plane_family` and
+  contact dihedral/level-delta where depth carries relative structure; a
+  depth-variance observability gate (σ/μ < 0.05) keeps flat/raycast captures
+  honestly `SupportSpace::Planar` (Wolf 16/16 planar, 0 patches; Q2 2/13
+  Metric3D regions, 6 patches, 2 floor/2 ceiling levels). Synthetic tests
+  prove mask exclusion and metric floor/ceiling plane recovery; existing
+  dark/bright/outdoor/refusal controls stay green. Rebuilt canonical
+  `q2_f11` (world `57c305c2e3e0…`, 13 regions/215 valid, 2 Metric3D) and
+  `wolf3d_f11` (world `f54831f7b71b…`, 16 regions/286 valid, planar); source
+  fidelity Q2 overall `0.5380`/gap `0.4620`, Wolf `0.4850`/`0.5150`, controls
+  rejected. Residual: regions outside the evidence window remain
+  planar-labelled; full-video motion/pose/depth beyond the evidence views is
+  not fabricated.
 - [ ] **F1.2 — Whole-video material p-sets (radiance + form).** Extract per
   support/region material p-sets with spatial structure: multi-scale band
   energies, gradient orientation/anisotropy, edge density/contrast, periodicity
@@ -317,10 +338,12 @@ attested measurement.
   136 unique atlas slots; Wolf 60/145 nonflat, edge 0–0.065 rough 0.29–0.75,
   13 emissive). `room.rs` reserves field-swatch tiles 0..5 and allows
   material tiles only in 5..256 with a focused test, removing the field/mip
-  atlas collision. Remaining: per-material field-texture entries (beyond
-  five class swatches), true connected-component size, and `observed_level`
-  as direct observer-pass extractor (F1.1/F2.2).
-- [ ] **F1.3 — Observed contact graph, portals and levels.** Extract region
+  atlas collision. `component_size_mean` is now measured by deterministic
+  4-neighbour flood fill on each support band; `observed_level` is the single
+  observer-pass extractor (F1.1). Remaining: per-material field-texture
+  entries beyond the five class swatches (unified in F2.2) and door-form
+  synthetic test coverage.
+- [x] **F1.3 — Observed contact graph, portals and levels.** Extract region
   contacts/chronology with portal/aperture geometry (position, width, height),
   open-sky/ceiling openings, floor-level changes, dihedral/motor relations and
   branch/loop topology where observable; mark unknown relations honestly.
@@ -329,21 +352,22 @@ attested measurement.
   and contact weights into the plan instead of dropping them. Synthetic
   multi-room/branch/level/outdoor capture tests; Q2/Wolf measured graph report.
   Contacts are the level seed, not a route list.
-  **Progress (2026-12-17):** `observe_world` now measures per-region portal
-  geometry (width share, wall-band gap height share, centered offset,
-  open-sky share from ceiling openness) and populates `RegionSupport.portal`
-  plus averaged `ContactRelation.portal` on contacts; `sky_openness` remains
-  carried; `ObservedWorld::contact_graph_metrics()` exposes regions/edges/
+  **Evidence (2026-12-17):** `observe_world` records per-region portal geometry
+  (width share, wall-band gap height share, centered offset, open-sky share
+  from ceiling openness), averaged `ContactRelation.portal` on contacts,
+  `sky_openness`, and depth/pose-observable floor/ceiling levels +
+  dihedral/level-delta relations (Section F1.1); unobservable fields stay
+  explicit `None`, never invented (Wolf planar capture: 0 patches, 0 metric
+  levels; Q2 evidence window: 2 Metric3D regions/6 patches/2 floor+2 ceiling
+  levels). `ObservedWorld::contact_graph_metrics()` exposes regions/edges/
   components/branch/leaf/isolated counts, loops (`E-V+C`), max/mean degree,
   neighbor-slot symmetry and chronology contact coverage; `world report`
-  carries `observed_world.graph`. Synthetic tests cover neutral gray portal
-  geometry and a branch/loop chronology graph; Q2 graph 14 regions/50
-  contacts/1 component/14 branch/37 loops/degree 7.14/coverage 1.0 (2 region
-  portals, 8 related contacts, mean sky 0.624); Wolf 15/51/1/15/37/6.80/1.0
-  (5 portals, 27 contacts, mean sky 0.945). Remaining: depth/pose-observable
-  floor-level/dihedral/motor values (currently explicit `None`, honest
-  unknown in the 2D scan), source-order held-out prediction helper (gate
-  covers it), and closure-plan consumption (F4).
+  carries `observed_world.graph`. Synthetic tests cover neutral-gray portal
+  geometry, branch/loop chronology graph, and metric plane/level/dihedral
+  recovery. Canonical graph reports: Q2 `q2_f11` 13 regions/49 contacts/1
+  component/13 branch/37 loops/degree 7.54/coverage 1.0/mean sky 0.565; Wolf
+  `wolf3d_f11` 16/54/1/16/39/6.75/1.0/0.961 (7 region portals/36 contact
+  portals). Closure-plan consumption of these fields lands with F4.1–F4.3.
 - [x] **F1.4 — Migrate every consumer to the one record.** `seed build`,
   `wholeness` fusion, `world report`, `--unfold-scene`, closure/route/play
   consume the same record/digest; fix `append_observed_world` atom/material
@@ -395,6 +419,15 @@ attested measurement.
   One table feeds architecture, observed surfaces, objects and actors. Named
   priors only where unmeasured; serialization, merge, atlas/mip and seed-digest
   tests.
+  **Progress (2026-12-17):** `crates/rheo-dzog/src/surface_form.rs` adds the
+  deterministic `rheo-surface-form/1` compiler (`SurfaceForm` with albedo,
+  roughness, metallic, emission, form/form_scale, `SpatialFormStats`,
+  `AppearanceRecord`, coverage/confidence, material-identity seed, provenance),
+  `from_observed_material`/`from_seed_material`/`table_from_world`,
+  `dominant_band`, validation that inferred forms cannot carry a radiance face,
+  and `ObservedWorld::surface_forms()`; 3 unit tests pass (determinism/ownership,
+  legacy unknown labelling, radiance-face rejection). Remaining wiring: convert
+  `ArchQuad`/closure/renderer consumers to read this table in F2.2.
 - [ ] **F2.2 — One shader micro-surface path, no role branches.** Refactor
   `room.wgsl` (`surface_split_mode`, `q2_role_reflectance`, `arch_*_height`,
   `material_micro`/`synth_material_color`/`holon_field_material`, role/

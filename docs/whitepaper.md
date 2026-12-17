@@ -1197,6 +1197,30 @@ bundles retained as `*_pre_v2.lvl` / `*_v2.lvl`. Residuals: floor-level,
 dihedral and transition-motor values require depth/pose and stay labelled
 `None`; per-material field-texture entries and single-extractor observer
 migration remain F1.1/F2.2.
+**Single observer pass with masks, motion and metric support (2026-12-17,
+F1.1/F1.3).** `observe_world_with_observer` fuses scan-frame observer masks,
+motion/spatial-edge appearance descriptors, evidence-view pose+depth masks and
+robust `fit_plane_positions` fitting into the one observed-world record.
+`SupportSpace` labels each region `Planar` or `Metric3D`; a depth-variance
+observability gate (`sigma/mu < 0.05`) keeps flat/raycast captures planar
+(Wolf 16/16 planar), while Q2's evidence window lifts 2 regions into 6
+surface patches with 2 floor and 2 ceiling levels (plus dihedral/level-delta
+contacts where both endpoints are measured). Mask exclusion and metric plane
+recovery are unit-tested; canonical `q2_f11` world `57c305c2e3e0...` (13
+regions, 49 contacts, graph 1 component/37 loops/degree 7.54/coverage 1.0)
+and `wolf3d_f11` `f54831f7b71b...` (16 regions, 54 contacts, graph 37/39
+loops, degree 6.75, coverage 1.0) pass all gates; source-fidelity gaps Q2
+`0.4620`, Wolf `0.5150`.
+**One surface-form compiler (2026-12-17, F2.1 progress).**
+`rheo_dzog::surface_form::SurfaceForm` (`rheo-surface-form/1`) compiles each
+material p-set into one deterministic row: albedo, roughness, metallic,
+emission, form/form scale, `SpatialFormStats`, `AppearanceRecord` ownership
+(face/UV/atlas/mip/sample-before-form), coverage/confidence, stable
+material-identity seed and provenance. Legacy materials without v2 detail
+compile as `Unknown` provenance (never observed), and validation rejects an
+inferred form carrying an observed radiance face; `ObservedWorld::surface_forms()`
+provides the table for architecture, observed surfaces, objects and actors.
+Renderer/`ArchQuad` consumers migrate to this table in F2.2.
 **Carried closure + final showcase (2026-12-17).** All carried items closed:
 the coarse-to-fine subdivision operator `holon::subdivide_region` is
 conditioned on heat `h_i` and contact wedge `|P_i ∧ P_j|` (geometry/scale

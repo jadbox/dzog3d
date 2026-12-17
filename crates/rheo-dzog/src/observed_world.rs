@@ -231,10 +231,25 @@ impl PortalGeometry {
     }
 }
 
+/// Measured support subspace of a region. A 2D scan is honestly labelled
+/// `Planar`; depth/pose-backed surfaces are `Metric3D`; raycast captures can
+/// carry `Raycast` without a separate code path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SupportSpace {
+    #[default]
+    Planar,
+    #[serde(rename = "metric3d")]
+    Metric3D,
+    Raycast,
+}
+
 /// Region support/level detail: surface patches, floor/ceiling levels, sky
 /// openness, portal evidence and provenance.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RegionSupport {
+    #[serde(default)]
+    pub support_space: SupportSpace,
     pub surface_patches: Vec<SurfacePatch>,
     /// Floor, wall, ceiling material p-set references.
     pub support_materials: [u16; 3],
@@ -810,6 +825,11 @@ impl ObservedWorld {
             .sum()
     }
 
+    /// Compile the one deterministic surface-form table from material p-sets.
+    pub fn surface_forms(&self) -> Vec<crate::surface_form::SurfaceForm> {
+        crate::surface_form::SurfaceForm::table_from_world(self)
+    }
+
     /// Measured contact-graph metrics (branching, loops, components,
     /// symmetry and chronology coverage). Pure and deterministic.
     pub fn contact_graph_metrics(&self) -> ContactGraphMetrics {
@@ -1189,6 +1209,7 @@ mod tests {
         };
         let support = || {
             Some(RegionSupport {
+                support_space: SupportSpace::Planar,
                 surface_patches: Vec::new(),
                 support_materials: [2, 0, 3],
                 feature_refs: Vec::new(),
@@ -1520,5 +1541,10 @@ mod tests {
         let encoded = seed.encode().unwrap();
         let decoded = ImplicateSeed::decode(&encoded).unwrap();
         assert_eq!(decoded.biome, Some(biome));
+        let forms = world.surface_forms();
+        assert_eq!(forms.len(), world.materials.len());
+        assert!(forms.iter().all(|form| form.validate().is_ok()));
+        assert_eq!(forms[0].form, 9);
+        assert!(forms.iter().any(|form| form.coverage > 0.0));
     }
 }

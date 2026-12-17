@@ -1937,7 +1937,177 @@ fn observe_video_world(
     scan_width: usize,
 ) -> Result<rheo_dzog::observed_world::ObservedWorld, String> {
     let frames = load_video_scan_frames(video, work, scan_width)?;
-    rheo_dzog::observed_level::observe_world(&frames)
+    let masks = scan_observer_masks(&frames);
+    let views = load_observer_views(work);
+    if !views.is_empty() {
+        eprintln!(
+            "dzog-gen: observer pass {} scan frames ({} masked) + {} evidence views with pose/depth",
+            frames.len(),
+            masks.iter().filter(|mask| mask.is_some()).count(),
+            views.len()
+        );
+    }
+    rheo_dzog::observed_level::observe_world_with_observer(&frames, &masks, &views)
+}
+
+/// One observer pass: screen-stable HUD/overlay masks computed on the same
+/// scan frames the world is observed from (viewmodel/actor layers join when a
+/// depth witness is available in the evidence views).
+fn scan_observer_masks(
+    frames: &[rheo_dzog::observed_level::RoomFrame],
+) -> Vec<Option<Vec<bool>>> {
+    if frames.len() < 3 {
+        return vec![None; frames.len()];
+    }
+    let images: Vec<image::RgbImage> = frames
+        .iter()
+        .filter_map(|frame| {
+            let bytes: Vec<u8> = frame
+                .rgb
+                .iter()
+                .flat_map(|pixel| pixel.iter().copied())
+                .collect();
+            image::RgbImage::from_raw(frame.width as u32, frame.height as u32, bytes)
+        })
+        .collect();
+    if images.len() != frames.len() {
+        return vec![None; frames.len()];
+    }
+    let fields = vec![None; images.len()];
+    let Some(masks) = rheo_track::observer::observer_masks(&images, &fields) else {
+        return vec![None; frames.len()];
+    };
+    let total = (masks.width * masks.height * masks.frames.len()).max(1);
+    let covered = masks.frames.iter().flatten().filter(|m| **m).count();
+    let coverage = covered as f32 / total as f32;
+    if !coverage.is_finite() || coverage > 0.35 {
+        eprintln!("dzog-gen: scan observer mask coverage {:.3} too broad; withheld", coverage);
+        return vec![None; frames.len()];
+    }
+    eprintln!("dzog-gen: scan observer masks coverage {:.3}", coverage);
+    masks.frames.into_iter().map(Some).collect()
+}
+
+/// Load pose/depth/observer-layer evidence views from the work directory,
+/// downsampled to the scan resolution (320x180) for the one observed pass.
+fn load_observer_views(work: &Path) -> Vec<rheo_dzog::observed_level::ObserverView> {
+    use rheo_dzog::observed_level::{ObserverView, ObserverViewPose, RoomFrame};
+    let evidence_path = [
+        work.join("evidence.json"),
+        work.join("evidence_native.json"),
+    ]
+    .into_iter()
+    .find(|path| path.exists());
+    let Some(evidence_path) = evidence_path else {
+        return Vec::new();
+    };
+    let Ok(evidence_bytes) = std::fs::read(&evidence_path) else {
+        return Vec::new();
+    };
+    let evidence = match serde_json::from_slice::<rheo_evidence::Evidence>(&evidence_bytes) {
+        Ok(evidence) => evidence,
+        Err(error) => {
+            eprintln!("dzog-gen: observer evidence parse skipped: {error}");
+            return Vec::new();
+        }
+    };
+    let Some(intrinsics) = evidence.intrinsics else {
+        return Vec::new();
+    };
+    if intrinsics.width == 0 || intrinsics.height == 0 {
+        return Vec::new();
+    }
+    let target_w = 320usize;
+    let target_h = 180usize;
+    let sx = target_w as f32 / intrinsics.width as f32;
+    let sy = target_h as f32 / intrinsics.height as f32;
+    let frames_dir = work.join("frames");
+    let depth_dir = work.join("dp2_depth");
+    let masks_dir = work.join("observer_masks");
+    let mut views = Vec::new();
+    for camera in &evidence.cameras {
+        let frame_path = frames_dir.join(&camera.name);
+        let Ok(frame_bytes) = std::fs::read(&frame_path) else {
+            continue;
+        };
+        let image = match image::load_from_memory(&frame_bytes) {
+            Ok(image) => image,
+            Err(error) => {
+                eprintln!("dzog-gen: observer view decode skipped {}: {error}", frame_path.display());
+                continue;
+            }
+        };
+        let image = image.to_rgb8();
+        let resized = image::imageops::resize(
+            &image,
+            target_w as u32,
+            target_h as u32,
+            image::imageops::FilterType::Triangle,
+        );
+        let rgb: Vec<[u8; 3]> = resized
+            .pixels()
+            .map(|pixel| [pixel[0], pixel[1], pixel[2]])
+            .collect();
+        let frame = RoomFrame {
+            width: target_w,
+            height: target_h,
+            rgb,
+        };
+        let stem = Path::new(&camera.name)
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("");
+        let depth_path = depth_dir.join(format!("{stem}.npy"));
+        let depth = if depth_path.exists() {
+            rheo_track::observer::read_depth_npy(&depth_path)
+                .ok()
+                .filter(|field| {
+                    field.width > 0
+                        && field.height > 0
+                        && field.depth.len() == field.width * field.height
+                })
+                .map(|field| {
+                    let mut out = vec![0.0f32; target_w * target_h];
+                    for y in 0..target_h {
+                        let src_y = (y * field.height / target_h).min(field.height - 1);
+                        for x in 0..target_w {
+                            let src_x = (x * field.width / target_w).min(field.width - 1);
+                            out[y * target_w + x] = field.depth[src_y * field.width + src_x];
+                        }
+                    }
+                    out
+                })
+        } else {
+            None
+        };
+        let mask_path = masks_dir.join(format!("{}.png", camera.name));
+        let mask = if mask_path.exists() {
+            rheo_track::observer::read_bool_mask(&mask_path, target_w, target_h).ok()
+        } else {
+            None
+        };
+        let pose = ObserverViewPose {
+            center: camera.center,
+            world_to_camera: camera.rotation(),
+            fx: intrinsics.fx * sx,
+            fy: intrinsics.fy * sy,
+            cx: intrinsics.cx * sx,
+            cy: intrinsics.cy * sy,
+        };
+        views.push(ObserverView {
+            frame,
+            mask,
+            pose: Some(pose),
+            depth,
+        });
+    }
+    eprintln!(
+        "dzog-gen: loaded {} observer views from {} ({} cameras)",
+        views.len(),
+        evidence_path.display(),
+        evidence.cameras.len()
+    );
+    views
 }
 
 fn load_video_scan_frames(
