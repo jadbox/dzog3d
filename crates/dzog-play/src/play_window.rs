@@ -22,10 +22,7 @@ use crate::play::{
     door_block,
 };
 
-const GI_DIMS: [usize; 3] = [24, 18, 36];
-const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
-const SCATTER_DIMS: [usize; 3] = [32, 24, 32];
-const LOCAL_DIMS: [usize; 3] = [4, 4, 4];
+use crate::scene_runtime::{FrameClock, GI_DIMS};
 
 pub fn run(options: &PlayOptions, authored: RoomScene) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|error| format!("event loop: {error}"))?;
@@ -323,7 +320,7 @@ struct WindowState {
     observed_gpu: Option<ObservedGpu>,
     gpu_observed_frames: u32,
     started: std::time::Instant,
-    last_frame: std::time::Instant,
+    clock: FrameClock,
     walk_speed: f32,
     stream_step: Option<f32>,
     stream_min_z: f32,
@@ -331,10 +328,9 @@ struct WindowState {
     stream_pack: Option<Arc<rheo_dzog::holon::HolonPack>>,
     stream_path: Vec<[f32; 3]>,
     stream_waypoint: usize,
-    /// CPU copy of the density grid for camera collision: (dims, lo, voxel, occ).
-    /// Free movement stops at occupied cells instead of flying through the
-    /// geometry the field describes (the melt users saw walking forward).
-    density_grid: Option<([usize; 3], [f32; 3], f32, Vec<f32>)>,
+    /// Decoded density grid for camera collision and renderer upload. One
+    /// shared decoder with the headless carrier.
+    density_grid: Option<crate::scene_runtime::DensityGrid>,
     /// Fused-surface collision (exact triangles); None without a mesh.
     mesh_collider: Option<MeshCollider>,
     /// Seed frame scale (world units per evidence metre), when the bundle
@@ -371,52 +367,6 @@ struct WindowState {
     readback: wgpu::Buffer,
     padded: u32,
     _instance: wgpu::Instance,
-}
-
-/// Upload the bundle's density grid to the window renderer: the field is
-/// the world in the window exactly as in the headless record.
-fn set_bundle_density(
-    renderer: &mut RoomRenderer,
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    bundle: &Path,
-) {
-    let Ok(bytes) = std::fs::read(bundle) else {
-        return;
-    };
-    let Ok(raw) = rheo_bundle::read_section(&bytes, "evidence/density") else {
-        return;
-    };
-    if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
-        return;
-    }
-    let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-    let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-    let dims = [u32at(6), u32at(10), u32at(14)];
-    let lo = [f32at(18), f32at(22), f32at(26)];
-    let voxel = f32at(30);
-    let (off, stored_gain) = if &raw[..6] == b"DDENS2" {
-        (38usize, f32at(34))
-    } else {
-        (34usize, 1.2f32)
-    };
-    // Same override as the headless carrier: the window used to ignore
-    // RHEO_DENSITY_GAIN and render at the stored -0.55 threshold, which
-    // measured 11.1% exact-background pixels at 720p against 0.4% at -0.35.
-    let gain = std::env::var("RHEO_DENSITY_GAIN")
-        .ok()
-        .and_then(|value| value.parse().ok())
-        .unwrap_or(stored_gain);
-    let n = (dims[0] as usize) * (dims[1] as usize) * (dims[2] as usize);
-    if raw.len() < off + n * 16 {
-        return;
-    }
-    let cells: Vec<f32> = raw[off..off + n * 16]
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
-    renderer.set_density_grid(device, queue, cells, lo, dims, voxel, gain);
-    eprintln!("window: density grid set ({dims:?}, voxel {voxel:.3}, gain {gain:.2})");
 }
 
 /// One panel window of an authored world. The pavilion is a repeated court
@@ -539,146 +489,6 @@ fn glass_debug(label: &str, scene: &RoomScene) {
     } else {
         eprintln!("glass debug {label}: no observed geometry");
     }
-}
-
-/// Walk support from the authored scene itself: the court floor is one
-/// relation, the vertical panels and bodies are its walls. This is the same
-/// support the player sees, not a second observed envelope.
-fn scene_support(
-    scene: &RoomScene,
-    cell: f32,
-    body: f32,
-) -> crate::nav::FieldSupport {
-    let (min_x, max_x) = (scene.room_min[0], scene.room_max[0]);
-    let (min_z, max_z) = (scene.room_min[2], scene.room_max[2]);
-    let spawn_x = 0.5 * (min_x + max_x);
-    let spawn_z = max_z - 1.0;
-    let floor_y = crate::play::scene_floor_at(scene, spawn_x, spawn_z);
-    let width = (((max_x - min_x) / cell).ceil() as usize + 1).max(2);
-    let height = (((max_z - min_z) / cell).ceil() as usize + 1).max(2);
-    let mut support = crate::nav::FieldSupport {
-        min_x,
-        min_z,
-        cell,
-        width,
-        height,
-        ground: vec![None; width * height],
-        walkable: vec![false; width * height],
-        blocked: vec![false; width * height],
-        floor_y,
-        down_y: -1.0,
-        spawn: [spawn_x, floor_y, spawn_z],
-        spawn_yaw: std::f32::consts::PI,
-        capture: Vec::new(),
-    };
-    // Per-cell ground: the horizontal panel with the largest overlap in the
-    // cell occupies it. The panel's own area is not the cell's area: a small
-    // stair tread must beat the large floor it was cut into, and a tabletop
-    // must not beat the larger floor under it. Ties go to the surface closest
-    // to the court datum, then the lower one, so a finish over a slab is the
-    // datum and equal treads rise one step at a time.
-    let mut best_overlap = vec![0.0f32; width * height];
-    for panel in &scene.panels {
-        if panel.max[1] - panel.min[1] > 0.12 {
-            continue;
-        }
-        if panel.material.pattern == 5 {
-            continue;
-        }
-        let (x0, x1) = (panel.min[0], panel.max[0]);
-        let (z0, z1) = (panel.min[2], panel.max[2]);
-        if x1 <= x0 || z1 <= z0 || !panel.max[1].is_finite() {
-            continue;
-        }
-        let top = panel.max[1];
-        let reach = (top - floor_y).abs();
-        let ix0 = ((x0 - min_x) / cell).floor().max(0.0) as usize;
-        let ix1 = (((x1 - min_x) / cell).ceil() as usize).min(width - 1);
-        let iz0 = ((z0 - min_z) / cell).floor().max(0.0) as usize;
-        let iz1 = (((z1 - min_z) / cell).ceil() as usize).min(height - 1);
-        for iz in iz0..=iz1 {
-            let cz0 = min_z + iz as f32 * cell;
-            let cz1 = cz0 + cell;
-            let dz = (z1.min(cz1) - z0.max(cz0)).max(0.0);
-            for ix in ix0..=ix1 {
-                let cx0 = min_x + ix as f32 * cell;
-                let cx1 = cx0 + cell;
-                let dx = (x1.min(cx1) - x0.max(cx0)).max(0.0);
-                let overlap = dx * dz;
-                if overlap <= 0.0 {
-                    continue;
-                }
-                let index = iz * width + ix;
-                let incumbent = support.ground[index];
-                let replace = overlap > best_overlap[index] + 1.0e-6
-                    || ((overlap - best_overlap[index]).abs() <= 1.0e-6
-                        && incumbent.is_none_or(|ground| {
-                            let ground_reach = (ground - floor_y).abs();
-                            reach < ground_reach - 1.0e-6
-                                || ((reach - ground_reach).abs() <= 1.0e-6 && top < ground)
-                        }));
-                if replace {
-                    support.ground[index] = Some(top);
-                    best_overlap[index] = overlap;
-                }
-            }
-        }
-    }
-    let block = |support: &mut crate::nav::FieldSupport, x0: f32, x1: f32, z0: f32, z1: f32| {
-        // Cells whose interval overlaps [x0,x1] x [z0,z1]. `ceil` alone includes
-        // the cell after the max edge; a body then loses a second cell to the
-        // walkable erosion and a 3 m stair corridor closes.
-        let ix0 = (((x0 - support.min_x) / cell).floor() as i64).max(0);
-        let ix1 = ((((x1 - support.min_x) / cell).ceil() as i64) - 1)
-            .min(support.width as i64 - 1);
-        let iz0 = (((z0 - support.min_z) / cell).floor() as i64).max(0);
-        let iz1 = ((((z1 - support.min_z) / cell).ceil() as i64) - 1)
-            .min(support.height as i64 - 1);
-        for iz in iz0..=iz1 {
-            for ix in ix0..=ix1 {
-                let index = iz as usize * support.width + ix as usize;
-                support.ground[index] = None;
-                support.blocked[index] = true;
-            }
-        }
-    };
-    for panel in &scene.panels {
-        // A horizontal slab at the floor is the floor, not an obstacle.
-        if panel.max[1] - panel.min[1] <= 0.5 {
-            continue;
-        }
-        block(
-            &mut support,
-            panel.min[0] - body,
-            panel.max[0] + body,
-            panel.min[2] - body,
-            panel.max[2] + body,
-        );
-    }
-    for capsule in &scene.capsules {
-        let radius = capsule.radius.max(capsule.radius_b) + body;
-        block(
-            &mut support,
-            capsule.a[0].min(capsule.b[0]) - radius,
-            capsule.a[0].max(capsule.b[0]) + radius,
-            capsule.a[2].min(capsule.b[2]) - radius,
-            capsule.a[2].max(capsule.b[2]) + radius,
-        );
-    }
-    for sphere in &scene.spheres {
-        let r = sphere.radius + body;
-        block(
-            &mut support,
-            sphere.center[0] - r,
-            sphere.center[0] + r,
-            sphere.center[2] - r,
-            sphere.center[2] + r,
-        );
-    }
-    support.recompute_walkable();
-    let spawn_ground = support.ground_at(spawn_x, spawn_z).unwrap_or(floor_y);
-    support.spawn = [spawn_x, spawn_ground, spawn_z];
-    support
 }
 
 /// Mesh collision: uniform-grid hash over the fused surface triangles.
@@ -867,30 +677,6 @@ fn closest_point_on_triangle(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3])
     add(a, add(mul(ab, v), mul(ac, w)))
 }
 
-/// CPU copy of the bundle's density grid (occupancy channel), for camera
-/// collision. Outside the grid is free (void), never occupied.
-fn load_density_grid(bundle: &Path) -> Option<([usize; 3], [f32; 3], f32, Vec<f32>)> {
-    let bytes = std::fs::read(bundle).ok()?;
-    let raw = rheo_bundle::read_section(&bytes, "evidence/density").ok()?;
-    if raw.len() < 38 || &raw[..6] != b"DDENS2" {
-        return None;
-    }
-    let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-    let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-    let dims = [u32at(6) as usize, u32at(10) as usize, u32at(14) as usize];
-    let lo = [f32at(18), f32at(22), f32at(26)];
-    let voxel = f32at(30);
-    let n = dims[0] * dims[1] * dims[2];
-    if raw.len() < 38 + n * 16 || voxel <= 0.0 {
-        return None;
-    }
-    let mut occ = Vec::with_capacity(n);
-    for i in 0..n {
-        occ.push(f32at(38 + i * 16 + 12));
-    }
-    Some((dims, lo, voxel, occ))
-}
-
 impl WindowState {
     fn new(
         event_loop: &ActiveEventLoop,
@@ -945,22 +731,41 @@ impl WindowState {
             | wgpu::TextureUsages::COPY_DST;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
+        let runtime =
+            crate::scene_runtime::window_scene_runtime(&options.bundle, Some(authored.clone()))?;
+        let crate::scene_runtime::SceneRuntime {
+            scene: _,
+            observed,
+            mesh: mesh_carrier,
+            density,
+            support: runtime_support,
+            field_texture: _,
+            seed: _,
+            frame_scale,
+            carrier,
+            walk_cell: _,
+            bundle: _,
+        } = runtime;
+        let (gi_dims, optics_dims, scatter_dims, local_dims) =
+            crate::scene_runtime::render_dims();
         let mut renderer = RoomRenderer::new_sparse(
             &device,
             &queue,
             format,
-            GI_DIMS,
-            OPTICS_DIMS,
-            SCATTER_DIMS,
-            LOCAL_DIMS,
+            gi_dims,
+            optics_dims,
+            scatter_dims,
+            local_dims,
         )?;
         // A fused mesh section (`evidence/mesh`) is world geometry: coherent
         // from any angle. When present it replaces both the density march
         // and the GPU witness warp, which fit observed views and melt off
         // them (measured: window W-walk clean at spawn, melted by x=1.0).
-        let mesh_geometry = crate::play::load_mesh_geometry(&options.bundle);
-        if mesh_geometry.is_none() {
-            set_bundle_density(&mut renderer, &device, &queue, &options.bundle);
+        let mesh_geometry = mesh_carrier.map(|carrier| carrier.geometry);
+        if mesh_geometry.is_none()
+            && let Some(grid) = density.as_ref()
+        {
+            grid.upload(&mut renderer, &device, &queue, "window");
         }
         let overlay = Overlay::new(&device, format);
         let mut world_scene = None;
@@ -1029,53 +834,7 @@ impl WindowState {
             .position(|path| path == &options.bundle)
             .unwrap_or(0);
         let style = crate::play::load_style(&options.bundle).ok();
-        let walk_cell = std::env::var("RHEO_WALK_CELL")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.8f32);
-        let observed = crate::play::load_observed_field(&options.bundle);
-        let support = if std::env::var_os("RHEO_SCENE_SUPPORT").is_some() {
-            let source = world_scene.as_ref().unwrap_or(authored);
-            let support = scene_support(source, walk_cell, 0.35);
-            eprintln!(
-                "window support: scene floor {:.2}, {} x {} cells, spawn {:?}",
-                support.floor_y, support.width, support.height, support.spawn
-            );
-            Some((support, 1.6))
-        } else {
-            crate::play::build_support_for_bundle(&options.bundle, walk_cell)
-        }.map(
-            |(mut support, eye)| {
-                if std::env::var_os("RHEO_SCENE_SUPPORT").is_none()
-                    && let Ok(bytes) = std::fs::read(&options.bundle)
-                    && let Ok(raw) = rheo_bundle::read_section(&bytes, "holon")
-                    && let Ok(pack) = rheo_dzog::holon::HolonPack::from_bytes(&raw)
-                    && {
-                        let floor_y = support.floor_y;
-                        crate::play::apply_holon_support(&pack, &mut support, floor_y).is_ok()
-                    }
-                {
-                    eprintln!(
-                        "window support: holon pack {} regions, {} x {} cells",
-                        pack.region_count, support.width, support.height
-                    );
-                }
-                (support, eye)
-            },
-        );
-        // The footage's own entry is the world's entry: when the bundle has
-        // an observed traversal, the body starts at its first view's support,
-        // not at the room's geometric corner.
-        let support = support.map(|(mut support, eye)| {
-            if let Some(first) = observed.views.first()
-                && let Some((x, z)) =
-                    support.nearest_walkable(first.position[0], first.position[2])
-            {
-                let ground = support.ground_at(x, z).unwrap_or(support.floor_y);
-                support.spawn = [x, ground, z];
-            }
-            (support, eye)
-        });
+        let support = runtime_support.map(|runtime| (runtime.support, runtime.eye));
         let actor_init = if options.session {
             match support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(
@@ -1101,8 +860,10 @@ impl WindowState {
             path.truncate((path.len() + 1) / 2);
             initial_stream_path = path;
         }
-        // Witness-warp appearance on the mesh carrier (see play.rs).
-        if has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none() {
+        // Witness-warp appearance on the mesh carrier (see play.rs): the same
+        // observed-depth carrier decision as the headless path.
+        let witness_mesh = has_mesh && carrier.witness_warp;
+        if witness_mesh {
             crate::play::upload_witness_views(&mut renderer, &queue, &observed.views);
         }
         // Spawn at the first observed view, in its own convention. The
@@ -1116,7 +877,7 @@ impl WindowState {
             scene.camera.pitch = first.pitch;
             scene.camera.fov_deg = first.fov_deg;
         }
-        let density_grid = load_density_grid(&options.bundle);
+        let density_grid = density;
         let stream_step = std::env::var("RHEO_STREAM_STEP")
             .ok()
             .and_then(|value| value.parse::<f32>().ok())
@@ -1176,20 +937,18 @@ impl WindowState {
             observed_gpu: None,
             gpu_observed_frames: 0,
             started: std::time::Instant::now(),
-            last_frame: std::time::Instant::now(),
+            clock: FrameClock::new(options.fps),
             stream_step,
             stream_min_z,
             stream_offset: 0.0,
             stream_pack,
             stream_path: initial_stream_path,
             stream_waypoint: 0,
-            walk_speed: crate::play::bundle_frame_scale(&options.bundle)
-                .map(|scale| 1.4 * scale)
-                .unwrap_or(2.0),
+            walk_speed: frame_scale.map(|scale| 1.4 * scale).unwrap_or(2.0),
             density_grid,
             mesh_collider,
-            frame_scale: crate::play::bundle_frame_scale(&options.bundle),
-            witness_mesh: has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none(),
+            frame_scale,
+            witness_mesh,
             interactables: if options.mission {
                 Interactable::spawn_mission(
                     authored,
@@ -1356,23 +1115,9 @@ impl WindowState {
     }
 
     fn density_occupied(&self, pos: [f32; 3]) -> bool {
-        let Some((dims, lo, voxel, occ)) = self.density_grid.as_ref() else {
-            return false;
-        };
-        let idx = [
-            ((pos[0] - lo[0]) / voxel).floor() as i64,
-            ((pos[1] - lo[1]) / voxel).floor() as i64,
-            ((pos[2] - lo[2]) / voxel).floor() as i64,
-        ];
-        if idx
-            .iter()
-            .zip(dims.iter())
-            .any(|(i, d)| *i < 0 || *i >= *d as i64)
-        {
-            return false;
-        }
-        let k = idx[0] as usize + dims[0] * (idx[1] as usize + dims[1] * idx[2] as usize);
-        occ[k] > 8.0
+        self.density_grid
+            .as_ref()
+            .is_some_and(|grid| grid.occupied_at(pos))
     }
 
     fn render(&mut self) -> Result<(), String> {
@@ -1454,12 +1199,9 @@ impl WindowState {
                 }
             }
         }
-        // Real frame dt (clamped): movement was a hard-coded 1/60 per frame,
-        // so at high fps the camera flew (2 world-units/s at 60 fps is
-        // 8.3 m/s in a reconstruction bundle - straight into the far wall,
-        // where the density surface melts at grazing range).
-        let dt = self.last_frame.elapsed().as_secs_f32().clamp(0.001, 0.05);
-        self.last_frame = std::time::Instant::now();
+        // One fixed frame clock shared with headless playback: no wall-clock
+        // dt nondeterminism between frames or between adapters.
+        let dt = self.clock.advance();
         // Walking speed in world units/s (1.4 m/s through the bundle's frame
         // scale, cached at creation; authored scenes keep 2 units/s).
         let walk_speed = self.walk_speed;
@@ -1481,7 +1223,7 @@ impl WindowState {
                                 actor.position,
                                 support.spawn[0],
                                 8.0,
-                                (self.started.elapsed().as_secs_f32() * 30.0) as u32,
+                                (self.clock.time() * 30.0) as u32,
                             ),
                         )
                     {
@@ -1514,7 +1256,7 @@ impl WindowState {
         // Synthetic OS keys cannot reach a native Wayland window here (no
         // virtual-keyboard protocol), so the schedule drives Keys directly.
         if let Ok(spec) = std::env::var("RHEO_WASD_SCRIPT") {
-            let t = self.started.elapsed().as_secs_f32();
+            let t = self.clock.time();
             let mut acc = 8.0f32;
             self.keys.forward = false;
             self.keys.back = false;
@@ -1759,7 +1501,7 @@ impl WindowState {
                                 actor.position,
                                 support.spawn[0],
                                 step,
-                                (self.started.elapsed().as_secs_f32() * 30.0) as u32,
+                                (self.clock.time() * 30.0) as u32,
                             ),
                         )
                     {
@@ -2521,16 +2263,26 @@ impl WindowState {
     }
 
     fn load_bundle(&mut self, path: &Path) -> Result<(), String> {
-        let (_, scene, _, _) = crate::play::load_scene(path)?;
-        let Some(mut scene) = scene else {
-            return Err("bundle has no scene or ground relation".into());
-        };
+        let runtime = crate::scene_runtime::window_scene_runtime(path, None)?;
+        let crate::scene_runtime::SceneRuntime {
+            mut scene,
+            observed,
+            mesh: mesh_carrier,
+            density,
+            support: runtime_support,
+            field_texture: _,
+            seed: _,
+            frame_scale,
+            carrier,
+            walk_cell: _,
+            bundle: _,
+        } = runtime;
         let mut complex = FieldComplex::from_scene_sections(&scene, 16.0, 24, GI_DIMS)?;
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
         let level_frame = complex.prepare(scene.camera.position);
         scene.observed = Some(complex.observed_geometry_pages(&level_frame));
-        let mesh_geometry = crate::play::load_mesh_geometry(path);
+        let mesh_geometry = mesh_carrier.map(|carrier| carrier.geometry);
         let has_mesh = mesh_geometry.is_some();
         self.renderer.set_display_identity(has_mesh);
         if has_mesh {
@@ -2541,21 +2293,24 @@ impl WindowState {
             scene.observed = Some(mesh);
         }
         scene.field_charts = complex.field_charts.clone();
+        self.authored = scene.clone();
+        if let Some(first) = observed.views.first() {
+            scene.camera.position = first.position;
+            scene.camera.yaw = first.yaw;
+            scene.camera.pitch = first.pitch;
+            scene.camera.fov_deg = first.fov_deg;
+        }
         scene.panels.clear();
         scene.spheres.clear();
         scene.capsules.clear();
-        self.authored = scene.clone();
         self.scene = scene;
         self.complex = complex;
         self.bundle = path.to_path_buf();
-        let walk_cell = std::env::var("RHEO_WALK_CELL")
-            .ok()
-            .and_then(|v| v.parse().ok())
-            .unwrap_or(0.8f32);
-        self.support = crate::play::build_support_for_bundle(path, walk_cell);
-        self.observed = crate::play::load_observed_field(path);
+        self.world_scene = None;
+        self.support = runtime_support.map(|runtime| (runtime.support, runtime.eye));
+        self.observed = observed;
         self.mesh_collider = mesh_collider;
-        self.witness_mesh = has_mesh && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+        self.witness_mesh = has_mesh && carrier.witness_warp;
         if self.witness_mesh {
             crate::play::upload_witness_views(
                 &mut self.renderer,
@@ -2563,9 +2318,21 @@ impl WindowState {
                 &self.observed.views,
             );
         }
-        if !has_mesh {
-            set_bundle_density(&mut self.renderer, &self.device, &self.queue, path);
+        if has_mesh {
+            self.density_grid = density;
+        } else {
+            if let Some(grid) = density.as_ref() {
+                grid.upload(
+                    &mut self.renderer,
+                    &self.device,
+                    &self.queue,
+                    "window",
+                );
+            }
+            self.density_grid = density;
         }
+        self.frame_scale = frame_scale;
+        self.walk_speed = frame_scale.map(|scale| 1.4 * scale).unwrap_or(2.0);
         self.actor = if self.session {
             match self.support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(

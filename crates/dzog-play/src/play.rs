@@ -21,10 +21,7 @@ use crate::learn;
 use crate::nav::{BODY_HEIGHT, STEP_HEIGHT};
 use serde::Deserialize;
 
-const GI_DIMS: [usize; 3] = [24, 18, 36];
-const OPTICS_DIMS: [usize; 3] = [4, 4, 4];
-const SCATTER_DIMS: [usize; 3] = [32, 24, 32];
-const LOCAL_DIMS: [usize; 3] = [4, 4, 4];
+use crate::scene_runtime::GI_DIMS;
 
 /// The seed's playable extent: its own span, not a target.
 ///
@@ -943,19 +940,19 @@ pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32, u32)> {
 /// The field atlas section: production bundles carry a structured
 /// `rheo-field-materials/1` material->tile map and a 16x16 tile atlas; legacy
 /// bundles carry only a 640x128 five-tile role swatch row and thresholds.
-struct FieldTextureUpload {
-    rgba: Vec<u8>,
-    width: u32,
-    height: u32,
-    thresholds: [f32; 2],
+pub struct FieldTextureUpload {
+    pub rgba: Vec<u8>,
+    pub width: u32,
+    pub height: u32,
+    pub thresholds: [f32; 2],
     /// Legacy five-tile bundle layout (fallback input only, never production).
-    legacy: bool,
+    pub legacy: bool,
     /// Seed material index -> field atlas tile, loaded from structured metadata.
-    material_tiles: Vec<Option<u32>>,
+    pub material_tiles: Vec<Option<u32>>,
 }
 
 impl FieldTextureUpload {
-    fn tile_for_material(&self, material: usize) -> Option<u32> {
+    pub(crate) fn tile_for_material(&self, material: usize) -> Option<u32> {
         self.material_tiles.get(material).copied().flatten()
     }
 }
@@ -1011,11 +1008,10 @@ fn parse_field_material_tiles(meta: Option<&serde_json::Value>) -> Vec<Option<u3
 /// Load the overlay section, if the seed carries one. A seed without it (every
 /// world-only reconstruction) is unchanged.
 /// The baked per-material field atlas (de-lit reflectance detail tiles).
-fn load_field_texture(path: &Path) -> Option<FieldTextureUpload> {
-    let bytes = std::fs::read(path).ok()?;
-    let png = read_section(&bytes, "field_texture").ok()?;
+pub(crate) fn load_field_texture_bytes(bytes: &[u8]) -> Option<FieldTextureUpload> {
+    let png = read_section(bytes, "field_texture").ok()?;
     let image = image::load_from_memory(&png).ok()?.to_rgba8();
-    let meta = read_section(&bytes, "field_materials")
+    let meta = read_section(bytes, "field_materials")
         .ok()
         .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
     let structured = meta.as_ref().is_some_and(|value| {
@@ -1627,21 +1623,24 @@ fn dump_surfels(path: &Path, field: &ObservedField) -> std::io::Result<()> {
 /// Load the observed views and the seed's fitted panel boxes. A seed without/// Load the observed views and the seed's fitted panel boxes. A seed without
 /// the section is unchanged: the proxy render is the only face.
 pub fn load_observed_field(path: &Path) -> ObservedField {
-    let empty = ObservedField {
-        views: Vec::new(),
-        panels: Vec::new(),
-        surfels: Vec::new(),
-        cell: 0.0,
-    };
     let Ok(bytes) = std::fs::read(path) else {
-        return empty;
+        return ObservedField {
+            views: Vec::new(),
+            panels: Vec::new(),
+            surfels: Vec::new(),
+            cell: 0.0,
+        };
     };
-    let mut views = read_section(&bytes, "evidence/appearance")
+    load_observed_field_bytes(&bytes)
+}
+
+pub(crate) fn load_observed_field_bytes(bytes: &[u8]) -> ObservedField {
+    let mut views = read_section(bytes, "evidence/appearance")
         .ok()
         .and_then(|section| parse_observed_views(&section))
         .unwrap_or_default();
     // Measured depth travels beside the appearance, keyed by the observed view.
-    if let Ok(section) = read_section(&bytes, "evidence/dense") {
+    if let Ok(section) = read_section(bytes, "evidence/dense") {
         for (name, depth_width, depth_height, depth) in parse_dense(&section) {
             if let Some(view) = views.iter_mut().find(|view| view.name == name) {
                 view.depth_width = depth_width;
@@ -1653,7 +1652,7 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
     // Build-time excitation (temporal residual authored per view when the
     // field was built): either a single PNG aligned to the first view
     // (rank-1 sources) or an EXC1 container of per-view PNGs keyed by name.
-    if let Ok(section) = read_section(&bytes, "evidence/excitation") {
+    if let Ok(section) = read_section(bytes, "evidence/excitation") {
         let attach = |view: &mut ObservedView, png: &[u8]| {
             if let Ok(img) = image::load_from_memory(png) {
                 let rgb = img.to_rgb8();
@@ -1685,7 +1684,7 @@ pub fn load_observed_field(path: &Path) -> ObservedField {
             attach(view, &section);
         }
     }
-    let panels = read_section(&bytes, "scene")
+    let panels = read_section(bytes, "scene")
         .ok()
         .and_then(|section| serde_json::from_slice::<serde_json::Value>(&section).ok())
         .and_then(|scene| {
@@ -4197,9 +4196,15 @@ fn load_pulse_spec(path: &Path) -> Option<PulseSpec> {
 
 pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
     let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    let manifest = read_manifest(&bytes)?;
+    scene_from_bundle_bytes(&bytes)
+}
+
+pub(crate) fn scene_from_bundle_bytes(
+    bytes: &[u8],
+) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
+    let manifest = read_manifest(bytes)?;
     rheo_bundle::seed::validate(&manifest)?;
-    let scene_json = read_section(&bytes, "scene").ok();
+    let scene_json = read_section(bytes, "scene").ok();
     let derived = scene_json.is_none();
     let bodies = match &scene_json {
         Some(bytes) => parse_bodies(bytes)?,
@@ -4208,8 +4213,8 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
     let mut scene = match &scene_json {
         Some(bytes) => Some(parse_scene(bytes)?),
         None => {
-            let relations = read_section(&bytes, "relations")?;
-            let poses = read_section(&bytes, "evidence/poses").ok();
+            let relations = read_section(bytes, "relations")?;
+            let poses = read_section(bytes, "evidence/poses").ok();
             scene_from_relations(&relations, poses.as_deref()).ok()
         }
     };
@@ -4217,7 +4222,7 @@ pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, 
     // one HOLN section; the renderer then projects support, GI and shadows from
     // the same complex the visible panels were projected from.
     if std::env::var_os("RHEO_NO_HOLON").is_none()
-        && let (Some(pack_bytes), Some(scene)) = (read_section(&bytes, "holon").ok(), scene.as_mut())
+        && let (Some(pack_bytes), Some(scene)) = (read_section(bytes, "holon").ok(), scene.as_mut())
     {
         match rheo_dzog::holon::HolonPack::from_bytes(&pack_bytes) {
             Ok(pack) => {
@@ -8003,24 +8008,6 @@ impl Combat {
 }
 
 
-/// Diagnostic override for a probe grid's dimensions: `RHEO_DIMS_gi=48x36x64`.
-/// One path for every grid so a resolution hypothesis can be tested without a
-/// recompile, and so the shipped dims stay a measured choice, not a guess.
-fn env_dims(name: &str, fallback: [usize; 3]) -> [usize; 3] {
-    let Ok(value) = std::env::var(name) else {
-        return fallback;
-    };
-    let parts: Vec<usize> = value
-        .split('x')
-        .filter_map(|part| part.trim().parse().ok())
-        .collect();
-    if parts.len() == 3 && parts.iter().all(|n| *n > 0) {
-        [parts[0], parts[1], parts[2]]
-    } else {
-        fallback
-    }
-}
-
 /// Runtime ablation of any `RoomOptions` field, by environment: `RHEO_OPT_bloom=0`,
 /// `RHEO_OPT_bloom_strength=0.05`. A diagnostic lens for finding which pass owns a
 /// visible feature, so no per-scene edit and repack is needed. Never a product path.
@@ -8100,559 +8087,6 @@ pub(crate) fn swept_move(
     }
 }
 
-
-/// Field-carrier mesh section (`evidence/mesh`, DMESH1): TSDF
-/// iso-surface triangles with per-triangle albedo in bundle-world
-/// meters. Loaded as ObservedGeometry directly (normal.w = -1 keeps
-/// tex/synth invalid, so appearance is the triangle's own albedo —
-/// the field unfolds through the existing BVH trace, no new organ).
-pub(crate) fn load_mesh_geometry(bundle: &Path) -> Option<rheo_dzog_render::room::ObservedGeometry> {
-    use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
-    let bytes = std::fs::read(bundle).ok()?;
-    // Solver override: score a freshly evolved mesh section without
-    // repacking the whole bundle per round (renderer-in-the-loop).
-    let raw = match std::env::var("RHEO_MESH_OVERRIDE") {
-        Ok(path) => std::fs::read(&path).ok()?,
-        Err(_) => read_section(&bytes, "evidence/mesh").ok()?,
-    };
-    if raw.len() < 10
-        || (&raw[0..6] != b"DMESH1"
-            && &raw[0..6] != b"DMESH2"
-            && &raw[0..6] != b"DMESH3"
-            && &raw[0..6] != b"DMESH4")
-    {
-        return None;
-    }
-    if &raw[0..6] == b"DMESH2" {
-        return load_mesh_geometry_v2(&raw);
-    }
-    if &raw[0..6] == b"DMESH3" || &raw[0..6] == b"DMESH4" {
-        return load_mesh_geometry_v3(&raw);
-    }
-    let count = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
-    // Optional normal-keyed radiance atlas (128x128 RGBA8) between the
-    // header and triangle block. Parsed for size accounting; wiring it
-    // as page 0 measured worse (87.9, double-counted light) — retained
-    // in-section for the FieldState phase, not rendered from here.
-    // DMESH1 layout is decided by exact length, never by a size
-    // heuristic: plain records are 48 B/tri; atlas records prepend
-    // 65,536 B. (The heuristic misparsed large plain sections.)
-    let plain_len = 10 + count * 48;
-    let atlas_len = 10 + 128 * 128 * 4 + count * 48;
-    let (_atlas, base) = if raw.len() == atlas_len {
-        (Some(raw[10..10 + 128 * 128 * 4].to_vec()), 10 + 128 * 128 * 4)
-    } else if raw.len() == plain_len {
-        (None, 10)
-    } else if raw.len() > plain_len {
-        // Forward-tolerant: unknown trailing bytes are ignored.
-        (None, 10)
-    } else {
-        (None, 10)
-    };
-    if raw.len() < base + count * 48 {
-        eprintln!("mesh section: truncated ({count} tris declared)");
-        return None;
-    }
-    let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(count);
-    for i in 0..count {
-        let o = base + i * 48;
-        let f = |k: usize| f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]);
-        let (p0, p1, p2) = ([f(0), f(1), f(2)], [f(3), f(4), f(5)], [f(6), f(7), f(8)]);
-        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-        let n = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
-        tris.push(ObservedTriangle {
-            p0: [p0[0], p0[1], p0[2], 0.0],
-            p1: [p1[0], p1[1], p1[2], 0.0],
-            p2: [p2[0], p2[1], p2[2], -1.0],
-            normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
-            albedo: [f(9), f(10), f(11), 0.0],
-            // Lightmap UVs keyed by the face normal's hemisphere
-            // (azimuth/elevation), matching the baked atlas layout.
-            uv0: {
-                let az = (n[2] / len).atan2(n[0] / len) / (2.0 * std::f32::consts::PI) + 0.5;
-                let el = (n[1] / len).clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
-                [az, el, 0.0, 0.0]
-            },
-            uv1: [0.0; 4],
-            uv2: [0.0; 4],
-            corner_normals: [[0.0; 4]; 3],
-        });
-    }
-    // Median-split BVH (deterministic), triangles reordered leaf-first.
-    fn bounds(t: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        for p in [t.p0, t.p1, t.p2] {
-            for a in 0..3 {
-                lo[a] = lo[a].min(p[a]);
-                hi[a] = hi[a].max(p[a]);
-            }
-        }
-        (lo, hi)
-    }
-    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
-    let mut nodes: Vec<ObservedNode> = Vec::new();
-    fn build(
-        tris: &[ObservedTriangle],
-        order: &mut [u32],
-        nodes: &mut Vec<ObservedNode>,
-        depth: u32,
-    ) -> u32 {
-        let index = nodes.len() as u32;
-        nodes.push(ObservedNode { min: [0.0; 4], max: [0.0; 4], first: 0, right: 0, count: 0, pad: 0 });
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        let mut clo = [f32::INFINITY; 3];
-        let mut chi = [f32::NEG_INFINITY; 3];
-        for &ti in order.iter() {
-            let (a, b) = bounds(&tris[ti as usize]);
-            for ax in 0..3 {
-                lo[ax] = lo[ax].min(a[ax]);
-                hi[ax] = hi[ax].max(b[ax]);
-                let c = (a[ax] + b[ax]) * 0.5;
-                clo[ax] = clo[ax].min(c);
-                chi[ax] = chi[ax].max(c);
-            }
-        }
-        nodes[index as usize].min = [lo[0], lo[1], lo[2], 0.0];
-        nodes[index as usize].max = [hi[0], hi[1], hi[2], 0.0];
-        if order.len() <= 8 || depth >= 24 {
-            nodes[index as usize].first = 0; // patched by caller via slice offset below
-            nodes[index as usize].count = order.len() as u32;
-            return index;
-        }
-        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
-        let mid = order.len() / 2;
-        order.select_nth_unstable_by(mid, |&x, &y| {
-            let cx = |t: u32| {
-                let (a, b) = bounds(&tris[t as usize]);
-                (a[axis] + b[axis]) * 0.5
-            };
-            cx(x).total_cmp(&cx(y))
-        });
-        let (left, right) = order.split_at_mut(mid);
-        let left_root = build(tris, left, nodes, depth + 1);
-        let right_root = build(tris, right, nodes, depth + 1);
-        nodes[index as usize].first = left_root;
-        nodes[index as usize].right = right_root;
-        nodes[index as usize].count = 0;
-        index
-    }
-    // Leaf `first` must be the offset into the reordered triangle array:
-    // build() only knows local slices, so patch offsets in a second pass
-    // by walking the tree with running offsets (preorder == leaf order).
-    let root = build(&tris, &mut order, &mut nodes, 0);
-    let mut ordered: Vec<ObservedTriangle> = order.iter().map(|&i| tris[i as usize]).collect();
-    // Mesh facets from clustering shade as confetti under face normals;
-    // the renderer's own weld smoothing (shared with observed pages)
-    // makes the surface read as one continuous skin.
-    rheo_dzog_render::room::smooth_observed_normals(&mut ordered);
-    fn patch(nodes: &mut [ObservedNode], index: u32, offset: &mut u32) {
-        if nodes[index as usize].count > 0 {
-            nodes[index as usize].first = *offset;
-            *offset += nodes[index as usize].count;
-            return;
-        }
-        let (l, r) = (nodes[index as usize].first, nodes[index as usize].right);
-        patch(nodes, l, offset);
-        patch(nodes, r, offset);
-    }
-    let mut off = 0u32;
-    patch(&mut nodes, root, &mut off);
-    eprintln!("mesh carrier: {} tris, {} nodes", ordered.len(), nodes.len());
-    Some(ObservedGeometry {
-        triangles: std::sync::Arc::new(ordered),
-        vertex_indices: std::sync::Arc::new(Vec::new()),
-        nodes: std::sync::Arc::new(nodes),
-        // Atlas retained in-section for the FieldState phase; page-0
-        // wiring measured worse twice (87.9 radiance, 74.6 neutral) —
-        // the flat 0.30 fallback at gain 1.0 is the measured best for
-        // this carrier (69.53). See ledger 9.02.
-        lightmaps: std::sync::Arc::new(Vec::new()),
-        caustic: std::sync::Arc::new(Vec::new()),
-        page_roots: Vec::new(),
-        page_tri_base: Vec::new(),
-        page_tri_count: Vec::new(),
-        page_resident: Vec::new(),
-        base_page: false,
-        generation: 0,
-        geometry_generation: 1,
-        textures: std::sync::Arc::new(Vec::new()),
-        texture_hash: 0,
-        material_textures: std::sync::Arc::new(Vec::new()),
-        // Slotless mesh triangles take the observed-lightmap branch
-        // (flat 0.30 fallback, alpha=1: albedo × light, no dynamic law).
-        // The section therefore bakes radiance into albedo (writer gain
-        // 2.5, measured: dynamic-light slot overshoots to 79.3, flat
-        // unscaled sits at 0.17–0.55× source brightness by region).
-        synthetic: std::sync::Arc::new(Vec::new()),
-    })
-}
-
-/// DMESH2 loader: shared clustered vertices, per-vertex lightmap UVs
-/// into page 0, corner normals from shared-vertex averaging guarded
-/// by a 20° cone (the renderer's own smooth_observed_normals would
-/// weld across the whole cluster set — here the writer's vertex
-/// normals are already smooth-side; corner normals carry them).
-fn load_mesh_geometry_v2(
-    raw: &[u8],
-) -> Option<rheo_dzog_render::room::ObservedGeometry> {
-    use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
-    if raw.len() < 14 + 24 + 128 * 128 * 4 {
-        eprintln!("mesh v2: truncated header/atlas");
-        return None;
-    }
-    let vcount = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
-    let tcount = u32::from_le_bytes([raw[10], raw[11], raw[12], raw[13]]) as usize;
-    let vbytes = vcount * 20;
-    let ibytes = tcount * 12;
-    let need = 14 + 24 + 128 * 128 * 4 + vbytes + ibytes;
-    if raw.len() < need {
-        eprintln!("mesh v2: truncated ({need} bytes needed, {} present)", raw.len());
-        return None;
-    }
-    let vbase = 14 + 24 + 128 * 128 * 4;
-    let ibase = vbase + vbytes;
-    let fv = |o: usize, k: usize| {
-        f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]])
-    };
-    let fu = |o: usize, k: usize| {
-        u32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]) as usize
-    };
-    let mut verts: Vec<([f32; 3], [f32; 2])> = Vec::with_capacity(vcount);
-    for i in 0..vcount {
-        let o = vbase + i * 20;
-        verts.push(([fv(o, 0), fv(o, 1), fv(o, 2)], [fv(o, 3), fv(o, 4)]));
-    }
-    let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(tcount);
-    for i in 0..tcount {
-        let o = ibase + i * 12;
-        let (ia, ib, ic) = (fu(o, 0), fu(o, 1), fu(o, 2));
-        if ia >= vcount || ib >= vcount || ic >= vcount {
-            continue;
-        }
-        let (p0, uv0) = verts[ia];
-        let (p1, uv1) = verts[ib];
-        let (p2, uv2) = verts[ic];
-        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-        let n = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
-        tris.push(ObservedTriangle {
-            p0: [p0[0], p0[1], p0[2], 0.0],
-            p1: [p1[0], p1[1], p1[2], 0.0],
-            p2: [p2[0], p2[1], p2[2], -1.0],
-            normal: [n[0] / len, n[1] / len, n[2] / len, -1.0],
-            albedo: [1.0, 1.0, 1.0, 0.0],
-            uv0: [uv0[0], uv0[1], 0.0, 0.0],
-            uv1: [uv1[0], uv1[1], 0.0, 0.0],
-            uv2: [uv2[0], uv2[1], 0.0, 0.0],
-            corner_normals: [[0.0; 4]; 3],
-        });
-    }
-    rheo_dzog_render::room::smooth_observed_normals(&mut tris);
-    // Same median-split BVH as DMESH1 (shared builder below via order patch).
-    fn bounds(t: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        for p in [t.p0, t.p1, t.p2] {
-            for a in 0..3 {
-                lo[a] = lo[a].min(p[a]);
-                hi[a] = hi[a].max(p[a]);
-            }
-        }
-        (lo, hi)
-    }
-    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
-    let mut nodes: Vec<ObservedNode> = Vec::new();
-    fn build(
-        tris: &[ObservedTriangle],
-        order: &mut [u32],
-        nodes: &mut Vec<ObservedNode>,
-        depth: u32,
-    ) -> u32 {
-        let index = nodes.len() as u32;
-        nodes.push(ObservedNode { min: [0.0; 4], max: [0.0; 4], first: 0, right: 0, count: 0, pad: 0 });
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        let mut clo = [f32::INFINITY; 3];
-        let mut chi = [f32::NEG_INFINITY; 3];
-        for &ti in order.iter() {
-            let (a, b) = bounds(&tris[ti as usize]);
-            for ax in 0..3 {
-                lo[ax] = lo[ax].min(a[ax]);
-                hi[ax] = hi[ax].max(b[ax]);
-                let c = (a[ax] + b[ax]) * 0.5;
-                clo[ax] = clo[ax].min(c);
-                chi[ax] = chi[ax].max(c);
-            }
-        }
-        nodes[index as usize].min = [lo[0], lo[1], lo[2], 0.0];
-        nodes[index as usize].max = [hi[0], hi[1], hi[2], 0.0];
-        if order.len() <= 8 || depth >= 24 {
-            nodes[index as usize].count = order.len() as u32;
-            return index;
-        }
-        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
-        let mid = order.len() / 2;
-        order.select_nth_unstable_by(mid, |&x, &y| {
-            let cx = |t: u32| {
-                let (a, b) = bounds(&tris[t as usize]);
-                (a[axis] + b[axis]) * 0.5
-            };
-            cx(x).total_cmp(&cx(y))
-        });
-        let (left, right) = order.split_at_mut(mid);
-        let l = build(tris, left, nodes, depth + 1);
-        let r = build(tris, right, nodes, depth + 1);
-        nodes[index as usize].first = l;
-        nodes[index as usize].right = r;
-        index
-    }
-    let root = build(&tris, &mut order, &mut nodes, 0);
-    let ordered: Vec<ObservedTriangle> = order.iter().map(|&i| tris[i as usize]).collect();
-    fn patch(nodes: &mut [ObservedNode], index: u32, offset: &mut u32) {
-        if nodes[index as usize].count > 0 {
-            nodes[index as usize].first = *offset;
-            *offset += nodes[index as usize].count;
-            return;
-        }
-        let (l, r) = (nodes[index as usize].first, nodes[index as usize].right);
-        patch(nodes, l, offset);
-        patch(nodes, r, offset);
-    }
-    let mut off = 0u32;
-    patch(&mut nodes, root, &mut off);
-    eprintln!("mesh carrier v2: {} tris, {} nodes", ordered.len(), nodes.len());
-    Some(ObservedGeometry {
-        triangles: std::sync::Arc::new(ordered),
-        vertex_indices: std::sync::Arc::new(Vec::new()),
-        nodes: std::sync::Arc::new(nodes),
-        // Page-0 wiring measured worse twice (87.9 radiance, 84.9
-        // class-corrected): the class multiplier double-counts. The
-        // atlas stays in-section for the FieldState phase.
-        lightmaps: std::sync::Arc::new(Vec::new()),
-        caustic: std::sync::Arc::new(Vec::new()),
-        page_roots: Vec::new(),
-        page_tri_base: Vec::new(),
-        page_tri_count: Vec::new(),
-        page_resident: Vec::new(),
-        base_page: false,
-        generation: 0,
-        geometry_generation: 1,
-        textures: std::sync::Arc::new(Vec::new()),
-        texture_hash: 0,
-        material_textures: std::sync::Arc::new(Vec::new()),
-        synthetic: std::sync::Arc::new(Vec::new()),
-    })
-}
-
-/// DMESH3 loader: shared vertices (pos + rgb + normal, 9 f32 each) and
-/// u32 triangle indices. Per-vertex normals ride as corner normals so the
-/// observed shading interpolates them (flat facets shimmered at every
-/// camera step; measured median step delta 7.9 MAE at 4 cm steps).
-/// Per-triangle albedo is the mean of its vertex colours (the observed
-/// pass has no per-vertex colour channel).
-fn load_mesh_geometry_v3(
-    raw: &[u8],
-) -> Option<rheo_dzog_render::room::ObservedGeometry> {
-    use rheo_dzog_render::room::{ObservedGeometry, ObservedNode, ObservedTriangle};
-    if raw.len() < 14 {
-        eprintln!("mesh v3: truncated header");
-        return None;
-    }
-    let vcount = u32::from_le_bytes([raw[6], raw[7], raw[8], raw[9]]) as usize;
-    let tcount = u32::from_le_bytes([raw[10], raw[11], raw[12], raw[13]]) as usize;
-    let vbytes = vcount * 36;
-    let ibytes = tcount * 12;
-    let flag_bytes = if raw[0..6] == *b"DMESH4" { tcount } else { 0 };
-    let inferred = |i: usize| -> bool {
-        flag_bytes > 0
-            && raw
-                .get(14 + vbytes + ibytes + i)
-                .copied()
-                .unwrap_or(0)
-                != 0
-    };
-    if raw.len() < 14 + vbytes + ibytes + flag_bytes {
-        eprintln!("mesh v3: truncated ({} bytes needed, {} present)", 14 + vbytes + ibytes + flag_bytes, raw.len());
-        return None;
-    }
-    let fv = |o: usize, k: usize| {
-        f32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]])
-    };
-    let fu = |o: usize, k: usize| {
-        u32::from_le_bytes([raw[o + 4 * k], raw[o + 4 * k + 1], raw[o + 4 * k + 2], raw[o + 4 * k + 3]]) as usize
-    };
-    let mut verts: Vec<([f32; 3], [f32; 3], [f32; 3])> = Vec::with_capacity(vcount);
-    for i in 0..vcount {
-        let o = 14 + i * 36;
-        verts.push((
-            [fv(o, 0), fv(o, 1), fv(o, 2)],
-            [fv(o, 3), fv(o, 4), fv(o, 5)],
-            [fv(o, 6), fv(o, 7), fv(o, 8)],
-        ));
-    }
-    let ibase = 14 + vbytes;
-    let mut tris: Vec<ObservedTriangle> = Vec::with_capacity(tcount);
-    for i in 0..tcount {
-        let o = ibase + i * 12;
-        let (ia, ib, ic) = (fu(o, 0), fu(o, 1), fu(o, 2));
-        if ia >= vcount || ib >= vcount || ic >= vcount {
-            continue;
-        }
-        let (p0, c0, n0) = verts[ia];
-        let (p1, c1, n1) = verts[ib];
-        let (p2, c2, n2) = verts[ic];
-        let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
-        let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
-        let n = [
-            e1[1] * e2[2] - e1[2] * e2[1],
-            e1[2] * e2[0] - e1[0] * e2[2],
-            e1[0] * e2[1] - e1[1] * e2[0],
-        ];
-        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt().max(1.0e-12);
-        tris.push(ObservedTriangle {
-            p0: [p0[0], p0[1], p0[2], 0.0],
-            p1: [p1[0], p1[1], p1[2], 0.0],
-            p2: [p2[0], p2[1], p2[2], if inferred(i) { -3.0 } else { -1.0 }],
-            // Sentinel material handle (-4100 -> synth 4098) marks an inferred
-            // leaf copy whose appearance is sampled from the source material
-            // swatch atlas in the shader, not from observed pages.
-            normal: [
-                n[0] / len,
-                n[1] / len,
-                n[2] / len,
-                if inferred(i) { -4100.0 } else { -1.0 },
-            ],
-            albedo: [
-                (c0[0] + c1[0] + c2[0]) / 3.0,
-                (c0[1] + c1[1] + c2[1]) / 3.0,
-                (c0[2] + c1[2] + c2[2]) / 3.0,
-                0.0,
-            ],
-            uv0: {
-                let az = (n[2] / len).atan2(n[0] / len) / (2.0 * std::f32::consts::PI) + 0.5;
-                let el = (n[1] / len).clamp(-1.0, 1.0).asin() / std::f32::consts::PI + 0.5;
-                [az, el, 0.0, 0.0]
-            },
-            uv1: [0.0; 4],
-            uv2: [0.0; 4],
-            corner_normals: [
-                [n0[0], n0[1], n0[2], 1.0],
-                [n1[0], n1[1], n1[2], 1.0],
-                [n2[0], n2[1], n2[2], 1.0],
-            ],
-        });
-    }
-    // Median-split BVH (same builder shape as DMESH1/DMESH2).
-    fn bounds(t: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        for p in [t.p0, t.p1, t.p2] {
-            for a in 0..3 {
-                lo[a] = lo[a].min(p[a]);
-                hi[a] = hi[a].max(p[a]);
-            }
-        }
-        (lo, hi)
-    }
-    let mut order: Vec<u32> = (0..tris.len() as u32).collect();
-    let mut nodes: Vec<ObservedNode> = Vec::new();
-    // Centroids once: the split comparator runs O(n) times per level.
-    let cents: Vec<[f32; 3]> = tris
-        .iter()
-        .map(|t| [
-            (t.p0[0] + t.p1[0] + t.p2[0]) / 3.0,
-            (t.p0[1] + t.p1[1] + t.p2[1]) / 3.0,
-            (t.p0[2] + t.p1[2] + t.p2[2]) / 3.0,
-        ])
-        .collect();
-    fn build(
-        tris: &[ObservedTriangle],
-        cents: &[[f32; 3]],
-        order: &mut [u32],
-        nodes: &mut Vec<ObservedNode>,
-        depth: u32,
-    ) -> u32 {
-        let index = nodes.len() as u32;
-        nodes.push(ObservedNode { min: [0.0; 4], max: [0.0; 4], first: 0, right: 0, count: 0, pad: 0 });
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        let mut clo = [f32::INFINITY; 3];
-        let mut chi = [f32::NEG_INFINITY; 3];
-        for &ti in order.iter() {
-            let (a, b) = bounds(&tris[ti as usize]);
-            for ax in 0..3 {
-                lo[ax] = lo[ax].min(a[ax]);
-                hi[ax] = hi[ax].max(b[ax]);
-                let c = cents[ti as usize][ax];
-                clo[ax] = clo[ax].min(c);
-                chi[ax] = chi[ax].max(c);
-            }
-        }
-        nodes[index as usize].min = [lo[0], lo[1], lo[2], 0.0];
-        nodes[index as usize].max = [hi[0], hi[1], hi[2], 0.0];
-        if order.len() <= 8 || depth >= 24 {
-            nodes[index as usize].count = order.len() as u32;
-            return index;
-        }
-        let axis = (0..3).max_by(|&a, &b| (chi[a] - clo[a]).total_cmp(&(chi[b] - clo[b]))).unwrap_or(0);
-        let mid = order.len() / 2;
-        order.select_nth_unstable_by(mid, |&x, &y| {
-            cents[x as usize][axis].total_cmp(&cents[y as usize][axis])
-        });
-        let (left, right) = order.split_at_mut(mid);
-        let l = build(tris, cents, left, nodes, depth + 1);
-        let r = build(tris, cents, right, nodes, depth + 1);
-        nodes[index as usize].first = l;
-        nodes[index as usize].right = r;
-        index
-    }
-    let root = build(&tris, &cents, &mut order, &mut nodes, 0);
-    let ordered: Vec<ObservedTriangle> = order.iter().map(|&i| tris[i as usize]).collect();
-    fn patch(nodes: &mut [ObservedNode], index: u32, offset: &mut u32) {
-        if nodes[index as usize].count > 0 {
-            nodes[index as usize].first = *offset;
-            *offset += nodes[index as usize].count;
-            return;
-        }
-        let (l, r) = (nodes[index as usize].first, nodes[index as usize].right);
-        patch(nodes, l, offset);
-        patch(nodes, r, offset);
-    }
-    let mut off = 0u32;
-    patch(&mut nodes, root, &mut off);
-    eprintln!("mesh carrier v3: {} tris, {} nodes", ordered.len(), nodes.len());
-    Some(ObservedGeometry {
-        triangles: std::sync::Arc::new(ordered),
-        vertex_indices: std::sync::Arc::new(Vec::new()),
-        nodes: std::sync::Arc::new(nodes),
-        lightmaps: std::sync::Arc::new(Vec::new()),
-        caustic: std::sync::Arc::new(Vec::new()),
-        page_roots: Vec::new(),
-        page_tri_base: Vec::new(),
-        page_tri_count: Vec::new(),
-        page_resident: Vec::new(),
-        base_page: false,
-        generation: 0,
-        geometry_generation: 1,
-        textures: std::sync::Arc::new(Vec::new()),
-        texture_hash: 0,
-        material_textures: std::sync::Arc::new(Vec::new()),
-        synthetic: std::sync::Arc::new(Vec::new()),
-    })
-}
 
 /// Fill alpha-0 observer pixels from the nearest alpha-1 observed neighbour,
 /// then mark them opaque for the witness texture (inferred continuation of
@@ -10062,6 +9496,27 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut trace = RuntimeTrace::new(options.trace.as_deref());
     let observer_record = load_observer_record(&options.bundle);
     let scene_base = authored.options.scene_base;
+    // One runtime adapter for every bundle input: scene/observed/mesh/density/
+    // support/field atlas are decoded by the same code the window uses.
+    let runtime =
+        crate::scene_runtime::headless_scene_runtime(&options.bundle, Some(authored.clone()))?;
+    let crate::scene_runtime::SceneRuntime {
+        observed: runtime_observed,
+        mesh: runtime_mesh,
+        density: runtime_density,
+        support: runtime_support,
+        field_texture: runtime_field_texture,
+        seed: runtime_seed,
+        carrier: runtime_carrier,
+        frame_scale: _,
+        bundle: _,
+        scene: _,
+        walk_cell: _,
+    } = runtime;
+    let observed_first_pose = runtime_observed
+        .views
+        .first()
+        .map(|view| (view.position, view.yaw, view.pitch, view.fov_deg));
     // Views are needed even on the scene base: they are the camera envelope
     // that builds walk support, and the registered pose still blits its own
     // frame (the identity control). Only the reprojection *appearance* is
@@ -10074,7 +9529,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             cell: 0.0,
         }
     } else {
-        load_observed_field(&options.bundle)
+        runtime_observed
     };
     // The field is camera-independent; a dump lets the generator segment the
     // live support outside the player (measurement, not eyesight).
@@ -10087,11 +9542,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         || std::env::var_os("RHEO_NO_HOLON").is_some();
     // One field atlas load feeds both the architecture form compile (per
     // material field tile) and the renderer texture upload.
-    let field_texture_upload = if std::env::var_os("RHEO_NO_FIELD_TEXTURE").is_none() {
-        load_field_texture(&options.bundle)
-    } else {
-        None
-    };
+    let field_texture_upload = runtime_field_texture;
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
@@ -10191,8 +9642,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     ) = if !stream_disabled
         && authored.options.holon_pack.is_some()
         && let Ok(bytes) = std::fs::read(&options.bundle)
-        && let Ok(seed_bytes) = read_section(&bytes, "implicate")
-        && let Ok(seed) = ImplicateSeed::decode(&seed_bytes)
+        && let Some(seed) = runtime_seed.clone()
     {
         let capture_subspace = read_section(
             &bytes,
@@ -10241,21 +9691,18 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         // The progression frame is the certified first observed view's camera
         // basis — the same basis `dzog-gen --unfold-scene` used to unfold the
         // seed — not the authored scene camera (their yaw conventions differ).
-        let first_view = read_section(&bytes, "evidence/appearance")
-            .ok()
-            .and_then(|section| parse_observed_views(&section))
-            .and_then(|views| views.into_iter().next());
-        let progression_axis = Some(first_view.as_ref().map_or(
+        let first_view = observed_first_pose;
+        let progression_axis = Some(first_view.map_or(
             [
                 authored.camera.yaw.sin(),
                 0.0,
                 authored.camera.yaw.cos(),
             ],
-            |view| [view.yaw.sin(), 0.0, view.yaw.cos()],
+            |(_position, yaw, _pitch, _fov)| [yaw.sin(), 0.0, yaw.cos()],
         ));
-        let progression_origin = Some(first_view.as_ref().map_or(
+        let progression_origin = Some(first_view.map_or(
             [authored.camera.position[0], authored.camera.position[2]],
-            |view| [view.position[0], view.position[2]],
+            |(position, _yaw, _pitch, _fov)| [position[0], position[2]],
         ));
         let mut window_dims = [
             pack.dims[0] as usize,
@@ -10270,9 +9717,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             let speed = source_walk_speed(&options.bundle, observer_record.as_ref());
             let span = (speed * options.frames.max(1) as f32 / options.fps.max(1.0e-3))
                 .clamp(4.0, 64.0);
-            let axis = first_view.as_ref().map_or(
+            let axis = first_view.map_or(
                 [authored.camera.yaw.sin(), authored.camera.yaw.cos()],
-                |view| [view.yaw.sin(), view.yaw.cos()],
+                |(_position, yaw, _pitch, _fov)| [yaw.sin(), yaw.cos()],
             );
             let start = progression_origin.unwrap_or([0.0, 0.0]);
             let end = [start[0] + axis[0] * span, start[1] + axis[1] * span];
@@ -10355,13 +9802,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         ];
         let closure =
             rheo_dzog::unfoldment::closure_report(&seed, win_options, diag_origin, diag_high);
-        let route = rheo_dzog::unfoldment::route_report(
-            &seed,
-            win_options,
-            diag_origin,
-            diag_high,
-            observer_record.as_ref(),
-        );
+        let route_input = crate::scene_runtime::RouteInput {
+            seed: seed.clone(),
+            options: win_options,
+            origin: diag_origin,
+            high: diag_high,
+        };
+        let route = route_input.report(observer_record.as_ref());
         closure_digest = Some(closure.digest.clone());
         route_digest = Some(route.digest.clone());
         eprintln!(
@@ -10475,7 +9922,7 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     {
         None
     } else {
-        load_mesh_geometry(&options.bundle)
+        runtime_mesh.map(|carrier| carrier.geometry)
     };
     let observed_views = &observed_field.views;
     let architecture_axis = observed_views
@@ -10512,53 +9959,20 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     let mut density_grid: Option<(Vec<f32>, [f32; 3], [u32; 3], f32, f32)> = None;
     // RHEO_NO_DENSITY: score the mesh carrier (evidence/mesh) headless
     // without the density march shadowing it.
-    let mut bundle_density_temp: Option<PathBuf> = None;
     let density_source = if std::env::var_os("RHEO_NO_DENSITY").is_some() {
         None
+    } else if let Ok(path) = std::env::var("RHEO_DENSITY_FILE") {
+        let raw = std::fs::read(&path).map_err(|e| format!("density {path}: {e}"))?;
+        Some(
+            crate::scene_runtime::decode_density(&raw)
+                .map_err(|error| format!("density {path}: {error}"))?,
+        )
     } else {
-        std::env::var("RHEO_DENSITY_FILE").ok().or_else(|| {
-            // Bundle-carried grid: `evidence/density` section when present.
-            // The temp path is per-process; a shared name raced two players
-            // and one read a half-written grid (2026-12-12).
-            let bytes = std::fs::read(&options.bundle).ok()?;
-            let raw = read_section(&bytes, "evidence/density").ok()?;
-            let tmp = std::env::temp_dir()
-                .join(format!("rheo_density_bundle_{}.bin", std::process::id()));
-            std::fs::write(&tmp, &raw).ok()?;
-            bundle_density_temp = Some(tmp.clone());
-            Some(tmp.to_string_lossy().into_owned())
-        })
+        runtime_density
     };
     let density_carrier: Option<DensityCarrier> = match density_source {
-        Some(path) => {
-            let raw = std::fs::read(&path).map_err(|e| format!("density {path}: {e}"))?;
-            if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
-                return Err(format!("density {path}: bad magic"));
-            }
-            let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-            let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-            let dims = [u32at(6), u32at(10), u32at(14)];
-            let lo = [f32at(18), f32at(22), f32at(26)];
-            let voxel = f32at(30);
-            // DDENS2 carries the carrier gain (negative = surface mode);
-            // RHEO_DENSITY_GAIN overrides. DDENS1 defaults volumetric.
-            let (data_off, stored_gain) = if &raw[..6] == b"DDENS2" {
-                (38usize, Some(f32at(34)))
-            } else {
-                (34usize, None)
-            };
-    if let Some(path) = bundle_density_temp.take() {
-        let _ = std::fs::remove_file(path);
-    }
-            let all_f32: Vec<f32> = {
-                let n = (dims[0] * dims[1] * dims[2]) as usize;
-                raw[data_off..data_off + n * 16]
-                    .chunks_exact(4)
-                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-                    .collect::<Vec<f32>>()
-            };
-            // Split along z across two buffers when the grid would
-            // exceed the 2 GiB binding limit (film-run 0.05 m grid).
+        Some(grid) => {
+            let dims = grid.grid_dims();
             let layer = (dims[0] * dims[1]) as usize;
             let split_z = if (dims[0] as u64 * dims[1] as u64 * dims[2] as u64) * 16 > 1_900_000_000 {
                 dims[2] / 2
@@ -10566,73 +9980,72 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 dims[2]
             };
             let cut = split_z as usize * layer * 4;
-            let gain = std::env::var("RHEO_DENSITY_GAIN")
-                .ok()
-                .and_then(|v| v.parse().ok())
-                .or(stored_gain)
-                .unwrap_or(1.2);
+            let gain = grid.gain();
             if std::env::var_os("RHEO_DENSITY_BYPASS").is_none() {
-                density_grid = Some((all_f32, lo, dims, voxel, gain));
+                density_grid = Some((
+                    grid.data.clone(),
+                    grid.lo,
+                    dims,
+                    grid.voxel,
+                    gain,
+                ));
                 None
             } else {
-            let cells = rheo_dzog_render::topology::upload_density_grid(&device, &all_f32[..cut]);
-            let cells_hi = rheo_dzog_render::topology::upload_density_grid(
-                &device,
-                if cut < all_f32.len() {
-                    &all_f32[cut..]
-                } else {
-                    &[0.0f32; 4]
-                },
-            );
-            let npix = (options.width * options.height) as usize;
-            let out_tex = device.create_texture(&wgpu::TextureDescriptor {
-                label: Some("density march out"),
-                size: wgpu::Extent3d {
-                    width: options.width,
-                    height: options.height,
-                    depth_or_array_layers: 1,
-                },
-                mip_level_count: 1,
-                sample_count: 1,
-                dimension: wgpu::TextureDimension::D2,
-                format: wgpu::TextureFormat::Rgba16Float,
-                usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
-                view_formats: &[],
-            });
-            let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
-            Some(DensityCarrier {
-                march: rheo_dzog_render::topology::DensityMarch::new(&device),
-                cells,
-                cells_hi,
-                split_z,
-                out_img: out_tex,
-                out_view,
-                staging: device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("density march staging"),
-                    size: (npix * 16) as u64,
-                    usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                }),
-                lo,
-                dims,
-                voxel,
-                gain: std::env::var("RHEO_DENSITY_GAIN")
-                    .ok()
-                    .and_then(|v| v.parse().ok())
-                    .or(stored_gain)
-                    .unwrap_or(1.2), // coverage-density mu: surface alpha ~1-exp(-occ*gain*~2)
-                bg: std::env::var("RHEO_DENSITY_BG")
-                    .ok()
-                    .and_then(|v| {
-                        let p: Vec<f32> = v.split(',').filter_map(|s| s.parse().ok()).collect();
-                        if p.len() == 3 {
-                            Some([p[0], p[1], p[2]])
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or([0.42, 0.46, 0.48]),
-            })
+                let all_f32 = &grid.data;
+                let cells = rheo_dzog_render::topology::upload_density_grid(&device, &all_f32[..cut]);
+                let cells_hi = rheo_dzog_render::topology::upload_density_grid(
+                    &device,
+                    if cut < all_f32.len() {
+                        &all_f32[cut..]
+                    } else {
+                        &[0.0f32; 4]
+                    },
+                );
+                let npix = (options.width * options.height) as usize;
+                let out_tex = device.create_texture(&wgpu::TextureDescriptor {
+                    label: Some("density march out"),
+                    size: wgpu::Extent3d {
+                        width: options.width,
+                        height: options.height,
+                        depth_or_array_layers: 1,
+                    },
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: wgpu::TextureFormat::Rgba16Float,
+                    usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+                    view_formats: &[],
+                });
+                let out_view = out_tex.create_view(&wgpu::TextureViewDescriptor::default());
+                Some(DensityCarrier {
+                    march: rheo_dzog_render::topology::DensityMarch::new(&device),
+                    cells,
+                    cells_hi,
+                    split_z,
+                    out_img: out_tex,
+                    out_view,
+                    staging: device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some("density march staging"),
+                        size: (npix * 16) as u64,
+                        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    }),
+                    lo: grid.lo,
+                    dims,
+                    voxel: grid.voxel,
+                    gain,
+                    bg: std::env::var("RHEO_DENSITY_BG")
+                        .ok()
+                        .and_then(|v| {
+                            let p: Vec<f32> = v.split(',').filter_map(|s| s.parse().ok()).collect();
+                            if p.len() == 3 {
+                                Some([p[0], p[1], p[2]])
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or([0.42, 0.46, 0.48]),
+                })
             }
         }
         None => None,
@@ -11148,12 +10561,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                                 origin[1] + opts.dims[1] as f32 * opts.cell,
                                 origin[2] + opts.dims[2] as f32 * opts.cell,
                             ];
-                            let waypoints = rheo_dzog::unfoldment::route_walk_path(
-                                &stream.seed,
-                                opts,
+                            let route_input = crate::scene_runtime::RouteInput {
+                                seed: stream.seed.clone(),
+                                options: opts,
                                 origin,
                                 high,
-                            );
+                            };
+                            let waypoints = route_input.walk_path();
                             if waypoints.len() >= 2 {
                                 let mut cumulative = Vec::with_capacity(waypoints.len());
                                 cumulative.push(0.0f32);
@@ -11281,51 +10695,29 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
     if timing {
         eprintln!("startup: renderer init start at {:.2} s", startup.elapsed().as_secs_f32());
     }
+    let (gi_dims, optics_dims, scatter_dims, local_dims) = crate::scene_runtime::render_dims();
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
-        env_dims("RHEO_DIMS_gi", GI_DIMS),
-        env_dims("RHEO_DIMS_optics", OPTICS_DIMS),
-        env_dims("RHEO_DIMS_scatter", SCATTER_DIMS),
-        env_dims("RHEO_DIMS_local", LOCAL_DIMS),
+        gi_dims,
+        optics_dims,
+        scatter_dims,
+        local_dims,
     )?;
     renderer.set_gi_period(gi_period);
-    // Witness-warp appearance: a view that carries a measured depth field is
-    // a witness, whether or not a fused mesh travelled with it. The observed
-    // depth-field pass is the primary surface; the mesh is its fallback.
-    let has_depth_views = observed_field
-        .views
-        .iter()
-        .any(|v| v.depth_width > 0 && v.depth.len() == v.depth_width * v.depth_height);
-    // Flat depth fields (screen-space raycast captures) have no measured 3-D
-    // surface to reproject; pasting their 2-D frame onto a constant-depth
-    // sheet just magnifies the screenshot (HUD included) under camera motion.
-    let flat_depth = has_depth_views
-        && !observed_field.views.iter().any(|v| {
-            if v.depth_width == 0 || v.depth.len() != v.depth_width * v.depth_height {
-                return false;
-            }
-            let mut lo = f32::INFINITY;
-            let mut hi = f32::NEG_INFINITY;
-            for &d in v.depth.iter().step_by(17) {
-                if d.is_finite() && d > 0.05 {
-                    lo = lo.min(d);
-                    hi = hi.max(d);
-                }
-            }
-            lo.is_finite() && hi > 0.0 && (hi - lo) / hi > 0.08
-        });
-    let witness_warp = has_depth_views
-        && !flat_depth
-        && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
-    // The per-pixel observed-depth visibility pass. A/B control only:
-    // RHEO_NO_OBSERVED_DEPTH restores the CPU projector's mesh-hit appearance.
-    // It is armed whenever the bundle carries depth so the fused density
-    // march stays off; a flat-depth capture simply supplies no witness slots,
-    // leaving the exact inferred architecture carrier in charge.
-    let observed_depth_pass =
-        has_depth_views && std::env::var_os("RHEO_NO_OBSERVED_DEPTH").is_none();
+    // Witness-warp appearance and observed-depth flags are one runtime
+    // decision shared with the window adapter.
+    let crate::scene_runtime::ObservedCarrier {
+        has_depth_views: _,
+        flat_depth,
+        witness_warp,
+        observed_depth_pass,
+    } = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
+        crate::scene_runtime::ObservedCarrier::default()
+    } else {
+        runtime_carrier
+    };
     // Display identity is per-frame carrier state: observed-radiance frames
     // are display-referred footage; inferred reflectance frames take the one
     // filmic display curve and linear radiance.
@@ -11664,7 +11056,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         still_exposures = vec![None; walk_poses.len()];
         still_poses = walk_poses;
     }
-    let mut actor = options.session.then(|| SessionActor::spawn(authored));
+    let mut actor = options.session.then(|| match runtime_support.as_ref() {
+        Some(runtime) => SessionActor::spawn_on_support(
+            authored,
+            &runtime.support,
+            authored.camera.yaw,
+        ),
+        None => SessionActor::spawn(authored),
+    });
     // A body the world names an item is a support to take, at its own position.
     let supports: Vec<[f32; 3]> = bodies
         .iter()
@@ -11803,7 +11202,9 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v: &f32| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
+    let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
     for frame in 0..total_frames {
+        let dt = clock.advance();
         let mut pose_exposure_override: Option<f32> = None;
         if let Some(path) = control.as_ref() {
             if let Ok(text) = std::fs::read_to_string(path) {
@@ -11979,13 +11380,13 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
             if let (Some(mission), Some(interactables), Some(combat)) =
                 (mission.as_mut(), interactables.as_mut(), combat.as_mut())
             {
-                mission.step(actor, interactables, combat, &scene, 1.0 / 30.0);
+                mission.step(actor, interactables, combat, &scene, dt);
                 interactions = mission.interactions;
             } else if let Some(combat) = combat.as_mut() {
-                combat.bot_step(actor, &scene, 1.0 / 30.0);
+                combat.bot_step(actor, &scene, dt);
             } else if let (Some(bot), Some(interactables)) = (bot.as_mut(), interactables.as_mut())
             {
-                if bot.step(actor, interactables, &scene, 1.0 / 30.0) {
+                if bot.step(actor, interactables, &scene, dt) {
                     interactions = bot.interactions;
                     eprintln!(
                         "session: bot interaction {interactions}/{} at frame {frame}",
@@ -11993,19 +11394,26 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                     );
                 }
             } else {
-                if options.analog {
-                    let time = frame as f32 / 30.0;
-                    actor.step_control(
-                        &scene,
-                        Control {
-                            forward: 0.45 + 0.25 * (time * 0.9).sin(),
-                            strafe: 0.35 * (time * 0.5).sin(),
-                            turn: 0.9 * (time * 0.6).sin(),
-                        },
-                        1.0 / 30.0,
-                    );
+                let control = if options.analog {
+                    let time = clock.time();
+                    Control {
+                        forward: 0.45 + 0.25 * (time * 0.9).sin(),
+                        strafe: 0.35 * (time * 0.5).sin(),
+                        turn: 0.9 * (time * 0.6).sin(),
+                    }
                 } else {
-                    actor.step(&scene, 1.0, 0.0, 1.0 / 30.0);
+                    Control {
+                        forward: 1.0,
+                        strafe: 0.0,
+                        turn: 0.0,
+                    }
+                };
+                if let Some(runtime) = runtime_support.as_ref() {
+                    actor.step_control_on_support(&runtime.support, control, dt);
+                } else if options.analog {
+                    actor.step_control(&scene, control, dt);
+                } else {
+                    actor.step(&scene, 1.0, 0.0, dt);
                 }
                 if let Some(interactables) = interactables.as_mut()
                     && let Some(interactable) = interactables
@@ -12024,7 +11432,14 @@ fn record(authored: &RoomScene, bodies: &[BodyTrack], options: &PlayOptions) -> 
                 door_block(actor, interactables);
             }
             scene.camera = if options.first_person {
-                actor.first_person_camera(&scene)
+                match runtime_support.as_ref() {
+                    Some(runtime) => actor.first_person_camera_on_support(
+                        &scene,
+                        &runtime.support,
+                        runtime.eye,
+                    ),
+                    None => actor.first_person_camera(&scene),
+                }
             } else {
                 actor.follow_camera(&scene)
             };
@@ -13695,14 +13110,15 @@ pub fn render_sculpt_studio(out_path: &Path) -> Result<(), String> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
+    let (gi_dims, optics_dims, scatter_dims, local_dims) = crate::scene_runtime::render_dims();
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
-        env_dims("RHEO_DIMS_gi", GI_DIMS),
-        env_dims("RHEO_DIMS_optics", OPTICS_DIMS),
-        env_dims("RHEO_DIMS_scatter", SCATTER_DIMS),
-        env_dims("RHEO_DIMS_local", LOCAL_DIMS),
+        gi_dims,
+        optics_dims,
+        scatter_dims,
+        local_dims,
     )?;
     renderer.set_gi_period(gi_period);
     // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
@@ -13867,256 +13283,13 @@ mod palette_tests {
     }
 }
 
-/// The one support, shared by the headless walk and the window player.
-///
-/// The measured floor comes from the capture (`RHEO_WALK_FLOOR="y,down"`);
-/// the field's occupancy says where that floor is walkable and where an
-/// obstacle stands; the eye is the capture's own height above it. Providing a
-/// datum is the caller's act; the support is built from it once.
+/// The one support loader, shared by the headless walk and the window player.
 pub fn build_support_for_bundle(
     bundle: &Path,
     cell: f32,
 ) -> Option<(crate::nav::FieldSupport, f32)> {
-    // Floor: explicit datum if given, else measured from the first dense
-    // view's bottom-centre depth in this bundle's own frame (the same law
-    // the headless walk uses). Never a floor from another bundle's frame.
-    let env_floor: Option<(f32, f32)> = std::env::var("RHEO_WALK_FLOOR")
-        .ok()
-        .and_then(|v| {
-            let p: Vec<f32> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-            (p.len() == 2).then(|| (p[0], p[1]))
-        });
-    let bytes = std::fs::read(bundle).ok()?;
-    let raw = read_section(&bytes, "evidence/density").ok()?;
-    if raw.len() < 34 || (&raw[..6] != b"DDENS1" && &raw[..6] != b"DDENS2") {
-        return None;
-    }
-    let u32at = |o: usize| u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-    let f32at = |o: usize| f32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
-    let dims = [u32at(6), u32at(10), u32at(14)];
-    let lo = [f32at(18), f32at(22), f32at(26)];
-    let voxel = f32at(30);
-    let (data_off, stored_gain) = if &raw[..6] == b"DDENS2" {
-        (38usize, Some(f32at(34)))
-    } else {
-        (34usize, None)
-    };
-    let n = (dims[0] as usize) * (dims[1] as usize) * (dims[2] as usize);
-    if raw.len() < data_off + n * 16 {
-        return None;
-    }
-    let cells: Vec<f32> = raw[data_off..data_off + n * 16]
-        .chunks_exact(4)
-        .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
-        .collect();
-    let gain = std::env::var("RHEO_DENSITY_GAIN")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .or(stored_gain)
-        .unwrap_or(1.2);
-    // Header-only scan: positions and yaws, no PNG decode. Decoding every
-    // view to find the envelope made the window load take minutes.
-    let (envelope, first_yaw, view_yaws, view_pitch, view_fov, view_names): (
-        Vec<[f32; 3]>, f32, Vec<f32>, Vec<f32>, Vec<f32>, Vec<String>,
-    ) = {
-        let mut env: Vec<[f32; 3]> = Vec::new();
-        let mut yaws: Vec<f32> = Vec::new();
-        let mut pitches: Vec<f32> = Vec::new();
-        let mut fovs: Vec<f32> = Vec::new();
-        let mut names: Vec<String> = Vec::new();
-        let mut fyaw = 0.0f32;
-        if let Ok(app) = read_section(&bytes, "evidence/appearance") {
-            if app.len() >= 8 && &app[0..4] == b"OBSV" {
-                let count = u32::from_le_bytes(app[4..8].try_into().unwrap()) as usize;
-                let mut off = 8usize;
-                for _ in 0..count {
-                    if off + 32 > app.len() { break; }
-                    let f = |at: usize| f32::from_le_bytes(app[at..at + 4].try_into().unwrap());
-                    let u = |at: usize| u32::from_le_bytes(app[at..at + 4].try_into().unwrap()) as usize;
-                    env.push([f(off), f(off + 4), f(off + 8)]);
-                    yaws.push(f(off + 12));
-                    pitches.push(f(off + 16));
-                    fovs.push(f(off + 20));
-                    names.push(String::from_utf8_lossy(&app[off + 32..off + 32 + u(off + 28)]).into_owned());
-                    if env.len() == 1 { fyaw = f(off + 12); }
-                    let nl = u(off + 28);
-                    let hs = off + 32 + nl;
-                    if hs + 12 > app.len() { break; }
-                    let ln = u(hs + 8);
-                    off = hs + 12 + ln;
-                }
-            }
-        }
-        (env, fyaw, yaws, pitches, fovs, names)
-    };
-    let floor = match env_floor {
-        Some(f) => f,
-        None => {
-            // First OBSV view with a DNSV depth entry; bottom-centre median.
-            let mut found: Option<(f32, f32)> = None;
-            if let Ok(dense) = read_section(&bytes, "evidence/dense") {
-                if dense.len() >= 8 && &dense[0..4] == b"DNSV" {
-                    let count = u32::from_le_bytes(dense[4..8].try_into().unwrap()) as usize;
-                    let mut off = 8usize;
-                    let mut entries: Vec<(String, usize, usize, usize)> = Vec::new();
-                    for _ in 0..count {
-                        if off + 4 > dense.len() { break; }
-                        let nl = u32::from_le_bytes(dense[off..off + 4].try_into().unwrap()) as usize;
-                        let name = String::from_utf8_lossy(&dense[off + 4..off + 4 + nl]).into_owned();
-                        let hs = off + 4 + nl;
-                        if hs + 8 > dense.len() { break; }
-                        let w = u32::from_le_bytes(dense[hs..hs + 4].try_into().unwrap()) as usize;
-                        let h = u32::from_le_bytes(dense[hs + 4..hs + 8].try_into().unwrap()) as usize;
-                        entries.push((name, w, h, hs + 8));
-                        off = hs + 8 + w * h * 4;
-                    }
-                    'outer: for (vi, vname) in view_names.iter().enumerate() {
-                        let Some(&(_, dw, dh, doff)) = entries.iter().find(|(n, _, _, _)| n == vname) else { continue };
-                        let pos = envelope[vi];
-                        let (yaw, pitch, fov) = (view_yaws[vi], view_pitch[vi], view_fov[vi]);
-                        let fwd = [yaw.sin() * pitch.cos(), pitch.sin(), yaw.cos() * pitch.cos()];
-                        let right = {
-                            // right = up0 x fwd with up0 = +Y (same basis as the walk)
-                            let v = [fwd[2], 0.0, -fwd[0]];
-                            let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
-                            [v[0] / n, v[1] / n, v[2] / n]
-                        };
-                        let up = [
-                            fwd[1] * right[2] - fwd[2] * right[1],
-                            fwd[2] * right[0] - fwd[0] * right[2],
-                            fwd[0] * right[1] - fwd[1] * right[0],
-                        ];
-                        let aspect = dw as f32 / dh.max(1) as f32;
-                        let tan = (0.5 * fov.to_radians()).tan();
-                        let mut ys2: Vec<f32> = Vec::new();
-                        for iv in 0..8 {
-                            for iu in 0..5 {
-                                let u = 0.40 + 0.05 * iu as f32;
-                                let vv = 0.80 + 0.02 * iv as f32;
-                                let x = ((u * dw as f32) as usize).min(dw - 1);
-                                let y = ((vv * dh as f32) as usize).min(dh - 1);
-                                let at = doff + (y * dw + x) * 4;
-                                if at + 4 > dense.len() { continue; }
-                                let d = f32::from_le_bytes(dense[at..at + 4].try_into().unwrap());
-                                if !(d.is_finite() && d > 0.2 && d < 80.0) { continue; }
-                                let ray = [
-                                    fwd[0] + right[0] * (2.0 * u - 1.0) * tan * aspect + up[0] * (1.0 - 2.0 * vv) * tan,
-                                    fwd[1] + right[1] * (2.0 * u - 1.0) * tan * aspect + up[1] * (1.0 - 2.0 * vv) * tan,
-                                    fwd[2] + right[2] * (2.0 * u - 1.0) * tan * aspect + up[2] * (1.0 - 2.0 * vv) * tan,
-                                ];
-                                let denom = ray[0] * fwd[0] + ray[1] * fwd[1] + ray[2] * fwd[2];
-                                if denom <= 1e-4 { continue; }
-                                let t = d / denom;
-                                ys2.push(pos[1] + ray[1] * t);
-                            }
-                        }
-                        if !ys2.is_empty() {
-                            ys2.sort_by(f32::total_cmp);
-                            let fy = ys2[ys2.len() / 2];
-                            let down = if fy >= pos[1] { 1.0 } else { -1.0 };
-                            let measured = (fy - pos[1]).abs();
-                            if (0.3..=2.6).contains(&measured) {
-                                found = Some((fy, down));
-                                break 'outer;
-                            }
-                        }
-                    }
-                }
-            }
-            found?
-        }
-    };
-    let mut ys: Vec<f32> = envelope.iter().map(|v| v[1]).collect();
-    let observer = if ys.is_empty() {
-        floor.0
-    } else {
-        ys.sort_by(f32::total_cmp);
-        ys[ys.len() / 2]
-    };
-    let eye = std::env::var("RHEO_WALK_EYE")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or_else(|| ((observer - floor.0) * floor.1).abs().clamp(0.3, 2.6));
-    let mut support = crate::nav::field_support(
-        &cells, dims, lo, voxel, gain, observer, cell, Some(floor),
-    );
-    if let Ok(scene_bytes) = read_section(&bytes, "scene") {
-        if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene_bytes) {
-            let axis = |value: &serde_json::Value, key: &str, i: usize| {
-                value[key][i].as_f64().map(|v| v as f32)
-            };
-            if let (Some(min_x), Some(max_x), Some(min_z), Some(max_z)) = (
-                axis(&scene["room"], "min", 0),
-                axis(&scene["room"], "max", 0),
-                axis(&scene["room"], "min", 2),
-                axis(&scene["room"], "max", 2),
-            ) {
-                support.expand_to(min_x, max_x, min_z, max_z);
-            }
-        }
-    }
-    support.fill_floor(floor.0, &envelope, 5.0);
-    support.restrict_to_path(&envelope, 5.0);
-    // The seed's own floor is part of the one support. The density fills the
-    // observed strip; the scene floor carries the rest of the authored room.
-    // RHEO_NO_SCENE_SUPPORT restores the observed-only control.
-    if std::env::var_os("RHEO_NO_SCENE_SUPPORT").is_none() {
-        if let Ok(scene_bytes) = read_section(&bytes, "scene") {
-            if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene_bytes) {
-                let axis = |value: &serde_json::Value, key: &str, i: usize| {
-                    value[key][i].as_f64().map(|v| v as f32)
-                };
-                if let (Some(min_x), Some(max_x), Some(min_z), Some(max_z)) = (
-                    axis(&scene["room"], "min", 0),
-                    axis(&scene["room"], "max", 0),
-                    axis(&scene["room"], "min", 2),
-                    axis(&scene["room"], "max", 2),
-                ) {
-                    support.add_floor_rect(min_x, max_x, min_z, max_z, floor.0);
-                }
-            }
-        }
-    }
-    if let Some(first) = envelope.first() {
-        support.spawn = *first;
-        support.spawn_yaw = first_yaw;
-    }
-    support.capture = envelope
-        .iter()
-        .enumerate()
-        .map(|(i, pos)| (*pos, view_yaws.get(i).copied().unwrap_or(0.0), view_pitch.get(i).copied().unwrap_or(0.0)))
-        .collect();
-    // Spawn at the recorded view that already stands on walkable ground:
-    // the first view can sit outside the density bounds, and its nearest
-    // walkable cell may be metres away under a stall.
-    {
-        let mut best: Option<(f32, usize)> = None;
-        for (vi, v) in envelope.iter().enumerate() {
-            let mut bd = f32::INFINITY;
-            for iz in 0..support.height {
-                for ix in 0..support.width {
-                    if !support.walkable[iz * support.width + ix] {
-                        continue;
-                    }
-                    let x = support.min_x + (ix as f32 + 0.5) * support.cell;
-                    let z = support.min_z + (iz as f32 + 0.5) * support.cell;
-                    let d = (x - v[0]).hypot(z - v[2]);
-                    if d < bd { bd = d; }
-                }
-            }
-            if best.map_or(true, |(b, _)| bd < b) {
-                best = Some((bd, vi));
-            }
-        }
-        if let Some((bd, vi)) = best {
-            if bd < support.cell * 2.0 {
-                support.spawn = envelope[vi];
-                support.spawn_yaw = view_yaws.get(vi).copied().unwrap_or(first_yaw);
-                eprintln!("support spawn: view {vi} dist {bd:.2} m");
-            }
-        }
-    }
-    Some((support, eye))
+    let runtime = crate::scene_runtime::load_support_for_bundle(bundle, cell)?;
+    Some((runtime.support, runtime.eye))
 }
 
 #[cfg(test)]

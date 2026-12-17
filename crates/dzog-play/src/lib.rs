@@ -8,6 +8,7 @@ pub mod nav;
 pub mod overlay;
 pub mod play;
 pub mod play_window;
+pub mod scene_runtime;
 pub mod synth;
 pub mod profile;
 pub mod render;
