@@ -674,6 +674,14 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             }
         }
     }
+    // Pack the typed run config into the new bundle so every generated world
+    // carries its config layer for `RunConfig` loading and manifest provenance.
+    pack_typed_config_section(
+        &repo,
+        &work,
+        &out,
+        &dzog_play::config::default_bundle_config(),
+    )?;
     println!(
         "dzog-gen: wrote {} from {}",
         out.display(),
@@ -1225,6 +1233,10 @@ fn unfold_field_scene(
     .map_err(|e| e.to_string())?;
     std::fs::write(&holon_path, brick.complex.pack().to_bytes()).map_err(|e| e.to_string())?;
 
+    let input_has_config = dzog_play::config::load_bundle_config(input)
+        .ok()
+        .flatten()
+        .is_some();
     std::fs::copy(input, output).map_err(|e| format!("copy {}: {e}", output.display()))?;
     let repo = repo_root()?;
     let mut sections: Vec<(&PathBuf, &str)> = vec![
@@ -1281,6 +1293,14 @@ fn unfold_field_scene(
                 output.to_string_lossy().into_owned(),
             ],
             &repo,
+        )?;
+    }
+    if !input_has_config {
+        pack_typed_config_section(
+            &repo,
+            &tmp_dir,
+            output,
+            &dzog_play::config::default_bundle_config(),
         )?;
     }
     let _ = std::fs::remove_dir_all(&tmp_dir);
@@ -2690,6 +2710,33 @@ fn apply_observer_frames(
         }
     }
     Ok(())
+}
+
+/// Pack an explicit typed config section into a generated bundle using the
+/// same section packer as every other producer step.
+fn pack_typed_config_section(
+    repo: &Path,
+    work: &Path,
+    out: &Path,
+    config: &dzog_play::config::RunConfig,
+) -> Result<(), String> {
+    let path = work.join("run_config.json");
+    let bytes =
+        dzog_play::config::encode_bundle_config(config).map_err(|error| error.to_string())?;
+    std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))?;
+    run_logged(
+        "python3",
+        &[
+            repo.join("scripts/pack_section.py")
+                .to_string_lossy()
+                .into_owned(),
+            path.to_string_lossy().into_owned(),
+            "config".into(),
+            out.to_string_lossy().into_owned(),
+            out.to_string_lossy().into_owned(),
+        ],
+        repo,
+    )
 }
 
 fn run_logged(program: &str, args: &[String], cwd: &Path) -> Result<(), String> {

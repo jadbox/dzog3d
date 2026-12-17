@@ -15,7 +15,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-use crate::config::ResolvedConfig;
+use crate::config::{ResolvedConfig, RunConfig};
 use crate::nav::field_walk;
 use crate::overlay::Overlay;
 use crate::play::{
@@ -357,7 +357,14 @@ struct WindowState {
     /// One runtime process channel (world + observer-attached/free layers).
     processes: crate::process_runtime::ProcessTimeline,
     runtime_layers: crate::presentation::RuntimeLayerIds,
+    /// Resolved config for the resident bundle; refreshed when the picker
+    /// switches bundles.
+    resolved_config: ResolvedConfig,
+    params: Option<PathBuf>,
+    cli_config: RunConfig,
     style: Option<crate::play::StyleData>,
+    billboards_uploaded: bool,
+    billboard_taken: Vec<[f32; 3]>,
     carrier: crate::scene_runtime::ObservedCarrier,
     walk_speed: f32,
     walk_speed_override: Option<f32>,
@@ -771,8 +778,11 @@ impl WindowState {
             | wgpu::TextureUsages::COPY_DST;
         config.present_mode = wgpu::PresentMode::AutoVsync;
         surface.configure(&device, &config);
-        let runtime =
-            crate::scene_runtime::window_scene_runtime(&options.bundle, Some(authored.clone()))?;
+        let runtime = crate::scene_runtime::window_scene_runtime(
+            &options.bundle,
+            Some(authored.clone()),
+            run_config,
+        )?;
         log_runtime_diagnostics(&runtime);
         let crate::scene_runtime::SceneRuntime {
             scene: _,
@@ -784,6 +794,7 @@ impl WindowState {
             seed: _,
             frame_scale,
             carrier,
+            config: _,
             walk_cell: _,
             bundle: _,
             scene_floor: _,
@@ -791,7 +802,7 @@ impl WindowState {
             processes: process_timeline,
         } = runtime;
         let (gi_dims, optics_dims, scatter_dims, local_dims) =
-            crate::scene_runtime::render_dims();
+            crate::scene_runtime::render_dims_for(&run_config.config.render);
         let mut renderer = RoomRenderer::new_sparse(
             &device,
             &queue,
@@ -811,6 +822,7 @@ impl WindowState {
             carrier,
             &observed,
             field_texture.as_ref(),
+            &run_config.config.carrier,
         );
         let mesh_geometry = mesh_carrier.map(|carrier| carrier.geometry);
         if mesh_geometry.is_none()
@@ -822,6 +834,7 @@ impl WindowState {
                 &queue,
                 grid,
                 "window",
+                &run_config.config.density,
             );
         }
         let overlay = Overlay::new(&device, format);
@@ -990,7 +1003,12 @@ impl WindowState {
             clock: FrameClock::new(options.fps),
             processes: process_timeline,
             runtime_layers: crate::presentation::RuntimeLayerIds::default(),
+            resolved_config: run_config.clone(),
+            params: options.params.clone(),
+            cli_config: options.cli_config.clone(),
             style: style.clone(),
+            billboards_uploaded: false,
+            billboard_taken: Vec::new(),
             carrier: applied_carrier,
             stream_step,
             stream_min_z,
@@ -1068,7 +1086,7 @@ impl WindowState {
             _instance: instance,
         };
         state.ingest_runtime_processes();
-        state.upload_runtime_billboards();
+        state.upload_runtime_billboards(&[]);
         if std::env::var("RHEO_WARP_DEBUG").is_ok() {
             eprintln!(
                 "window spawn: camera pos {:?} yaw {:.3} pitch {:.3} fov {:.2} actor {}",
@@ -1394,12 +1412,22 @@ impl WindowState {
                     turn: turn + self.pad.turn + self.mouse_turn,
                 };
                 if let Some((field_support, _)) = self.support.as_ref() {
-                    actor.step_control_on_support(field_support, control, dt);
+                    actor.step_control_on_support_config(
+                        field_support,
+                        control,
+                        dt,
+                        &self.resolved_config.config.walk,
+                    );
                     if std::env::var_os("RHEO_ACTOR_DEBUG").is_some() {
                         eprintln!("after support step {:?}", actor.position);
                     }
                 } else {
-                    actor.step_control(&self.scene, control, dt);
+                    actor.step_control_config(
+                        &self.scene,
+                        control,
+                        dt,
+                        &self.resolved_config.config.walk,
+                    );
                 }
                 self.mouse_turn = 0.0;
             }
@@ -1438,7 +1466,7 @@ impl WindowState {
         } else {
             let move_forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let move_right = f32::from(self.keys.right) - f32::from(self.keys.left);
-            let fixed_step = crate::config::env_walk().autowalk_step;
+            let fixed_step = self.resolved_config.config.walk.autowalk_step;
             let mut delta = [0.0f32; 3];
             for axis in 0..3 {
                 delta[axis] = (forward[axis] * move_forward + right[axis] * move_right)
@@ -1603,7 +1631,32 @@ impl WindowState {
         ) {
             eprintln!("window process layer refresh: {error}");
         }
+        let overlay_layer = self.overlay_layer();
+        if let Err(error) = crate::presentation::refresh_overlay_layer(
+            &mut self.processes,
+            self.runtime_layers.overlay,
+            &overlay_layer,
+            self.config.width,
+            self.config.height,
+        ) {
+            eprintln!("window overlay process refresh: {error}");
+        }
         let presentation = crate::presentation::PresentationFrame::compose(&self.processes);
+        if self
+            .style
+            .as_ref()
+            .is_some_and(|style| !style.billboards.is_empty())
+        {
+            let taken: Vec<[f32; 3]> = self
+                .interactables
+                .iter()
+                .filter(|object| object.action == ActionKind::Pickup && object.active())
+                .map(|object| object.position)
+                .collect();
+            if !self.billboards_uploaded || taken != self.billboard_taken {
+                self.upload_runtime_billboards(&taken);
+            }
+        }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         if let Some(actor) = self.actor.as_ref() {
             let mut bound: Vec<(u32, Vec<rheo_dzog_render::room::Capsule>)> = Vec::new();
@@ -2166,8 +2219,32 @@ impl WindowState {
                 ));
             }
         }
-        self.overlay
-            .update(&self.queue, &lines, self.config.width, self.config.height);
+        let (overlay_rect, overlay_layer_alpha) = presentation
+            .overlay_rect(
+                &self.runtime_layers,
+                self.config.width,
+                self.config.height,
+            )
+            .unwrap_or_else(|| {
+                (
+                    crate::overlay::layout_rect(self.config.width, self.config.height),
+                    1.0,
+                )
+            });
+        let overlay_opacity =
+            if self.resolved_config.config.legacy.no_overlay != Some(true) {
+                overlay_layer_alpha * presentation.viewport_opacity(&self.runtime_layers)
+            } else {
+                0.0
+            };
+        self.overlay.update_with_bounds(
+            &self.queue,
+            &lines,
+            self.config.width,
+            self.config.height,
+            overlay_rect,
+            overlay_opacity,
+        );
         {
             let mut encoder = self
                 .device
@@ -2191,9 +2268,7 @@ impl WindowState {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                if std::env::var_os("RHEO_NO_OVERLAY").is_none()
-                    && presentation.viewport_opacity(&self.runtime_layers) > 0.0
-                {
+                if overlay_opacity > 0.0 {
                     self.overlay.draw(&mut pass);
                 }
             }
@@ -2383,7 +2458,13 @@ impl WindowState {
     }
 
     fn load_bundle(&mut self, path: &Path) -> Result<(), String> {
-        let runtime = crate::scene_runtime::window_scene_runtime(path, None)?;
+        let resolved = crate::config::resolve_run_config(
+            path,
+            self.params.as_deref(),
+            &self.cli_config,
+        )
+        .map_err(|error| error.to_string())?;
+        let runtime = crate::scene_runtime::window_scene_runtime(path, None, &resolved)?;
         log_runtime_diagnostics(&runtime);
         let crate::scene_runtime::SceneRuntime {
             mut scene,
@@ -2395,6 +2476,7 @@ impl WindowState {
             seed: _,
             frame_scale,
             carrier,
+            config: _,
             walk_cell: _,
             bundle: _,
             scene_floor: _,
@@ -2407,6 +2489,7 @@ impl WindowState {
             carrier,
             &observed,
             field_texture.as_ref(),
+            &resolved.config.carrier,
         );
         let mut complex = FieldComplex::from_scene_sections(
             &scene,
@@ -2458,14 +2541,17 @@ impl WindowState {
                     &self.queue,
                     grid,
                     "window",
+                    &resolved.config.density,
                 );
             }
             self.density_grid = density;
         }
         self.frame_scale = frame_scale;
+        self.resolved_config = resolved;
         self.walk_speed = frame_scale
             .map(|scale| SCENE_WALK_SPEED_SCALE * scale)
             .unwrap_or(DEFAULT_WALK_SPEED);
+        self.walk_speed_override = self.resolved_config.config.walk.speed;
         self.actor = if self.session {
             match self.support.as_ref() {
                 Some((field_support, _)) => Some(SessionActor::spawn_on_support(
@@ -2489,22 +2575,34 @@ impl WindowState {
         self.combat = (self.session && self.combat.is_some()).then(|| Combat::new(&self.scene));
         self.processes = process_timeline;
         self.style = crate::play::load_style(path).ok();
+        self.billboards_uploaded = false;
+        self.billboard_taken.clear();
         self.runtime_layers = crate::presentation::RuntimeLayerIds::default();
         self.ingest_runtime_processes();
-        self.upload_runtime_billboards();
+        self.upload_runtime_billboards(&[]);
         Ok(())
+    }
+
+    fn overlay_layer(&self) -> crate::play::PlayOverlay {
+        crate::play::PlayOverlay {
+            rect: crate::overlay::layout_rect(self.config.width, self.config.height),
+            width: crate::overlay::WIDTH as usize,
+            height: crate::overlay::HEIGHT as usize,
+            rgba: Vec::new(),
+        }
     }
 
     /// Collapse runtime actor/HUD/viewmodel/interactable/billboard/overlay/
     /// body-plan layers onto the one process normal form, shared with headless.
     fn ingest_runtime_processes(&mut self) {
+        let overlay = self.overlay_layer();
         match crate::presentation::ingest_runtime_layers(
             &mut self.processes,
             crate::presentation::RuntimeLayerInputs {
                 style: self.style.as_ref(),
                 actor: self.actor.as_ref(),
                 interactables: &self.interactables,
-                overlay: None,
+                overlay: Some(&overlay),
                 width: self.config.width,
                 height: self.config.height,
             },
@@ -2514,18 +2612,21 @@ impl WindowState {
         }
     }
 
-    fn upload_runtime_billboards(&mut self) {
-        let Some(style) = self.style.as_ref() else {
-            return;
+    /// Compose world billboards through the shared PresentationFrame support
+    /// transform/alpha/provenance path and upload them with the renderer API.
+    fn upload_runtime_billboards(&mut self, taken: &[[f32; 3]]) {
+        let sprites = match self.style.as_ref() {
+            Some(style) if !style.billboards.is_empty() => {
+                let presentation =
+                    crate::presentation::PresentationFrame::compose(&self.processes);
+                presentation.compose_billboards(style, &self.runtime_layers, taken)
+            }
+            _ => Vec::new(),
         };
-        if style.billboards.is_empty() {
-            return;
-        }
-        let presentation = crate::presentation::PresentationFrame::compose(&self.processes);
-        let sprites =
-            presentation.compose_billboards(style, &self.runtime_layers, &[]);
         self.renderer
             .set_billboards(&self.device, &self.queue, &sprites);
+        self.billboards_uploaded = true;
+        self.billboard_taken = taken.to_vec();
     }
 
     fn finish_recording(&mut self) {

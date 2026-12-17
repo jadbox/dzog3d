@@ -5,8 +5,27 @@
 
 use ab_glyph::{Font, FontRef, PxScale, ScaleFont, point};
 
-const WIDTH: u32 = 620;
-const HEIGHT: u32 = 300;
+pub const WIDTH: u32 = 620;
+pub const HEIGHT: u32 = 300;
+
+/// Normalized `[x0, y0, x1, y1]` rect (origin top-left) used for the overlay
+/// texture at the given output size. The presentation overlay process carries
+/// this same rect in its support transform.
+pub fn layout_rect(width: u32, height: u32) -> [f32; 4] {
+    let margin = 8.0f32;
+    let available_w = (width as f32 - 2.0 * margin).max(1.0);
+    let available_h = (height as f32 - 2.0 * margin).max(1.0);
+    let scale = (available_w / WIDTH as f32)
+        .min(available_h / HEIGHT as f32)
+        .min(1.0);
+    let draw_w = WIDTH as f32 * scale;
+    let draw_h = HEIGHT as f32 * scale;
+    let w = width.max(1) as f32;
+    let h = height.max(1) as f32;
+    let x0 = margin / w;
+    let y0 = margin / h;
+    [x0, y0, x0 + draw_w / w, y0 + draw_h / h]
+}
 
 /// Rasterized overlay image and GPU state.
 pub struct Overlay {
@@ -165,7 +184,35 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
 
     /// Upload new text and place the panel at the top-left of the window.
     pub fn update(&mut self, queue: &wgpu::Queue, lines: &[String], width: u32, height: u32) {
-        let image = rasterize(lines);
+        self.update_with_bounds(
+            queue,
+            lines,
+            width,
+            height,
+            layout_rect(width, height),
+            1.0,
+        );
+    }
+
+    /// Upload text and place the quad at the composed observation rect with
+    /// process-derived opacity. `rect` is normalized `[x0, y0, x1, y1]` with
+    /// top-left origin.
+    pub fn update_with_bounds(
+        &mut self,
+        queue: &wgpu::Queue,
+        lines: &[String],
+        width: u32,
+        height: u32,
+        rect: [f32; 4],
+        opacity: f32,
+    ) {
+        let mut image = rasterize(lines);
+        let opacity = opacity.clamp(0.0, 1.0);
+        if opacity < 1.0 {
+            for pixel in image.chunks_exact_mut(4) {
+                pixel[3] = ((pixel[3] as f32) * opacity).round().clamp(0.0, 255.0) as u8;
+            }
+        }
         queue.write_texture(
             wgpu::TexelCopyTextureInfo {
                 texture: &self.texture,
@@ -185,26 +232,18 @@ fn fs(in: VOut) -> @location(0) vec4<f32> {
                 depth_or_array_layers: 1,
             },
         );
-        let margin = 8.0f32;
-        // Fit inside small windows; keep native size on larger ones.
-        let available_w = (width as f32 - 2.0 * margin).max(1.0);
-        let available_h = (height as f32 - 2.0 * margin).max(1.0);
-        let scale = (available_w / WIDTH as f32)
-            .min(available_h / HEIGHT as f32)
-            .min(1.0);
-        let draw_w = WIDTH as f32 * scale;
-        let draw_h = HEIGHT as f32 * scale;
-        let x0 = -1.0 + 2.0 * margin / width.max(1) as f32;
-        let y1 = 1.0 - 2.0 * margin / height.max(1) as f32;
-        let x1 = x0 + 2.0 * draw_w / width.max(1) as f32;
-        let y0 = y1 - 2.0 * draw_h / height.max(1) as f32;
+        let _ = (width, height);
+        let x0 = -1.0 + 2.0 * rect[0];
+        let x1 = -1.0 + 2.0 * rect[2];
+        let y_top = 1.0 - 2.0 * rect[1];
+        let y_bottom = 1.0 - 2.0 * rect[3];
         let vertices: [[f32; 4]; 6] = [
-            [x0, y1, 0.0, 0.0],
-            [x1, y1, 1.0, 0.0],
-            [x1, y0, 1.0, 1.0],
-            [x0, y1, 0.0, 0.0],
-            [x1, y0, 1.0, 1.0],
-            [x0, y0, 0.0, 1.0],
+            [x0, y_top, 0.0, 0.0],
+            [x1, y_top, 1.0, 0.0],
+            [x1, y_bottom, 1.0, 1.0],
+            [x0, y_top, 0.0, 0.0],
+            [x1, y_bottom, 1.0, 1.0],
+            [x0, y_bottom, 0.0, 1.0],
         ];
         queue.write_buffer(&self.vertex_buffer, 0, bytemuck_cast(&vertices));
         self.vertices = 6;
@@ -949,6 +988,19 @@ mod tests {
             .filter(|pixel| pixel[0] == 120)
             .count();
         assert!(untouched > 100_000, "{untouched}");
+    }
+
+    #[test]
+    fn overlay_layout_rect_is_normalized_and_deterministic() {
+        let a = layout_rect(640, 360);
+        let b = layout_rect(640, 360);
+        assert_eq!(a, b);
+        assert!(a[0] > 0.0 && a[0] < 0.1);
+        assert!(a[1] > 0.0 && a[1] < 0.1);
+        assert!(a[2] > a[0] && a[3] > a[1]);
+        assert!(a[2] <= 1.0 && a[3] <= 1.0);
+        let small = layout_rect(160, 90);
+        assert!(small[2] < a[2] || small[3] < a[3]);
     }
 
     #[test]

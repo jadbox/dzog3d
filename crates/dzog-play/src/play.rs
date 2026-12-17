@@ -624,7 +624,16 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
         return Err("play: --bundle is required".into());
     }
     set_actor_plan(options.plan.as_deref());
-    let (manifest, scene, derived, bodies) = load_scene(&options.bundle)?;
+    // Resolve the typed config before any scene/support/density/field load so
+    // bundle config, params, CLI and compatibility env agree on one result.
+    let resolved = crate::config::resolve_run_config(
+        &options.bundle,
+        options.params.as_deref(),
+        &options.cli_config,
+    )
+    .map_err(|error| error.to_string())?;
+    let (manifest, scene, derived, bodies) =
+        load_scene_with_config(&options.bundle, &resolved.config)?;
     if !options.play {
         println!(
             "{}",
@@ -635,12 +644,6 @@ pub fn run(options: &PlayOptions) -> Result<(), String> {
     let mut scene = scene.ok_or(
         "play: bundle has neither a usable `scene` section nor a relation graph with a ground plane. Run --menu to inspect.",
     )?;
-    let resolved = crate::config::resolve_run_config(
-        &options.bundle,
-        options.params.as_deref(),
-        &options.cli_config,
-    )
-    .map_err(|error| error.to_string())?;
     let mut options = options.clone();
     if let Some(enabled) = resolved.config.walk.enabled {
         options.walk = enabled;
@@ -4232,12 +4235,37 @@ fn load_pulse_spec(path: &Path) -> Option<PulseSpec> {
 }
 
 pub fn load_scene(path: &Path) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
-    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    scene_from_bundle_bytes(&bytes)
+    let resolved = crate::config::resolve_run_config(path, None, &RunConfig::default())
+        .map_err(|error| error.to_string())?;
+    load_scene_with_config(path, &resolved.config)
 }
 
+pub fn load_scene_with_config(
+    path: &Path,
+    config: &RunConfig,
+) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    scene_from_bundle_bytes_with_config(&bytes, config)
+}
+
+#[allow(dead_code)]
 pub(crate) fn scene_from_bundle_bytes(
     bytes: &[u8],
+) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
+    let resolved = crate::config::resolve_bundle_bytes_config(
+        bytes,
+        None,
+        Some(RunConfig::default()),
+        Some(crate::config::env_patch()),
+        None,
+    )
+    .map_err(|error| error.to_string())?;
+    scene_from_bundle_bytes_with_config(bytes, &resolved.config)
+}
+
+pub(crate) fn scene_from_bundle_bytes_with_config(
+    bytes: &[u8],
+    config: &RunConfig,
 ) -> Result<(serde_json::Value, Option<RoomScene>, bool, Vec<BodyTrack>), String> {
     let manifest = read_manifest(bytes)?;
     rheo_bundle::seed::validate(&manifest)?;
@@ -4248,7 +4276,7 @@ pub(crate) fn scene_from_bundle_bytes(
         None => Vec::new(),
     };
     let mut scene = match &scene_json {
-        Some(bytes) => Some(parse_scene(bytes)?),
+        Some(bytes) => Some(parse_scene_with_config(bytes, config)?),
         None => {
             let relations = read_section(bytes, "relations")?;
             let poses = read_section(bytes, "evidence/poses").ok();
@@ -4258,7 +4286,7 @@ pub(crate) fn scene_from_bundle_bytes(
     // The region/contact complex is the support authority. A bundle may carry
     // one HOLN section; the renderer then projects support, GI and shadows from
     // the same complex the visible panels were projected from.
-    if crate::config::env_legacy().no_holon != Some(true)
+    if config.legacy.no_holon != Some(true)
         && let (Some(pack_bytes), Some(scene)) = (read_section(bytes, "holon").ok(), scene.as_mut())
     {
         match rheo_dzog::holon::HolonPack::from_bytes(&pack_bytes) {
@@ -5385,11 +5413,16 @@ fn actor_bodies(
     bodies
 }
 
-/// Parse the bundle `scene` section into the renderer's scene.
+/// Parse the bundle `scene` section into the renderer's scene using the
+/// explicit typed config. `parse_scene` is the legacy compatibility wrapper.
 pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
+    let config = crate::config::env_patch();
+    parse_scene_with_config(bytes, &config)
+}
+
+pub fn parse_scene_with_config(bytes: &[u8], config: &RunConfig) -> Result<RoomScene, String> {
     let mut json: SceneJson =
         serde_json::from_slice(bytes).map_err(|error| format!("scene: {error}"))?;
-    let env_config = crate::config::env_patch();
     // The observed/density frame measured the floor; the seed scene may have
     // been authored with its own floor datum. One datum, applied to every
     // scene projection; the observed field is untouched.
@@ -5664,7 +5697,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         terrain: None,
         page_snapshot: None,
     };
-    env_config.render.apply_to_room_options(&mut scene.options);
+    config.render.apply_to_room_options(&mut scene.options);
     // V7 relight lens: override the seed's sun so the same scene can be rendered
     // under a moved sun. `RHEO_SUN_DIR=x,y,z` (world direction) or azimuth+alt
     // in degrees `RHEO_SUN_AZ`, `RHEO_SUN_ALT` (elevation). A diagnostic, not a
@@ -5816,7 +5849,7 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
         // *width*, which is what it actually measures.
         spec.plan = actor_plan();
         let inferred = spec.plan.clone();
-        let fit = if env_config.legacy.no_fit == Some(true) {
+        let fit = if config.legacy.no_fit == Some(true) {
             crate::body::SilhouetteFit {
                 height: 0.0,
                 bands: 0,
@@ -5935,10 +5968,10 @@ pub fn parse_scene(bytes: &[u8]) -> Result<RoomScene, String> {
     }
     // Isolation switches: each removes exactly one light path so a gate gap can be
     // assigned to a path instead of remaining unattributed. Diagnostics, not tuning.
-    if env_config.legacy.no_lamp == Some(true) {
+    if config.legacy.no_lamp == Some(true) {
         scene.lights.clear();
     }
-    if env_config.legacy.no_sun == Some(true) {
+    if config.legacy.no_sun == Some(true) {
         scene.sky = None;
     }
     // A world scene may exceed the renderer's fixed arrays; the window player
@@ -6306,7 +6339,19 @@ impl SessionActor {
 
     /// Move with the one clock; `turn` is radians per second.
     pub fn step(&mut self, scene: &RoomScene, forward: f32, turn: f32, dt: f32) {
-        self.step_control(
+        let walk = crate::config::env_walk();
+        self.step_config(scene, forward, turn, dt, &walk);
+    }
+
+    pub fn step_config(
+        &mut self,
+        scene: &RoomScene,
+        forward: f32,
+        turn: f32,
+        dt: f32,
+        walk: &crate::config::WalkConfig,
+    ) {
+        self.step_control_config(
             scene,
             Control {
                 forward,
@@ -6314,21 +6359,30 @@ impl SessionActor {
                 turn,
             },
             dt,
+            walk,
         );
     }
 
     pub fn step_control(&mut self, scene: &RoomScene, control: Control, dt: f32) {
+        let walk = crate::config::env_walk();
+        self.step_control_config(scene, control, dt, &walk);
+    }
+
+    pub fn step_control_config(
+        &mut self,
+        scene: &RoomScene,
+        control: Control,
+        dt: f32,
+        walk: &crate::config::WalkConfig,
+    ) {
         self.yaw += control.turn * dt;
         let control = Control {
             forward: control.forward.clamp(-1.0, 1.0),
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
-        let max_speed = crate::config::env_walk()
-            .speed
-            .unwrap_or(DEFAULT_WALK_SPEED)
-            .max(0.1);
-        let fixed_step = crate::config::env_walk().autowalk_step;
+        let max_speed = walk.speed.unwrap_or(DEFAULT_WALK_SPEED).max(0.1);
+        let fixed_step = walk.autowalk_step;
         let (speed, dt) = match fixed_step {
             Some(step) => (1.0, step),
             None => (max_speed, dt),
@@ -6344,7 +6398,7 @@ impl SessionActor {
             scene.room_max,
             self.radius + 0.05,
         );
-        if crate::config::env_walk().no_collision != Some(true) {
+        if walk.no_collision != Some(true) {
             resolve_panels(
                 &mut self.position,
                 self.radius + 0.05,
@@ -6359,7 +6413,7 @@ impl SessionActor {
             self.position[2],
             &scene.panels,
         );
-        if let Some(floor) = crate::config::env_walk().floor {
+        if let Some(floor) = walk.floor {
             self.position[1] = floor[0];
         }
         self.distance += ((self.position[0] - before[0]).powi(2)
@@ -6417,17 +6471,25 @@ impl SessionActor {
         control: Control,
         dt: f32,
     ) {
+        let walk = crate::config::env_walk();
+        self.step_control_on_support_config(support, control, dt, &walk);
+    }
+
+    pub fn step_control_on_support_config(
+        &mut self,
+        support: &crate::nav::FieldSupport,
+        control: Control,
+        dt: f32,
+        walk: &crate::config::WalkConfig,
+    ) {
         self.yaw += control.turn * dt;
         let control = Control {
             forward: control.forward.clamp(-1.0, 1.0),
             strafe: control.strafe.clamp(-1.0, 1.0),
             turn: control.turn,
         };
-        let max_speed = crate::config::env_walk()
-            .speed
-            .unwrap_or(DEFAULT_WALK_SPEED)
-            .max(0.1);
-        let fixed_step = crate::config::env_walk().autowalk_step;
+        let max_speed = walk.speed.unwrap_or(DEFAULT_WALK_SPEED).max(0.1);
+        let fixed_step = walk.autowalk_step;
         let (speed, dt) = match fixed_step {
             Some(step) => (1.0, step),
             None => (max_speed, dt),
@@ -9108,17 +9170,19 @@ fn evidence_pose_sequence(
     Ok(poses)
 }
 
-#[allow(dead_code)]
-fn walk_floor_env() -> Option<(f32, f32)> {
-    crate::config::env_walk()
-        .floor
-        .map(|floor| (floor[0], floor[1]))
-}
-
 /// Measured floor datum from the first observed view carrying dense depth:
 /// bottom-centre depth rays hit the floor below the camera. Returns
 /// `(floor_y, down_sign, eye_height_m)`.
+#[allow(dead_code)]
 pub(crate) fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
+    let debug = crate::config::env_walk().debug == Some(true);
+    measured_walk_floor_with_debug(views, debug)
+}
+
+pub(crate) fn measured_walk_floor_with_debug(
+    views: &[ObservedView],
+    debug: bool,
+) -> Option<(f32, f32, f32)> {
     let v = views
         .iter()
         .find(|v| v.depth_width > 0 && v.depth_height > 0 && !v.depth.is_empty())?;
@@ -9191,7 +9255,7 @@ pub(crate) fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f
         }
     }
     ys.sort_by(f32::total_cmp);
-    if crate::config::env_walk().debug == Some(true) {
+    if debug {
         let n = ys.len();
         eprintln!(
             "walk: floor samples n {n} min {:.2} p25 {:.2} p50 {:.2} p75 {:.2} max {:.2}",
@@ -9545,8 +9609,11 @@ fn record(
     let scene_base = authored.options.scene_base;
     // One runtime adapter for every bundle input: scene/observed/mesh/density/
     // support/field atlas are decoded by the same code the window uses.
-    let runtime =
-        crate::scene_runtime::headless_scene_runtime(&options.bundle, Some(authored.clone()))?;
+    let runtime = crate::scene_runtime::headless_scene_runtime(
+        &options.bundle,
+        Some(authored.clone()),
+        config,
+    )?;
     let crate::scene_runtime::SceneRuntime {
         observed: runtime_observed,
         mesh: runtime_mesh,
@@ -9555,6 +9622,7 @@ fn record(
         field_texture: runtime_field_texture,
         seed: runtime_seed,
         carrier: runtime_carrier,
+        config: _,
         frame_scale: _,
         bundle: _,
         scene: _,
@@ -9571,7 +9639,7 @@ fn record(
     // that builds walk support, and the registered pose still blits its own
     // frame (the identity control). Only the reprojection *appearance* is
     // disabled, below.
-    let observed_field = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
+    let observed_field = if config.config.carrier.observed_field == Some(false) {
         ObservedField {
             views: Vec::new(),
             panels: Vec::new(),
@@ -9981,14 +10049,10 @@ fn record(
     // the extractor picks a region that reads as the status bar, whose black UI
     // paints blotches onto the floor. Withheld by default; `RHEO_OVERLAY=1`
     // turns it on for the A/B gate.
-    let overlay = if std::env::var("RHEO_OVERLAY").is_ok()
-        && std::env::var("RHEO_NO_OVERLAY").is_err()
+    let overlay = if config.config.legacy.overlay == Some(true)
+        && config.config.legacy.no_overlay != Some(true)
     {
-        if std::env::var("RHEO_NO_OVERLAY").is_ok() {
-            None
-        } else {
-            load_overlay(&options.bundle)?
-        }
+        load_overlay(&options.bundle)?
     } else {
         None
     };
@@ -10000,7 +10064,7 @@ fn record(
         eprintln!("startup: bundle sections + surfels read at {:.2} s", startup.elapsed().as_secs_f32());
     }
     let mesh_geometry = if authored.options.scene_base
-        || std::env::var_os("RHEO_NO_MESH").is_some()
+        || config.config.carrier.mesh == Some(false)
     {
         None
     } else {
@@ -10617,14 +10681,12 @@ fn record(
     if density_carrier.is_some() {
         eprintln!("density carrier: perspective march active (RHEO_DENSITY_FILE)");
     }
-    let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
+    let gi_period: u32 = config.config.render.gi_period.unwrap_or(1);
     if timing {
         eprintln!("startup: renderer init start at {:.2} s", startup.elapsed().as_secs_f32());
     }
-    let (gi_dims, optics_dims, scatter_dims, local_dims) = crate::scene_runtime::render_dims();
+    let (gi_dims, optics_dims, scatter_dims, local_dims) =
+        crate::scene_runtime::render_dims_for(&config.config.render);
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
@@ -10648,6 +10710,7 @@ fn record(
         runtime_carrier,
         &observed_field,
         field_texture_upload.as_ref(),
+        &config.config.carrier,
     );
     // Display identity is per-frame carrier state: observed-radiance frames
     // are display-referred footage; inferred reflectance frames take the one
@@ -10683,23 +10746,9 @@ fn record(
         }
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
-    // Appearance is observed; the support remains a labelled inference.
-    if !style.billboards.is_empty() && std::env::var("RHEO_NO_BILLBOARD").is_err() {
-        let sprites: Vec<rheo_dzog_render::room::BillboardSprite> = style
-            .billboards
-            .iter()
-            .map(|b| rheo_dzog_render::room::BillboardSprite {
-                position: b.position,
-                up: b.up,
-                width: b.width,
-                height: b.height,
-                width_px: b.width_px,
-                height_px: b.height_px,
-                rgba: b.rgba.clone(),
-            })
-            .collect();
-        renderer.set_billboards(&device, &queue, &sprites);
-    }
+    // Appearance is observed; the support remains a labelled inference. The
+    // sprite list is uploaded through the composed PresentationFrame below
+    // (one process support transform/alpha/provenance path, no raw shortcut).
     // Diagnostic: per-frame page residency. A non-zero `pending` or `stale`
     // count under motion means a surface is sampling a fallback page.
     let page_stats = std::env::var("RHEO_PAGE_STATS").is_ok();
@@ -11080,7 +11129,7 @@ fn record(
     trace.event("process", process_timeline.trace_fields());
     trace.event(
         "presentation",
-        crate::presentation::PresentationFrame::compose(&process_timeline).summary_json(),
+        crate::presentation::PresentationFrame::compose(&process_timeline).trace_fields(),
     );
     let mut mission = options.mission.then(MissionBot::new);
     let learned = options.learned.then(|| {
@@ -11351,11 +11400,16 @@ fn record(
                     }
                 };
                 if let Some(runtime) = runtime_support.as_ref() {
-                    actor.step_control_on_support(&runtime.support, control, dt);
+                    actor.step_control_on_support_config(
+                        &runtime.support,
+                        control,
+                        dt,
+                        &config.config.walk,
+                    );
                 } else if options.analog {
-                    actor.step_control(&scene, control, dt);
+                    actor.step_control_config(&scene, control, dt, &config.config.walk);
                 } else {
-                    actor.step(&scene, 1.0, 0.0, dt);
+                    actor.step_config(&scene, 1.0, 0.0, dt, &config.config.walk);
                 }
                 if let Some(interactables) = interactables.as_mut()
                     && let Some(interactable) = interactables
@@ -12056,7 +12110,7 @@ fn record(
         && !stream_disabled
         && authored.options.holon_pack.is_some()
         && !observed_field.views.is_empty()
-        && std::env::var_os("RHEO_NO_LIGHT_CALIB").is_none()
+        && config.config.legacy.no_light_calib != Some(true)
         && config.config.render.ambient.is_none()
         && config.config.render.exposure.is_none()
         && config.config.fit.lighting.is_none()
@@ -12662,7 +12716,7 @@ fn record(
         // the world's roll and *on top of* the observed field: one is the
         // level's appearance, the other is the observer's face, and neither
         // replaces the other. RHEO_NO_OVERLAY is the A/B control.
-        if std::env::var("RHEO_NO_OVERLAY").is_err() {
+        if config.config.legacy.no_overlay != Some(true) {
             if let Some(overlay) = overlay.as_ref() {
                 if let Some((rect, alpha)) =
                     presentation.overlay_rect(&runtime_layers, options.width, options.height)
@@ -12685,7 +12739,7 @@ fn record(
         if observed.is_none()
             && density_carrier.is_none()
             && !renderer.density_active()
-            && std::env::var_os("RHEO_NO_OVERLAY").is_none()
+            && config.config.legacy.no_overlay != Some(true)
         {
             let hud_alpha = presentation.viewport_opacity(&runtime_layers);
             if hud_alpha > 0.0 {
@@ -12911,7 +12965,7 @@ fn record(
         .collect();
     let process_manifest = process_timeline.manifest_json();
     let presentation_manifest =
-        crate::presentation::PresentationFrame::compose(&process_timeline).summary_json();
+        crate::presentation::PresentationFrame::compose(&process_timeline).manifest_json();
     let closure_manifest = closure_summary.unwrap_or_else(|| {
         serde_json::json!({
             "schema": "rheo-closure-summary/1",
@@ -13012,6 +13066,7 @@ fn record(
             "bundle": options.bundle,
             "bundle_sha256": bundle_sha256,
             "source_digest": source_digest,
+            "config_digest": config.digest(),
         },
         "observer": {
             "digest": observer_digest,
@@ -13227,11 +13282,10 @@ pub fn render_sculpt_studio(out_path: &Path) -> Result<(), String> {
     };
     let (mut scene, mut frame) = observe_scene(&authored, 4.0, 16, GI_DIMS)?;
     let (device, queue) = headless_device()?;
-    let gi_period: u32 = std::env::var("RHEO_GI_PERIOD")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(1);
-    let (gi_dims, optics_dims, scatter_dims, local_dims) = crate::scene_runtime::render_dims();
+    let studio_config = crate::config::env_render();
+    let gi_period: u32 = studio_config.gi_period.unwrap_or(1);
+    let (gi_dims, optics_dims, scatter_dims, local_dims) =
+        crate::scene_runtime::render_dims_for(&studio_config);
     let mut renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
@@ -13244,7 +13298,7 @@ pub fn render_sculpt_studio(out_path: &Path) -> Result<(), String> {
     renderer.set_gi_period(gi_period);
     // Diagnostic: `RHEO_OPT_shadow_field=0` drops the coarse shadow stratum so
     // its contribution can be ablated against the exact rays.
-    if crate::config::env_render().shadow_field == Some(false) {
+    if studio_config.shadow_field == Some(false) {
         renderer.set_shadow_field(false);
     }
 

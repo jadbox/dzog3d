@@ -16,6 +16,7 @@ use rheo_dzog_render::room::{
 };
 use serde_json::Value;
 
+use crate::config::{CarrierConfig, DensityConfig, RenderConfig, ResolvedConfig, RunConfig};
 use crate::nav::FieldSupport;
 use crate::play::{FieldTextureUpload, ObservedField, ObservedView};
 
@@ -75,30 +76,23 @@ impl FrameClock {
     }
 }
 
-/// Diagnostic grid dimensions, optionally overridden per axis by
-/// `RHEO_DIMS_<name>=x,y,z`. One path for headless and window probes.
-pub fn env_dims(name: &str, fallback: [usize; 3]) -> [usize; 3] {
-    let Ok(value) = std::env::var(name) else {
-        return fallback;
-    };
-    let parts: Vec<usize> = value
-        .split('x')
-        .filter_map(|part| part.trim().parse().ok())
-        .collect();
-    if parts.len() == 3 && parts.iter().all(|n| *n > 0) {
-        [parts[0], parts[1], parts[2]]
-    } else {
-        fallback
-    }
+/// Typed render grid dimensions with the shared default constants. Legacy
+/// `RHEO_DIMS_<name>` parsing lives only in the config compatibility layer.
+pub fn render_dims_for(
+    render: &RenderConfig,
+) -> ([usize; 3], [usize; 3], [usize; 3], [usize; 3]) {
+    (
+        render.gi_dims.unwrap_or(GI_DIMS),
+        render.optics_dims.unwrap_or(OPTICS_DIMS),
+        render.scatter_dims.unwrap_or(SCATTER_DIMS),
+        render.local_dims.unwrap_or(LOCAL_DIMS),
+    )
 }
 
+/// Default grid dimensions without consulting the environment. Callers with a
+/// resolved config use `render_dims_for`.
 pub fn render_dims() -> ([usize; 3], [usize; 3], [usize; 3], [usize; 3]) {
-    (
-        env_dims("RHEO_DIMS_gi", GI_DIMS),
-        env_dims("RHEO_DIMS_optics", OPTICS_DIMS),
-        env_dims("RHEO_DIMS_scatter", SCATTER_DIMS),
-        env_dims("RHEO_DIMS_local", LOCAL_DIMS),
-    )
+    (GI_DIMS, OPTICS_DIMS, SCATTER_DIMS, LOCAL_DIMS)
 }
 
 /// DDENS1/DDENS2 decoded once for the renderer, walk support and collision.
@@ -123,14 +117,18 @@ impl DensityGrid {
         [self.dims[0] as u32, self.dims[1] as u32, self.dims[2] as u32]
     }
 
-    /// The carrier gain: `RHEO_DENSITY_GAIN` overrides the stored DDENS2 value;
-    /// DDENS1 defaults volumetric (1.2).
+    /// The stored carrier gain: DDENS1 defaults volumetric (1.2); DDENS2
+    /// carries its own signed surface/volumetric value.
     pub fn gain(&self) -> f32 {
-        self.gain_with(crate::config::env_density().gain)
+        self.stored_gain.unwrap_or(1.2)
     }
 
     pub fn gain_with(&self, override_gain: Option<f32>) -> f32 {
         override_gain.or(self.stored_gain).unwrap_or(1.2)
+    }
+
+    pub fn gain_from(&self, config: &DensityConfig) -> f32 {
+        self.gain_with(config.gain)
     }
 
     /// Occupancy channel only (one f32 per cell), for camera collision.
@@ -162,8 +160,9 @@ impl DensityGrid {
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         label: &str,
+        config: &DensityConfig,
     ) {
-        let gain = self.gain();
+        let gain = self.gain_from(config);
         self.upload_with_gain(renderer, device, queue, label, gain);
     }
 
@@ -834,13 +833,16 @@ pub fn decode_mesh_section(raw: &[u8]) -> Result<MeshCarrier, String> {
 
 pub fn load_mesh_carrier(bundle: &Path) -> Option<MeshCarrier> {
     let bytes = std::fs::read(bundle).ok()?;
-    load_mesh_carrier_from_bytes(&bytes)
+    load_mesh_carrier_from_bytes(&bytes, &CarrierConfig::default())
 }
 
-pub fn load_mesh_carrier_from_bytes(bytes: &[u8]) -> Option<MeshCarrier> {
-    let raw = match std::env::var("RHEO_MESH_OVERRIDE") {
-        Ok(path) => std::fs::read(&path).ok()?,
-        Err(_) => read_section(bytes, "evidence/mesh").ok()?,
+pub fn load_mesh_carrier_from_bytes(
+    bytes: &[u8],
+    carrier_config: &CarrierConfig,
+) -> Option<MeshCarrier> {
+    let raw = match carrier_config.mesh_override.as_ref() {
+        Some(path) => std::fs::read(path).ok()?,
+        None => read_section(bytes, "evidence/mesh").ok()?,
     };
     match decode_mesh_section(&raw) {
         Ok(carrier) => {
@@ -873,7 +875,7 @@ pub struct ObservedCarrier {
     pub observed_depth_pass: bool,
 }
 
-pub fn observed_carrier(observed: &ObservedField) -> ObservedCarrier {
+pub fn observed_carrier(observed: &ObservedField, config: &CarrierConfig) -> ObservedCarrier {
     let has_depth_views = observed.views.iter().any(|v| {
         v.depth_width > 0 && v.depth.len() == v.depth_width * v.depth_height
     });
@@ -894,9 +896,9 @@ pub fn observed_carrier(observed: &ObservedField) -> ObservedCarrier {
         });
     let witness_warp = has_depth_views
         && !flat_depth
-        && std::env::var_os("RHEO_NO_WITNESS_WARP").is_none();
+        && config.witness_warp.unwrap_or(true);
     let observed_depth_pass =
-        has_depth_views && std::env::var_os("RHEO_NO_OBSERVED_DEPTH").is_none();
+        has_depth_views && config.observed_depth.unwrap_or(true);
     ObservedCarrier {
         has_depth_views,
         flat_depth,
@@ -905,9 +907,12 @@ pub fn observed_carrier(observed: &ObservedField) -> ObservedCarrier {
     }
 }
 
-/// Apply the RHEO_NO_OBSERVED_FIELD override uniformly for headless and window.
-pub fn effective_observed_carrier(carrier: ObservedCarrier) -> ObservedCarrier {
-    if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
+/// Apply the typed observed-field override uniformly for headless and window.
+pub fn effective_observed_carrier(
+    carrier: ObservedCarrier,
+    config: &CarrierConfig,
+) -> ObservedCarrier {
+    if config.observed_field == Some(false) {
         ObservedCarrier::default()
     } else {
         carrier
@@ -922,8 +927,9 @@ pub fn apply_common_presentation(
     carrier: ObservedCarrier,
     observed: &ObservedField,
     field_texture: Option<&FieldTextureUpload>,
+    config: &CarrierConfig,
 ) -> ObservedCarrier {
-    let carrier = effective_observed_carrier(carrier);
+    let carrier = effective_observed_carrier(carrier, config);
     renderer.set_observed_depth(carrier.observed_depth_pass);
     if carrier.witness_warp {
         crate::play::upload_witness_views(renderer, queue, &observed.views);
@@ -957,8 +963,9 @@ pub fn upload_runtime_density(
     queue: &wgpu::Queue,
     density: &DensityGrid,
     label: &str,
+    config: &DensityConfig,
 ) {
-    density.upload(renderer, device, queue, label);
+    density.upload(renderer, device, queue, label, config);
 }
 
 pub fn upload_runtime_density_with_gain(
@@ -1104,15 +1111,14 @@ pub fn scene_support(scene: &RoomScene, cell: f32, body: f32) -> FieldSupport {
     support
 }
 
-fn walk_floor_env() -> Option<(f32, f32)> {
-    crate::config::env_walk().floor.map(|floor| (floor[0], floor[1]))
-}
-
 /// Measured floor datum from the first observed view carrying dense depth.
 /// This is the same shared authority `play.rs` reports; the depth mask and
 /// flat-field refusal live there so headless and window support cannot diverge.
-fn measured_floor_from_views(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
-    crate::play::measured_walk_floor(views)
+fn measured_floor_from_views(
+    views: &[ObservedView],
+    debug: bool,
+) -> Option<(f32, f32, f32)> {
+    crate::play::measured_walk_floor_with_debug(views, debug)
 }
 
 /// Lowest mesh vertex height: the floor datum when depth is flat.
@@ -1128,38 +1134,65 @@ fn mesh_floor_y(geometry: &ObservedGeometry) -> Option<f32> {
     min_y.is_finite().then_some(min_y)
 }
 
-/// Decode the bundle inputs needed for support and build it at an explicit cell.
+/// Decode the bundle inputs needed for support and build it at an explicit cell
+/// using the explicit compatibility env/config layer.
 pub fn load_support_for_bundle(bundle: &Path, cell: f32) -> Option<SupportRuntime> {
-    let bytes = std::fs::read(bundle).ok()?;
-    let (_, scene, _, _) = crate::play::scene_from_bundle_bytes(&bytes).ok()?;
-    let scene = scene?;
-    let observed = crate::play::load_observed_field_bytes(&bytes);
-    let density = read_section(&bytes, "evidence/density")
-        .ok()
-        .and_then(|raw| decode_density(&raw).ok());
-    build_support(&scene, density.as_ref(), &observed, cell)
+    let config = crate::config::resolve_run_config(
+        bundle,
+        None,
+        &RunConfig::default(),
+    )
+    .ok()?;
+    load_support_for_bundle_with_config(bundle, cell, &config.config)
 }
 
-/// Build the one walk support from the decoded runtime inputs. This is the
-/// same support law for headless and window adapters: density field + observed
-/// envelope + scene floor + Holon pack obstacle authority + first-view entry.
+/// Decode the bundle inputs needed for support and build it at an explicit cell
+/// from resolved typed config.
+pub fn load_support_for_bundle_with_config(
+    bundle: &Path,
+    cell: f32,
+    config: &RunConfig,
+) -> Option<SupportRuntime> {
+    let bytes = std::fs::read(bundle).ok()?;
+    let (_, scene, _, _) = crate::play::scene_from_bundle_bytes_with_config(&bytes, config).ok()?;
+    let scene = scene?;
+    let observed = crate::play::load_observed_field_bytes(&bytes);
+    let density = if config.density.disable == Some(true) {
+        None
+    } else {
+        read_section(&bytes, "evidence/density")
+            .ok()
+            .and_then(|raw| decode_density(&raw).ok())
+    };
+    build_support_with_config(&scene, density.as_ref(), &observed, cell, None, config)
+}
+
+/// Build the one walk support from the decoded runtime inputs with default
+/// typed config (no environment). Callers with a resolved config use
+/// `build_support_with_config`.
 pub fn build_support(
     scene: &RoomScene,
     density: Option<&DensityGrid>,
     observed: &ObservedField,
     cell: f32,
 ) -> Option<SupportRuntime> {
-    build_support_with_fallback(scene, density, observed, cell, None)
+    build_support_with_config(scene, density, observed, cell, None, &RunConfig::default())
 }
 
-fn build_support_with_fallback(
+/// Build the one walk support from decoded runtime inputs and resolved typed
+/// config. This is the same support law for headless and window adapters:
+/// density field + observed envelope + scene floor + Holon pack obstacle
+/// authority + first-view entry.
+pub fn build_support_with_config(
     scene: &RoomScene,
     density: Option<&DensityGrid>,
     observed: &ObservedField,
     cell: f32,
     fallback_floor: Option<(f32, f32)>,
+    config: &RunConfig,
 ) -> Option<SupportRuntime> {
-    if crate::config::env_walk().scene_support == Some(true) {
+    let walk = &config.walk;
+    if walk.scene_support == Some(true) {
         let support = scene_support(scene, cell, 0.35);
         eprintln!(
             "support: scene floor {:.2}, {} x {} cells, spawn {:?}",
@@ -1174,9 +1207,9 @@ fn build_support_with_fallback(
     let grid = density?;
     let views = &observed.views;
     let envelope: Vec<[f32; 3]> = views.iter().map(|v| v.position).collect();
-    let floor = match walk_floor_env() {
+    let floor = match walk.floor.map(|floor| (floor[0], floor[1])) {
         Some(floor) => floor,
-        None => match measured_floor_from_views(views) {
+        None => match measured_floor_from_views(views, walk.debug == Some(true)) {
             Some((fy, down, _)) => (fy, down),
             None => fallback_floor?,
         },
@@ -1188,10 +1221,10 @@ fn build_support_with_fallback(
         ys.sort_by(f32::total_cmp);
         ys[ys.len() / 2]
     };
-    let eye = crate::config::env_walk()
+    let eye = walk
         .eye
         .unwrap_or_else(|| ((observer - floor.0) * floor.1).abs().clamp(0.3, 2.6));
-    let gain = grid.gain();
+    let gain = grid.gain_from(&config.density);
     let mut support = crate::nav::field_support(
         &grid.data,
         grid.grid_dims(),
@@ -1205,7 +1238,7 @@ fn build_support_with_fallback(
     support.expand_to(scene.room_min[0], scene.room_max[0], scene.room_min[2], scene.room_max[2]);
     support.fill_floor(floor.0, &envelope, 5.0);
     support.restrict_to_path(&envelope, 5.0);
-    if crate::config::env_walk().no_scene_support != Some(true) {
+    if walk.no_scene_support != Some(true) {
         support.add_floor_rect(
             scene.room_min[0],
             scene.room_max[0],
@@ -1319,6 +1352,7 @@ pub struct SceneRuntime {
     pub seed: Option<ImplicateSeed>,
     pub frame_scale: Option<f32>,
     pub carrier: ObservedCarrier,
+    pub config: ResolvedConfig,
     pub walk_cell: f32,
     /// Authoritative scene floor datum: explicit bundle datum when authored,
     /// otherwise the shared measured/support floor (never a room bound margin).
@@ -1330,23 +1364,74 @@ pub struct SceneRuntime {
 }
 
 impl SceneRuntime {
+    /// Compatibility loader: resolves bundle config + legacy env + CLI default
+    /// before loading any runtime component. Both headless and window use
+    /// `load_with_config` / `load_with_scene_config` so support, density,
+    /// carrier and field atlas read the same resolved config.
     pub fn load(bundle: &Path) -> Result<Self, String> {
+        let resolved = crate::config::resolve_run_config(bundle, None, &RunConfig::default())
+            .map_err(|error| error.to_string())?;
+        Self::load_with_config(bundle, &resolved)
+    }
+
+    /// Load a bundle from its resolved typed config. The scene is parsed with
+    /// the same config (`no_holon`, render options); support, density, carrier
+    /// and field-atlas gates read the typed fields before any load.
+    pub fn load_with_config(bundle: &Path, config: &ResolvedConfig) -> Result<Self, String> {
         let bytes =
             std::fs::read(bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
-        let (_, scene, _, _) = crate::play::scene_from_bundle_bytes(&bytes)?;
+        let (_, scene, _, _) =
+            crate::play::scene_from_bundle_bytes_with_config(&bytes, &config.config)?;
         let Some(scene) = scene else {
             return Err("bundle has no scene or ground relation".into());
         };
-        Self::load_with_bytes(bundle, &bytes, scene)
+        Self::load_with_bytes(bundle, &bytes, scene, config)
+    }
+
+    /// Bundle config with default CLI and no environment layer. Deterministic
+    /// for adapters/tests that do not pass a resolved run config.
+    pub fn load_with_default_config(bundle: &Path) -> Result<Self, String> {
+        let bytes =
+            std::fs::read(bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
+        let config = crate::config::resolve_bundle_bytes_config(
+            &bytes,
+            None,
+            Some(RunConfig::default()),
+            None,
+            None,
+        )
+        .map_err(|error| error.to_string())?;
+        let (_, scene, _, _) =
+            crate::play::scene_from_bundle_bytes_with_config(&bytes, &config.config)?;
+        let Some(scene) = scene else {
+            return Err("bundle has no scene or ground relation".into());
+        };
+        Self::load_with_bytes(bundle, &bytes, scene, &config)
     }
 
     pub fn load_with_scene(bundle: &Path, scene: RoomScene) -> Result<Self, String> {
-        let bytes =
-            std::fs::read(bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
-        Self::load_with_bytes(bundle, &bytes, scene)
+        let resolved = crate::config::resolve_run_config(bundle, None, &RunConfig::default())
+            .map_err(|error| error.to_string())?;
+        Self::load_with_scene_config(bundle, scene, &resolved)
     }
 
-    fn load_with_bytes(bundle: &Path, bytes: &[u8], scene: RoomScene) -> Result<Self, String> {
+    pub fn load_with_scene_config(
+        bundle: &Path,
+        scene: RoomScene,
+        config: &ResolvedConfig,
+    ) -> Result<Self, String> {
+        let bytes =
+            std::fs::read(bundle).map_err(|error| format!("{}: {error}", bundle.display()))?;
+        Self::load_with_bytes(bundle, &bytes, scene, config)
+    }
+
+    fn load_with_bytes(
+        bundle: &Path,
+        bytes: &[u8],
+        scene: RoomScene,
+        config: &ResolvedConfig,
+    ) -> Result<Self, String> {
+        let typed = &config.config;
         let frame_scale = read_section(bytes, "scene")
             .ok()
             .and_then(|section| serde_json::from_slice::<Value>(&section).ok())
@@ -1371,8 +1456,8 @@ impl SceneRuntime {
             ProcessClock::at_zero(30.0)?,
         )?;
         let observed = crate::play::load_observed_field_bytes(bytes);
-        let mesh = load_mesh_carrier_from_bytes(bytes);
-        let density = if crate::config::env_density().disable == Some(true) {
+        let mesh = load_mesh_carrier_from_bytes(bytes, &typed.carrier);
+        let density = if typed.density.disable == Some(true) {
             None
         } else {
             read_section(bytes, "evidence/density").ok().and_then(|raw| {
@@ -1385,7 +1470,7 @@ impl SceneRuntime {
                 }
             })
         };
-        let walk_cell = crate::config::env_walk().cell.unwrap_or(DEFAULT_WALK_CELL);
+        let walk_cell = typed.walk.cell.unwrap_or(DEFAULT_WALK_CELL);
         let fallback_floor = mesh.as_ref().and_then(|carrier| {
             let y = mesh_floor_y(&carrier.geometry)?;
             let eye = (y - scene.camera.position[1]).abs();
@@ -1394,19 +1479,20 @@ impl SceneRuntime {
             }
             Some((y, if y >= scene.camera.position[1] { 1.0 } else { -1.0 }))
         });
-        let support = build_support_with_fallback(
+        let support = build_support_with_config(
             &scene,
             density.as_ref(),
             &observed,
             walk_cell,
             fallback_floor,
+            typed,
         );
-        let field_texture = if std::env::var_os("RHEO_NO_FIELD_TEXTURE").is_none() {
+        let field_texture = if typed.carrier.field_texture.unwrap_or(true) {
             crate::play::load_field_texture_bytes(bytes)
         } else {
             None
         };
-        let carrier = observed_carrier(&observed);
+        let carrier = observed_carrier(&observed, &typed.carrier);
         let explicit_floor = read_section(bytes, "scene")
             .ok()
             .and_then(|section| serde_json::from_slice::<Value>(&section).ok())
@@ -1431,6 +1517,7 @@ impl SceneRuntime {
             seed,
             frame_scale,
             carrier,
+            config: config.clone(),
             walk_cell,
             scene_floor,
             scene_floor_source,
@@ -1495,7 +1582,7 @@ impl SceneRuntime {
     }
 
     pub fn effective_carrier(&self) -> ObservedCarrier {
-        effective_observed_carrier(self.carrier)
+        effective_observed_carrier(self.carrier, &self.config.config.carrier)
     }
 
     /// Shared route/closure diagnostics for a runtime, derived from the decoded
@@ -1579,14 +1666,16 @@ impl SceneRuntime {
     }
 }
 
-/// Headless `record` adapter.
+/// Headless `record` adapter. The resolved config is passed before support,
+/// density, carrier and field-atlas loading.
 pub fn headless_scene_runtime(
     bundle: &Path,
     authored: Option<RoomScene>,
+    config: &ResolvedConfig,
 ) -> Result<SceneRuntime, String> {
     match authored {
-        Some(scene) => SceneRuntime::load_with_scene(bundle, scene),
-        None => SceneRuntime::load(bundle),
+        Some(scene) => SceneRuntime::load_with_scene_config(bundle, scene, config),
+        None => SceneRuntime::load_with_config(bundle, config),
     }
 }
 
@@ -1594,19 +1683,23 @@ pub fn headless_scene_runtime(
 pub fn window_scene_runtime(
     bundle: &Path,
     authored: Option<RoomScene>,
+    config: &ResolvedConfig,
 ) -> Result<SceneRuntime, String> {
     match authored {
-        Some(scene) => SceneRuntime::load_with_scene(bundle, scene),
-        None => SceneRuntime::load(bundle),
+        Some(scene) => SceneRuntime::load_with_scene_config(bundle, scene, config),
+        None => SceneRuntime::load_with_config(bundle, config),
     }
 }
 
+/// Compatibility adapters resolve bundle config with no env layer so tests and
+/// direct probes are deterministic; the main play paths pass their resolved
+/// config explicitly through `*_with_config`.
 pub fn load_headless_runtime(bundle: &Path) -> Result<SceneRuntime, String> {
-    SceneRuntime::load(bundle)
+    SceneRuntime::load_with_default_config(bundle)
 }
 
 pub fn load_window_runtime(bundle: &Path) -> Result<SceneRuntime, String> {
-    SceneRuntime::load(bundle)
+    SceneRuntime::load_with_default_config(bundle)
 }
 
 fn hex(bytes: &[u8]) -> String {
@@ -2359,8 +2452,15 @@ pub(crate) mod tests {
         // play_window::new) must carry the same state.
         let (_, scene, _, _) = crate::play::load_scene(&path).unwrap();
         let scene = scene.unwrap();
-        let headless_pre = headless_scene_runtime(&path, Some(scene.clone())).unwrap();
-        let window_pre = window_scene_runtime(&path, Some(scene)).unwrap();
+        let config = crate::config::resolve_layers(crate::config::ConfigLayers {
+            bundle: crate::config::load_bundle_config(&path).unwrap(),
+            cli: Some(RunConfig::default()),
+            ..Default::default()
+        })
+        .unwrap();
+        let headless_pre =
+            headless_scene_runtime(&path, Some(scene.clone()), &config).unwrap();
+        let window_pre = window_scene_runtime(&path, Some(scene), &config).unwrap();
         assert_eq!(headless_pre.scene_digest(), window_pre.scene_digest());
         assert_eq!(headless_pre.support_digest(), window_pre.support_digest());
         assert_eq!(headless_pre.density_digest(), window_pre.density_digest());
@@ -2479,12 +2579,13 @@ pub(crate) mod tests {
         };
         let mut positions_h = Vec::new();
         let mut positions_w = Vec::new();
+        let walk = RunConfig::default().walk;
         for _ in 0..60 {
             let dt_h = clock_h.advance();
             let dt_w = clock_w.advance();
             assert_eq!(dt_h.to_bits(), dt_w.to_bits());
-            actor_h.step_control_on_support(&support_h, control, dt_h);
-            actor_w.step_control_on_support(&support_w, control, dt_w);
+            actor_h.step_control_on_support_config(&support_h, control, dt_h, &walk);
+            actor_w.step_control_on_support_config(&support_w, control, dt_w, &walk);
             let camera_h = actor_h.first_person_camera_on_support(&scene_h, &support_h, eye_h);
             let camera_w = actor_w.first_person_camera_on_support(&scene_w, &support_w, eye_w);
             positions_h.push((
@@ -2554,10 +2655,11 @@ pub(crate) mod tests {
         timeline
             .ingest(crate::process_runtime::actor_process(id, &actor, 0, 0))
             .unwrap();
+        let walk = RunConfig::default().walk;
         for _ in 0..10 {
             let dt = clock.advance();
             timeline.sync_frame_clock(&clock).unwrap();
-            actor.step_control_on_support(&support, control, dt);
+            actor.step_control_on_support_config(&support, control, dt, &walk);
         }
         let actor_bits = (
             actor.position.map(f32::to_bits),
@@ -2616,8 +2718,18 @@ pub(crate) mod tests {
         let mut reference_support = restored_support.clone();
         for _ in 0..5 {
             let dt = 1.0 / 30.0;
-            restored_actor.step_control_on_support(&restored_support, control, dt);
-            reference_actor.step_control_on_support(&reference_support, control, dt);
+            restored_actor.step_control_on_support_config(
+                &restored_support,
+                control,
+                dt,
+                &walk,
+            );
+            reference_actor.step_control_on_support_config(
+                &reference_support,
+                control,
+                dt,
+                &walk,
+            );
             restored_support.shift([0.0, 0.0, -0.5]);
             reference_support.shift([0.0, 0.0, -0.5]);
         }
@@ -2640,6 +2752,92 @@ pub(crate) mod tests {
             eye,
         );
         assert!(camera.position.iter().all(|v| v.is_finite()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn scene_runtime_uses_resolved_config_without_direct_env_reads() {
+        let bytes = test_bundle();
+        let path = temp_bundle(&bytes);
+        let (_, scene, _, _) = crate::play::load_scene(&path).unwrap();
+        let scene = scene.unwrap();
+        let base = crate::config::resolve_layers(crate::config::ConfigLayers {
+            bundle: crate::config::load_bundle_config(&path).unwrap(),
+            cli: Some(RunConfig::default()),
+            ..Default::default()
+        })
+        .unwrap();
+        let baseline = SceneRuntime::load_with_scene_config(&path, scene.clone(), &base).unwrap();
+        assert_eq!(baseline.config, base);
+        assert_eq!(baseline.config.digest(), base.digest());
+
+        let vars = [
+            ("RHEO_WALK_FLOOR", "99.0,-99.0"),
+            ("RHEO_WALK_CELL", "9.0"),
+            ("RHEO_WALK_EYE", "9.0"),
+            ("RHEO_DENSITY_GAIN", "77.0"),
+            ("RHEO_NO_DENSITY", "1"),
+            ("RHEO_NO_OBSERVED_FIELD", "1"),
+            ("RHEO_NO_WITNESS_WARP", "1"),
+            ("RHEO_NO_OBSERVED_DEPTH", "1"),
+            ("RHEO_NO_FIELD_TEXTURE", "1"),
+            ("RHEO_MESH_OVERRIDE", "/nonexistent/mesh"),
+        ];
+        let guard = crate::config::env_compat_lock();
+        let saved: Vec<(String, Option<std::ffi::OsString>)> = vars
+            .iter()
+            .map(|(name, value)| {
+                let old = std::env::var_os(name);
+                // SAFETY: serialized by env_compat_lock against compat reads.
+                unsafe { std::env::set_var(name, value) };
+                ((*name).to_string(), old)
+            })
+            .collect();
+        let same =
+            SceneRuntime::load_with_scene_config(&path, scene.clone(), &base).unwrap();
+        let mut changed = base.clone();
+        changed.config.walk.cell = Some(0.4);
+        changed.config.walk.floor = Some([-0.75, -1.0]);
+        changed.config.walk.eye = Some(1.25);
+        changed.config.carrier.witness_warp = Some(false);
+        changed.config.carrier.observed_depth = Some(false);
+        changed.config.carrier.field_texture = Some(false);
+        let typed = SceneRuntime::load_with_scene_config(&path, scene.clone(), &changed).unwrap();
+        let mut no_density = base.clone();
+        no_density.config.density.disable = Some(true);
+        let disabled =
+            SceneRuntime::load_with_scene_config(&path, scene, &no_density).unwrap();
+        for (name, old) in saved {
+            // SAFETY: serialized by env_compat_lock against compat reads.
+            unsafe {
+                match old {
+                    Some(value) => std::env::set_var(&name, value),
+                    None => std::env::remove_var(&name),
+                }
+            }
+        }
+        drop(guard);
+
+        // Direct environment switches had no effect on SceneRuntime; only the
+        // explicitly passed typed config did.
+        assert_eq!(same.support_digest(), baseline.support_digest());
+        assert_eq!(same.density_digest(), baseline.density_digest());
+        assert_eq!(same.field_texture_digest(), baseline.field_texture_digest());
+        assert_eq!(same.carrier, baseline.carrier);
+        assert!(same.effective_carrier().witness_warp);
+        assert_eq!(same.walk_cell, DEFAULT_WALK_CELL);
+        assert!(same.field_texture.is_some());
+
+        assert_eq!(typed.walk_cell, 0.4);
+        assert!(typed.field_texture.is_none());
+        assert!(!typed.carrier.witness_warp);
+        assert!(!typed.carrier.observed_depth_pass);
+        let support = typed.support.as_ref().expect("typed support");
+        assert!((support.support.cell - 0.4).abs() < 1.0e-6);
+        assert!((support.support.floor_y + 0.75).abs() < 1.0e-6);
+        assert!((support.eye - 1.25).abs() < 1.0e-6);
+        assert!(disabled.density.is_none());
+        assert!(disabled.support.is_none());
         let _ = std::fs::remove_file(path);
     }
 }

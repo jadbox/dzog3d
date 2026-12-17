@@ -292,13 +292,14 @@ impl ComposedLayer {
     }
 
     /// Convert a support-local capsule into world space through this layer's
-    /// support transform (translation + yaw; extent scale is footprint/height
-    /// metadata, not a shape multiplier). Alpha attenuates non-opaque layers.
+    /// resolved support transform (translation + clock-derived offset + yaw;
+    /// extent scale is footprint/height metadata, not a shape multiplier).
+    /// Alpha attenuates non-opaque layers.
     pub fn compose_capsule(&self, capsule: &Capsule) -> Option<Capsule> {
         if !self.visible || self.alpha <= 0.0 {
             return None;
         }
-        let transform = self.transform;
+        let transform = self.resolved_transform();
         let yaw = transform.orientation[1];
         let (sin, cos) = yaw.sin_cos();
         let point = |p: [f32; 3]| -> [f32; 3] {
@@ -317,9 +318,11 @@ impl ComposedLayer {
         Some(out)
     }
 
-    /// World capsule -> support-local capsule (inverse translation + yaw).
+    /// World capsule -> support-local capsule (inverse resolved translation +
+    /// yaw). Pairs with `compose_capsule` for a bit-exact round-trip at the
+    /// current clock.
     pub fn local_capsule(&self, capsule: &Capsule) -> Capsule {
-        let transform = self.transform;
+        let transform = self.resolved_transform();
         let yaw = transform.orientation[1];
         let (sin, cos) = yaw.sin_cos();
         let point = |p: [f32; 3]| -> [f32; 3] {
@@ -440,6 +443,9 @@ impl PresentationFrame {
                 "material": layer.material,
                 "form": layer.form,
                 "emission": layer.emission,
+                "phase": layer.phase,
+                "depth": layer.depth,
+                "relief": layer.relief,
             })
         };
         serde_json::json!({
@@ -462,6 +468,28 @@ impl PresentationFrame {
             "visible": self.layers.iter().filter(|layer| layer.visible).count(),
             "world_digest": self.world_digest(),
         })
+    }
+
+    /// Run-manifest presentation record: summary counts/digest plus the full
+    /// per-layer world/observer/free records.
+    pub fn manifest_json(&self) -> Value {
+        let mut value = self.summary_json();
+        if let Some(object) = value.as_object_mut() {
+            object.insert("records".into(), self.recorded_json());
+        }
+        value
+    }
+
+    /// Trace presentation record: same layer projection with schema marker.
+    pub fn trace_fields(&self) -> Value {
+        let mut value = self.recorded_json();
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "presentation_schema".into(),
+                Value::String("rheo-presentation/1".into()),
+            );
+        }
+        value
     }
 
     /// Viewport/HUD opacity from the observer-attached viewport layer.
@@ -624,6 +652,37 @@ pub fn default_hud_process(timeline: &mut ProcessTimeline, width: u32, height: u
         0,
     ))?;
     Ok(id)
+}
+
+/// Refresh one observer-attached overlay process in place (window resize or
+/// changed overlay rect). Keeps its id, material and provenance continuous.
+pub fn refresh_overlay_layer(
+    timeline: &mut ProcessTimeline,
+    id: Option<u32>,
+    overlay: &PlayOverlay,
+    width: u32,
+    height: u32,
+) -> Result<(), String> {
+    let Some(id) = id else {
+        return Ok(());
+    };
+    let material = timeline
+        .set
+        .processes
+        .iter()
+        .find(|process| process.id == id)
+        .map_or(0, |process| process.material);
+    let record = overlay_process(id, overlay, width, height, material);
+    record.validate()?;
+    if let Some(slot) = timeline
+        .set
+        .processes
+        .iter_mut()
+        .find(|process| process.id == id)
+    {
+        *slot = record;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -840,11 +899,12 @@ mod tests {
             0.0,
         );
         let world = layer.compose_capsule(&local).unwrap();
-        let yaw = layer.transform.orientation[1];
+        let transform = layer.resolved_transform();
+        let yaw = transform.orientation[1];
         let expected = [
-            layer.transform.translation[0] + local.a[2] * yaw.sin(),
-            layer.transform.translation[1] + local.a[1],
-            layer.transform.translation[2] + local.a[2] * yaw.cos(),
+            transform.translation[0] + local.a[2] * yaw.sin(),
+            transform.translation[1] + local.a[1],
+            transform.translation[2] + local.a[2] * yaw.cos(),
         ];
         assert!((world.a[0] - expected[0]).abs() < 1.0e-5);
         assert!((world.a[1] - expected[1]).abs() < 1.0e-5);
@@ -885,5 +945,105 @@ mod tests {
         assert_eq!(recorded["schema"], "rheo-presentation/1");
         assert_eq!(recorded["world_digest"], summary["world_digest"]);
         assert_eq!(recorded["world"].as_array().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn presentation_manifest_and_trace_records_separate_world_observer() {
+        let (tl, ids, _, _, _) = with_layers();
+        let frame = PresentationFrame::compose(&tl);
+        let manifest = frame.manifest_json();
+        let trace = frame.trace_fields();
+        assert_eq!(manifest["schema"], "rheo-presentation/1");
+        assert_eq!(manifest["records"]["schema"], "rheo-presentation/1");
+        assert_eq!(manifest["records"]["world_digest"], trace["world_digest"]);
+        assert_eq!(trace["presentation_schema"], "rheo-presentation/1");
+        assert_eq!(
+            manifest["records"]["world"].as_array().unwrap().len(),
+            frame.world_layers().count()
+        );
+        assert_eq!(
+            manifest["records"]["observer_attached"].as_array().unwrap().len(),
+            frame.observer_layers().count()
+        );
+        assert_eq!(
+            manifest["records"]["free"].as_array().unwrap().len(),
+            frame.free_layers().count()
+        );
+        let observer_ids: Vec<u64> = frame
+            .observer_layers()
+            .map(|layer| u64::from(layer.id))
+            .collect();
+        let world_ids: Vec<u64> = trace["world"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|entry| entry["id"].as_u64().unwrap())
+            .collect();
+        for id in observer_ids {
+            assert!(!world_ids.contains(&id), "observer id {id} leaked into world records");
+        }
+        // Every emitted record carries support transform, alpha, composition
+        // and provenance (never a layer-type branch).
+        for entry in trace["world"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .chain(trace["observer_attached"].as_array().unwrap())
+            .chain(trace["free"].as_array().unwrap())
+        {
+            assert!(entry["transform"]["translation"].is_array());
+            assert!(entry["alpha"].is_number());
+            assert!(entry["composition"].is_string());
+            assert!(entry["provenance"].is_object());
+        }
+        // Refreshing the overlay process keeps its id and updates its rect.
+        let mut overlay_moved = overlay();
+        overlay_moved.rect = [0.25, 0.1, 0.75, 0.5];
+        let mut tl = tl;
+        refresh_overlay_layer(&mut tl, ids.overlay, &overlay_moved, 640, 360).unwrap();
+        let moved = PresentationFrame::compose(&tl);
+        let (rect, alpha) = moved.overlay_rect(&ids, 640, 360).unwrap();
+        assert!((rect[0] - 0.25).abs() < 1.0e-5);
+        assert!((rect[2] - 0.75).abs() < 1.0e-5);
+        assert_eq!(alpha, 1.0);
+        assert_eq!(moved.world_digest(), frame.world_digest());
+    }
+
+    #[test]
+    fn body_plan_layer_and_clock_offset_compose_without_world_leakage() {
+        let (tl, ids, _, _, _) = with_layers();
+        let mut frame = PresentationFrame::compose(&tl);
+        let body_id = ids.body_plan.expect("body plan process");
+        let body = frame.layer(body_id).unwrap().clone();
+        assert!(body.free && !body.world && !body.observer_attached);
+        assert!(body.provenance.origin == Origin::Inferred);
+        // A clock-derived support-local offset and alpha fold into capsule
+        // composition and invert bit-exactly through local_capsule.
+        let local = Capsule::new([0.0, 0.4, 0.0], [0.0, 1.0, 0.0], 0.25, [0.5, 0.4, 0.3], 0.6);
+        for layer in &mut frame.layers {
+            if layer.id == body_id {
+                layer.offset = [0.0, 0.25, 0.0];
+                layer.alpha = 0.5;
+                layer.composition = CompositionRelation::Blend;
+            }
+        }
+        let layer = frame.layer(body_id).unwrap();
+        let world = layer.compose_capsule(&local).unwrap();
+        assert!((world.a[1] - (layer.transform.translation[1] + 0.4 + 0.25)).abs() < 1.0e-5);
+        assert!((world.material.emission - local.material.emission * 0.5).abs() < 1.0e-5);
+        let round = layer.compose_capsule(&layer.local_capsule(&world)).unwrap();
+        assert_eq!(round.a.map(f32::to_bits), world.a.map(f32::to_bits));
+        assert_eq!(round.b.map(f32::to_bits), world.b.map(f32::to_bits));
+        // World-only composition rejects the free body-plan layer; changing
+        // observer/free offsets/alpha cannot change the world digest/digest.
+        let world_before = frame.world_digest();
+        assert!(compose_world_capsules(&frame, &[(body_id, vec![local.clone()])]).is_empty());
+        for layer in &mut frame.layers {
+            if !layer.world {
+                layer.offset = [3.0, 2.0, 1.0];
+                layer.alpha = 0.1;
+            }
+        }
+        assert_eq!(frame.world_digest(), world_before);
     }
 }

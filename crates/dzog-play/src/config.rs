@@ -1,17 +1,20 @@
 //! Typed run configuration with one explicit precedence:
-//! `bundle/config < params json < CLI < run overrides`.
+//! `bundle/config < params json < CLI < env compatibility < run`.
 //!
 //! The legacy `RHEO_*` environment switches are a compatibility transport: they
-//! are parsed into the same typed fields, applied as the last override layer,
-//! and exposed with per-field provenance in the run manifest.
+//! are parsed into the same typed fields, applied above CLI and below explicit
+//! run overrides, and exposed with per-field provenance plus a config digest in
+//! the run manifest.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 use rheo_dzog::unfoldment::ArchFit;
 use rheo_dzog_render::room::RoomOptions;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::{Digest as _, Sha256};
 
 pub const CONFIG_SCHEMA: &str = "rheo-run-config/1";
 
@@ -100,6 +103,11 @@ pub struct RenderConfig {
     pub dither: Option<f32>,
     pub grain: Option<f32>,
     pub ambient: Option<[f32; 3]>,
+    pub gi_dims: Option<[usize; 3]>,
+    pub optics_dims: Option<[usize; 3]>,
+    pub scatter_dims: Option<[usize; 3]>,
+    pub local_dims: Option<[usize; 3]>,
+    pub gi_period: Option<u32>,
 }
 
 impl RenderConfig {
@@ -114,6 +122,23 @@ impl RenderConfig {
         finite_opt("render.grain", self.grain)?;
         if let Some(ambient) = self.ambient {
             finite3("render.ambient", ambient)?;
+        }
+        for (name, value) in [
+            ("render.gi_dims", self.gi_dims),
+            ("render.optics_dims", self.optics_dims),
+            ("render.scatter_dims", self.scatter_dims),
+            ("render.local_dims", self.local_dims),
+        ] {
+            if let Some(dims) = value {
+                if dims.contains(&0) {
+                    return Err(ConfigError::new(name, "grid dimensions must be nonzero"));
+                }
+            }
+        }
+        if let Some(period) = self.gi_period {
+            if period == 0 {
+                return Err(ConfigError::new("render.gi_period", "must be greater than zero"));
+            }
         }
         Ok(())
     }
@@ -182,6 +207,26 @@ impl DensityConfig {
         if let Some(background) = self.background {
             finite3("density.background", background)?;
         }
+        Ok(())
+    }
+}
+
+/// Observed/mesh/field-atlas carrier switches (`RHEO_NO_OBSERVED_*`,
+/// `RHEO_NO_WITNESS_WARP`, `RHEO_NO_FIELD_TEXTURE`, `RHEO_NO_MESH`,
+/// `RHEO_MESH_OVERRIDE`). `None` keeps the carrier default `true`.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct CarrierConfig {
+    pub field_texture: Option<bool>,
+    pub witness_warp: Option<bool>,
+    pub observed_depth: Option<bool>,
+    pub observed_field: Option<bool>,
+    pub mesh: Option<bool>,
+    pub mesh_override: Option<PathBuf>,
+}
+
+impl CarrierConfig {
+    pub fn validate(&self) -> Result<(), ConfigError> {
         Ok(())
     }
 }
@@ -409,6 +454,9 @@ pub struct LegacyConfig {
     pub no_sun: Option<bool>,
     pub field_synth: Option<bool>,
     pub forward_synth: Option<bool>,
+    pub overlay: Option<bool>,
+    pub no_overlay: Option<bool>,
+    pub no_light_calib: Option<bool>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -418,6 +466,7 @@ pub struct RunConfig {
     pub schema: Option<String>,
     pub render: RenderConfig,
     pub density: DensityConfig,
+    pub carrier: CarrierConfig,
     pub walk: WalkConfig,
     pub stream: StreamConfig,
     pub fit: FitConfig,
@@ -436,11 +485,31 @@ impl RunConfig {
         }
         self.render.validate()?;
         self.density.validate()?;
+        self.carrier.validate()?;
         self.walk.validate()?;
         self.stream.validate()?;
         self.fit.validate()?;
         Ok(())
     }
+}
+
+/// A fresh typed config suitable for packing into a new procedural bundle.
+pub fn default_bundle_config() -> RunConfig {
+    RunConfig {
+        schema: Some(CONFIG_SCHEMA.to_string()),
+        ..RunConfig::default()
+    }
+}
+
+/// Encode a typed config as a bundle `config` section payload (schema pinned).
+pub fn encode_bundle_config(config: &RunConfig) -> Result<Vec<u8>, ConfigError> {
+    let mut typed = config.clone();
+    if typed.schema.is_none() {
+        typed.schema = Some(CONFIG_SCHEMA.to_string());
+    }
+    typed.validate()?;
+    serde_json::to_vec_pretty(&typed)
+        .map_err(|error| ConfigError::new("config", error.to_string()))
 }
 
 fn finite_opt(field: &str, value: Option<f32>) -> Result<(), ConfigError> {
@@ -484,7 +553,43 @@ pub struct ResolvedConfig {
     pub provenance: BTreeMap<String, ValueSource>,
 }
 
+fn canonical_json(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut sorted = serde_json::Map::new();
+            for key in keys {
+                sorted.insert(key.clone(), canonical_json(&map[key]));
+            }
+            Value::Object(sorted)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(canonical_json).collect()),
+        other => other.clone(),
+    }
+}
+
 impl ResolvedConfig {
+    /// Stable digest of the resolved typed values (schema excluded). The
+    /// digest changes when any explicit value changes; provenance is carried
+    /// beside it in the manifest.
+    pub fn digest(&self) -> String {
+        let mut values = serde_json::to_value(&self.config).unwrap_or(Value::Null);
+        if let Some(object) = values.as_object_mut() {
+            object.remove("schema");
+        }
+        let bytes = serde_json::to_vec(&canonical_json(&values)).unwrap_or_default();
+        let mut hasher = Sha256::new();
+        hasher.update(b"rheo-run-config-digest/1");
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+        hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
     pub fn manifest_json(&self) -> Value {
         let mut values = serde_json::to_value(&self.config).unwrap_or(Value::Null);
         if let Some(object) = values.as_object_mut() {
@@ -492,6 +597,7 @@ impl ResolvedConfig {
         }
         serde_json::json!({
             "schema": CONFIG_SCHEMA,
+            "digest": self.digest(),
             "values": values,
             "provenance": self.provenance,
             "precedence": PRECEDENCE.iter().map(|source| source.as_str()).collect::<Vec<_>>(),
@@ -662,52 +768,145 @@ pub fn resolve_run_config(
     params: Option<&Path>,
     cli: &RunConfig,
 ) -> Result<ResolvedConfig, ConfigError> {
+    resolve_run_config_with_env(bundle, params, cli, env_patch())
+}
+
+/// Resolve the run layers with an explicit environment-compatibility patch.
+/// Used by tests and non-process transports; the precedence is unchanged:
+/// `bundle < params < CLI < env compatibility < run`.
+pub fn resolve_run_config_with_env(
+    bundle: &Path,
+    params: Option<&Path>,
+    cli: &RunConfig,
+    env: RunConfig,
+) -> Result<ResolvedConfig, ConfigError> {
     let bundle_layer = load_bundle_config(bundle)?;
     let params_layer = params.map(load_params_config).transpose()?;
     resolve_layers(ConfigLayers {
         bundle: bundle_layer,
         params: params_layer,
         cli: Some(cli.clone()),
-        env: Some(env_patch()),
+        env: Some(env),
         run: None,
     })
 }
 
-fn env_flag(name: &str) -> Option<bool> {
-    match std::env::var(name).ok()?.as_str() {
+/// Resolve a bundle config plus the compatibility env layer without a file
+/// path (used by the shared scene/runtime compatibility wrappers).
+pub fn resolve_bundle_bytes_config(
+    bytes: &[u8],
+    params: Option<RunConfig>,
+    cli: Option<RunConfig>,
+    env: Option<RunConfig>,
+    run: Option<RunConfig>,
+) -> Result<ResolvedConfig, ConfigError> {
+    let bundle_layer = load_bundle_config_bytes(bytes)?;
+    resolve_layers(ConfigLayers {
+        bundle: bundle_layer,
+        params,
+        cli,
+        env,
+        run,
+    })
+}
+
+/// Pack a typed `config` section into an existing bundle, replacing any prior
+/// `config` section and preserving every other section and manifest field.
+pub fn bundle_with_config(bundle: &[u8], config: &RunConfig) -> Result<Vec<u8>, String> {
+    let mut manifest = rheo_bundle::read_manifest(bundle)?;
+    let entries: Vec<(String, String)> = manifest["sections"]
+        .as_array()
+        .ok_or("manifest has no sections")?
+        .iter()
+        .map(|entry| {
+            Ok((
+                entry["name"].as_str().ok_or("section name")?.to_string(),
+                entry["role"].as_str().unwrap_or("inferred").to_string(),
+            ))
+        })
+        .collect::<Result<_, String>>()?;
+    let payload = encode_bundle_config(config).map_err(|error| error.to_string())?;
+    if manifest.get("config").is_some() {
+        manifest["config"] =
+            serde_json::from_slice(&payload).map_err(|error| error.to_string())?;
+    }
+    let mut names: Vec<(String, String)> = Vec::with_capacity(entries.len() + 1);
+    let mut payloads: Vec<Vec<u8>> = Vec::with_capacity(entries.len() + 1);
+    let mut found = false;
+    for (name, role) in entries {
+        let bytes = if name == "config" {
+            found = true;
+            payload.clone()
+        } else {
+            rheo_bundle::read_section(bundle, &name)?
+        };
+        names.push((name, role));
+        payloads.push(bytes);
+    }
+    if !found {
+        names.push(("config".into(), "inferred".into()));
+        payloads.push(payload);
+    }
+    let sections: Vec<rheo_bundle::BundleSection<'_>> = names
+        .iter()
+        .zip(payloads.iter())
+        .map(|((name, role), bytes)| rheo_bundle::BundleSection {
+            name,
+            role,
+            bytes,
+        })
+        .collect();
+    if manifest["schema"].as_str() == Some(rheo_bundle::seed::SCHEMA) {
+        rheo_bundle::write_seed_bundle(manifest, &sections)
+    } else {
+        rheo_bundle::write_bundle(manifest, &sections)
+    }
+}
+
+static ENV_COMPAT_LOCK: Mutex<()> = Mutex::new(());
+
+/// Serialize the compatibility env transport with tests that temporarily
+/// mutate the process environment. Production reads are uncontended.
+pub(crate) fn env_compat_lock() -> MutexGuard<'static, ()> {
+    ENV_COMPAT_LOCK.lock().unwrap_or_else(|poison| poison.into_inner())
+}
+
+fn env_flag(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<bool> {
+    match get(name)?.as_str() {
         "0" | "off" | "false" => Some(false),
         "1" | "on" | "true" => Some(true),
         _ => None,
     }
 }
 
-fn env_present(name: &str) -> Option<bool> {
-    std::env::var_os(name).map(|_| true)
+fn env_present(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<bool> {
+    get(name).map(|_| true)
 }
 
-fn env_f32(name: &str) -> Option<f32> {
-    std::env::var(name)
-        .ok()?
+fn env_f32(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<f32> {
+    get(name)?
         .trim()
         .parse::<f32>()
         .ok()
         .filter(|value| value.is_finite())
 }
 
-fn env_pos_f32(name: &str) -> Option<f32> {
-    env_f32(name).filter(|value| *value > 0.0)
+fn env_pos_f32(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<f32> {
+    env_f32(get, name).filter(|value| *value > 0.0)
 }
 
-fn env_usize(name: &str) -> Option<usize> {
-    std::env::var(name).ok()?.trim().parse::<usize>().ok()
+fn env_usize(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<usize> {
+    get(name)?.trim().parse::<usize>().ok()
 }
 
-fn env_path(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).filter(|value| !value.is_empty()).map(PathBuf::from)
+fn env_path(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<PathBuf> {
+    get(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
-fn env_vec_f32(name: &str) -> Option<Vec<f32>> {
-    let raw = std::env::var(name).ok()?;
+fn env_vec_f32(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<Vec<f32>> {
+    let raw = get(name)?;
     let values: Vec<f32> = raw
         .split(',')
         .filter_map(|part| part.trim().parse::<f32>().ok())
@@ -716,118 +915,162 @@ fn env_vec_f32(name: &str) -> Option<Vec<f32>> {
     (!values.is_empty()).then_some(values)
 }
 
-/// Parse the legacy environment switches into one typed override layer.
-/// Invalid values are ignored, preserving the historical lenient behavior.
-pub fn env_patch() -> RunConfig {
+fn env_dims3(get: &dyn Fn(&str) -> Option<String>, name: &str) -> Option<[usize; 3]> {
+    let value = get(name)?;
+    let parts: Vec<usize> = value
+        .split(['x', ','])
+        .filter_map(|part| part.trim().parse().ok())
+        .collect();
+    (parts.len() == 3 && parts.iter().all(|n| *n > 0)).then(|| [parts[0], parts[1], parts[2]])
+}
+
+fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     let mut config = RunConfig::default();
 
-    config.render.bloom = env_flag("RHEO_OPT_bloom");
-    config.render.taa = env_flag("RHEO_OPT_taa");
-    config.render.sky_debug = env_flag("RHEO_OPT_sky_debug");
-    config.render.metal_reflections = env_flag("RHEO_OPT_metal_reflections");
-    config.render.relief_reflections = env_flag("RHEO_OPT_relief_reflections");
-    config.render.caustics = env_flag("RHEO_OPT_caustics");
-    config.render.structural_shadows = env_flag("RHEO_OPT_structural_shadows");
-    config.render.volumetric = env_flag("RHEO_OPT_volumetric");
-    config.render.chart_gi = env_flag("RHEO_OPT_chart_gi");
-    config.render.gi_support = env_flag("RHEO_OPT_gi_support");
-    config.render.gi_aperture = env_flag("RHEO_OPT_gi_aperture");
-    config.render.surface_relief = env_flag("RHEO_OPT_surface_relief");
-    config.render.terrain_dust = env_flag("RHEO_OPT_terrain_dust");
-    config.render.observed_glass = env_flag("RHEO_OPT_observed_glass");
-    config.render.textures = env_flag("RHEO_OPT_textures");
-    config.render.fxaa = env_flag("RHEO_OPT_fxaa");
-    config.render.baseboard = env_flag("RHEO_OPT_baseboard");
-    config.render.shadow_field = env_flag("RHEO_OPT_shadow_field");
-    config.render.bloom_strength = env_f32("RHEO_OPT_bloom_strength");
-    config.render.bloom_threshold = env_f32("RHEO_OPT_bloom_threshold");
-    config.render.field_gain = env_f32("RHEO_OPT_field_gain");
-    config.render.exposure = env_f32("RHEO_OPT_exposure");
-    config.render.display_gain = env_f32("RHEO_OPT_display_gain");
-    config.render.surface_relief_gain = env_f32("RHEO_OPT_surface_relief_gain");
-    config.render.dither = env_f32("RHEO_OPT_dither");
-    config.render.grain = env_f32("RHEO_OPT_grain");
-    config.render.ambient = env_f32("RHEO_OPT_ambient").map(|level| [level; 3]);
+    config.render.bloom = env_flag(get, "RHEO_OPT_bloom");
+    config.render.taa = env_flag(get, "RHEO_OPT_taa");
+    config.render.sky_debug = env_flag(get, "RHEO_OPT_sky_debug");
+    config.render.metal_reflections = env_flag(get, "RHEO_OPT_metal_reflections");
+    config.render.relief_reflections = env_flag(get, "RHEO_OPT_relief_reflections");
+    config.render.caustics = env_flag(get, "RHEO_OPT_caustics");
+    config.render.structural_shadows = env_flag(get, "RHEO_OPT_structural_shadows");
+    config.render.volumetric = env_flag(get, "RHEO_OPT_volumetric");
+    config.render.chart_gi = env_flag(get, "RHEO_OPT_chart_gi");
+    config.render.gi_support = env_flag(get, "RHEO_OPT_gi_support");
+    config.render.gi_aperture = env_flag(get, "RHEO_OPT_gi_aperture");
+    config.render.surface_relief = env_flag(get, "RHEO_OPT_surface_relief");
+    config.render.terrain_dust = env_flag(get, "RHEO_OPT_terrain_dust");
+    config.render.observed_glass = env_flag(get, "RHEO_OPT_observed_glass");
+    config.render.textures = env_flag(get, "RHEO_OPT_textures");
+    config.render.fxaa = env_flag(get, "RHEO_OPT_fxaa");
+    config.render.baseboard = env_flag(get, "RHEO_OPT_baseboard");
+    config.render.shadow_field = env_flag(get, "RHEO_OPT_shadow_field");
+    config.render.bloom_strength = env_f32(get, "RHEO_OPT_bloom_strength");
+    config.render.bloom_threshold = env_f32(get, "RHEO_OPT_bloom_threshold");
+    config.render.field_gain = env_f32(get, "RHEO_OPT_field_gain");
+    config.render.exposure = env_f32(get, "RHEO_OPT_exposure");
+    config.render.display_gain = env_f32(get, "RHEO_OPT_display_gain");
+    config.render.surface_relief_gain = env_f32(get, "RHEO_OPT_surface_relief_gain");
+    config.render.dither = env_f32(get, "RHEO_OPT_dither");
+    config.render.grain = env_f32(get, "RHEO_OPT_grain");
+    config.render.ambient = env_f32(get, "RHEO_OPT_ambient").map(|level| [level; 3]);
+    config.render.gi_dims = env_dims3(get, "RHEO_DIMS_gi");
+    config.render.optics_dims = env_dims3(get, "RHEO_DIMS_optics");
+    config.render.scatter_dims = env_dims3(get, "RHEO_DIMS_scatter");
+    config.render.local_dims = env_dims3(get, "RHEO_DIMS_local");
+    config.render.gi_period = env_usize(get, "RHEO_GI_PERIOD")
+        .filter(|period| *period > 0)
+        .map(|period| period as u32);
 
-    config.density.disable = env_present("RHEO_NO_DENSITY");
-    config.density.gain = env_f32("RHEO_DENSITY_GAIN");
-    config.density.background = env_vec_f32("RHEO_DENSITY_BG").and_then(|parts| {
+    config.density.disable = env_present(get, "RHEO_NO_DENSITY");
+    config.density.gain = env_f32(get, "RHEO_DENSITY_GAIN");
+    config.density.background = env_vec_f32(get, "RHEO_DENSITY_BG").and_then(|parts| {
         (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
     });
-    config.density.file = env_path("RHEO_DENSITY_FILE");
-    config.density.bypass = env_present("RHEO_DENSITY_BYPASS");
+    config.density.file = env_path(get, "RHEO_DENSITY_FILE");
+    config.density.bypass = env_present(get, "RHEO_DENSITY_BYPASS");
 
-    config.walk.speed = env_pos_f32("RHEO_WALK_SPEED");
-    config.walk.floor = env_vec_f32("RHEO_WALK_FLOOR").and_then(|parts| {
+    config.carrier.field_texture = env_present(get, "RHEO_NO_FIELD_TEXTURE").map(|_| false);
+    config.carrier.witness_warp = env_present(get, "RHEO_NO_WITNESS_WARP").map(|_| false);
+    config.carrier.observed_depth = env_present(get, "RHEO_NO_OBSERVED_DEPTH").map(|_| false);
+    config.carrier.observed_field = env_present(get, "RHEO_NO_OBSERVED_FIELD").map(|_| false);
+    config.carrier.mesh = env_present(get, "RHEO_NO_MESH").map(|_| false);
+    config.carrier.mesh_override = env_path(get, "RHEO_MESH_OVERRIDE");
+
+    config.walk.speed = env_pos_f32(get, "RHEO_WALK_SPEED");
+    config.walk.floor = env_vec_f32(get, "RHEO_WALK_FLOOR").and_then(|parts| {
         (parts.len() == 2).then(|| [parts[0], parts[1]])
     });
-    config.walk.cell = env_pos_f32("RHEO_WALK_CELL");
-    config.walk.eye = env_pos_f32("RHEO_WALK_EYE");
-    config.walk.roll = env_f32("RHEO_WALK_ROLL");
-    config.walk.goal = env_vec_f32("RHEO_WALK_GOAL").and_then(|parts| match parts.len() {
+    config.walk.cell = env_pos_f32(get, "RHEO_WALK_CELL");
+    config.walk.eye = env_pos_f32(get, "RHEO_WALK_EYE");
+    config.walk.roll = env_f32(get, "RHEO_WALK_ROLL");
+    config.walk.goal = env_vec_f32(get, "RHEO_WALK_GOAL").and_then(|parts| match parts.len() {
         2 => Some([parts[0], 0.0, parts[1]]),
         3.. => Some([parts[0], parts[1], parts[2]]),
         _ => None,
     });
-    config.walk.distance = env_pos_f32("RHEO_WALK_DISTANCE");
-    config.walk.stream = env_usize("RHEO_WALK_STREAM").filter(|steps| *steps > 0);
-    config.walk.stream_step = env_pos_f32("RHEO_WALK_STREAM_STEP");
-    config.walk.tile = env_usize("RHEO_WALK_TILE");
-    config.walk.tile_step = env_vec_f32("RHEO_WALK_STEP").and_then(|parts| {
+    config.walk.distance = env_pos_f32(get, "RHEO_WALK_DISTANCE");
+    config.walk.stream = env_usize(get, "RHEO_WALK_STREAM").filter(|steps| *steps > 0);
+    config.walk.stream_step = env_pos_f32(get, "RHEO_WALK_STREAM_STEP");
+    config.walk.tile = env_usize(get, "RHEO_WALK_TILE");
+    config.walk.tile_step = env_vec_f32(get, "RHEO_WALK_STEP").and_then(|parts| {
         (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
     });
-    config.walk.capture = env_present("RHEO_WALK_CAPTURE");
-    config.walk.source_pos = env_present("RHEO_WALK_SOURCE_POS");
-    config.walk.spine = env_present("RHEO_WALK_SPINE");
-    config.walk.debug = env_present("RHEO_WALK_DEBUG");
-    config.walk.poses_path = env_path("RHEO_WALK_POSES");
-    config.walk.scene_support = env_present("RHEO_SCENE_SUPPORT");
-    config.walk.no_scene_support = env_present("RHEO_NO_SCENE_SUPPORT");
-    config.walk.autowalk_step = env_pos_f32("RHEO_AUTOWALK_STEP");
-    config.walk.no_collision = env_present("RHEO_NO_COLLISION");
+    config.walk.capture = env_present(get, "RHEO_WALK_CAPTURE");
+    config.walk.source_pos = env_present(get, "RHEO_WALK_SOURCE_POS");
+    config.walk.spine = env_present(get, "RHEO_WALK_SPINE");
+    config.walk.debug = env_present(get, "RHEO_WALK_DEBUG");
+    config.walk.poses_path = env_path(get, "RHEO_WALK_POSES");
+    config.walk.scene_support = env_present(get, "RHEO_SCENE_SUPPORT");
+    config.walk.no_scene_support = env_present(get, "RHEO_NO_SCENE_SUPPORT");
+    config.walk.autowalk_step = env_pos_f32(get, "RHEO_AUTOWALK_STEP");
+    config.walk.no_collision = env_present(get, "RHEO_NO_COLLISION");
 
-    config.stream.step = env_pos_f32("RHEO_STREAM_STEP");
-    config.stream.scene_step = env_pos_f32("RHEO_SCENE_STEP");
-    config.stream.min_z = env_f32("RHEO_STREAM_MIN_Z");
-    config.stream.disable = env_present("RHEO_NO_STREAM");
+    config.stream.step = env_pos_f32(get, "RHEO_STREAM_STEP");
+    config.stream.scene_step = env_pos_f32(get, "RHEO_SCENE_STEP");
+    config.stream.min_z = env_f32(get, "RHEO_STREAM_MIN_Z");
+    config.stream.disable = env_present(get, "RHEO_NO_STREAM");
 
-    config.fit.path = env_path("RHEO_ARCH_FIT");
-    config.fit.geometry = env_present("RHEO_FIT_GEOMETRY");
-    config.fit.lighting = env_present("RHEO_FIT_LIGHTING");
-    config.fit.stage_fraction = env_f32("RHEO_FIT_STAGE_FRACTION");
-    config.fit.half_width = env_f32("RHEO_FIT_HALF_W");
-    config.fit.floor_y = env_f32("RHEO_FIT_FLOOR_Y");
-    config.fit.ceil_y = env_f32("RHEO_FIT_CEIL_Y");
-    config.fit.door_bottom = env_f32("RHEO_FIT_DOOR_BOTTOM");
-    config.fit.door_top = env_f32("RHEO_FIT_DOOR_TOP");
-    config.fit.panel_offset = env_f32("RHEO_FIT_PANEL_OFFSET");
-    config.fit.panel_half = env_f32("RHEO_FIT_PANEL_HALF");
-    config.fit.lamp_y_offset = env_f32("RHEO_FIT_LAMP_Y");
-    config.fit.gain = env_f32("RHEO_FIT_GAIN");
-    config.fit.wall_gain = env_f32("RHEO_FIT_WALL_GAIN");
-    config.fit.floor_gain = env_f32("RHEO_FIT_FLOOR_GAIN");
-    config.fit.facade_gain = env_f32("RHEO_FIT_FACADE_GAIN");
-    config.fit.stone_gain = env_f32("RHEO_FIT_STONE_GAIN");
-    config.fit.ambient_r = env_f32("RHEO_FIT_AMBIENT_R");
-    config.fit.ambient_g = env_f32("RHEO_FIT_AMBIENT_G");
-    config.fit.ambient_b = env_f32("RHEO_FIT_AMBIENT_B");
-    config.fit.light_gain = env_f32("RHEO_FIT_LIGHT_GAIN");
-    config.fit.bounce_gain = env_f32("RHEO_FIT_BOUNCE_GAIN");
-    config.fit.sky_gain = env_f32("RHEO_FIT_SKY_GAIN");
-    config.fit.sky_visual_gain = env_f32("RHEO_FIT_SKY_VISUAL_GAIN");
+    config.fit.path = env_path(get, "RHEO_ARCH_FIT");
+    config.fit.geometry = env_present(get, "RHEO_FIT_GEOMETRY");
+    config.fit.lighting = env_present(get, "RHEO_FIT_LIGHTING");
+    config.fit.stage_fraction = env_f32(get, "RHEO_FIT_STAGE_FRACTION");
+    config.fit.half_width = env_f32(get, "RHEO_FIT_HALF_W");
+    config.fit.floor_y = env_f32(get, "RHEO_FIT_FLOOR_Y");
+    config.fit.ceil_y = env_f32(get, "RHEO_FIT_CEIL_Y");
+    config.fit.door_bottom = env_f32(get, "RHEO_FIT_DOOR_BOTTOM");
+    config.fit.door_top = env_f32(get, "RHEO_FIT_DOOR_TOP");
+    config.fit.panel_offset = env_f32(get, "RHEO_FIT_PANEL_OFFSET");
+    config.fit.panel_half = env_f32(get, "RHEO_FIT_PANEL_HALF");
+    config.fit.lamp_y_offset = env_f32(get, "RHEO_FIT_LAMP_Y");
+    config.fit.gain = env_f32(get, "RHEO_FIT_GAIN");
+    config.fit.wall_gain = env_f32(get, "RHEO_FIT_WALL_GAIN");
+    config.fit.floor_gain = env_f32(get, "RHEO_FIT_FLOOR_GAIN");
+    config.fit.facade_gain = env_f32(get, "RHEO_FIT_FACADE_GAIN");
+    config.fit.stone_gain = env_f32(get, "RHEO_FIT_STONE_GAIN");
+    config.fit.ambient_r = env_f32(get, "RHEO_FIT_AMBIENT_R");
+    config.fit.ambient_g = env_f32(get, "RHEO_FIT_AMBIENT_G");
+    config.fit.ambient_b = env_f32(get, "RHEO_FIT_AMBIENT_B");
+    config.fit.light_gain = env_f32(get, "RHEO_FIT_LIGHT_GAIN");
+    config.fit.bounce_gain = env_f32(get, "RHEO_FIT_BOUNCE_GAIN");
+    config.fit.sky_gain = env_f32(get, "RHEO_FIT_SKY_GAIN");
+    config.fit.sky_visual_gain = env_f32(get, "RHEO_FIT_SKY_VISUAL_GAIN");
 
-    config.legacy.grammar_baseline = env_present("RHEO_GRAMMAR_BASELINE");
-    config.legacy.base_scene = env_present("RHEO_BASE_SCENE");
-    config.legacy.holon_start = env_present("RHEO_HOLON_START");
-    config.legacy.periodic = env_present("RHEO_PERIODIC");
-    config.legacy.no_holon = env_present("RHEO_NO_HOLON");
-    config.legacy.no_fit = env_present("RHEO_NO_FIT");
-    config.legacy.no_lamp = env_present("RHEO_NO_LAMP");
-    config.legacy.no_sun = env_present("RHEO_NO_SUN");
-    config.legacy.field_synth = env_present("RHEO_FIELD_SYNTH");
-    config.legacy.forward_synth = env_present("RHEO_FORWARD_SYNTH");
+    config.legacy.grammar_baseline = env_present(get, "RHEO_GRAMMAR_BASELINE");
+    config.legacy.base_scene = env_present(get, "RHEO_BASE_SCENE");
+    config.legacy.holon_start = env_present(get, "RHEO_HOLON_START");
+    config.legacy.periodic = env_present(get, "RHEO_PERIODIC");
+    config.legacy.no_holon = env_present(get, "RHEO_NO_HOLON");
+    config.legacy.no_fit = env_present(get, "RHEO_NO_FIT");
+    config.legacy.no_lamp = env_present(get, "RHEO_NO_LAMP");
+    config.legacy.no_sun = env_present(get, "RHEO_NO_SUN");
+    config.legacy.field_synth = env_present(get, "RHEO_FIELD_SYNTH");
+    config.legacy.forward_synth = env_present(get, "RHEO_FORWARD_SYNTH");
+    config.legacy.overlay = env_present(get, "RHEO_OVERLAY");
+    config.legacy.no_overlay = env_present(get, "RHEO_NO_OVERLAY");
+    config.legacy.no_light_calib = env_present(get, "RHEO_NO_LIGHT_CALIB");
 
     config
+}
+
+/// Parse the legacy environment switches into one typed override layer.
+/// Invalid values are ignored, preserving the historical lenient behavior.
+pub fn env_patch() -> RunConfig {
+    let _guard = env_compat_lock();
+    env_patch_with(&|name| {
+        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+    })
+}
+
+#[cfg(test)]
+fn env_patch_from(
+    pairs: &[(&str, &str)],
+) -> RunConfig {
+    let map: BTreeMap<String, String> = pairs
+        .iter()
+        .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+        .collect();
+    env_patch_with(&|name| map.get(name).cloned())
 }
 
 pub fn env_render() -> RenderConfig {
@@ -1005,5 +1248,240 @@ mod tests {
         assert_eq!(config.render.bloom, Some(false));
         let _ = std::fs::remove_file(path);
         assert!(load_params_config(Path::new("/nonexistent/params.json")).is_err());
+    }
+
+    fn seed_bundle(manifest: Value, config_section: Option<&[u8]>) -> Vec<u8> {
+        let mut all = vec![
+            rheo_bundle::BundleSection { name: "relations", role: "seed", bytes: b"{}" },
+            rheo_bundle::BundleSection { name: "family", role: "seed", bytes: b"{}" },
+            rheo_bundle::BundleSection { name: "constraints", role: "seed", bytes: b"{}" },
+            rheo_bundle::BundleSection { name: "provenance", role: "seed", bytes: b"{}" },
+        ];
+        if let Some(bytes) = config_section {
+            all.push(rheo_bundle::BundleSection {
+                name: "config",
+                role: "inferred",
+                bytes,
+            });
+        }
+        rheo_bundle::write_seed_bundle(manifest, &all).unwrap()
+    }
+
+    #[test]
+    fn bundle_config_loads_from_section_and_manifest_with_precedence() {
+        let section = br#"{"schema":"rheo-run-config/1","render":{"bloom":false,"exposure":0.4},"walk":{"speed":1.0,"cell":0.7},"density":{"gain":0.8}}"#;
+        let bytes = seed_bundle(serde_json::json!({"fidelity": "inspired"}), Some(section));
+        let config = load_bundle_config_bytes(&bytes).unwrap().expect("config section");
+        assert_eq!(config.render.bloom, Some(false));
+        assert_eq!(config.walk.cell, Some(0.7));
+        assert_eq!(config.density.gain, Some(0.8));
+
+        // Manifest config wins over a section config.
+        let manifest_bytes = seed_bundle(
+            serde_json::json!({
+                "fidelity": "inspired",
+                "config": {"schema": "rheo-run-config/1", "render": {"exposure": 0.2}}
+            }),
+            Some(section),
+        );
+        let manifest_config = load_bundle_config_bytes(&manifest_bytes).unwrap().unwrap();
+        assert_eq!(manifest_config.render.exposure, Some(0.2));
+        assert_eq!(manifest_config.render.bloom, None);
+
+        // Scene-embedded config is the last fallback.
+        let scene = br#"{"config":{"schema":"rheo-run-config/1","render":{"exposure":0.33}}}"#;
+        let scene_bytes = {
+            let sections = [
+                rheo_bundle::BundleSection { name: "relations", role: "seed", bytes: b"{}" },
+                rheo_bundle::BundleSection { name: "family", role: "seed", bytes: b"{}" },
+                rheo_bundle::BundleSection { name: "constraints", role: "seed", bytes: b"{}" },
+                rheo_bundle::BundleSection { name: "provenance", role: "seed", bytes: b"{}" },
+                rheo_bundle::BundleSection { name: "scene", role: "seed", bytes: scene },
+            ];
+            rheo_bundle::write_seed_bundle(serde_json::json!({"fidelity": "inspired"}), &sections)
+                .unwrap()
+        };
+        let scene_config = load_bundle_config_bytes(&scene_bytes).unwrap().unwrap();
+        assert_eq!(scene_config.render.exposure, Some(0.33));
+
+        // Real resolution keeps bundle < params < CLI < env < run precedence.
+        let path = std::env::temp_dir().join(format!(
+            "dzog-play-bundle-config-{}.rheob",
+            std::process::id()
+        ));
+        std::fs::write(&path, &bytes).unwrap();
+        let params_path = std::env::temp_dir().join(format!(
+            "dzog-play-bundle-params-{}.json",
+            std::process::id()
+        ));
+        std::fs::write(
+            &params_path,
+            r#"{"render":{"exposure":0.5},"walk":{"speed":2.0},"density":{"gain":1.2}}"#,
+        )
+        .unwrap();
+        let mut cli = RunConfig::default();
+        cli.render.exposure = Some(0.6);
+        cli.walk.speed = Some(3.0);
+        cli.stream.step = Some(8.0);
+        let mut env = RunConfig::default();
+        env.render.exposure = Some(0.7);
+        env.walk.speed = Some(3.5);
+        env.stream.step = Some(6.0);
+        let resolved =
+            resolve_run_config_with_env(&path, Some(&params_path), &cli, env.clone()).unwrap();
+        assert_eq!(resolved.config.render.bloom, Some(false));
+        assert_eq!(resolved.config.walk.cell, Some(0.7));
+        assert_eq!(resolved.config.density.gain, Some(1.2));
+        assert_eq!(resolved.config.render.exposure, Some(0.7));
+        assert_eq!(resolved.config.walk.speed, Some(3.5));
+        assert_eq!(resolved.config.stream.step, Some(6.0));
+        assert_eq!(resolved.provenance["render.bloom"], ValueSource::Bundle);
+        assert_eq!(resolved.provenance["walk.cell"], ValueSource::Bundle);
+        assert_eq!(resolved.provenance["density.gain"], ValueSource::Params);
+        assert_eq!(resolved.provenance["render.exposure"], ValueSource::Env);
+        assert_eq!(resolved.provenance["walk.speed"], ValueSource::Env);
+        assert_eq!(resolved.provenance["stream.step"], ValueSource::Env);
+        // A run layer overrides even the compatibility env layer.
+        let with_run = resolve_layers(ConfigLayers {
+            bundle: Some(load_bundle_config_bytes(&bytes).unwrap().unwrap()),
+            params: None,
+            cli: Some(cli),
+            env: Some(env),
+            run: Some({
+                let mut run = RunConfig::default();
+                run.walk.speed = Some(4.0);
+                run
+            }),
+        })
+        .unwrap();
+        assert_eq!(with_run.config.walk.speed, Some(4.0));
+        assert_eq!(with_run.provenance["walk.speed"], ValueSource::Run);
+        let _ = std::fs::remove_file(path);
+        let _ = std::fs::remove_file(params_path);
+    }
+
+    #[test]
+    fn config_digest_is_stable_and_manifest_exposes_digest_and_provenance() {
+        let mut config = RunConfig::default();
+        config.render.exposure = Some(0.8);
+        config.walk.speed = Some(2.0);
+        let a = resolve_layers(ConfigLayers {
+            params: Some(config.clone()),
+            ..ConfigLayers::default()
+        })
+        .unwrap();
+        let b = resolve_layers(ConfigLayers {
+            params: Some(config.clone()),
+            ..ConfigLayers::default()
+        })
+        .unwrap();
+        assert_eq!(a.digest(), b.digest());
+        assert_eq!(a.digest().len(), 64);
+        let mut changed = config.clone();
+        changed.walk.speed = Some(2.5);
+        let c = resolve_layers(ConfigLayers {
+            params: Some(changed),
+            ..ConfigLayers::default()
+        })
+        .unwrap();
+        assert_ne!(a.digest(), c.digest());
+        let manifest = a.manifest_json();
+        assert_eq!(manifest["digest"], a.digest());
+        assert_eq!(manifest["provenance"]["render.exposure"], "params");
+        assert_eq!(manifest["values"]["walk"]["speed"], 2.0);
+        assert_eq!(manifest["schema"], CONFIG_SCHEMA);
+    }
+
+    #[test]
+    fn legacy_env_compatibility_parses_typed_fields_leniently() {
+        let env = env_patch_from(&[
+            ("RHEO_OPT_exposure", "0.65"),
+            ("RHEO_OPT_bloom", "off"),
+            ("RHEO_NO_DENSITY", ""),
+            ("RHEO_DENSITY_GAIN", "1.4"),
+            ("RHEO_NO_OBSERVED_FIELD", ""),
+            ("RHEO_NO_FIELD_TEXTURE", ""),
+            ("RHEO_DIMS_gi", "24x18x36"),
+            ("RHEO_GI_PERIOD", "2"),
+            ("RHEO_WALK_SPEED", "3.25"),
+            ("RHEO_WALK_FLOOR", "0.1,-0.2"),
+            ("RHEO_WALK_CELL", "0.5"),
+            ("RHEO_WALK_EYE", "1.7"),
+            ("RHEO_WALK_SPEED_BOGUS", "x"),
+            ("RHEO_OPT_grain", "not-a-number"),
+            ("RHEO_OVERLAY", "1"),
+            ("RHEO_NO_OVERLAY", ""),
+            ("RHEO_NO_LIGHT_CALIB", "1"),
+        ]);
+        assert_eq!(env.render.exposure, Some(0.65));
+        assert_eq!(env.render.bloom, Some(false));
+        assert_eq!(env.render.gi_dims, Some([24, 18, 36]));
+        assert_eq!(env.render.gi_period, Some(2));
+        assert_eq!(env.render.grain, None);
+        assert_eq!(env.density.disable, Some(true));
+        assert_eq!(env.density.gain, Some(1.4));
+        assert_eq!(env.carrier.observed_field, Some(false));
+        assert_eq!(env.carrier.field_texture, Some(false));
+        assert_eq!(env.walk.speed, Some(3.25));
+        assert_eq!(env.walk.floor, Some([0.1, -0.2]));
+        assert_eq!(env.walk.cell, Some(0.5));
+        assert_eq!(env.walk.eye, Some(1.7));
+        assert_eq!(env.walk.debug, None);
+        assert_eq!(env.legacy.overlay, Some(true));
+        assert_eq!(env.legacy.no_overlay, Some(true));
+        assert_eq!(env.legacy.no_light_calib, Some(true));
+
+        // CLI is below the env compatibility layer, run is above it.
+        let mut cli = RunConfig::default();
+        cli.walk.speed = Some(1.0);
+        cli.render.exposure = Some(0.2);
+        let resolved = resolve_layers(ConfigLayers {
+            cli: Some(cli),
+            env: Some(env),
+            ..ConfigLayers::default()
+        })
+        .unwrap();
+        assert_eq!(resolved.config.walk.speed, Some(3.25));
+        assert_eq!(resolved.config.render.exposure, Some(0.65));
+        assert_eq!(resolved.provenance["walk.speed"], ValueSource::Env);
+        assert_eq!(resolved.provenance["render.exposure"], ValueSource::Env);
+    }
+
+    #[test]
+    fn bundle_with_config_packs_a_typed_config_section() {
+        let bytes = seed_bundle(serde_json::json!({"fidelity": "inspired"}), None);
+        assert!(load_bundle_config_bytes(&bytes).unwrap().is_none());
+        let mut config = default_bundle_config();
+        config.render.exposure = Some(0.55);
+        config.walk.cell = Some(0.75);
+        let packed = bundle_with_config(&bytes, &config).unwrap();
+        let loaded = load_bundle_config_bytes(&packed).unwrap().unwrap();
+        assert_eq!(loaded, config);
+        let manifest = rheo_bundle::read_manifest(&packed).unwrap();
+        assert!(manifest["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|section| section["name"] == "config"));
+        // Repacking replaces the existing section rather than duplicating it.
+        config.render.exposure = Some(0.75);
+        let repacked = bundle_with_config(&packed, &config).unwrap();
+        let count = rheo_bundle::read_manifest(&repacked).unwrap()["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|section| section["name"] == "config")
+            .count();
+        assert_eq!(count, 1);
+        let path = std::env::temp_dir().join(format!(
+            "dzog-play-packed-config-{}.rheob",
+            std::process::id()
+        ));
+        std::fs::write(&path, &repacked).unwrap();
+        assert_eq!(
+            load_bundle_config(&path).unwrap().unwrap().render.exposure,
+            Some(0.75)
+        );
+        let _ = std::fs::remove_file(path);
     }
 }
