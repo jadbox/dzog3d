@@ -647,7 +647,7 @@ renderer.
   incidence 0.0000 m, ranks 3/3/3, motor closure 0.00000, route closure
   0.04125, confidence 0.944. Both `refusal: none`, provenance inferred.
   JSON repeat is byte-identical.
-- [ ] **A3 — Unified corpus assessment metrics (partial slice landed 2026-12-15).**
+- [x] **A3 — Unified corpus assessment metrics (closed 2026-12-17).**
   Use the same assessor over a representative sample of the 100+ game sources
   (2D platformers, top-down, isometric, 2.5D, raycaster, 3D): report
   algebraic model + confidence + closure residuals + failure/refusal reasons
@@ -735,6 +735,25 @@ renderer.
   room cannot flip a stone world industrial. Evidence
   `/mnt/storage/opencode/capture_model/wolf_observer_mask_2026-12-17.log`
   and `wolf_rooms_masked_2026-12-17.bin`; tests lock card/wash rejection.
+  **A3 100-source corpus closure (2026-12-17):** added reproducible
+  `scripts/fetch_corpus_sources.py` (yt-dlp search stratified over 6 genre
+  strata, 8 s low-res clips into git-ignored `sources/corpus/`) and parallel
+  `scripts/a3_corpus_gate.py`. Acquired **100 distinct game-source clips**
+  (`2_5d` 17, `2d_platformer` 17, `3d` 16, `isometric` 17, `raycaster` 17,
+  `top_down` 16); report `/mnt/storage/opencode/capture_model/corpus100/{report.json,summary.md}`.
+  Gate **9/9 PASS**: all <=720p; motion candidates 95/100; registration
+  attempted all with explicit outcomes (**40/100 certified**, closure residual
+  p50 0.42°/p90 9.75°, 60 explicit refusals); observed-room seed assessed
+  **69/100** with 31 explicit overlay-filter failures; **69 distinct motif
+  digests**; static and cross-source-shuffle controls refuse. Unified
+  `capture_corpus_gate.py` now aggregates full-length sources (4) + short-clip
+  corpus (100): **104 representative sources**, gap `0`; it reports
+  `metrics_summary` algebraic metrics over 29 local bundles as well
+  (subspace counts, confidence max 0.858, incidence p50 0.0145 m, failure/
+  refusal reasons). Control invariants and capture corpus gate remain PASS.
+  Residual note: dense-depth `assess_capture` runs on local bundles; the
+  100-clip source path reports groupoid registration closure/refusals and
+  observed-room seed motifs (no per-clip dense depth bundle).
 - [x] **A4 — Feed capture model into unfoldment (landed 2026-12-15).**
   Persist `CaptureModel` as bundle section `observed/assessment` (JSON or
   compact binary) and carry it into `ImplicateSeed`/`UnfoldOptions`. Select

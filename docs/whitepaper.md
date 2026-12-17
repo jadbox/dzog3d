@@ -2776,8 +2776,19 @@ into the industrial closure. `capture_corpus_gate.py` emits a unified
 `metrics_summary` (subspace counts, selected projection hypotheses,
 confidence/incidence/motor/route residual quartiles, failure/refusal reasons,
 source-video coverage/gap); latest gate 7/7 controls and 29/29 local bundles
-assessed. Representative 100-source corpus remains open (4 source videos
-currently, gap 96).
+assessed. The representative corpus gap is closed: `scripts/fetch_corpus_sources.py`
+acquired 100 distinct low-res short gameplay clips stratified across six
+genre strata (2D platformer, top-down, isometric, 2.5D, raycaster, 3D), and
+`scripts/a3_corpus_gate.py` assessed them through the same motion →
+groupoid-registration → whole-clip observed-room seed path plus static and
+cross-source shuffle controls. Latest report: **9/9 checks PASS**, 100/100
+clips <=720p, 95/100 motion candidates, registration 40/100 certified with
+closure residual p50 0.42° / p90 9.75° and 60 explicit refusal reasons, seed
+observer 69/100 assessed (31 explicit overlay-filter failures) with 69
+distinct motif digests; full-length 4-source corpus plus 100 clips gives 104
+representative sources (gap 0). Dense-depth `assess_capture` remains the
+bundle path (29 local bundles) while short clips report registration closure
+and seed-motif coverage.
 
 **Held-out raw outlier coverage reporting (2026-12-16).** Holdout audits
 separate raw uncovered-cell outliers and envelope-excluded cells (outside seed

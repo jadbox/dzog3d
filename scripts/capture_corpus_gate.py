@@ -205,6 +205,24 @@ def main() -> int:
             "max": round(ordered[-1], 6),
         }
     source_report_path = OUT / "source_corpus" / "report.json"
+    corpus100_path = OUT / "corpus100" / "report.json"
+    corpus100_summary = None
+    if corpus100_path.exists():
+        try:
+            c100 = json.loads(corpus100_path.read_text())
+            corpus100_summary = {
+                "clips": c100.get("acquired"),
+                "distinct_sources": c100.get("distinct_sources"),
+                "genres": c100.get("genre_counts"),
+                "registration_certified": c100.get("registration", {}).get("certified"),
+                "registration_refused": c100.get("registration", {}).get("refused"),
+                "seed_assessed": c100.get("seed", {}).get("assessed"),
+                "distinct_room_digests": c100.get("seed", {}).get("distinct_room_digests"),
+                "failure_or_refusal_records": c100.get("failure_or_refusal_records"),
+                "pass": c100.get("pass"),
+            }
+        except (OSError, json.JSONDecodeError):
+            corpus100_summary = None
     source_video_summary = None
     if source_report_path.exists():
         try:
@@ -244,9 +262,16 @@ def main() -> int:
         "failure_or_refusal_count": len(failures),
         "failure_or_refusal_reasons": failures,
         "source_video_corpus": source_video_summary,
+        "a3_corpus100": corpus100_summary,
         "representative_corpus_target": 100,
+        "representative_corpus_sources": (
+            (source_video_summary.get("sources", 0) if source_video_summary else 0)
+            + (corpus100_summary.get("distinct_sources", 0) if corpus100_summary else 0)
+        ),
         "representative_corpus_gap": max(
-            0, 100 - (source_video_summary.get("sources", 0) if source_video_summary else 0)
+            0,
+            100 - ((source_video_summary.get("sources", 0) if source_video_summary else 0)
+                   + (corpus100_summary.get("distinct_sources", 0) if corpus100_summary else 0)),
         ),
     }
     check(
@@ -312,11 +337,20 @@ def main() -> int:
     )
     if source_video_summary:
         lines.append(
-            f"- source-video corpus: {source_video_summary['sources']} videos "
+            f"- full-length source-video corpus: {source_video_summary['sources']} videos "
             f"(registration certified {source_video_summary['registration_certified']}, "
-            f"seed assessed {source_video_summary['seed_assessed']}); "
-            f"representative 100-source gap {metrics_summary['representative_corpus_gap']}"
+            f"seed assessed {source_video_summary['seed_assessed']})"
         )
+    if corpus100_summary:
+        lines.append(
+            f"- representative short-clip corpus: {corpus100_summary['distinct_sources']} distinct sources "
+            f"({corpus100_summary['genres']}), registration certified {corpus100_summary['registration_certified']}, "
+            f"seed assessed {corpus100_summary['seed_assessed']}, distinct digests {corpus100_summary['distinct_room_digests']}"
+        )
+    lines.append(
+        f"- representative corpus sources {metrics_summary['representative_corpus_sources']}/"
+        f"{metrics_summary['representative_corpus_target']} (gap {metrics_summary['representative_corpus_gap']})"
+    )
     lines.append(f"- failure/refusal reasons: {len(failures)} recorded")
     lines.append("")
     lines.append("## Controls")
