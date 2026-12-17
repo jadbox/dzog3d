@@ -4015,13 +4015,16 @@ fn architecture_spatial_data(
     (level, gain, neutral_mix, neutral_color, spatial)
 }
 
-/// Compile one exact-architecture carrier into a surface form row. Role and
-/// material-form are host-side indexing hints into the measured surface data;
-/// the shader receives data only.
-pub fn compile_architecture_surface_form(
+/// Compile one exact-architecture carrier into a CPU `rheo_dzog::SurfaceForm`
+/// row; all renderer/play consumers pass this one row through
+/// [`compile_surface_form`] so the GPU table is derived from the same material
+/// law as observed surfaces, objects and actors.
+pub fn architecture_surface_form(
     input: &ArchitectureSurfaceInput,
-) -> Result<SurfaceFormGpu, String> {
-    use rheo_dzog::provenance::ProducerRelation;
+) -> Result<rheo_dzog::surface_form::SurfaceForm, String> {
+    use rheo_dzog::observed_world::{AppearanceFace, AppearanceRecord, SpatialFormStats};
+    use rheo_dzog::provenance::{ProducerRelation, ProvenanceRecord};
+
     let all_finite = input.albedo.iter().all(|value| value.is_finite())
         && input.form_scale.is_finite()
         && input.roughness.is_finite()
@@ -4041,8 +4044,13 @@ pub fn compile_architecture_surface_form(
         input.closure[2].max(0.0),
         clamp01(input.closure[3]),
     ];
-    let (level, gain, neutral_mix, neutral_color, spatial) =
-        architecture_spatial_data(input.role, input.material_form, input.form_scale, input.roughness, closure);
+    let (level, gain, neutral_mix, neutral_color, spatial) = architecture_spatial_data(
+        input.role,
+        input.material_form,
+        input.form_scale,
+        input.roughness,
+        closure,
+    );
     let seed = [
         clamp01(input.albedo[0]),
         clamp01(input.albedo[1]),
@@ -4050,27 +4058,23 @@ pub fn compile_architecture_surface_form(
     ];
     let base = architecture_albedo(seed, level, gain);
     let albedo = [
-        base[0] + (neutral_color[0] - base[0]) * neutral_mix,
-        base[1] + (neutral_color[1] - base[1]) * neutral_mix,
-        base[2] + (neutral_color[2] - base[2]) * neutral_mix,
+        clamp01(base[0] + (neutral_color[0] - base[0]) * neutral_mix),
+        clamp01(base[1] + (neutral_color[1] - base[1]) * neutral_mix),
+        clamp01(base[2] + (neutral_color[2] - base[2]) * neutral_mix),
     ];
-    let producer = if input.origin.writes_evidence() {
+    let writes_evidence = input.origin.writes_evidence();
+    let producer = if writes_evidence {
         ProducerRelation::ObservedEvidence
     } else {
         ProducerRelation::InferredClosure
     };
-    let (coverage, atlas_tile, flags) = if input.origin.writes_evidence() {
-        if let Some(tile) = input.field_atlas {
-            if (tile as usize) < FIELD_ATLAS_SLOTS {
-                (1.0, tile, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
-            } else {
-                (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
-            }
-        } else {
-            (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
+    let atlas_slot = if writes_evidence {
+        match input.field_atlas {
+            Some(tile) if (tile as usize) < FIELD_ATLAS_SLOTS => tile as u16,
+            _ => FIELD_ATLAS_SLOTS as u16,
         }
     } else {
-        (1.0, SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM)
+        FIELD_ATLAS_SLOTS as u16
     };
     let emission = if input.role == 8 && input.material_form == 0 {
         input.emission.max(if closure[1] > 0.0 { closure[1] } else { 0.88 })
@@ -4096,38 +4100,52 @@ pub fn compile_architecture_surface_form(
             input.closure[3].to_bits(),
         ],
     );
-    let form = SurfaceFormGpu {
-        albedo: [
-            clamp01(albedo[0]),
-            clamp01(albedo[1]),
-            clamp01(albedo[2]),
-            clamp01(input.roughness),
-        ],
-        optics: [clamp01(input.metallic), emission, spatial.form_scale, coverage],
-        bands: spatial.bands,
-        stats: [
-            spatial.anisotropy,
-            spatial.edge_density,
-            spatial.contrast,
-            spatial.periodicity_scale,
-        ],
-        relief: [
-            spatial.component_size_mean,
-            spatial.relief,
-            spatial.spatial_roughness,
-            spatial.flow,
-        ],
-        seed: [
-            seed_hash,
-            origin_form_code(input.origin),
-            u32::from(producer.code()),
-            input.generation,
-        ],
-        appearance: [SURFACE_FACE_REFLECTANCE, atlas_tile, flags, 0],
-        uv: spatial.uv,
+    let angle = spatial.uv[2];
+    let (sin_a, cos_a) = angle.sin_cos();
+    let appearance = AppearanceRecord {
+        face: AppearanceFace::Reflectance,
+        coverage: 1.0,
+        uv_u: [cos_a * spatial.uv[0], sin_a * spatial.uv[0], 0.0],
+        uv_v: [-sin_a * spatial.uv[1], cos_a * spatial.uv[1], 0.0],
+        atlas_owner: 0,
+        atlas_slot,
+        mip_owner: 0,
+        sample_before_form: writes_evidence,
+    };
+    let form = rheo_dzog::surface_form::SurfaceForm {
+        albedo,
+        roughness: clamp01(input.roughness),
+        metallic: clamp01(input.metallic),
+        emission,
+        form: input.material_form,
+        form_scale: spatial.form_scale,
+        spatial: SpatialFormStats {
+            band_energy: spatial.bands,
+            orientation_anisotropy: spatial.anisotropy,
+            edge_density: spatial.edge_density,
+            contrast: spatial.contrast,
+            periodicity_scale: spatial.periodicity_scale,
+            component_size_mean: spatial.component_size_mean,
+            relief: spatial.relief,
+            roughness: spatial.spatial_roughness,
+        },
+        appearance,
+        coverage: 1.0,
+        confidence: 1.0,
+        seed: seed_hash,
+        provenance: ProvenanceRecord::new(input.origin, producer, input.generation),
     };
     form.validate()?;
     Ok(form)
+}
+
+/// Compile one exact-architecture carrier into a surface form row. Role and
+/// material-form are host-side indexing hints into the measured surface data;
+/// the shader receives data only.
+pub fn compile_architecture_surface_form(
+    input: &ArchitectureSurfaceInput,
+) -> Result<SurfaceFormGpu, String> {
+    compile_surface_form(&architecture_surface_form(input)?)
 }
 
 /// Convert one unified `rheo_dzog::SurfaceForm` row directly into the GPU
