@@ -1,0 +1,3508 @@
+#!/usr/bin/env python3
+"""F0.2 source-fidelity gate: measured source vs world/render fidelity.
+
+Reads the canonical observed-world section, cached world report / unfold
+diagnostics / play trace (verified against the bundle digest before reuse),
+the source level frames and the recorded Holon clip.  No log parsing, no
+renders, no scipy/cv2: numpy + PIL only.
+
+Metrics are grouped into the three F0.2 axes:
+  * level/contact: source contact graph vs closure/route/play graphs,
+    held-out chronology prediction (20 x 15-frame blocks, blocks %4 == 3
+    held out), portal/aperture/open-sky/extent relations, route coverage;
+  * surface/material: cropped per-frame detail, sharpness, roughness, FFT
+    radial bands, orientation, gradient anisotropy, structure-tensor
+    coherence, chroma/luma histograms, edge continuity; world material/form
+    statistics and wall-band form agreement;
+  * objects/features: full-world feature p-sets vs generic residual-detector
+    observations on up to 4 source frames/region, closure feature coverage,
+    render detection distributions, observer-mask honesty.
+
+Negative controls (video swap, frame shuffle, 20-px tile shuffle, static
+single-region source, synthetic 8-chamber cyclic closure) run through the same
+scoring functions.  The gate exits 0 only when structural/honesty/determinism
+checks pass and every negative control scores below the matched world by the
+frozen margin (generic closure is checked on level score, with an explicit
+structural-failure fallback -- measured and reported honestly).
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+import zstandard
+from PIL import Image, ImageDraw, ImageFont
+
+ROOT = Path(__file__).resolve().parent.parent
+GEN = ROOT / "target/fast" / "dzog-gen"
+DEFAULT_Q2 = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")
+DEFAULT_WOLF = Path("/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl")
+DEFAULT_Q2_CLIP = ROOT / "out" / "1325_q2_holon_free_6s.mp4"
+DEFAULT_WOLF_CLIP = ROOT / "out" / "1326_wolf3d_holon_free_6s.mp4"
+DEFAULT_OUT = Path("/mnt/storage/opencode/source_fidelity")
+DEFAULT_WORK = Path("/tmp/opencode/source_fidelity_gate")
+
+SCHEMA = "rheo-source-fidelity/1"
+CROP_BOX = (0.10, 0.08, 0.90, 0.70)
+CROP_W, CROP_H = 320, 180
+WARMUP_FRAMES = 90
+CHRON_BLOCK = 15
+CHRON_BLOCKS = 20
+CHRON_HOLDOUT_MOD = 4
+CHRON_HOLDOUT_REM = 3
+LAPLACE_ALPHA = 0.5
+RNG_SEED = 20261217
+TILE_PX = 20
+TILE_SEED = 12345
+
+# Frozen weights and thresholds.  Keep this table stable across plan runs; the
+# digest is reported beside every score so a moved threshold is visible.
+WEIGHTS = {
+    "overall": {"level": 0.35, "surface": 0.35, "objects": 0.30},
+    "level": {
+        "graph_jaccard": 0.28,
+        "chronology_skill": 0.16,
+        "sky_match": 0.18,
+        "aperture_portal_match": 0.18,
+        "extent_match": 0.12,
+        "portal_non_cyclic": 0.08,
+    },
+    "surface": {
+        "detail": 0.18,
+        "hf": 0.18,
+        "orientation_bc": 0.06,
+        "chroma": 0.14,
+        "luma": 0.14,
+        "coherence": 0.07,
+        "continuity": 0.13,
+        "form_agreement": 0.10,
+    },
+    "objects": {
+        "provenance_honesty": 0.15,
+        "closure_recall": 0.25,
+        "detection_precision": 0.15,
+        "detection_recall": 0.20,
+        "render_density_similarity": 0.25,
+    },
+}
+THRESHOLDS = {
+    "control_margin": 0.01,
+    "coverage_min": 0.5,
+    "anchor_distance_max": 0.15,
+    "detail_radius": 15,
+    "residual_min": 0.08,
+    "residual_percentile": 95.0,
+    "bright_luma": 0.85,
+    "detect_downsample": [160, 90],
+    "detect_area_min": 0.0005,
+    "detect_area_max": 0.12,
+    "detect_frames_per_region": 4,
+    "observer_crop_observer_max": 0.02,
+    "observer_bottom_leak_max": 0.15,
+    "floor_level_min": 0.0,
+    "wall_plank_anisotropy": 2.5,
+    "wall_panel_detail_ratio": 0.18,
+    "wall_detail_luma_floor": 32.0 / 255.0,
+    "wall_band": [0.30, 0.70],
+    "chronology_block": CHRON_BLOCK,
+    "chronology_blocks": CHRON_BLOCKS,
+    "chronology_holdout_mod": CHRON_HOLDOUT_MOD,
+    "chronology_holdout_rem": CHRON_HOLDOUT_REM,
+    "chronology_laplace_alpha": LAPLACE_ALPHA,
+    "tile_px": TILE_PX,
+    "rng_seed": RNG_SEED,
+    "tile_seed": TILE_SEED,
+    "warmup_frames": WARMUP_FRAMES,
+    "crop_box": list(CROP_BOX),
+    "crop_size": [CROP_W, CROP_H],
+}
+
+
+# ------------------------------------------------------------------ utilities
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def canonical_digest(obj) -> str:
+    payload = json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return sha256_bytes(payload.encode("utf-8"))
+
+
+def weights_digest() -> str:
+    return canonical_digest({"weights": WEIGHTS, "thresholds": THRESHOLDS})
+
+
+def clean(value):
+    """Convert numpy scalars/arrays to plain JSON values and round floats."""
+    if isinstance(value, dict):
+        return {str(k): clean(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [clean(v) for v in value]
+    if isinstance(value, np.ndarray):
+        return clean(value.tolist())
+    if isinstance(value, (np.floating, float)):
+        x = float(value)
+        if not math.isfinite(x):
+            return None
+        return round(x, 6)
+    if isinstance(value, (np.integer, int)) and not isinstance(value, bool):
+        return int(value)
+    if isinstance(value, (np.bool_, bool)):
+        return bool(value)
+    if isinstance(value, Path):
+        return str(value)
+    return value
+
+
+def clamp01(x: float) -> float:
+    return max(0.0, min(1.0, float(x)))
+
+
+def ratio_sim(source: float, render: float, floor: float = 1e-4) -> float:
+    """Symmetric log-ratio similarity in [0, 1] (min/max for positives)."""
+    a = max(float(source), 0.0) + floor
+    b = max(float(render), 0.0) + floor
+    return clamp01(math.exp(-abs(math.log(b / a))))
+
+
+def exp_sim(err: float, scale: float) -> float:
+    return clamp01(math.exp(-max(float(err), 0.0) / max(scale, 1e-9)))
+
+
+def hist_l1(a, b) -> float:
+    a = np.asarray(a, float)
+    b = np.asarray(b, float)
+    if a.size == 0 or b.size == 0:
+        return 1.0
+    return float(0.5 * np.abs(a - b).sum())
+
+
+def hist_bc(a, b) -> float:
+    a = np.asarray(a, float)
+    b = np.asarray(b, float)
+    if a.size == 0 or b.size == 0:
+        return 0.0
+    a = np.maximum(a, 0.0)
+    b = np.maximum(b, 0.0)
+    return clamp01(float(np.sqrt(a * b).sum()))
+
+
+def w1_sorted(a, b) -> float:
+    """1-Wasserstein distance between two 1-D empirical samples."""
+    a = np.sort(np.asarray(a, float).ravel())
+    b = np.sort(np.asarray(b, float).ravel())
+    if a.size == 0 or b.size == 0:
+        return 1.0
+    grid = np.linspace(0.0, 1.0, 128)
+    qa = np.quantile(a, grid)
+    qb = np.quantile(b, grid)
+    return float(np.mean(np.abs(qa - qb)))
+
+
+def entropy_bits(weights) -> float:
+    w = np.asarray(list(weights), float)
+    total = w.sum()
+    if total <= 1e-12:
+        return 0.0
+    p = w[w > 0] / total
+    return float(max(0.0, -(p * np.log2(p)).sum()))
+
+
+# ------------------------------------------------------------------ input cache
+
+def read_bundle(bundle: Path) -> tuple[dict, dict, str, str]:
+    raw = bundle.read_bytes()
+    bundle_sha = sha256_bytes(raw)
+    if len(raw) < 52 or raw[:4] != b"RHEB":
+        raise RuntimeError(f"{bundle}: not a RHEB bundle")
+    magic, version, flags, manifest_len, manifest_off, _reserved = struct.unpack(
+        "<4sHHIQ32s", raw[:52]
+    )
+    manifest = json.loads(raw[manifest_off : manifest_off + manifest_len])
+    sections = {s["name"]: s for s in manifest.get("sections", [])}
+    section = sections.get("observed/world")
+    if section is None:
+        raise RuntimeError(f"{bundle}: missing observed/world section")
+    payload = raw[section["offset"] : section["offset"] + section["length"]]
+    if section.get("codec") == "zstd":
+        world_bytes = zstandard.ZstdDecompressor().decompress(
+            payload, max_output_size=int(section["length"])
+        )
+    elif section.get("codec") in (None, "none", "raw"):
+        world_bytes = payload
+    else:
+        raise RuntimeError(f"{bundle}: unsupported section codec {section.get('codec')}")
+    world = json.loads(world_bytes)
+    return world, manifest, bundle_sha, sha256_bytes(world_bytes)
+
+
+def discover_build_dir(bundle: Path, bundle_sha: str) -> tuple[Path | None, dict | None, list[Path]]:
+    """Find world_build report dirs: exact bundle-path + sha match preferred."""
+    roots = [Path("/mnt/storage/opencode/world_build")]
+    env = os.environ.get("SOURCE_FIDELITY_BUILD_ROOTS")
+    if env:
+        roots = [Path(p) for p in env.split(os.pathsep) if p]
+    exact: list[tuple[float, Path, dict]] = []
+    path_only: list[tuple[float, Path, dict]] = []
+    for root in roots:
+        if not root.exists():
+            continue
+        for manifest_path in root.glob("*/build_manifest.json"):
+            try:
+                bm = json.loads(manifest_path.read_text())
+            except Exception:
+                continue
+            art = (bm.get("artifacts") or {}).get("bundle") or {}
+            if not art:
+                continue
+            bpath = art.get("path")
+            if not bpath or Path(bpath).resolve() != bundle.resolve():
+                continue
+            entry = (manifest_path.stat().st_mtime, manifest_path.parent, bm)
+            if art.get("sha256") == bundle_sha:
+                exact.append(entry)
+            path_only.append(entry)
+    exact.sort(key=lambda item: item[0], reverse=True)
+    path_only.sort(key=lambda item: item[0], reverse=True)
+    if exact:
+        return exact[0][1], exact[0][2], [p for _, p, _ in exact] + [
+            p for _, p, _ in path_only if p not in {q for _, q, _ in exact}
+        ]
+    if path_only:
+        return path_only[0][1], path_only[0][2], [p for _, p, _ in path_only]
+    return None, None, []
+
+
+def run_command(cmd: list[str], timeout: float = 600.0) -> tuple[int, str, str, float]:
+    t0 = time.perf_counter()
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=ROOT)
+    return proc.returncode, proc.stdout, proc.stderr, time.perf_counter() - t0
+
+
+def valid_report(report: dict) -> bool:
+    if not isinstance(report, dict) or report.get("schema") != "rheo-world-report/1":
+        return False
+    ow = report.get("observed_world") or {}
+    return (
+        isinstance(ow, dict)
+        and ow.get("schema") in ("rheo-observed-world/1", "rheo-observed-world/2")
+        and isinstance(ow.get("world_digest"), str)
+        and len(ow.get("world_digest", "")) == 64
+        and isinstance(ow.get("chronology"), list)
+    )
+
+
+def valid_diagnostics(diag: dict) -> bool:
+    if not isinstance(diag, dict) or diag.get("schema") != "rheo-unfold-diagnostics/1":
+        return False
+    projection = diag.get("projection") or {}
+    closure = projection.get("closure") or {}
+    return (
+        isinstance(closure.get("chambers"), list)
+        and len(closure.get("chambers", [])) > 0
+        and isinstance((diag.get("route") or {}).get("stops"), list)
+    )
+
+
+def artifact_sha_ok(path: Path, artifact: dict | None) -> tuple[bool, str]:
+    if not artifact:
+        return True, "artifact absent"
+    if not path.exists():
+        return False, f"missing {path}"
+    actual = sha256_file(path)
+    expected = artifact.get("sha256")
+    if expected and actual != expected:
+        return False, f"sha {actual[:12]} != manifest {str(expected)[:12]}"
+    return True, "sha matches manifest" if expected else "sha computed"
+
+
+def collect_inputs(label: str, bundle: Path, clip: Path, work_dir: Path) -> dict:
+    if not bundle.exists():
+        raise RuntimeError(f"missing bundle {bundle}")
+    if not clip.exists():
+        raise RuntimeError(f"missing clip {clip}")
+    world, bundle_manifest, bundle_sha, section_digest = read_bundle(bundle)
+    clip_sha = sha256_file(clip)
+    build_dir, build_manifest, candidates = discover_build_dir(bundle, bundle_sha)
+
+    expected_world_sha = None
+    expected_source_sha = None
+    expected_clip_sha = None
+    if build_manifest:
+        art = build_manifest.get("artifacts") or {}
+        expected_world_sha = (art.get("bundle") or {}).get("sha256")
+        expected_clip_sha = (art.get("clip") or {}).get("sha256")
+        expected_source_sha = (build_manifest.get("digests") or {}).get("source")
+
+    cached_report_path = build_dir / "observed_report.json" if build_dir else None
+    cached_diag_path = build_dir / "diagnostics.json" if build_dir else None
+    cached_manifest_path = build_dir / "build_manifest.json" if build_dir else None
+    trace_path = build_dir / "play_trace.jsonl" if build_dir else None
+    play_manifest_path = build_dir / "play_manifest.json" if build_dir else None
+
+    cache_reasons: list[str] = []
+    reuse = False
+    if build_dir and build_manifest and expected_world_sha == bundle_sha:
+        report_ok = cached_report_path and cached_report_path.exists()
+        diag_ok = cached_diag_path and cached_diag_path.exists()
+        if report_ok:
+            try:
+                report_obj = json.loads(cached_report_path.read_text())
+                report_ok = valid_report(report_obj)
+            except Exception:
+                report_ok = False
+        if diag_ok:
+            try:
+                diag_obj = json.loads(cached_diag_path.read_text())
+                diag_ok = valid_diagnostics(diag_obj)
+            except Exception:
+                diag_ok = False
+        art = build_manifest.get("artifacts") or {}
+        report_art = art.get("observed_report")
+        diag_art = art.get("diagnostics")
+        report_sha_ok, report_sha_detail = artifact_sha_ok(cached_report_path, report_art)
+        diag_sha_ok, diag_sha_detail = artifact_sha_ok(cached_diag_path, diag_art)
+        if report_ok and diag_ok and report_sha_ok and diag_sha_ok:
+            reuse = True
+        else:
+            if not report_ok:
+                cache_reasons.append("observed_report invalid/missing")
+            else:
+                cache_reasons.append(f"observed_report {report_sha_detail}")
+            if not diag_ok:
+                cache_reasons.append("diagnostics invalid/missing")
+            else:
+                cache_reasons.append(f"diagnostics {diag_sha_detail}")
+    else:
+        if build_dir is None:
+            cache_reasons.append("no build_manifest for bundle")
+        elif expected_world_sha != bundle_sha:
+            cache_reasons.append(
+                f"bundle sha {bundle_sha[:12]} != manifest {str(expected_world_sha)[:12]}"
+            )
+
+    report_path = cached_report_path if reuse else work_dir / f"{label}.observed_report.json"
+    diag_path = cached_diag_path if reuse else work_dir / f"{label}.diagnostics.json"
+    if not reuse:
+        work_dir.mkdir(parents=True, exist_ok=True)
+        if not (report_path.exists() and valid_report(json.loads(report_path.read_text()))):
+            rc, out, err, secs = run_command(
+                [str(GEN), "world", "report", str(bundle), "--json", "--out", str(report_path)]
+            )
+            if rc != 0:
+                raise RuntimeError(f"{label}: world report failed: {(err or out)[-400:]}")
+        if not (diag_path.exists() and valid_diagnostics(json.loads(diag_path.read_text()))):
+            unfolded = work_dir / f"{label}.unfolded.lvl"
+            rc, out, err, secs = run_command(
+                [str(GEN), "--unfold-scene", str(bundle), str(unfolded), "--diagnostics", str(diag_path)]
+            )
+            if rc != 0:
+                raise RuntimeError(f"{label}: unfold diagnostics failed: {(err or out)[-400:]}")
+
+    report = json.loads(report_path.read_text())
+    diagnostics = json.loads(diag_path.read_text())
+    if trace_path is None or not trace_path.exists():
+        trace_path = work_dir / f"{label}.play_trace.jsonl"
+    trace = []
+    if trace_path.exists():
+        trace = [json.loads(line) for line in trace_path.read_text().splitlines() if line.strip()]
+    play_manifest = None
+    if play_manifest_path and play_manifest_path.exists():
+        try:
+            play_manifest = json.loads(play_manifest_path.read_text())
+        except Exception:
+            play_manifest = None
+
+    return {
+        "label": label,
+        "bundle": bundle,
+        "bundle_sha256": bundle_sha,
+        "clip": clip,
+        "clip_sha256": clip_sha,
+        "world": world,
+        "bundle_manifest": bundle_manifest,
+        "section_world_sha256": section_digest,
+        "build_dir": build_dir,
+        "build_manifest": build_manifest,
+        "build_candidates": [str(p) for p in candidates],
+        "report_path": report_path,
+        "report": report,
+        "diagnostics_path": diag_path,
+        "diagnostics": diagnostics,
+        "trace_path": trace_path,
+        "trace": trace,
+        "play_manifest_path": play_manifest_path,
+        "play_manifest": play_manifest,
+        "cache": {
+            "reused": reuse,
+            "reasons": cache_reasons,
+            "manifest_bundle_sha_expected": expected_world_sha,
+            "manifest_clip_sha_expected": expected_clip_sha,
+            "manifest_source_digest_expected": expected_source_sha,
+            "report_sha_ok": artifact_sha_ok(
+                report_path, (build_manifest or {}).get("artifacts", {}).get("observed_report")
+            )[0]
+            if build_manifest and reuse
+            else None,
+            "diagnostics_sha_ok": artifact_sha_ok(
+                diag_path, (build_manifest or {}).get("artifacts", {}).get("diagnostics")
+            )[0]
+            if build_manifest and reuse
+            else None,
+        },
+    }
+
+
+# ------------------------------------------------------------------ images
+
+def crop_resize_image(image: Image.Image) -> np.ndarray:
+    image = image.convert("RGB")
+    w, h = image.size
+    box = (w * CROP_BOX[0], h * CROP_BOX[1], w * CROP_BOX[2], h * CROP_BOX[3])
+    out = image.resize((CROP_W, CROP_H), Image.Resampling.BILINEAR, box=box)
+    return np.asarray(out, dtype=np.uint8)
+
+
+def load_source_crops(frames_dir: Path) -> list[np.ndarray]:
+    if not frames_dir.exists():
+        raise RuntimeError(f"missing source frames directory {frames_dir}")
+    paths = sorted(
+        p for p in frames_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg")
+    )
+    if not paths:
+        raise RuntimeError(f"no source frames in {frames_dir}")
+    return [crop_resize_image(Image.open(p)) for p in paths]
+
+
+def decode_clip_crops(clip: Path) -> list[np.ndarray]:
+    proc = subprocess.run(
+        [
+            "ffmpeg",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-i",
+            str(clip),
+            "-vf",
+            f"scale={CROP_W}:{CROP_H}:flags=bilinear,format=rgb24",
+            "-f",
+            "rawvideo",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    frame_bytes = CROP_W * CROP_H * 3
+    count = len(proc.stdout) // frame_bytes
+    if count == 0:
+        raise RuntimeError(f"no frames decoded from {clip}")
+    raw = np.frombuffer(proc.stdout[: count * frame_bytes], dtype=np.uint8).reshape(
+        count, CROP_H, CROP_W, 3
+    )
+    return [crop_resize_image(Image.fromarray(frame)) for frame in raw]
+
+
+def tile_shuffle_crop(rgb: np.ndarray, tile: int = TILE_PX, seed: int = TILE_SEED) -> np.ndarray:
+    h, w, channels = rgb.shape
+    th, tw = h // tile, w // tile
+    if th == 0 or tw == 0:
+        return rgb.copy()
+    tiles = rgb[: th * tile, : tw * tile].reshape(th, tile, tw, tile, channels)
+    tiles = tiles.transpose(0, 2, 1, 3, 4).reshape(th * tw, tile, tile, channels)
+    rng = np.random.default_rng(seed)
+    order = rng.permutation(len(tiles))
+    shuffled = tiles[order].reshape(th, tw, tile, tile, channels)
+    shuffled = shuffled.transpose(0, 2, 1, 3, 4).reshape(th * tile, tw * tile, channels)
+    out = rgb.copy()
+    if th * tile == h and tw * tile == w:
+        return np.ascontiguousarray(shuffled)
+    out[: th * tile, : tw * tile] = shuffled
+    return out
+
+
+# ------------------------------------------------------------------ surface metrics
+
+_Y_DX = None
+
+
+def box_mean(a: np.ndarray, radius: int) -> np.ndarray:
+    k = 2 * radius + 1
+    pad = np.pad(a, ((radius, radius), (radius, radius)), mode="edge")
+    c = np.cumsum(np.cumsum(pad, axis=0), axis=1)
+    c = np.pad(c, ((1, 0), (1, 0)), mode="constant")
+    return (c[k:, k:] - c[:-k, k:] - c[k:, :-k] + c[:-k, :-k]) / (k * k)
+
+
+def _fft_grid():
+    global _Y_DX
+    if _Y_DX is None:
+        window = np.outer(np.hanning(CROP_H), np.hanning(CROP_W)).astype(np.float32)
+        fy = np.fft.fftfreq(CROP_H)[:, None]
+        fx = np.fft.rfftfreq(CROP_W)[None, :]
+        radius = np.sqrt(fy * fy + fx * fx)
+        bands = [
+            (radius > 0.0) & (radius < 0.08),
+            (radius >= 0.08) & (radius < 0.25),
+            (radius >= 0.25),
+        ]
+        _Y_DX = (window, bands)
+    return _Y_DX
+
+
+def surface_metrics(rgb: np.ndarray) -> dict:
+    a = rgb.astype(np.float32) * (1.0 / 255.0)
+    R, G, B = a[..., 0], a[..., 1], a[..., 2]
+    Y = 0.2126 * R + 0.7152 * G + 0.0722 * B
+
+    diff_x = Y[:, 1:] - Y[:, :-1]
+    diff_y = Y[1:, :] - Y[:-1, :]
+    gx_mean = float(np.abs(diff_x).mean())
+    gy_mean = float(np.abs(diff_y).mean())
+    luma_std = float(Y.std())
+    floor_luma = THRESHOLDS["wall_detail_luma_floor"]
+    detail_norm = (gx_mean + gy_mean) / max(luma_std, floor_luma)
+
+    lap = (
+        4.0 * Y[1:-1, 1:-1]
+        - Y[:-2, 1:-1]
+        - Y[2:, 1:-1]
+        - Y[1:-1, :-2]
+        - Y[1:-1, 2:]
+    )
+    lap_abs = float(np.abs(lap).mean())
+    lap_var = float(lap.var())
+    rough = float(np.abs(Y - box_mean(Y, 2)).mean())
+
+    window, bands = _fft_grid()
+    spectrum = np.fft.rfft2((Y - Y.mean()) * window)
+    power = (spectrum.real * spectrum.real + spectrum.imag * spectrum.imag).astype(np.float64)
+    power[0, 0] = 0.0
+    total_power = float(power.sum())
+    non_dc_mean = total_power / power.size
+    band_ratios = [
+        float(power[mask].sum() / total_power) if total_power > 1e-12 else 0.0
+        for mask in bands
+    ]
+
+    gxm = 0.5 * diff_x[:-1, :]
+    gym = 0.5 * diff_y[:, :-1]
+    # Orientation/structure tensor on a 2x2 gradient subsample keeps the
+    # statistic stable while paying a quarter of the cost.
+    gx_s = gxm[::2, ::2]
+    gy_s = gym[::2, ::2]
+    mag = np.sqrt(gx_s * gx_s + gy_s * gy_s)
+    angles = np.arctan2(gy_s, gx_s) % np.pi
+    bin_idx = np.clip((angles / np.pi * 12.0).astype(np.int32), 0, 11)
+    ori_hist = np.bincount(bin_idx.ravel(), weights=mag.ravel(), minlength=12).astype(np.float64)
+    ori_total = float(ori_hist.sum())
+    if ori_total > 1e-12:
+        ori_hist /= ori_total
+    else:
+        ori_hist[:] = 1.0 / 12.0
+
+    jxx = box_mean(gx_s * gx_s, 2)
+    jyy = box_mean(gy_s * gy_s, 2)
+    jxy = box_mean(gx_s * gy_s, 2)
+    coherence = float(
+        (np.sqrt((jxx - jyy) ** 2 + 4.0 * jxy * jxy) / (jxx + jyy + 1e-9)).mean()
+    )
+    grad_aniso = (gx_mean - gy_mean) / (gx_mean + gy_mean + 1e-12)
+
+    total = R + G + B + 1e-6
+    rc = np.clip(R / total, 0.0, 0.999999)
+    gc = np.clip(G / total, 0.0, 0.999999)
+    ci = (rc * 8.0).astype(np.int32) * 8 + (gc * 8.0).astype(np.int32)
+    chroma_hist = np.bincount(ci.ravel(), minlength=64).astype(np.float64)
+    chroma_hist /= max(chroma_hist.sum(), 1.0)
+
+    li = np.clip((Y * 16.0).astype(np.int32), 0, 15)
+    luma_hist = np.bincount(li.ravel(), minlength=16).astype(np.float64)
+    luma_hist /= max(luma_hist.sum(), 1.0)
+    p10, p50, p90, p99 = np.percentile(Y, [10, 50, 90, 99])
+    contrast = float(Y.std())
+    bright = float((Y > 0.75).mean())
+    clip = float((a.max(axis=2) >= 254.0 / 255.0).mean())
+
+    num = float(
+        np.mean(gxm[:, :-1] * gxm[:, 1:]) + np.mean(gym[:-1, :] * gym[1:, :])
+    )
+    den = math.sqrt(
+        max(
+            float(np.mean(gxm[:, :-1] ** 2) + np.mean(gym[:-1, :] ** 2)), 0.0
+        )
+        * max(
+            float(np.mean(gxm[:, 1:] ** 2) + np.mean(gym[1:, :] ** 2)), 0.0
+        )
+    ) + 1e-12
+    continuity = clamp01(0.5 * (num / den + 1.0)) * 2.0 - 1.0
+    continuity = num / den
+
+    # Observed-level wall-band measurement (30..70% of the cropped frame).
+    wy0 = int(CROP_H * THRESHOLDS["wall_band"][0])
+    wy1 = int(CROP_H * THRESHOLDS["wall_band"][1])
+    wall = Y[wy0:wy1, :]
+    wall_std = max(float(wall.std()), floor_luma)
+    wall_dx = float(np.abs(wall[:, 1:] - wall[:, :-1]).sum())
+    wall_dy = float(np.abs(wall[1:, :] - wall[:-1, :]).sum())
+    wall_samples = max((wall.shape[1] - 1) * (wall.shape[0] - 1), 1)
+    wall_detail = (wall_dx + wall_dy) / wall_samples / wall_std
+    wall_anisotropy = wall_dx / max(wall_dy, 1e-3)
+    wall_class = (
+        1
+        if wall_anisotropy > THRESHOLDS["wall_plank_anisotropy"]
+        else (9 if wall_detail < THRESHOLDS["wall_panel_detail_ratio"] else 0)
+    )
+
+    return {
+        "detail_norm": detail_norm,
+        "lap_abs": lap_abs,
+        "lap_var": lap_var,
+        "sharpness": lap_var,
+        "roughness": rough,
+        "fft_non_dc_power": non_dc_mean,
+        "fft_bands": band_ratios,
+        "fft_hf_ratio": band_ratios[2],
+        "orientation_hist": ori_hist.tolist(),
+        "grad_anisotropy": grad_aniso,
+        "coherence": coherence,
+        "chroma_hist": chroma_hist.tolist(),
+        "luma_hist": luma_hist.tolist(),
+        "luma_mean": float(Y.mean()),
+        "luma_std": luma_std,
+        "luma_contrast": contrast,
+        "p10": float(p10),
+        "p50": float(p50),
+        "p90": float(p90),
+        "p99": float(p99),
+        "bright": bright,
+        "clip": clip,
+        "edge_continuity": continuity,
+        "wall_anisotropy": wall_anisotropy,
+        "wall_detail": wall_detail,
+        "wall_class": wall_class,
+    }
+
+
+def aggregate_surface(metrics_list: list[dict]) -> dict:
+    if not metrics_list:
+        return {
+            "frames": 0,
+            "detail_norm": 0.0,
+            "lap_abs": 0.0,
+            "lap_var": 0.0,
+            "sharpness": 0.0,
+            "roughness": 0.0,
+            "fft_non_dc_power": 0.0,
+            "fft_bands": [0.0, 0.0, 0.0],
+            "fft_hf_ratio": 0.0,
+            "orientation_hist": [0.0] * 12,
+            "grad_anisotropy": 0.0,
+            "coherence": 0.0,
+            "chroma_hist": [0.0] * 64,
+            "luma_hist": [0.0] * 16,
+            "luma_mean": 0.0,
+            "luma_std": 0.0,
+            "luma_contrast": 0.0,
+            "p10": 0.0,
+            "p50": 0.0,
+            "p90": 0.0,
+            "p99": 0.0,
+            "bright": 0.0,
+            "clip": 0.0,
+            "edge_continuity": 0.0,
+        }
+    out = {"frames": len(metrics_list)}
+    scalars = [
+        "detail_norm",
+        "lap_abs",
+        "lap_var",
+        "sharpness",
+        "roughness",
+        "fft_non_dc_power",
+        "fft_hf_ratio",
+        "grad_anisotropy",
+        "coherence",
+        "luma_mean",
+        "luma_std",
+        "luma_contrast",
+        "p10",
+        "p50",
+        "p90",
+        "p99",
+        "bright",
+        "clip",
+        "edge_continuity",
+    ]
+    for key in scalars:
+        out[key] = float(np.mean([m[key] for m in metrics_list]))
+    for key in ("fft_bands", "orientation_hist", "chroma_hist", "luma_hist"):
+        out[key] = np.mean([np.asarray(m[key], float) for m in metrics_list], axis=0).tolist()
+    return out
+
+
+def compare_surface_aggregates(src: dict, ren: dict) -> tuple[dict, dict]:
+    detail_sim = ratio_sim(src["detail_norm"], ren["detail_norm"], floor=1e-3)
+    hf_sim = ratio_sim(src["fft_hf_ratio"], ren["fft_hf_ratio"], floor=1e-4)
+    band_l1 = float(0.5 * np.abs(np.asarray(src["fft_bands"]) - np.asarray(ren["fft_bands"])).sum())
+    band_bc = hist_bc(src["fft_bands"], ren["fft_bands"])
+    ori_bc = hist_bc(src["orientation_hist"], ren["orientation_hist"])
+    chroma_l1 = hist_l1(src["chroma_hist"], ren["chroma_hist"])
+    chroma_mean_abs_bin = float(
+        np.abs(np.asarray(src["chroma_hist"]) - np.asarray(ren["chroma_hist"])).mean()
+    )
+    chroma_sim = clamp01(1.0 - chroma_l1)
+    luma_l1 = hist_l1(src["luma_hist"], ren["luma_hist"])
+    luma_mean_abs_bin = float(
+        np.abs(np.asarray(src["luma_hist"]) - np.asarray(ren["luma_hist"])).mean()
+    )
+    luma_sim = clamp01(1.0 - luma_l1)
+    luma_contrast_sim = ratio_sim(src["luma_contrast"], ren["luma_contrast"], floor=1e-3)
+    coherence_sim = clamp01(1.0 - abs(src["coherence"] - ren["coherence"]))
+    continuity_sim = clamp01(1.0 - 0.5 * abs(src["edge_continuity"] - ren["edge_continuity"]))
+    metric = {
+        "source": src,
+        "render": ren,
+        "ratios": {
+            "detail": ren["detail_norm"] / max(src["detail_norm"], 1e-6),
+            "lap_abs": ren["lap_abs"] / max(src["lap_abs"], 1e-6),
+            "sharpness": ren["sharpness"] / max(src["sharpness"], 1e-6),
+            "roughness": ren["roughness"] / max(src["roughness"], 1e-6),
+            "hf": ren["fft_hf_ratio"] / max(src["fft_hf_ratio"], 1e-6),
+            "luma_mean": ren["luma_mean"] / max(src["luma_mean"], 1e-6),
+            "coherence": ren["coherence"] / max(src["coherence"], 1e-6),
+        },
+        "fft_band_l1": band_l1,
+        "fft_band_bc": band_bc,
+        "orientation_bc": ori_bc,
+        "chroma_l1": chroma_l1,
+        "chroma_mean_abs_bin": chroma_mean_abs_bin,
+        "luma_l1": luma_l1,
+        "luma_mean_abs_bin": luma_mean_abs_bin,
+        "luma_contrast_similarity": luma_contrast_sim,
+        "scores": {
+            "detail": detail_sim,
+            "hf": hf_sim,
+            "orientation_bc": ori_bc,
+            "chroma": chroma_sim,
+            "luma": luma_sim,
+            "coherence": coherence_sim,
+            "continuity": continuity_sim,
+        },
+    }
+    return metric, metric["scores"]
+
+
+# ------------------------------------------------------------------ detections
+
+def connected_components(mask: np.ndarray) -> list[dict]:
+    h, w = mask.shape
+    seen = np.zeros((h, w), dtype=bool)
+    ys, xs = np.nonzero(mask)
+    comps: list[dict] = []
+    for y0, x0 in zip(ys.tolist(), xs.tolist()):
+        if seen[y0, x0]:
+            continue
+        seen[y0, x0] = True
+        stack = [(y0, x0)]
+        pts: list[tuple[int, int]] = []
+        while stack:
+            y, x = stack.pop()
+            pts.append((y, x))
+            for dy in (-1, 0, 1):
+                ny = y + dy
+                if ny < 0 or ny >= h:
+                    continue
+                for dx in (-1, 0, 1):
+                    if dy == 0 and dx == 0:
+                        continue
+                    nx = x + dx
+                    if nx < 0 or nx >= w:
+                        continue
+                    if mask[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+        if len(pts) < 4:
+            continue
+        arr = np.asarray(pts, dtype=np.float64)
+        cy = float(arr[:, 0].mean())
+        cx = float(arr[:, 1].mean())
+        cov = np.cov(arr.T) if len(pts) > 2 else np.eye(2)
+        evals, evecs = np.linalg.eigh(cov)
+        vec = evecs[:, int(np.argmax(evals))]
+        orientation = float(math.atan2(float(vec[0]), float(vec[1])) % math.pi)
+        miny, minx = float(arr[:, 0].min()), float(arr[:, 1].min())
+        maxy, maxx = float(arr[:, 0].max()), float(arr[:, 1].max())
+        support = 2 if cy / h <= 0.10 else (0 if cy / h >= 0.88 else 1)
+        comps.append(
+            {
+                "cx": cx / w,
+                "cy": cy / h,
+                "area": len(pts) / (h * w),
+                "half_extent": [
+                    (maxx - minx + 1.0) / (2.0 * w),
+                    (maxy - miny + 1.0) / (2.0 * h),
+                ],
+                "orientation": orientation,
+                "support": support,
+                "pixel_count": len(pts),
+            }
+        )
+    return comps
+
+
+def detect_objects(rgb: np.ndarray) -> list[dict]:
+    a = rgb.astype(np.float32) * (1.0 / 255.0)
+    Y = 0.2126 * a[..., 0] + 0.7152 * a[..., 1] + 0.0722 * a[..., 2]
+    residual = Y - box_mean(Y, int(THRESHOLDS["detail_radius"]))
+    abs_res = np.abs(residual)
+    threshold = max(
+        float(THRESHOLDS["residual_min"]),
+        float(np.percentile(abs_res, THRESHOLDS["residual_percentile"])),
+    )
+    mask = (abs_res > threshold) | (Y > float(THRESHOLDS["bright_luma"]))
+    dw, dh = THRESHOLDS["detect_downsample"]
+    sy = CROP_H // dh
+    sx = CROP_W // dw
+    if sy < 1 or sx < 1:
+        raise RuntimeError("invalid detection downsample")
+    down = mask.reshape(dh, sy, dw, sx).mean(axis=(1, 3)) >= 0.5
+    comps = connected_components(down)
+    out: list[dict] = []
+    amin = THRESHOLDS["detect_area_min"]
+    amax = THRESHOLDS["detect_area_max"]
+    for comp in comps:
+        if not (amin <= comp["area"] <= amax):
+            continue
+        cy = int(round(comp["cy"] * (CROP_H - 1)))
+        cx = int(round(comp["cx"] * (CROP_W - 1)))
+        y0, y1 = max(0, cy - 2), min(CROP_H, cy + 3)
+        x0, x1 = max(0, cx - 2), min(CROP_W, cx + 3)
+        local = Y[y0:y1, x0:x1]
+        comp["emission"] = float(local.mean()) if local.size else float(Y[cy, cx])
+        comp["bright_fraction"] = float((local > 0.85).mean()) if local.size else 0.0
+        out.append(comp)
+    return out
+
+
+def sample_indices(indices: list[int], count: int) -> list[int]:
+    if not indices or count <= 0:
+        return []
+    if len(indices) <= count:
+        return list(indices)
+    return [
+        indices[(i * (len(indices) - 1)) // max(count - 1, 1)] for i in range(count)
+    ]
+
+
+def cluster_detections(frame_detections: list[tuple[int, list[dict]]], radius: float = 0.10) -> list[dict]:
+    """Deduplicate per-frame detections into region-level p-sets."""
+    clusters: list[dict] = []
+    for frame_index, dets in frame_detections:
+        ordered = sorted(dets, key=lambda d: (-d["area"], d["cy"], d["cx"]))
+        for det in ordered:
+            best_i = -1
+            best_d = radius
+            for i, cl in enumerate(clusters):
+                d = math.hypot(det["cx"] - cl["cx"], det["cy"] - cl["cy"])
+                if d <= best_d:
+                    best_d = d
+                    best_i = i
+            if best_i < 0:
+                clusters.append(
+                    {
+                        "cx": det["cx"],
+                        "cy": det["cy"],
+                        "area": det["area"],
+                        "half_extent": list(det["half_extent"]),
+                        "orientation": det["orientation"],
+                        "emission": det["emission"],
+                        "support": det["support"],
+                        "frames": {frame_index},
+                    }
+                )
+            else:
+                cl = clusters[best_i]
+                n = len(cl["frames"])
+                if frame_index not in cl["frames"]:
+                    cl["frames"].add(frame_index)
+                    k = n + 1
+                    cl["cx"] = (cl["cx"] * n + det["cx"]) / k
+                    cl["cy"] = (cl["cy"] * n + det["cy"]) / k
+                    cl["area"] = (cl["area"] * n + det["area"]) / k
+                    cl["half_extent"] = [
+                        (cl["half_extent"][j] * n + det["half_extent"][j]) / k
+                        for j in range(2)
+                    ]
+                    cl["emission"] = (cl["emission"] * n + det["emission"]) / k
+                    cl["orientation"] = det["orientation"]
+                    cl["support"] = det["support"]
+    for cl in clusters:
+        cl["frames"] = len(cl["frames"])
+    return clusters
+
+
+def feature_anchor_crop(feature: dict) -> tuple[float, float]:
+    u, v = feature["anchor"]
+    support = int(feature["support"])
+    x = float(u) + 0.5
+    if support == 1:
+        y = float(v)
+    elif support == 0:
+        y = 0.88 + float(v) * 0.12
+    else:
+        y = float(v) * 0.10
+    return x, y
+
+
+def match_features(
+    features: list[dict], detections: list[dict], max_dist: float
+) -> dict:
+    world_pts = []
+    for index, feature in enumerate(features):
+        x, y = feature_anchor_crop(feature)
+        world_pts.append((index, x, y, int(feature["support"]), feature))
+    pairs = []
+    for fi, fx, fy, fs, feature in world_pts:
+        for di, det in enumerate(detections):
+            d = math.hypot(fx - det["cx"], fy - det["cy"])
+            if d <= max_dist:
+                pairs.append((d, fi, di))
+    pairs.sort(key=lambda item: (item[0], item[1], item[2]))
+    used_f: set[int] = set()
+    used_d: set[int] = set()
+    matches = []
+    for d, fi, di in pairs:
+        if fi in used_f or di in used_d:
+            continue
+        used_f.add(fi)
+        used_d.add(di)
+        feature = features[fi]
+        det = detections[di]
+        ext_err = 0.5 * (
+            abs(
+                math.log(
+                    (det["half_extent"][0] + 1e-4)
+                    / (float(feature["half_extent"][0]) + 1e-4)
+                )
+            )
+            + abs(
+                math.log(
+                    (det["half_extent"][1] + 1e-4)
+                    / (float(feature["half_extent"][1]) + 1e-4)
+                )
+            )
+        )
+        matches.append(
+            {
+                "feature": fi,
+                "detection": di,
+                "feature_index": int(feature.get("_index", fi)),
+                "distance": d,
+                "extent_log_error": ext_err,
+                "support_agree": int(det["support"]) == int(feature["support"]),
+                "emission_abs_error": abs(
+                    float(det.get("emission", 0.0)) - float(feature.get("emission", 0.0))
+                ),
+            }
+        )
+    n_feat = len(features)
+    n_det = len(detections)
+    n_match = len(matches)
+    return {
+        "matches": matches,
+        "n_features": n_feat,
+        "n_detections": n_det,
+        "n_matches": n_match,
+        "precision": n_match / max(n_det, 1) if n_det else 0.0,
+        "recall": n_match / max(n_feat, 1) if n_feat else 0.0,
+        "anchor_mae": float(np.mean([m["distance"] for m in matches])) if matches else 0.0,
+        "extent_log_error": float(np.mean([m["extent_log_error"] for m in matches]))
+        if matches
+        else 0.0,
+        "support_agreement": float(np.mean([1.0 if m["support_agree"] else 0.0 for m in matches]))
+        if matches
+        else 0.0,
+        "emission_abs_error": float(np.mean([m["emission_abs_error"] for m in matches]))
+        if matches
+        else 0.0,
+    }
+
+
+def detection_distribution(per_frame_detections: list[list[dict]]) -> dict:
+    if not per_frame_detections:
+        return {
+            "frames": 0,
+            "density_per_frame": 0.0,
+            "area_fraction_per_frame": 0.0,
+            "orientation_hist": [0.0] * 12,
+            "orientation_entropy_bits": 0.0,
+            "emission_mean": 0.0,
+            "support_counts": [0, 0, 0],
+        }
+    densities = [len(d) for d in per_frame_detections]
+    areas = [sum(c["area"] for c in d) for d in per_frame_detections]
+    ori = np.zeros(12, dtype=np.float64)
+    supports = [0, 0, 0]
+    emissions = []
+    for dets in per_frame_detections:
+        for det in dets:
+            b = min(11, max(0, int(det["orientation"] / math.pi * 12.0)))
+            ori[b] += 1.0
+            supports[int(det["support"])] += 1
+            emissions.append(float(det["emission"]))
+    total = float(ori.sum())
+    if total > 0:
+        ori /= total
+    else:
+        ori[:] = 1.0 / 12.0
+    return {
+        "frames": len(per_frame_detections),
+        "density_per_frame": float(np.mean(densities)),
+        "area_fraction_per_frame": float(np.mean(areas)),
+        "orientation_hist": ori.tolist(),
+        "orientation_entropy_bits": entropy_bits(ori),
+        "emission_mean": float(np.mean(emissions)) if emissions else 0.0,
+        "support_counts": supports,
+    }
+
+
+# ------------------------------------------------------------------ level metrics
+
+def undirected_edges(pairs) -> set[tuple[int, int]]:
+    out = set()
+    for a, b in pairs:
+        a, b = int(a), int(b)
+        if a == b:
+            continue
+        out.add((min(a, b), max(a, b)))
+    return out
+
+
+def source_edges(world: dict) -> tuple[set[tuple[int, int]], dict]:
+    contact_edges = undirected_edges((c["a"], c["b"]) for c in world.get("contacts", []))
+    region_edges = set()
+    for r in world.get("regions", []):
+        rid = int(r["id"])
+        for n in r.get("contact", []) or []:
+            if int(n) != rid:
+                region_edges.add((min(rid, int(n)), max(rid, int(n))))
+    union = contact_edges | region_edges
+    return union, {
+        "contacts_edges": len(contact_edges),
+        "region_adjacency_edges": len(region_edges),
+        "union_edges": len(union),
+    }
+
+
+def graph_compare(pred: set[tuple[int, int]], src: set[tuple[int, int]]) -> dict:
+    tp = len(pred & src)
+    prec = tp / max(len(pred), 1) if pred else 0.0
+    rec = tp / max(len(src), 1) if src else 0.0
+    jac = tp / max(len(pred | src), 1) if (pred or src) else 0.0
+    return {"edges": len(pred), "true_positive": tp, "precision": prec, "recall": rec, "jaccard": jac}
+
+
+def degree_tv(pred: set[tuple[int, int]], src: set[tuple[int, int]], ids: list[int]) -> float:
+    def deg(edges):
+        d = {i: 0 for i in ids}
+        for a, b in edges:
+            if a in d:
+                d[a] += 1
+            if b in d:
+                d[b] += 1
+        total = sum(d.values())
+        return {i: (d[i] / total if total else 0.0) for i in ids}
+
+    ps, pr = deg(src), deg(pred)
+    return 0.5 * sum(abs(ps[i] - pr[i]) for i in ids)
+
+
+def graph_path_fraction(edges: set[tuple[int, int]], ids: list[int]) -> float:
+    if not ids:
+        return 0.0
+    d = {i: 0 for i in ids}
+    for a, b in edges:
+        if a in d:
+            d[a] += 1
+        if b in d:
+            d[b] += 1
+    return sum(1 for i in ids if d[i] <= 2) / len(ids)
+
+
+def chronology_metrics(
+    chron: list[int],
+    n_regions: int,
+    world_edges: set[tuple[int, int]],
+    contact_weights: dict[tuple[int, int], float] | None = None,
+) -> dict:
+    if n_regions <= 0:
+        return {"valid": 0}
+    valid = [(i, int(r)) for i, r in enumerate(chron) if int(r) != 0xFFFF and int(r) < n_regions]
+    pairs = []
+    for (i, a), (j, b) in zip(valid, valid[1:]):
+        pairs.append((a, b, i, j))
+    holdout_blocks = {
+        bi for bi in range(CHRON_BLOCKS) if bi % CHRON_HOLDOUT_MOD == CHRON_HOLDOUT_REM
+    }
+
+    def in_hold(index: int) -> bool:
+        return (index // CHRON_BLOCK) in holdout_blocks
+
+    train = [(a, b) for a, b, i, j in pairs if not in_hold(i) and not in_hold(j)]
+    eval_pairs = [(a, b) for a, b, i, j in pairs if in_hold(j)]
+    counts = np.zeros((n_regions, n_regions), dtype=np.float64)
+    for a, b in train:
+        counts[a, b] += 1.0
+    alpha = LAPLACE_ALPHA
+    probs = (counts + alpha) / (counts.sum(axis=1, keepdims=True) + alpha * n_regions)
+    unigram = counts.sum(axis=0) + alpha
+    unigram_p = unigram / max(unigram.sum(), 1e-12)
+
+    n_eval = len(eval_pairs)
+    if n_eval:
+        fit_nll = float(
+            np.mean([-math.log(max(probs[a, b], 1e-12)) for a, b in eval_pairs])
+        )
+        order0_nll = float(
+            np.mean([-math.log(max(unigram_p[b], 1e-12)) for a, b in eval_pairs])
+        )
+        top1 = np.argsort(-probs, axis=1, kind="stable")
+        fit_top1 = float(np.mean([top1[a, 0] == b for a, b in eval_pairs]))
+        fit_top4 = float(np.mean([b in top1[a, :4] for a, b in eval_pairs]))
+        contact_eval = [(a, b) for a, b in eval_pairs if (min(a, b), max(a, b)) in world_edges]
+        fit_top4_contact = (
+            float(np.mean([b in top1[a, :4] for a, b in contact_eval]))
+            if contact_eval
+            else 0.0
+        )
+        order0_top1_hit = float(np.mean([int(np.argmax(unigram_p)) == b for a, b in eval_pairs]))
+        cycle_hit = float(np.mean([(a + 1) % n_regions == b for a, b in eval_pairs]))
+        # Frozen world graph predictor (labelled leakage): strongest weighted
+        # frozen source contact neighbour, fallback degree/id.
+        contacts = contact_weights or {}
+        world_degree = {i: 0 for i in range(n_regions)}
+        for a, b in world_edges:
+            if a < n_regions:
+                world_degree[a] += 1
+            if b < n_regions:
+                world_degree[b] += 1
+        frozen_hits = []
+        for a, b in eval_pairs:
+            neighbors = [
+                n
+                for n in range(n_regions)
+                if n != a and (min(a, n), max(a, n)) in world_edges
+            ]
+            if not neighbors:
+                frozen_hits.append(0.0)
+            else:
+                neighbors.sort(
+                    key=lambda n: (
+                        -float(contacts.get((min(a, n), max(a, n)), 0.0)),
+                        -world_degree[n],
+                        n,
+                    )
+                )
+                frozen_hits.append(1.0 if neighbors[0] == b else 0.0)
+        frozen_hit = float(np.mean(frozen_hits))
+        frozen_edge_hit = (
+            float(np.mean([(min(a, b), max(a, b)) in world_edges for a, b in eval_pairs]))
+            if eval_pairs
+            else 0.0
+        )
+        chronology_skill = (
+            clamp01(1.0 - fit_nll / order0_nll) if order0_nll > 1e-9 else 0.0
+        )
+    else:
+        fit_nll = order0_nll = 0.0
+        fit_top1 = fit_top4 = fit_top4_contact = order0_top1_hit = cycle_hit = 0.0
+        frozen_hit = frozen_edge_hit = 0.0
+        chronology_skill = 0.0
+
+    # Source transition entropies: conditional H(next|prev), marginal H(next),
+    # joint pair entropy.
+    tc = np.zeros((n_regions, n_regions), dtype=np.float64)
+    for a, b, _i, _j in pairs:
+        tc[a, b] += 1.0
+    total_pairs = float(tc.sum())
+    cond_entropy = 0.0
+    joint_entropy = 0.0
+    if total_pairs > 0:
+        for a in range(n_regions):
+            row = tc[a]
+            s = row.sum()
+            if s <= 0:
+                continue
+            p_next = row[row > 0] / s
+            cond_entropy += (s / total_pairs) * float(
+                max(0.0, -(p_next * np.log2(p_next)).sum())
+            )
+        p_joint = tc[tc > 0] / total_pairs
+        joint_entropy = float(max(0.0, -(p_joint * np.log2(p_joint)).sum()))
+    marginal = tc.sum(axis=0)
+    marginal_entropy = entropy_bits(marginal) if marginal.sum() > 0 else 0.0
+    return {
+        "valid": len(valid),
+        "pairs": len(pairs),
+        "train_pairs": len(train),
+        "eval_pairs": len(eval_pairs),
+        "holdout_blocks": sorted(holdout_blocks),
+        "fit_top1_hit": fit_top1,
+        "fit_top4_hit": fit_top4,
+        "fit_top4_contact_hit": fit_top4_contact,
+        "fit_nll": fit_nll,
+        "fit_perplexity": math.exp(min(fit_nll, 50.0)),
+        "fit_laplace_alpha": LAPLACE_ALPHA,
+        "order0_nll": order0_nll,
+        "order0_perplexity": math.exp(min(order0_nll, 50.0)),
+        "order0_top1_hit": order0_top1_hit,
+        "order0_baseline_hit": order0_top1_hit,
+        "generic_cycle_hit": cycle_hit,
+        "generic_cycle_baseline_hit": cycle_hit,
+        "frozen_world_graph_hit": frozen_hit,
+        "frozen_world_graph_edge_hit": frozen_edge_hit,
+        "frozen_world_graph_label": "leakage_excluded_from_score",
+        "chronology_skill_over_order0": chronology_skill,
+        "source_conditional_transition_entropy_bits": cond_entropy,
+        "source_transition_marginal_entropy_bits": marginal_entropy,
+        "source_transition_joint_entropy_bits": joint_entropy,
+        "source_entropy_note": "conditional H(next|prev) and marginal/joint entropies over valid consecutive pairs",
+    }
+
+
+def closure_chambers_sorted(diag: dict) -> list[dict]:
+    closure = (diag.get("projection") or {}).get("closure") or {}
+    chambers = list(closure.get("chambers") or [])
+    return sorted(chambers, key=lambda c: (int(c.get("k", 0)), int(c.get("region", 0))))
+
+
+def route_stops_sorted(diag: dict) -> list[dict]:
+    stops = list((diag.get("route") or {}).get("stops") or [])
+    return sorted(stops, key=lambda s: int(s.get("order", 0)))
+
+
+def level_score_components(metrics: dict) -> dict:
+    w = WEIGHTS["level"]
+    comps = {
+        "graph_jaccard": clamp01(metrics["closure_graph"]["jaccard"]),
+        "chronology_skill": clamp01(metrics["chronology"]["chronology_skill_over_order0"]),
+        "sky_match": clamp01(metrics["sky"]["sky_match"]),
+        "aperture_portal_match": clamp01(metrics["aperture_portal"]["match"]),
+        "extent_match": clamp01(metrics["extent"]["match"]),
+        "portal_non_cyclic": clamp01(1.0 - metrics["portal"]["cyclic_fraction"]),
+    }
+    score = sum(w[k] * comps[k] for k in w)
+    return {"components": comps, "score": score, "weights": dict(w)}
+
+
+def make_synthetic_closure(n_regions: int = 8) -> dict:
+    chambers = []
+    for k in range(n_regions):
+        chambers.append(
+            {
+                "k": k,
+                "region": k,
+                "width": 8.0,
+                "length": 8.0,
+                "height": 4.0,
+                "openness": 0.10,
+                "opening": 0.10,
+                "door_half": 2.0,
+                "door_top": 2.0,
+                "portal_kind": k % 3,
+                "annex": False,
+                "feature_count": 6,
+                "features_by_support": [2, 2, 2],
+                "observed_luminaire": False,
+                "style": "generic",
+                "variant": 0,
+                "form": 0,
+                "predecessor": None if k == 0 else k - 1,
+                "transition_weight": 0.0 if k == 0 else 1.0,
+            }
+        )
+    stops = []
+    for k in range(n_regions):
+        stops.append(
+            {
+                "order": k,
+                "k": k,
+                "region": k,
+                "portal_kind": None if k == 0 else k % 3,
+                "portal_open": False,
+                "portal_door_top": 2.0 if k else None,
+                "feature_count": 6,
+                "features_by_support": [2, 2, 2],
+                "observed_luminaire": False,
+                "style": "generic",
+                "variant": 0,
+            }
+        )
+    return {
+        "diagnostics": {
+            "schema": "rheo-unfold-diagnostics/1",
+            "projection": {
+                "closure": {
+                    "chambers": chambers,
+                    "digest": "synthetic_generic_closure",
+                    "distinct_signatures": 1,
+                    "repeated_ratio": 0.0,
+                },
+                "feature_quads": n_regions * 6,
+            },
+            "route": {
+                "stops": stops,
+                "feature_count": n_regions * 6,
+                "distinct_regions": n_regions,
+                "biome_regions": n_regions,
+                "route_theme_coverage": 0.0,
+                "observed_luminaires": 0,
+                "portal_count": n_regions - 1,
+            },
+        },
+        "trace": [
+            {"event": "route_visit", "frame": 0, "region": k, "k": k, "stop": k}
+            for k in range(n_regions)
+        ],
+        "play_manifest": None,
+    }
+
+
+def level_metrics(
+    world: dict,
+    diag: dict,
+    trace: list[dict],
+    chronology: list[int],
+    world_edges_override: set[tuple[int, int]] | None = None,
+) -> dict:
+    regions = world.get("regions", [])
+    n_regions = len(regions)
+    ids = [int(r["id"]) for r in regions]
+    src_edges, edge_counts = source_edges(world)
+    if world_edges_override is not None:
+        src_edges = world_edges_override
+    chambers = closure_chambers_sorted(diag)
+    stops = route_stops_sorted(diag)
+    visits = [ev for ev in trace if ev.get("event") == "route_visit"]
+    visits.sort(key=lambda ev: (int(ev.get("frame", 0)), int(ev.get("stop", 0))))
+
+    closure_pairs = [
+        (chambers[i]["region"], chambers[i + 1]["region"])
+        for i in range(len(chambers) - 1)
+    ]
+    route_pairs = [(stops[i]["region"], stops[i + 1]["region"]) for i in range(len(stops) - 1)]
+    play_pairs = [
+        (visits[i]["region"], visits[i + 1]["region"]) for i in range(len(visits) - 1)
+    ]
+    closure_edges = undirected_edges(closure_pairs)
+    route_edges = undirected_edges(route_pairs)
+    play_edges = undirected_edges(play_pairs)
+
+    closure_graph = graph_compare(closure_edges, src_edges)
+    route_graph = graph_compare(route_edges, src_edges)
+    play_graph = graph_compare(play_edges, src_edges)
+    source_density = len(src_edges) / max(n_regions * (n_regions - 1) / 2, 1)
+    for graph, edges in (
+        (closure_graph, closure_edges),
+        (route_graph, route_edges),
+        (play_graph, play_edges),
+    ):
+        graph["density"] = len(edges) / max(n_regions * (n_regions - 1) / 2, 1)
+        graph["degree_tv"] = degree_tv(edges, src_edges, ids)
+        graph["path_fraction"] = graph_path_fraction(edges, ids)
+    contact_weights: dict[tuple[int, int], float] = {}
+    for contact in world.get("contacts", []):
+        key = (min(int(contact["a"]), int(contact["b"])), max(int(contact["a"]), int(contact["b"])))
+        weight = float(contact.get("weight", 0.0)) + 1e-6 * float(contact.get("transitions", 0))
+        contact_weights[key] = max(contact_weights.get(key, 0.0), weight)
+    path_frac = graph_path_fraction(closure_edges, ids)
+    source_path_frac = graph_path_fraction(src_edges, ids)
+
+    valid_regions = [int(r["id"]) for r in regions]
+    route_region_ids = [int(s["region"]) for s in stops]
+    distinct_route = sorted(set(route_region_ids))
+    biome_regions = int((diag.get("route") or {}).get("biome_regions", n_regions))
+    route_theme_coverage = float((diag.get("route") or {}).get("route_theme_coverage", 0.0))
+    features_by_region: dict[int, int] = {rid: 0 for rid in valid_regions}
+    for f in world.get("features", []):
+        rid = int(f.get("region", -1))
+        if rid in features_by_region:
+            features_by_region[rid] += 1
+    total_features = len(world.get("features", []))
+    unique_route_features = sum(features_by_region.get(rid, 0) for rid in distinct_route)
+    stop_region_features = [features_by_region.get(rid, 0) for rid in route_region_ids]
+    route_total_features = int((diag.get("route") or {}).get("feature_count", sum(stop_region_features)))
+    duplication = (
+        max(0.0, 1.0 - unique_route_features / max(route_total_features, 1))
+        if route_total_features
+        else 0.0
+    )
+
+    # Portal/open-sky/extents matched by region id.
+    src_regions = {int(r["id"]): r for r in regions}
+    closure_by_region: dict[int, dict] = {}
+    for c in chambers:
+        closure_by_region[int(c["region"])] = c
+    matched_ids = sorted(set(src_regions) & set(closure_by_region))
+    aperture_err = []
+    openness_dropped_err = []
+    closure_opening_err = []
+    portal_width_err = []
+    floor_level_err = []
+    cyclic = []
+    for c in chambers:
+        cyclic.append(1.0 if (int(c.get("portal_kind", -1)) % 3) == (int(c.get("k", 0)) % 3) else 0.0)
+    for rid in matched_ids:
+        s = src_regions[rid]
+        c = closure_by_region[rid]
+        aperture_err.append(abs(float(c.get("openness", 0.0)) - float(s.get("aperture", 0.0))))
+        openness_dropped_err.append(
+            abs(float(c.get("openness", 0.0)) - float(s.get("openness", 0.0)))
+        )
+        if "opening" in c:
+            closure_opening_err.append(
+                abs(float(c.get("opening", 0.0)) - float(s.get("aperture", 0.0)))
+            )
+        c_width = max(float(c.get("width", 1e-6)), 1e-6)
+        c_portal_width = 2.0 * float(c.get("door_half", 0.0)) / c_width
+        portal_width_err.append(abs(c_portal_width - float(s.get("portal_width", 0.0))))
+        s_floor = (s.get("support") or {}).get("floor_level")
+        c_floor = c.get("floor_level")
+        if s_floor is not None and c_floor is not None:
+            floor_level_err.append(abs(float(c_floor) - float(s_floor)))
+
+    aperture_mae = float(np.mean(aperture_err)) if aperture_err else 0.0
+    openness_dropped_mae = float(np.mean(openness_dropped_err)) if openness_dropped_err else 0.0
+    closure_opening_mae = float(np.mean(closure_opening_err)) if closure_opening_err else 0.0
+    portal_width_mae = float(np.mean(portal_width_err)) if portal_width_err else 0.0
+    floor_level_mae = float(np.mean(floor_level_err)) if floor_level_err else None
+    cyclic_fraction = float(np.mean(cyclic)) if cyclic else 0.0
+
+    weights = [max(float(r.get("weight", 0.0)), 0.0) for r in regions]
+    total_weight = sum(weights)
+    sky_mass = (
+        sum(
+            w
+            for w, r in zip(weights, regions)
+            if float(r.get("ceiling_openness", 0.0)) >= 0.5
+        )
+        / total_weight
+        if total_weight > 0
+        else 0.0
+    )
+    sky_simple = sum(1 for r in regions if float(r.get("ceiling_openness", 0.0)) >= 0.5) / max(
+        n_regions, 1
+    )
+    closure_sky_values = [
+        float(c.get("ceiling_openness", c.get("sky_openness", 0.0)))
+        for c in chambers
+    ]
+    closure_sky_mass = float(np.mean(closure_sky_values)) if closure_sky_values else 0.0
+    if not any(("ceiling_openness" in c or "sky_openness" in c) for c in chambers):
+        closure_sky_recall = 0.0
+    else:
+        matched_sky = [
+            rid
+            for rid in matched_ids
+            if float(src_regions[rid].get("ceiling_openness", 0.0)) >= 0.5
+        ]
+        closure_sky_recall = (
+            sum(
+                1
+                for rid in matched_sky
+                if float(
+                    closure_by_region[rid].get(
+                        "ceiling_openness", closure_by_region[rid].get("sky_openness", 0.0)
+                    )
+                )
+                >= 0.5
+            )
+            / len(matched_sky)
+            if matched_sky
+            else 1.0
+        )
+    sky_match = 1.0 - abs(closure_sky_mass - sky_mass)
+
+    src_ext_norm = []
+    closure_ext_norm = []
+    src_aspect = []
+    closure_aspect = []
+    for rid in matched_ids:
+        s_ext = [float(x) for x in src_regions[rid].get("extent", [1, 1, 1])]
+        c = closure_by_region[rid]
+        c_ext = [float(c.get("width", 1.0)), float(c.get("length", 1.0)), float(c.get("height", 1.0))]
+        s_sum = max(sum(s_ext), 1e-9)
+        c_sum = max(sum(c_ext), 1e-9)
+        src_ext_norm.extend(x / s_sum for x in s_ext)
+        closure_ext_norm.extend(x / c_sum for x in c_ext)
+        src_aspect.append(s_ext[0] / max(s_ext[0] + s_ext[1], 1e-9))
+        closure_aspect.append(c_ext[0] / max(c_ext[0] + c_ext[1], 1e-9))
+    extent_w1 = w1_sorted(src_ext_norm, closure_ext_norm) if (src_ext_norm and closure_ext_norm) else 1.0
+    aspect_w1 = w1_sorted(src_aspect, closure_aspect) if (src_aspect and closure_aspect) else 1.0
+    src_heights = [
+        float(src_regions[rid].get("extent", [1, 1, 1])[2]) for rid in matched_ids
+    ]
+    closure_heights = [float(closure_by_region[rid].get("height", 1.0)) for rid in matched_ids]
+    def cv(values):
+        a = np.asarray(values, float)
+        return float(a.std() / max(abs(a.mean()), 1e-9)) if a.size else 0.0
+    height_cv_ratio = cv(closure_heights) / max(cv(src_heights), 1e-4)
+    source_floor_avail = (
+        sum(1 for r in regions if (r.get("support") or {}).get("floor_level") is not None)
+        / max(n_regions, 1)
+    )
+    closure_floor_avail = (
+        sum(1 for c in chambers if c.get("floor_level") is not None) / max(len(chambers), 1)
+    )
+    floor_level_available = (
+        sum(
+            1
+            for rid in matched_ids
+            if (src_regions[rid].get("support") or {}).get("floor_level") is not None
+            and closure_by_region[rid].get("floor_level") is not None
+        )
+        / max(len(matched_ids), 1)
+    )
+
+    aperture_sim = exp_sim(aperture_mae, 0.08)
+    portal_width_sim = exp_sim(portal_width_mae, 0.20)
+    openness_semantic_sim = exp_sim(openness_dropped_mae, 0.25)
+    aperture_portal_match = (
+        0.40 * aperture_sim + 0.35 * portal_width_sim + 0.25 * openness_semantic_sim
+    )
+    extent_match = (
+        0.55 * exp_sim(extent_w1, 0.15)
+        + 0.25 * exp_sim(aspect_w1, 0.15)
+        + 0.20 * exp_sim(abs(math.log(max(height_cv_ratio, 1e-6))), 0.7)
+    )
+
+    chron = chronology_metrics(chronology, n_regions, src_edges, contact_weights)
+    metrics = {
+        "source_graph": {
+            "regions": n_regions,
+            **edge_counts,
+            "density": source_density,
+            "path_fraction": source_path_frac,
+        },
+        "closure_graph": closure_graph,
+        "route_graph": route_graph,
+        "play_graph": play_graph,
+        "closure_path_fraction": path_frac,
+        "route": {
+            "stops": len(stops),
+            "distinct_regions": len(distinct_route),
+            "biome_regions": biome_regions,
+            "distinct_region_coverage": len(distinct_route) / max(biome_regions, 1),
+            "route_theme_coverage": route_theme_coverage,
+            "route_edge_precision": route_graph["precision"],
+            "route_edge_recall_over_source_edges": route_graph["recall"],
+            "play_edge_precision": play_graph["precision"],
+            "play_source_edge_recall": play_graph["recall"],
+            "unique_region_feature_count": unique_route_features,
+            "route_feature_count": route_total_features,
+            "route_unique_feature_coverage": unique_route_features / max(total_features, 1),
+            "route_feature_duplication_rate": duplication,
+            "world_feature_count": total_features,
+            "route_theme_coverage_label": "diagnostics.route_theme_coverage",
+        },
+        "chronology": chron,
+        "portal": {
+            "cyclic_fraction": cyclic_fraction,
+            "chambers": len(chambers),
+            "kinds": [int(c.get("portal_kind", -1)) for c in chambers],
+            "ks": [int(c.get("k", 0)) for c in chambers],
+            "rule": "portal_kind == k % 3",
+        },
+        "aperture_portal": {
+            "matched_regions": len(matched_ids),
+            "aperture_mae": aperture_mae,
+            "source_aperture_vs_closure_openness_mae": aperture_mae,
+            "openness_dropped_mae": openness_dropped_mae,
+            "source_openness_vs_closure_openness_mae": openness_dropped_mae,
+            "closure_opening_vs_source_aperture_mae": closure_opening_mae,
+            "portal_width_mae": portal_width_mae,
+            "aperture_sim": aperture_sim,
+            "portal_width_sim": portal_width_sim,
+            "openness_semantic_sim": openness_semantic_sim,
+            "match": aperture_portal_match,
+            "openness_semantics_flag": "source openness != closure chamber openness (closure openness tracks source aperture)",
+        },
+        "sky": {
+            "source_sky_mass_fraction_weighted": sky_mass,
+            "source_sky_mass_fraction_simple": sky_simple,
+            "closure_sky_mass_fraction": closure_sky_mass,
+            "closure_sky_recall": closure_sky_recall,
+            "sky_match": sky_match,
+            "closure_has_sky_field": any(
+                ("ceiling_openness" in c or "sky_openness" in c) for c in chambers
+            ),
+        },
+        "extent": {
+            "extent_normalized_w1": extent_w1,
+            "aspect_normalized_w1": aspect_w1,
+            "height_cv_ratio": height_cv_ratio,
+            "source_height_cv": cv(src_heights),
+            "closure_height_cv": cv(closure_heights),
+            "floor_level_availability_source": source_floor_avail,
+            "floor_level_availability_closure": closure_floor_avail,
+            "floor_level_availability_both": floor_level_available,
+            "floor_level_mae": floor_level_mae,
+            "match": extent_match,
+        },
+        "matched_regions": len(matched_ids),
+    }
+    return metrics
+
+
+# ------------------------------------------------------------------ world/region data
+
+def build_region_frame_lists(chronology: list[int], n_frames: int) -> dict[int, list[int]]:
+    stride = max(1, n_frames // max(len(chronology), 1))
+    out: dict[int, list[int]] = {}
+    for slot, region in enumerate(chronology):
+        region = int(region)
+        if region == 0xFFFF:
+            continue
+        frame_index = slot * stride
+        if frame_index >= n_frames:
+            continue
+        out.setdefault(region, []).append(frame_index)
+    return out
+
+
+def render_slices_from_trace(trace: list[dict], n_render_frames: int) -> list[dict]:
+    visits = [ev for ev in trace if ev.get("event") == "route_visit"]
+    visits.sort(key=lambda ev: (int(ev.get("frame", 0)), int(ev.get("stop", 0))))
+    starts = []
+    for ev in visits:
+        start = max(0, int(ev.get("frame", 0)) - WARMUP_FRAMES)
+        start = min(start, n_render_frames)
+        if starts and start == starts[-1]:
+            # Multiple route visits at/before warmup collapse into the same
+            # recorded frame boundary; keep the latest region for that slice.
+            starts[-1] = (start, ev)
+        else:
+            starts.append((start, ev))
+    slices = []
+    for i, (start, ev) in enumerate(starts):
+        end = starts[i + 1][0] if i + 1 < len(starts) else n_render_frames
+        if end <= start:
+            continue
+        slices.append(
+            {
+                "region": int(ev.get("region", -1)),
+                "k": ev.get("k"),
+                "stop": ev.get("stop"),
+                "start": start,
+                "end": end,
+                "frames": end - start,
+                "visit": ev,
+            }
+        )
+    return slices
+
+
+def world_material_stats(world: dict) -> dict:
+    materials = world.get("materials", []) or []
+    regions = world.get("regions", []) or []
+    schema = world.get("schema", "")
+    roughness = [round(float(m.get("roughness", 0.0)), 6) for m in materials]
+    roughness_unique = len(set(roughness))
+    rough_groups: dict[float, float] = {}
+    for m, value in zip(materials, roughness):
+        rough_groups[value] = rough_groups.get(value, 0.0) + max(
+            float(m.get("weight", 0.0)), 1e-9
+        )
+    roughness_entropy = entropy_bits(rough_groups.values()) if rough_groups else 0.0
+    forms = [int(m.get("form", 0)) for m in materials]
+    weight_total = sum(max(float(m.get("weight", 0.0)), 0.0) for m in materials)
+    nonzero_form_fraction_weighted = (
+        sum(
+            max(float(m.get("weight", 0.0)), 0.0)
+            for m in materials
+            if int(m.get("form", 0)) != 0
+        )
+        / weight_total
+        if weight_total > 0
+        else 0.0
+    )
+    nonzero_form_fraction_count = (
+        sum(1 for f in forms if f != 0) / len(forms) if forms else 0.0
+    )
+    appearance_count = 0
+    spatial_form_nonzero = 0
+    for m in materials:
+        app = m.get("appearance")
+        if isinstance(app, dict):
+            appearance_count += 1
+            sf = app.get("spatial_form") or {}
+            if any(
+                abs(float(sf.get(k, 0.0))) > 1e-6
+                for k in (
+                    "band_energy",
+                    "orientation_anisotropy",
+                    "edge_density",
+                    "contrast",
+                    "periodicity_scale",
+                    "component_size_mean",
+                    "relief",
+                    "roughness",
+                )
+                if k != "band_energy"
+            ) or any(abs(float(x)) > 1e-6 for x in sf.get("band_energy", [])):
+                spatial_form_nonzero += 1
+    material_count = len(materials)
+    region_support = [r.get("support") for r in regions]
+    support_patches = sum(
+        len((r.get("support") or {}).get("surface_patches", []))
+        for r in regions
+        if isinstance(r.get("support"), dict)
+    )
+    floor_levels = [
+        r["support"].get("floor_level")
+        for r in regions
+        if isinstance(r.get("support"), dict) and r["support"].get("floor_level") is not None
+    ]
+    contact_relations = sum(
+        1 for c in world.get("contacts", []) if isinstance(c.get("relation"), dict)
+    )
+    object_detail = sum(
+        1 for f in world.get("features", []) if isinstance(f.get("object"), dict)
+    )
+    return {
+        "schema": schema,
+        "material_count": material_count,
+        "roughness_unique": roughness_unique,
+        "roughness_entropy_bits": roughness_entropy,
+        "nonzero_form_fraction_weighted": nonzero_form_fraction_weighted,
+        "nonzero_form_fraction_count": nonzero_form_fraction_count,
+        "form_counts": {
+            str(form): sum(1 for f in forms if f == form) for form in sorted(set(forms))
+        },
+        "spatial_form_coverage": appearance_count / max(material_count, 1),
+        "v2_material_appearance_count": appearance_count,
+        "v2_spatial_form_nonzero_count": spatial_form_nonzero,
+        "v2_spatial_form_coverage_nonzero": spatial_form_nonzero / max(material_count, 1),
+        "v2_region_support_count": sum(1 for s in region_support if isinstance(s, dict)),
+        "v2_surface_patches": support_patches,
+        "v2_floor_level_regions": len(floor_levels),
+        "v2_contact_relations": contact_relations,
+        "v2_object_details": object_detail,
+        "legacy_v1_no_v2_detail": schema == "rheo-observed-world/1",
+    }
+
+
+def wall_form_agreement(
+    world: dict, region_frames: dict[int, list[int]], source_metrics: list[dict]
+) -> dict:
+    rows = []
+    agree = 0
+    valid_rows = 0
+    for region in world.get("regions", []):
+        rid = int(region["id"])
+        frames = region_frames.get(rid, [])
+        classes = [int(source_metrics[i]["wall_class"]) for i in frames if i < len(source_metrics)]
+        world_form = int(region.get("wall_form", region.get("form", 0)))
+        if classes:
+            vals, counts = np.unique(classes, return_counts=True)
+            measured = int(vals[int(np.argmax(counts))])
+            ok = measured == world_form
+            agree += 1 if ok else 0
+            valid_rows += 1
+            anisotropies = [float(source_metrics[i]["wall_anisotropy"]) for i in frames]
+            details = [float(source_metrics[i]["wall_detail"]) for i in frames]
+            median_aniso = float(np.median(anisotropies))
+            median_detail = float(np.median(details))
+        else:
+            measured = None
+            ok = False
+            median_aniso = None
+            median_detail = None
+        rows.append(
+            {
+                "region": rid,
+                "world_wall_form": world_form,
+                "measured_wall_class": measured,
+                "agree": bool(ok) if measured is not None else None,
+                "source_frames": len(frames),
+                "median_wall_anisotropy": median_aniso,
+                "median_wall_detail": median_detail,
+            }
+        )
+    agreement = agree / max(valid_rows, 1) if valid_rows else 0.0
+    return {
+        "agreement": agreement,
+        "regions_with_source": valid_rows,
+        "regions_total": len(rows),
+        "rows": rows,
+        "class_labels": {"0": "default", "1": "wood", "9": "panel"},
+        "thresholds": {
+            "wood_anisotropy_gt": THRESHOLDS["wall_plank_anisotropy"],
+            "panel_detail_lt": THRESHOLDS["wall_panel_detail_ratio"],
+            "luma_floor": THRESHOLDS["wall_detail_luma_floor"],
+            "band_y": THRESHOLDS["wall_band"],
+        },
+    }
+
+
+def provenance_stats(world: dict) -> dict:
+    features = world.get("features", []) or []
+    honest = 0
+    origin_counts: dict[str, int] = {}
+    producer_counts: dict[str, int] = {}
+    invalid_observed = 0
+    for f in features:
+        prov = f.get("provenance") or {}
+        origin = str(prov.get("origin", "unknown"))
+        producer = str(prov.get("producer", "unknown"))
+        origin_counts[origin] = origin_counts.get(origin, 0) + 1
+        producer_counts[producer] = producer_counts.get(producer, 0) + 1
+        if origin == "observed" and producer != "inferred_closure":
+            honest += 1
+        if origin == "observed" and producer not in ("observed_evidence", "seed_contact"):
+            invalid_observed += 1
+    n = len(features)
+    objects = [f.get("object") for f in features if isinstance(f.get("object"), dict)]
+    observer_attached = sum(
+        1
+        for o in objects
+        if bool(o.get("observer_attached"))
+        or str(o.get("temporal", "")) == "observer_attached"
+        or str(o.get("attachment", "")) in ("observer", "camera_held", "camera_viewport")
+    )
+    moving = sum(
+        1
+        for o in objects
+        if str(o.get("temporal", "")) in ("moving", "animated", "transient")
+    )
+    static = len(features) - observer_attached - moving
+    attachments = sorted(
+        {str(o.get("attachment", "surface")) for o in objects}
+    )
+    orientation_detail = sum(1 for o in objects if o.get("orientation") is not None)
+    return {
+        "feature_count": n,
+        "observed_origin_non_inferred_closure": honest,
+        "honesty_fraction": honest / max(n, 1) if n else 0.0,
+        "honesty_gap": 1.0 - (honest / max(n, 1) if n else 0.0),
+        "baseline_honesty_fraction": 0.0,
+        "origin_counts": origin_counts,
+        "producer_counts": producer_counts,
+        "invalid_observed_provenance": invalid_observed,
+        "v2_object_detail_count": len(objects),
+        "v2_orientation_detail_count": orientation_detail,
+        "v2_attachment_kinds": attachments,
+        "static_object_count": static,
+        "moving_actor_count": moving,
+        "observer_layer_count": observer_attached,
+        "observer_layer_separation": 1.0
+        if observer_attached == 0
+        else max(0.0, 1.0 - observer_attached / max(n, 1)),
+    }
+
+
+def closure_feature_metrics(world: dict, diag: dict) -> dict:
+    regions = world.get("regions", [])
+    features = world.get("features", [])
+    chambers = closure_chambers_sorted(diag)
+    stops = route_stops_sorted(diag)
+    unique_regions = sorted({int(c["region"]) for c in chambers})
+    counts_by_region: dict[int, int] = {int(r["id"]): 0 for r in regions}
+    for f in features:
+        rid = int(f.get("region", -1))
+        if rid in counts_by_region:
+            counts_by_region[rid] += 1
+    total_features = len(features)
+    unique_region_feature_count = sum(counts_by_region.get(rid, 0) for rid in unique_regions)
+    unique_region_feature_recall = unique_region_feature_count / max(total_features, 1)
+
+    # Count-level coverage per unique closure region (chamber features_by_support
+    # vs world region features_by_support).
+    closure_feature_count = 0
+    closure_unique_feature_slots = 0
+    for rid in unique_regions:
+        world_region = next((r for r in regions if int(r["id"]) == rid), None)
+        if world_region is None:
+            continue
+        world_count = int(world_region.get("feature_count", counts_by_region.get(rid, 0)))
+        chamber_here = [c for c in chambers if int(c["region"]) == rid]
+        best = max((int(c.get("feature_count", 0)) for c in chamber_here), default=0)
+        closure_unique_feature_slots += min(best, world_count)
+    unique_region_feature_count_recall = closure_unique_feature_slots / max(
+        unique_region_feature_count, 1
+    )
+
+    route_feature_count = int((diag.get("route") or {}).get("feature_count", 0))
+    if route_feature_count == 0:
+        route_feature_count = sum(int(s.get("feature_count", 0)) for s in stops)
+    stop_feature_sum = sum(int(s.get("feature_count", 0)) for s in stops)
+    duplication_rate = (
+        max(0.0, 1.0 - closure_unique_feature_slots / max(route_feature_count, 1))
+        if route_feature_count
+        else 0.0
+    )
+    projection = diag.get("projection") or {}
+    feature_quads = int(projection.get("feature_quads", 0) or 0)
+    feature_quad_coverage_route = feature_quads / max(route_feature_count, 1)
+    feature_quad_coverage_world = feature_quads / max(total_features, 1)
+
+    def is_luminaire(feature: dict) -> bool:
+        support = int(feature.get("support", 1))
+        emission = float(feature.get("emission", 0.0))
+        return (support == 2 and emission > 0.1) or (support != 2 and emission > 0.25)
+
+    lum_features = [f for f in features if is_luminaire(f)]
+    emissive_features = [f for f in features if float(f.get("emission", 0.0)) > 0.01]
+    closure_regions = {int(c["region"]): c for c in chambers}
+    lum_total = len(lum_features)
+    lum_hit = sum(
+        1
+        for f in lum_features
+        if int(f.get("region", -1)) in closure_regions
+        and bool(closure_regions[int(f.get("region", -1))].get("observed_luminaire"))
+    )
+    visited_lum_regions = sorted(
+        {
+            int(f["region"])
+            for f in lum_features
+            if int(f.get("region", -1)) in closure_regions
+        }
+    )
+    lum_visited_hit = sum(
+        1
+        for rid in visited_lum_regions
+        if bool(closure_regions[rid].get("observed_luminaire"))
+    )
+    lum_recall_all = lum_hit / max(lum_total, 1)
+    lum_recall_visited = lum_visited_hit / max(len(visited_lum_regions), 1)
+    emissive_regions = sorted({int(f["region"]) for f in emissive_features})
+    return {
+        "chambers": len(chambers),
+        "unique_regions": len(unique_regions),
+        "unique_region_ids": unique_regions,
+        "total_world_features": total_features,
+        "unique_region_feature_count": unique_region_feature_count,
+        "unique_region_feature_recall": unique_region_feature_recall,
+        "unique_region_count_recall": unique_region_feature_count_recall,
+        "route_feature_count": route_feature_count,
+        "route_stop_feature_sum": stop_feature_sum,
+        "closure_unique_feature_slots": closure_unique_feature_slots,
+        "duplication_rate": duplication_rate,
+        "feature_quads": feature_quads,
+        "feature_quads_per_route_feature": feature_quad_coverage_route,
+        "feature_quad_coverage_world": feature_quad_coverage_world,
+        "feature_quad_coverage": clamp01(feature_quad_coverage_route),
+        "luminaire_feature_count": lum_total,
+        "luminaire_feature_recall_all": lum_recall_all,
+        "luminaire_region_recall_visited": lum_recall_visited,
+        "luminaire_recall": lum_recall_visited,
+        "luminaire_visited_regions": visited_lum_regions,
+        "emissive_feature_count": len(emissive_features),
+        "emissive_region_count": len(emissive_regions),
+        "observed_luminaire_chambers": sum(
+            1 for c in chambers if bool(c.get("observed_luminaire"))
+        ),
+        "luminaire_rule": "support==2 & emission>0.1 or support!=2 & emission>0.25",
+        "closure_recall_component": clamp01(
+            0.6 * unique_region_feature_recall
+            + 0.2 * clamp01(feature_quad_coverage_route)
+            + 0.2 * lum_recall_all
+        ),
+    }
+
+
+def observer_mask_stats(bundle: Path) -> dict:
+    work = bundle.parent / "work"
+    mask_dir = work / "observer_masks"
+    frames_dir = work / "frames"
+    level_frames_dir = work / "level_frames"
+    frame_paths = (
+        sorted(p for p in frames_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
+        if frames_dir.exists()
+        else []
+    )
+    level_frame_paths = (
+        sorted(p for p in level_frames_dir.iterdir() if p.suffix.lower() in (".png", ".jpg", ".jpeg"))
+        if level_frames_dir.exists()
+        else []
+    )
+    mask_paths = sorted(mask_dir.glob("*.png")) if mask_dir.exists() else []
+    if not mask_paths:
+        return {
+            "present": False,
+            "mask_files": 0,
+            "evidence_frame_files": len(frame_paths),
+            "level_frame_files": len(level_frame_paths),
+            "mask_file_coverage": 0.0,
+            "mask_coverage_of_level_frames": 0.0,
+            "crop_observer_fraction": None,
+            "bottom_band_world_leak": None,
+            "bottom_band_observer_fraction": None,
+            "honest": False,
+            "detail": "observer_masks missing",
+        }
+    crop_obs = []
+    bottom_obs = []
+    bottom_leak = []
+    for path in mask_paths:
+        arr = np.asarray(Image.open(path).convert("L"))
+        h, w = arr.shape
+        crop = arr[
+            int(h * CROP_BOX[1]) : int(math.ceil(h * CROP_BOX[3])),
+            int(w * CROP_BOX[0]) : int(math.ceil(w * CROP_BOX[2])),
+        ]
+        crop_obs.append(float((crop < 128).mean()))
+        bottom = arr[int(h * 0.88) :, :]
+        bottom_obs.append(float((bottom < 128).mean()))
+        bottom_leak.append(float((bottom >= 128).mean()))
+    coverage = len(mask_paths) / max(len(frame_paths), 1) if frame_paths else 1.0
+    level_coverage = len(mask_paths) / max(len(level_frame_paths), 1) if level_frame_paths else 0.0
+    crop_frac = float(np.mean(crop_obs))
+    bot_obs = float(np.mean(bottom_obs))
+    bot_leak = float(np.mean(bottom_leak))
+    honest = (
+        coverage >= 0.5
+        and crop_frac <= THRESHOLDS["observer_crop_observer_max"]
+        and bot_leak <= THRESHOLDS["observer_bottom_leak_max"]
+    )
+    return {
+        "present": True,
+        "mask_files": len(mask_paths),
+        "evidence_frame_files": len(frame_paths),
+        "level_frame_files": len(level_frame_paths),
+        "mask_file_coverage": coverage,
+        "mask_coverage_of_level_frames": level_coverage,
+        "crop_observer_fraction": crop_frac,
+        "bottom_band_observer_fraction": bot_obs,
+        "bottom_band_world_leak": bot_leak,
+        "honest": honest,
+        "detail": "white=world, black=observer; coverage vs work/frames; bottom 12% band checked for observer leak",
+    }
+
+
+# ------------------------------------------------------------------ world evaluation
+
+class WorldData:
+    def __init__(self, label: str, inputs: dict):
+        self.label = label
+        self.inputs = inputs
+        self.world = inputs["world"]
+        self.report = inputs["report"]
+        self.diag = inputs["diagnostics"]
+        self.trace = inputs["trace"]
+        self.bundle = inputs["bundle"]
+        self.clip = inputs["clip"]
+        self.chronology = [int(x) for x in self.world.get("chronology", [])]
+        self.n_regions = len(self.world.get("regions", []))
+        self.source_frames_dir = self.bundle.parent / "work" / "level_frames"
+        self.work_dir = self.bundle.parent / "work"
+        self.source_crops: list[np.ndarray] = []
+        self.render_crops: list[np.ndarray] = []
+        self.source_metrics: list[dict] = []
+        self.render_metrics: list[dict] = []
+        self._source_detection_cache: dict[int, list[dict]] = {}
+        self._render_detection_cache: dict[int, list[dict]] = {}
+        self._tile_source_detection_cache: dict[int, list[dict]] = {}
+        self.region_frames = build_region_frame_lists(self.chronology, 300)
+        self.render_slices = render_slices_from_trace(self.trace, 144)
+        self.source_digest = (
+            (self.report.get("biome") or {}).get("source_digest")
+            or (self.report.get("seed") or {}).get("source_digest")
+        )
+        self.world_digest = sha256_bytes(
+            json.dumps(self.world, sort_keys=True, separators=(",", ":")).encode()
+        )
+        # Report digest is authoritative for the bundle section check.
+        self.report_world_digest = ((self.report.get("observed_world") or {}).get("world_digest"))
+        self.section_digest = inputs["section_world_sha256"]
+
+    def load_frames(self) -> None:
+        t0 = time.perf_counter()
+        self.source_crops = load_source_crops(self.source_frames_dir)
+        self.render_crops = decode_clip_crops(self.clip)
+        self.region_frames = build_region_frame_lists(
+            self.chronology, len(self.source_crops)
+        )
+        self.render_slices = render_slices_from_trace(self.trace, len(self.render_crops))
+
+    def compute_metrics(self) -> None:
+        self.source_metrics = [surface_metrics(frame) for frame in self.source_crops]
+        self.render_metrics = [surface_metrics(frame) for frame in self.render_crops]
+
+    def source_detections_for_frames(self, frame_indices: list[int]) -> list[tuple[int, list[dict]]]:
+        out = []
+        for index in frame_indices:
+            if index not in self._source_detection_cache:
+                self._source_detection_cache[index] = detect_objects(self.source_crops[index])
+            out.append((index, self._source_detection_cache[index]))
+        return out
+
+    def tile_detections_for_frames(self, frame_indices: list[int]) -> list[tuple[int, list[dict]]]:
+        out = []
+        for index in frame_indices:
+            if index not in self._tile_source_detection_cache:
+                shuffled = tile_shuffle_crop(self.source_crops[index])
+                self._tile_source_detection_cache[index] = detect_objects(shuffled)
+            out.append((index, self._tile_source_detection_cache[index]))
+        return out
+
+    def render_detections_for_frames(self, frame_indices: list[int]) -> list[tuple[int, list[dict]]]:
+        out = []
+        for index in frame_indices:
+            if index not in self._render_detection_cache:
+                self._render_detection_cache[index] = detect_objects(self.render_crops[index])
+            out.append((index, self._render_detection_cache[index]))
+        return out
+
+    def source_region_detection_model(
+        self,
+        region_frames: dict[int, list[int]],
+        source_world: dict | None = None,
+        mode: str = "original",
+        source_data: "WorldData | None" = None,
+        static_frame: int | None = None,
+    ) -> dict:
+        """Generic detector vs full source world features (shared by controls).
+
+        `source_data` supplies the source crops/detection caches (the target's
+        own frames by default, or the swapped source world's frames); the
+        source world record is `source_world` (filtered for static control).
+        """
+        if source_world is None:
+            source_world = self.world
+        det_data = source_data or self
+        feat_by_region: dict[int, list[dict]] = {
+            int(r["id"]): [] for r in source_world.get("regions", [])
+        }
+        for index, feature in enumerate(source_world.get("features", [])):
+            rid = int(feature.get("region", -1))
+            if rid in feat_by_region:
+                copy = dict(feature)
+                copy["_index"] = index
+                feat_by_region[rid].append(copy)
+        region_rows = []
+        all_features = []
+        all_detections = []
+        region_detections: dict[int, list[dict]] = {}
+        for region in source_world.get("regions", []):
+            rid = int(region["id"])
+            frames = region_frames.get(rid, [])
+            chosen = sample_indices(frames, int(THRESHOLDS["detect_frames_per_region"]))
+            if static_frame is not None:
+                chosen = [static_frame] * max(len(chosen), 1)
+            if mode == "tile":
+                per_frame = det_data.tile_detections_for_frames(chosen)
+            else:
+                per_frame = det_data.source_detections_for_frames(chosen)
+            dets = cluster_detections(per_frame)
+            raw_per_frame = [dets_frame for _idx, dets_frame in per_frame]
+            dist = detection_distribution(raw_per_frame)
+            regions_feats = feat_by_region.get(rid, [])
+            match = match_features(
+                regions_feats, dets, float(THRESHOLDS["anchor_distance_max"])
+            )
+            region_detections[rid] = dets
+            all_features.extend(regions_feats)
+            all_detections.extend(dets)
+            region_rows.append(
+                {
+                    "region": rid,
+                    "source_frames_total": len(frames),
+                    "sampled_frames": len(chosen),
+                    "detections_clustered": len(dets),
+                    "raw_detections": sum(len(d) for d in raw_per_frame),
+                    "world_features": len(regions_feats),
+                    "matches": match["n_matches"],
+                    "precision": match["precision"],
+                    "recall": match["recall"],
+                    "anchor_mae": match["anchor_mae"],
+                    "extent_log_error": match["extent_log_error"],
+                    "support_agreement": match["support_agreement"],
+                    "emission_abs_error": match["emission_abs_error"],
+                    "detection_density_per_frame": dist["density_per_frame"],
+                    "detection_area_per_frame": dist["area_fraction_per_frame"],
+                    "detection_orientation_hist": dist["orientation_hist"],
+                    "detection_oriented_entropy_bits": dist["orientation_entropy_bits"],
+                    "detection_emission_mean": dist["emission_mean"],
+                    "detection_support_counts": dist["support_counts"],
+                    "wall_form_world": int(region.get("wall_form", region.get("form", 0))),
+                }
+            )
+        # Global aggregate
+        global_match = match_features(
+            all_features, all_detections, float(THRESHOLDS["anchor_distance_max"]) - 0.05
+        )
+        precision = (
+            sum(r["matches"] for r in region_rows) / max(sum(r["detections_clustered"] for r in region_rows), 1)
+            if region_rows
+            else 0.0
+        )
+        recall = (
+            sum(r["matches"] for r in region_rows) / max(sum(r["world_features"] for r in region_rows), 1)
+            if region_rows
+            else 0.0
+        )
+        matched_rows = [r for r in region_rows if r["matches"] > 0]
+        return {
+            "regions": region_rows,
+            "region_detections": region_detections,
+            "global": {
+                "features": len(all_features),
+                "detections": len(all_detections),
+                "matches": sum(r["matches"] for r in region_rows),
+                "precision": precision,
+                "recall": recall,
+                "anchor_mae": float(np.mean([r["anchor_mae"] for r in matched_rows]))
+                if matched_rows
+                else 0.0,
+                "extent_log_error": float(np.mean([r["extent_log_error"] for r in matched_rows]))
+                if matched_rows
+                else 0.0,
+                "support_agreement": float(
+                    np.mean([r["support_agreement"] for r in matched_rows])
+                )
+                if matched_rows
+                else 0.0,
+                "emission_abs_error": float(
+                    np.mean([r["emission_abs_error"] for r in matched_rows])
+                )
+                if matched_rows
+                else 0.0,
+                "regions_with_matches": len(matched_rows),
+                "match_distinct_check_detections": global_match["n_detections"],
+                "match_distinct_check_precision": global_match["precision"],
+                "match_distinct_check_recall": global_match["recall"],
+            },
+            "all_features": all_features,
+        }
+
+    def render_detection_slices(self) -> tuple[list[dict], dict[int, list[dict]]]:
+        region_dets: dict[int, list[dict]] = {}
+        rows = []
+        n_render = len(self.render_crops)
+        for sl in self.render_slices:
+            frames = list(range(sl["start"], min(sl["end"], n_render)))
+            chosen = sample_indices(frames, int(THRESHOLDS["detect_frames_per_region"]))
+            per_frame = self.render_detections_for_frames(chosen)
+            dist = detection_distribution([dets for _i, dets in per_frame])
+            rid = int(sl["region"])
+            region_dets.setdefault(rid, []).extend(
+                det for _i, dets in per_frame for det in dets
+            )
+            rows.append(
+                {
+                    **{k: sl[k] for k in ("region", "k", "stop", "start", "end", "frames")},
+                    "sampled_frames": len(chosen),
+                    "render_detection_density_per_frame": dist["density_per_frame"],
+                    "render_detection_area_per_frame": dist["area_fraction_per_frame"],
+                    "render_detection_orientation_hist": dist["orientation_hist"],
+                    "render_detection_orientation_entropy_bits": dist["orientation_entropy_bits"],
+                    "render_detection_emission_mean": dist["emission_mean"],
+                    "render_support_counts": dist["support_counts"],
+                }
+            )
+        return rows, region_dets
+
+
+def surface_region_table(
+    source_metrics: list[dict],
+    render_metrics: list[dict],
+    region_frames: dict[int, list[int]],
+    render_slices: list[dict],
+    world: dict,
+) -> list[dict]:
+    rows = []
+    render_by_slice = []
+    for sl in render_slices:
+        rframes = [i for i in range(sl["start"], min(sl["end"], len(render_metrics)))]
+        render_by_slice.append((sl, rframes))
+    for sl, rframes in render_by_slice:
+        rid = int(sl["region"])
+        s_frames = region_frames.get(rid, [])
+        s_list = [source_metrics[i] for i in s_frames if i < len(source_metrics)]
+        r_list = [render_metrics[i] for i in rframes if i < len(render_metrics)]
+        src_agg = aggregate_surface(s_list)
+        ren_agg = aggregate_surface(r_list)
+        _, sims = compare_surface_aggregates(src_agg, ren_agg)
+        rows.append(
+            {
+                **{k: sl[k] for k in ("region", "k", "stop", "start", "end", "frames")},
+                "source_frames": len(s_list),
+                "render_frames": len(r_list),
+                "source_detail_norm": src_agg["detail_norm"],
+                "render_detail_norm": ren_agg["detail_norm"],
+                "source_hf_ratio": src_agg["fft_hf_ratio"],
+                "render_hf_ratio": ren_agg["fft_hf_ratio"],
+                "source_luma_mean": src_agg["luma_mean"],
+                "render_luma_mean": ren_agg["luma_mean"],
+                "source_orientation_hist": src_agg["orientation_hist"],
+                "render_orientation_hist": ren_agg["orientation_hist"],
+                "source_chroma_hist": src_agg["chroma_hist"],
+                "render_chroma_hist": ren_agg["chroma_hist"],
+                "source_luma_hist": src_agg["luma_hist"],
+                "render_luma_hist": ren_agg["luma_hist"],
+                "source_metrics": src_agg,
+                "render_metrics": ren_agg,
+                "scores": sims,
+                "region_surface_similarity": float(np.mean(list(sims.values()))) if sims else 0.0,
+            }
+        )
+    return rows
+
+
+def combine_scores(
+    level_metrics_dict: dict,
+    surface_scores: dict,
+    form_agreement: float,
+    object_scores: dict,
+) -> dict:
+    """Explicit score formulas (frozen in WEIGHTS/THRESHOLDS).
+
+    level = w_graph*closure_jaccard
+          + w_chrono*clip(1 - fit_nll/order0_nll, 0, 1)
+          + w_sky*(1 - |closure_sky_mass - source_sky_mass_weighted|)
+          + w_ap*(0.40*exp(-aperture_mae/0.08)
+                + 0.35*exp(-portal_width_mae/0.20)
+                + 0.25*exp(-openness_dropped_mae/0.25))
+          + w_extent*(0.55*exp(-extent_w1/0.15)
+                    + 0.25*exp(-aspect_w1/0.15)
+                    + 0.20*exp(-|ln(height_cv_ratio)|/0.7))
+          + w_cyclic*(1 - cyclic_portal_kind_fraction)
+    surface = weighted sum of detail log-ratio sim, hf log-ratio sim,
+              orientation 12-bin BC, 1-chroma 8x8 L1, 1-luma 16-bin L1,
+              1-|coherence diff|, 1-|continuity diff|/2, wall-form agreement.
+    objects = weighted sum of provenance honesty, closure recall,
+              detection precision, detection recall, render density sim
+              (0.55 density + 0.20 area + 0.25 orientation BC).
+    overall = w_level*level + w_surface*surface + w_objects*objects.
+    """
+    level = level_score_components(level_metrics_dict)
+    surface_components = dict(surface_scores)
+    surface_components["form_agreement"] = clamp01(form_agreement)
+    sw = WEIGHTS["surface"]
+    surface_score = sum(sw[k] * clamp01(surface_components[k]) for k in sw)
+    o_weights = WEIGHTS["objects"]
+    object_score = sum(o_weights[k] * clamp01(object_scores[k]) for k in o_weights)
+    overall = (
+        WEIGHTS["overall"]["level"] * level["score"]
+        + WEIGHTS["overall"]["surface"] * surface_score
+        + WEIGHTS["overall"]["objects"] * object_score
+    )
+    return {
+        "level": level,
+        "surface": {"components": surface_components, "score": surface_score, "weights": dict(sw)},
+        "objects": {"components": object_scores, "score": object_score, "weights": dict(o_weights)},
+        "overall": overall,
+        "gap_to_ideal": 1.0 - overall,
+        "baseline_gap": 1.0 - overall,
+    }
+
+
+def score_world_surface_and_objects(
+    data: WorldData,
+    source_metrics: list[dict],
+    source_region_frames: dict[int, list[int]],
+    world: dict,
+    chronology: list[int],
+    detection_mode: str = "original",
+    static_source_frame: int | None = None,
+    source_data: WorldData | None = None,
+) -> dict:
+    """Shared scorer for baseline and negative controls.
+
+    `source_metrics`, `source_region_frames` and `world` describe the source
+    side; source detections come from `source_data` (defaults to the target's
+    own source frames).  Render metrics/slices/detections always come from
+    `data` (the target clip).
+    """
+    src_data = source_data or data
+    if static_source_frame is not None:
+        first_metric = src_data.source_metrics[static_source_frame]
+        source_metrics_use = [first_metric for _ in range(len(source_metrics))]
+    else:
+        source_metrics_use = source_metrics
+    global_src = aggregate_surface(
+        [source_metrics_use[i] for i in range(len(source_metrics_use))]
+    )
+    global_ren = aggregate_surface(data.render_metrics)
+    surface_global, surface_global_scores = compare_surface_aggregates(global_src, global_ren)
+    region_surface = surface_region_table(
+        source_metrics_use,
+        data.render_metrics,
+        source_region_frames,
+        data.render_slices,
+        world,
+    )
+    form = wall_form_agreement(world, source_region_frames, source_metrics_use)
+
+    source_det_model = src_data.source_region_detection_model(
+        source_region_frames,
+        source_world=world,
+        mode=detection_mode,
+        source_data=src_data,
+        static_frame=static_source_frame,
+    )
+    detection_rows = source_det_model["regions"]
+    detection_global = source_det_model["global"]
+    render_rows, render_region_dets = data.render_detection_slices()
+
+    # Per-visited-region render detection similarity vs source region.
+    det_rows_by_region = {int(r["region"]): r for r in detection_rows}
+    render_compare_rows = []
+    density_sims = []
+    area_sims = []
+    ori_bcs = []
+    for rr in render_rows:
+        rid = int(rr["region"])
+        src_row = det_rows_by_region.get(rid)
+        if src_row is None:
+            density_sims.append(0.0)
+            area_sims.append(0.0)
+            ori_bcs.append(0.0)
+            render_compare_rows.append(
+                {
+                    **{k: rr[k] for k in ("region", "k", "stop", "start", "end", "frames")},
+                    "source_region_present": False,
+                    "density_similarity": 0.0,
+                    "area_similarity": 0.0,
+                    "orientation_bc": 0.0,
+                }
+            )
+            continue
+        ds = ratio_sim(
+            src_row["detection_density_per_frame"], rr["render_detection_density_per_frame"], floor=0.05
+        )
+        asim = ratio_sim(
+            src_row["detection_area_per_frame"], rr["render_detection_area_per_frame"], floor=0.005
+        )
+        obc = hist_bc(
+            src_row["detection_orientation_hist"], rr["render_detection_orientation_hist"]
+        )
+        density_sims.append(ds)
+        area_sims.append(asim)
+        ori_bcs.append(obc)
+        render_compare_rows.append(
+            {
+                **{k: rr[k] for k in ("region", "k", "stop", "start", "end", "frames")},
+                "source_region_present": True,
+                "source_detection_density": src_row["detection_density_per_frame"],
+                "render_detection_density": rr["render_detection_density_per_frame"],
+                "source_detection_area": src_row["detection_area_per_frame"],
+                "render_detection_area": rr["render_detection_area_per_frame"],
+                "density_similarity": ds,
+                "area_similarity": asim,
+                "orientation_bc": obc,
+                "source_detection_orientation_hist": src_row["detection_orientation_hist"],
+                "source_detection_emission_mean": src_row["detection_emission_mean"],
+                "render_detection_emission_mean": rr["render_detection_emission_mean"],
+                "source_support_counts": src_row["detection_support_counts"],
+                "render_detection_orientation_hist": rr["render_detection_orientation_hist"],
+                "render_detection_orientation_entropy_bits": rr[
+                    "render_detection_orientation_entropy_bits"
+                ],
+                "render_support_counts": rr["render_support_counts"],
+            }
+        )
+    render_density_sim = (
+        0.55 * float(np.mean(density_sims))
+        + 0.20 * float(np.mean(area_sims))
+        + 0.25 * float(np.mean(ori_bcs))
+        if density_sims
+        else 0.0
+    )
+
+    closure = closure_feature_metrics(world, data.diag)
+    provenance = provenance_stats(world)
+    observer = observer_mask_stats(data.bundle)
+    feature_emissions = [float(f.get("emission", 0.0)) for f in world.get("features", [])]
+    feature_emission_stats = {
+        "features": len(feature_emissions),
+        "mean": float(np.mean(feature_emissions)) if feature_emissions else 0.0,
+        "max": max(feature_emissions) if feature_emissions else 0.0,
+        "nonzero": sum(1 for e in feature_emissions if e > 0.0),
+        "emissive_gt_0_1": sum(1 for e in feature_emissions if e > 0.1),
+        "emissive_gt_0_01": sum(1 for e in feature_emissions if e > 0.01),
+    }
+    object_scores = {
+        "provenance_honesty": clamp01(provenance["honesty_fraction"]),
+        "closure_recall": clamp01(closure["closure_recall_component"]),
+        "detection_precision": clamp01(detection_global["precision"]),
+        "detection_recall": clamp01(detection_global["recall"]),
+        "render_density_similarity": clamp01(render_density_sim),
+    }
+    world_stats = world_material_stats(world)
+
+    return {
+        "surface_global_compare": surface_global,
+        "surface_scores": surface_global_scores,
+        "surface_regions": region_surface,
+        "form": form,
+        "surface_score_bundle": {
+            "global": surface_global,
+            "scores": surface_global_scores,
+            "form_agreement": form["agreement"],
+            "form_rows": form["rows"],
+            "region_table": region_surface,
+            "world_material_stats": world_stats,
+        },
+        "objects": {
+            "detection_global": detection_global,
+            "detection_regions": detection_rows,
+            "render_detection_global": render_rows,
+            "render_detection_regions": render_compare_rows,
+            "render_density_similarity": render_density_sim,
+            "closure": closure,
+            "provenance": provenance,
+            "feature_emission_stats": feature_emission_stats,
+            "observer_mask": observer,
+            "scores": object_scores,
+        },
+    }
+
+
+def evaluate_world(data: WorldData, no_sheets: bool = False) -> dict:
+    t0 = time.perf_counter()
+    data.load_frames()
+    data.compute_metrics()
+    load_secs = time.perf_counter() - t0
+
+    t1 = time.perf_counter()
+    level = level_metrics(
+        data.world, data.diag, data.trace, data.chronology
+    )
+    surface_object = score_world_surface_and_objects(
+        data,
+        data.source_metrics,
+        data.region_frames,
+        data.world,
+        data.chronology,
+        detection_mode="original",
+    )
+    metric_secs = time.perf_counter() - t1
+
+    combined = combine_scores(
+        level,
+        surface_object["surface_scores"],
+        surface_object["form"]["agreement"],
+        surface_object["objects"]["scores"],
+    )
+
+    # Region table (level chambers + surface slice + object matching).
+    closure_ch = closure_chambers_sorted(data.diag)
+    closure_by_region = {int(c["region"]): c for c in closure_ch}
+    surface_by_region = {int(r["region"]): r for r in surface_object["surface_regions"]}
+    det_by_region = {int(r["region"]): r for r in surface_object["objects"]["detection_regions"]}
+    render_det_by_region = {
+        int(r["region"]): r for r in surface_object["objects"]["render_detection_regions"]
+    }
+    feature_counts: dict[int, int] = {}
+    for f in data.world.get("features", []):
+        rid = int(f.get("region", -1))
+        feature_counts[rid] = feature_counts.get(rid, 0) + 1
+    regions_table = []
+    for region in data.world.get("regions", []):
+        rid = int(region["id"])
+        ch = closure_by_region.get(rid)
+        sr = surface_by_region.get(rid)
+        dr = det_by_region.get(rid)
+        rr = render_det_by_region.get(rid)
+        regions_table.append(
+            {
+                "region": rid,
+                "weight": region.get("weight"),
+                "support_count": region.get("support_count"),
+                "confidence": region.get("confidence"),
+                "world_extent": region.get("extent"),
+                "world_aspect": region.get("aspect"),
+                "world_openness": region.get("openness"),
+                "world_ceiling_openness": region.get("ceiling_openness"),
+                "world_aperture": region.get("aperture"),
+                "world_portal_width": region.get("portal_width"),
+                "world_wall_form": region.get("wall_form", region.get("form")),
+                "world_features": feature_counts.get(rid, 0),
+                "closure_present": ch is not None,
+                "closure_k": ch.get("k") if ch else None,
+                "closure_width": ch.get("width") if ch else None,
+                "closure_length": ch.get("length") if ch else None,
+                "closure_height": ch.get("height") if ch else None,
+                "closure_openness": ch.get("openness") if ch else None,
+                "closure_portal_kind": ch.get("portal_kind") if ch else None,
+                "closure_feature_count": ch.get("feature_count") if ch else None,
+                "closure_observed_luminaire": ch.get("observed_luminaire") if ch else None,
+                "source_frames": sr.get("source_frames") if sr else None,
+                "render_slice": [
+                    sr["start"],
+                    sr["end"],
+                ]
+                if sr
+                else None,
+                "surface_similarity": sr.get("region_surface_similarity") if sr else None,
+                "source_detection_density": dr.get("detection_density_per_frame") if dr else None,
+                "render_detection_density": rr.get(
+                    "render_detection_density_per_frame"
+                )
+                if rr
+                else None,
+                "detection_density_similarity": rr.get("density_similarity") if rr else None,
+                "form_agreement": next(
+                    (
+                        row["agree"]
+                        for row in surface_object["form"]["rows"]
+                        if int(row["region"]) == rid
+                    ),
+                    None,
+                ),
+            }
+        )
+
+    result = {
+        "label": data.label,
+        "bundle": str(data.bundle),
+        "bundle_sha256": data.inputs["bundle_sha256"],
+        "clip": str(data.clip),
+        "clip_sha256": data.inputs["clip_sha256"],
+        "world_digest": data.section_digest,
+        "report_world_digest": data.report_world_digest,
+        "world_schema": data.world.get("schema"),
+        "source_digest": data.source_digest,
+        "coverage": {
+            "frame_count": data.world.get("frame_count"),
+            "valid_frames": data.world.get("valid_frames"),
+            "unknown_frames": data.world.get("unknown_frames"),
+            "unknown_fraction": data.world.get("unknown_fraction"),
+            "valid_fraction": (data.world.get("valid_frames", 0) or 0)
+            / max(data.world.get("frame_count", 1) or 1, 1),
+            "source_frames_loaded": len(data.source_crops),
+            "render_frames_loaded": len(data.render_crops),
+            "source_chronology_stride": max(
+                1, len(data.source_crops) // max(len(data.chronology), 1)
+            ),
+            "coverage_ok": (data.world.get("valid_frames", 0) or 0)
+            / max(data.world.get("frame_count", 1) or 1, 1)
+            > THRESHOLDS["coverage_min"],
+        },
+        "inputs": {
+            "build_dir": str(data.inputs["build_dir"]) if data.inputs["build_dir"] else None,
+            "cache_reused": data.inputs["cache"]["reused"],
+            "cache_reasons": data.inputs["cache"]["reasons"],
+            "observed_report": str(data.inputs["report_path"]),
+            "diagnostics": str(data.inputs["diagnostics_path"]),
+            "play_trace": str(data.inputs["trace_path"]),
+            "play_manifest": str(data.inputs["play_manifest_path"])
+            if data.inputs["play_manifest_path"]
+            else None,
+            "build_manifest": str(data.inputs["build_dir"] / "build_manifest.json")
+            if data.inputs["build_dir"]
+            else None,
+        },
+        "level": level,
+        "level_score": combined["level"],
+        "surface": surface_object["surface_score_bundle"],
+        "surface_score": combined["surface"],
+        "objects": surface_object["objects"],
+        "object_score": combined["objects"],
+        "score": combined,
+        "regions": regions_table,
+        "timing_internal": {"load_and_metrics_s": load_secs, "scoring_s": metric_secs},
+    }
+    data._baseline_metrics = data.source_metrics
+    return result
+
+
+# ------------------------------------------------------------------ controls
+
+def evaluate_controls(
+    world_data: dict[str, WorldData],
+    baseline_results: dict[str, dict],
+) -> dict:
+    # Baseline overview values needed for swap controls.
+    q2 = world_data["q2_rtx"]
+    wolf = world_data["wolf3d"]
+    results: dict = {"video_swap": {}, "frame_shuffle": {}, "tile_shuffle": {}, "static_source": {}, "generic_closure": {}}
+
+    def full_control_score(
+        target: WorldData,
+        source_world: dict,
+        source_chronology: list[int],
+        source_metrics: list[dict],
+        source_region_frames: dict[int, list[int]],
+        detection_mode: str = "original",
+        static_frame: int | None = None,
+        source_data: WorldData | None = None,
+    ) -> dict:
+        level = level_metrics(
+            source_world, target.diag, target.trace, source_chronology
+        )
+        # For controls surface/object scoring uses shared functions; source
+        # metrics/region frames/detection source come from the control view.
+        so = score_world_surface_and_objects(
+            target,
+            source_metrics,
+            source_region_frames,
+            source_world,
+            source_chronology,
+            detection_mode=detection_mode,
+            static_source_frame=static_frame,
+            source_data=source_data,
+        )
+        combined = combine_scores(
+            level,
+            so["surface_scores"],
+            so["form"]["agreement"],
+            so["objects"]["scores"],
+        )
+        return {
+            "level_score": combined["level"],
+            "surface_score": combined["surface"],
+            "object_score": combined["objects"],
+            "overall": combined["overall"],
+            "gap_to_ideal": combined["gap_to_ideal"],
+            "level_components": combined["level"]["components"],
+            "surface_components": combined["surface"]["components"],
+            "object_components": combined["objects"]["components"],
+            "surface_global": {
+                "source": so["surface_global_compare"]["source"],
+                "render": so["surface_global_compare"]["render"],
+                "ratios": so["surface_global_compare"]["ratios"],
+                "orientation_bc": so["surface_global_compare"]["orientation_bc"],
+                "chroma_l1": so["surface_global_compare"]["chroma_l1"],
+                "luma_l1": so["surface_global_compare"]["luma_l1"],
+                "fft_band_l1": so["surface_global_compare"]["fft_band_l1"],
+            },
+            "detection_precision": so["objects"]["detection_global"]["precision"],
+            "detection_recall": so["objects"]["detection_global"]["recall"],
+            "closure_recall": so["objects"]["closure"]["closure_recall_component"],
+            "render_density_similarity": so["objects"]["render_density_similarity"],
+            "form_agreement": so["form"]["agreement"],
+            "chronology": level["chronology"],
+        }
+
+    # (a) video/seed swap: Q2 target render/closure scored against Wolf source
+    # world+frames, and Wolf target render/closure scored against Q2 source.
+    for name, target, source in (
+        ("q2_render_vs_wolf_source", q2, wolf),
+        ("wolf_render_vs_q2_source", wolf, q2),
+    ):
+        src_region_frames = build_region_frame_lists(
+            source.chronology, len(source.source_metrics)
+        )
+        res = full_control_score(
+            target,
+            source.world,
+            source.chronology,
+            source.source_metrics,
+            src_region_frames,
+            source_data=source,
+        )
+        res.update(
+            {
+                "target_world": target.label,
+                "source_world": source.label,
+                "control_kind": "video_seed_swap",
+            }
+        )
+        results["video_swap"][name] = res
+
+    # (b) frame shuffle: deterministic permutation of source chronology/frame
+    # pairing (frames stay in temporal order; region labels are permuted).
+    for label, data in (("q2_rtx", q2), ("wolf3d", wolf)):
+        n = len(data.chronology)
+        perm = np.random.default_rng(RNG_SEED).permutation(n)
+        shuffled_chron = [data.chronology[int(p)] for p in perm]
+        shuffled_region_frames = build_region_frame_lists(
+            shuffled_chron, len(data.source_metrics)
+        )
+        res = full_control_score(
+            data,
+            data.world,
+            shuffled_chron,
+            data.source_metrics,
+            shuffled_region_frames,
+            detection_mode="original",
+        )
+        res.update(
+            {
+                "control_kind": "frame_shuffle",
+                "permutation_seed": RNG_SEED,
+                "detail": "source chronology/frame pairing permuted deterministically; region slices and transitions scrambled",
+            }
+        )
+        results["frame_shuffle"][label] = res
+
+    # (c) 20-px tile shuffle of source frames: local continuity/detail broken.
+    for label, data in (("q2_rtx", q2), ("wolf3d", wolf)):
+        t0 = time.perf_counter()
+        shuffled_metrics = [
+            surface_metrics(tile_shuffle_crop(frame)) for frame in data.source_crops
+        ]
+        src_region_frames = build_region_frame_lists(
+            data.chronology, len(data.source_metrics)
+        )
+        res = full_control_score(
+            data,
+            data.world,
+            data.chronology,
+            shuffled_metrics,
+            src_region_frames,
+            detection_mode="tile",
+        )
+        res.update(
+            {
+                "control_kind": "tile_shuffle",
+                "tile_px": TILE_PX,
+                "tile_seed": TILE_SEED,
+                "detail": "20x20-px deterministic tile shuffle of source frames before metrics/detections",
+            }
+        )
+        results["tile_shuffle"][label] = res
+
+    # (d) static source clip control: first valid frame repeated / single region.
+    for label, data in (("q2_rtx", q2), ("wolf3d", wolf)):
+        first_slot = next(
+            (i for i, r in enumerate(data.chronology) if r != 0xFFFF), 0
+        )
+        first_region = int(data.chronology[first_slot])
+        stride = max(1, len(data.source_crops) // max(len(data.chronology), 1))
+        first_frame = min(first_slot * stride, len(data.source_crops) - 1)
+        static_chron = [first_region] * len(data.chronology)
+        # Single-region source view: filter world to the first region/feature set.
+        src_world = dict(data.world)
+        region0 = next(
+            (r for r in data.world.get("regions", []) if int(r["id"]) == first_region),
+            data.world.get("regions", [{}])[0],
+        )
+        src_world["regions"] = [region0]
+        src_world["features"] = [
+            f for f in data.world.get("features", []) if int(f.get("region", -1)) == first_region
+        ]
+        src_world["contacts"] = []
+        src_world["chronology"] = static_chron
+        static_metrics = [data.source_metrics[first_frame]] * len(data.source_metrics)
+        static_region_frames = {first_region: list(range(len(data.source_metrics)))}
+        # Detection model uses static frame repeated (single frame sample).
+        res = full_control_score(
+            data,
+            src_world,
+            static_chron,
+            static_metrics,
+            static_region_frames,
+            detection_mode="original",
+            static_frame=first_frame,
+            source_data=data,
+        )
+        res.update(
+            {
+                "control_kind": "static_source_single_region",
+                "first_region": first_region,
+                "first_frame_index": first_frame,
+                "detail": "first valid source frame repeated for all frames; source world filtered to first region; one region slice",
+            }
+        )
+        results["static_source"][label] = res
+
+    # (e) generic closure baseline: synthetic 8 identical chambers linear
+    # chain, portal_kind=k%3, no sky, features 2/2/2, scored with the same
+    # level metrics/functions against each source world/chronology.
+    synth = make_synthetic_closure(8)
+    for label, data in (("q2_rtx", q2), ("wolf3d", wolf)):
+        level = level_metrics(
+            data.world,
+            synth["diagnostics"],
+            synth["trace"],
+            data.chronology,
+        )
+        scored = level_score_components(level)
+        structural = {
+            "sky_degenerate": level["sky"]["closure_sky_mass_fraction"] == 0.0
+            and level["sky"]["source_sky_mass_fraction_weighted"] > 0.0,
+            "identical_extents": level["extent"]["closure_height_cv"] == 0.0
+            and level["extent"]["extent_normalized_w1"] > 0.0,
+            "portal_cyclic_fraction": level["portal"]["cyclic_fraction"],
+            "no_observed_luminaires": level["closure_graph"]["edges"] == 7
+            and level["route"]["route_feature_count"] == 48,
+        }
+        structural_failure = (
+            structural["sky_degenerate"]
+            or structural["identical_extents"]
+            or structural["portal_cyclic_fraction"] >= 1.0
+        )
+        results["generic_closure"][label] = {
+            "control_kind": "generic_closure_baseline",
+            "level_score": scored,
+            "level_components": scored["components"],
+            "level_metrics": level,
+            "structural_failure": structural_failure,
+            "structural_detail": structural,
+            "chambers": 8,
+            "portal_kind_rule": "k % 3",
+            "sky": "absent",
+            "features_by_support": [2, 2, 2],
+        }
+
+    return results
+
+
+# ------------------------------------------------------------------ evidence sheets & report
+
+def deterministic_font(size: int = 12):
+    for candidate in (
+        "/usr/share/fonts/TTF/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    ):
+        try:
+            return ImageFont.truetype(candidate, size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def crate_detail(rgb: np.ndarray, x0: float, x1: float, y0: float, y1: float) -> Image.Image:
+    h, w = rgb.shape[:2]
+    box = (w * x0, h * y0, w * x1, h * y1)
+    image = Image.fromarray(rgb).resize((160, 90), Image.Resampling.BILINEAR, box=box)
+    return image
+
+
+def write_surface_sheet(data: WorldData, result: dict, out_dir: Path) -> dict:
+    label_short = "q2" if data.label == "q2_rtx" else "wolf"
+    target_dir = out_dir / label_short
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path = target_dir / "source_vs_render_surface.png"
+    slices = data.render_slices
+    # Representative region: first render visit slice; source frame from the
+    # same observed region, else the first valid source frame.
+    rep_region = int(slices[0]["region"]) if slices else int(data.world["regions"][0]["id"])
+    rep_render_idx = (
+        (slices[0]["start"] + slices[0]["end"] - 1) // 2 if slices else 0
+    )
+    rep_render_idx = min(max(rep_render_idx, 0), len(data.render_crops) - 1)
+    source_indices = data.region_frames.get(rep_region, [])
+    if source_indices:
+        rep_source_idx = source_indices[len(source_indices) // 2]
+    else:
+        rep_source_idx = next(
+            (i for i, r in enumerate(data.chronology) if r != 0xFFFF), 0
+        )
+        rep_source_idx = min(rep_source_idx, len(data.source_crops) - 1)
+    src = data.source_crops[rep_source_idx]
+    ren = data.render_crops[rep_render_idx]
+
+    font = deterministic_font(13)
+    title_h = 26
+    canvas = Image.new("RGB", (CROP_W * 3, CROP_H + title_h), (22, 24, 28))
+    draw = ImageDraw.Draw(canvas)
+    draw.text(
+        (6, 5),
+        f"{label_short}: source frame {rep_source_idx + 1} (region {rep_region}) | "
+        f"render frame {rep_render_idx} | wall/floor 2x2 detail",
+        fill=(230, 232, 236),
+        font=font,
+    )
+    canvas.paste(Image.fromarray(src), (0, title_h))
+    canvas.paste(Image.fromarray(ren), (CROP_W, title_h))
+    detail = Image.new("RGB", (CROP_W, CROP_H), (22, 24, 28))
+    # 2x2: source wall, render wall; source floor, render floor.
+    detail.paste(crate_detail(src, 0.20, 0.80, 0.22, 0.68), (0, 0))
+    detail.paste(crate_detail(ren, 0.20, 0.80, 0.22, 0.68), (160, 0))
+    detail.paste(crate_detail(src, 0.15, 0.85, 0.70, 1.0), (0, 90))
+    detail.paste(crate_detail(ren, 0.15, 0.85, 0.70, 1.0), (160, 90))
+    canvas.paste(detail, (CROP_W * 2, title_h))
+    d = ImageDraw.Draw(canvas)
+    for x, text in ((4, "source crop"), (CROP_W + 4, "render crop"), (CROP_W * 2 + 4, "wall S/R top, floor S/R bottom")):
+        d.rectangle((x, title_h + 2, x + 148, title_h + 17), fill=(22, 24, 28))
+        d.text((x + 2, title_h + 2), text, fill=(235, 235, 235), font=deterministic_font(10))
+    canvas.save(path)
+    return {
+        "path": str(path),
+        "source_frame": rep_source_idx,
+        "render_frame": rep_render_idx,
+        "region": rep_region,
+        "bytes": path.stat().st_size,
+    }
+
+
+def build_checks(
+    inputs: dict[str, dict],
+    baseline: dict[str, dict],
+    controls: dict,
+) -> list[dict]:
+    checks: list[dict] = []
+
+    def check(label: str, ok: bool, detail: str = "") -> None:
+        checks.append({"label": label, "ok": bool(ok), "detail": detail})
+
+    margin = THRESHOLDS["control_margin"]
+    for label, inp in inputs.items():
+        res = baseline[label]
+        bm = inp.get("build_manifest") or {}
+        arts = bm.get("artifacts") or {}
+        bundle_art = arts.get("bundle") or {}
+        clip_art = arts.get("clip") or {}
+        if bundle_art.get("sha256"):
+            bundle_ok = bundle_art.get("sha256") == inp["bundle_sha256"]
+            bundle_detail = (
+                f"bundle={inp['bundle_sha256'][:16]} "
+                f"manifest={str(bundle_art.get('sha256'))[:16]}"
+            )
+        elif inp.get("build_manifest") is None:
+            bundle_ok = True
+            bundle_detail = f"no build manifest; bundle sha recorded {inp['bundle_sha256'][:16]}"
+        else:
+            bundle_ok = False
+            bundle_detail = "build manifest has no bundle sha256 artifact"
+        check(f"{label}: bundle sha256 matches build manifest", bundle_ok, bundle_detail)
+        clip_ok = (
+            bm is not None
+            and bool(clip_art.get("sha256"))
+            and clip_art.get("sha256") == inp["clip_sha256"]
+        )
+        # The clip may be the shipped out/ copy of the build manifest clip:
+        # if build manifest clip differs, fall back to checking the play
+        # manifest bundle/source binding.
+        play_manifest = inp.get("play_manifest") or {}
+        clip_detail = f"clip={inp['clip_sha256'][:16]} manifest={str(clip_art.get('sha256'))[:16]}"
+        if bm is not None and clip_art.get("sha256"):
+            check(f"{label}: clip sha256 matches build manifest", clip_ok, clip_detail)
+        else:
+            check(
+                f"{label}: clip sha256 recorded (no manifest clip sha)",
+                True,
+                f"clip={inp['clip_sha256'][:16]}",
+            )
+        report_world_digest = ((inp.get("report") or {}).get("observed_world") or {}).get(
+            "world_digest"
+        )
+        check(
+            f"{label}: observed/world section digest matches world report",
+            report_world_digest == inp["section_world_sha256"],
+            f"section={inp['section_world_sha256'][:16]} report={str(report_world_digest)[:16]}",
+        )
+        report_ok = valid_report(inp.get("report") or {})
+        diag_ok = valid_diagnostics(inp.get("diagnostics") or {})
+        check(
+            f"{label}: world report and diagnostics schema valid",
+            report_ok and diag_ok,
+            f"world={((inp.get('report') or {}).get('schema'))} "
+            f"observed_world={(inp.get('report') or {}).get('observed_world', {}).get('schema')} "
+            f"diagnostics={((inp.get('diagnostics') or {}).get('schema'))}",
+        )
+        check(
+            f"{label}: valid source frame coverage > {THRESHOLDS['coverage_min']:.2f}",
+            bool(res["coverage"]["coverage_ok"]),
+            f"valid={res['coverage']['valid_frames']}/{res['coverage']['frame_count']} "
+            f"({res['coverage']['valid_fraction']:.3f})",
+        )
+        source_digest_expected = inp["cache"].get("manifest_source_digest_expected")
+        source_ok = (source_digest_expected is None) or (
+            res["source_digest"] == source_digest_expected
+        )
+        check(
+            f"{label}: source digest consistent with build manifest",
+            source_ok,
+            f"report={str(res['source_digest'])[:16]} "
+            f"manifest={str(source_digest_expected)[:16]}",
+        )
+        prov = res["objects"]["provenance"]
+        check(
+            f"{label}: provenance honesty recorded without overclaim",
+            prov["invalid_observed_provenance"] == 0
+            and prov["baseline_honesty_fraction"] == 0.0,
+            f"honesty_fraction={prov['honesty_fraction']:.3f} "
+            f"origin={prov.get('origin_counts')} producer={prov.get('producer_counts')} "
+            f"gap={prov['honesty_gap']:.3f}",
+        )
+        obs = res["objects"]["observer_mask"]
+        check(
+            f"{label}: observer mask honesty reported",
+            bool(obs["present"])
+            and obs["mask_file_coverage"] >= 0.5
+            and obs["bottom_band_world_leak"] <= THRESHOLDS["observer_bottom_leak_max"]
+            and obs["crop_observer_fraction"] <= THRESHOLDS["observer_crop_observer_max"],
+            f"present={obs['present']} coverage={obs['mask_file_coverage']:.2f} "
+            f"crop_observer={obs['crop_observer_fraction']} "
+            f"bottom_leak={obs['bottom_band_world_leak']} honest={obs['honest']}",
+        )
+
+    # Determinism check is filled by main; structural checks here cover
+    # controls.
+    for label in ("q2_rtx", "wolf3d"):
+        matched = baseline[label]["score"]["overall"]
+        negative_controls = {
+            "video_swap_q2_render_vs_wolf_source": controls["video_swap"][
+                "q2_render_vs_wolf_source"
+            ]["overall"],
+            "video_swap_wolf_render_vs_q2_source": controls["video_swap"][
+                "wolf_render_vs_q2_source"
+            ]["overall"],
+            "frame_shuffle": controls["frame_shuffle"][label]["overall"],
+            "tile_shuffle": controls["tile_shuffle"][label]["overall"],
+            "static_source": controls["static_source"][label]["overall"],
+        }
+        max_name = max(negative_controls, key=lambda k: negative_controls[k])
+        max_val = negative_controls[max_name]
+        worst_margin = matched - max_val
+        check(
+            f"{label}: matched overall beats all negative controls by >= {margin:.2f}",
+            worst_margin >= margin - 1e-9,
+            f"matched={matched:.4f} worst={max_name}={max_val:.4f} margin={worst_margin:.4f}",
+        )
+        generic = controls["generic_closure"][label]
+        actual_level = baseline[label]["level_score"]["score"]
+        generic_level = generic["level_score"]["score"]
+        level_margin = actual_level - generic_level
+        structural_fallback = bool(generic["structural_failure"])
+        ok = (level_margin >= margin - 1e-9) or structural_fallback
+        check(
+            f"{label}: generic cyclic 8-chamber closure baseline rejected",
+            ok,
+            f"actual_level={actual_level:.4f} generic_level={generic_level:.4f} "
+            f"level_margin={level_margin:.4f} "
+            f"structural_failure={structural_fallback}",
+        )
+    return checks
+
+
+def build_summary(report: dict) -> str:
+    lines = []
+    lines.append("# Source fidelity report (F0.2)")
+    lines.append("")
+    lines.append(f"- schema: `{report['schema']}`")
+    lines.append(f"- pass: **{str(report['pass']).lower()}**")
+    lines.append(f"- weights+thresholds digest: `{report['weights_digest']}`")
+    lines.append(
+        f"- frozen control margin: {report['thresholds']['control_margin']:.2f}; "
+        f"coverage min: {report['thresholds']['coverage_min']:.2f}"
+    )
+    lines.append("")
+    lines.append("## Baseline worlds")
+    lines.append("")
+    lines.append(
+        "| world | overall | gap | level | surface | objects | coverage | honesty | world digest |"
+    )
+    lines.append("|---|---|---|---|---|---|---|---|---|")
+    for label in ("q2_rtx", "wolf3d"):
+        w = report["worlds"][label]
+        lines.append(
+            f"| {label} | {w['score']['overall']:.4f} | {w['score']['baseline_gap']:.4f} | "
+            f"{w['score']['level']['score']:.4f} | {w['score']['surface']['score']:.4f} | "
+            f"{w['score']['objects']['score']:.4f} | "
+            f"{w['coverage']['valid_fraction']:.3f} | "
+            f"{w['objects']['provenance']['honesty_fraction']:.3f} | "
+            f"`{w['world_digest'][:16]}` |"
+        )
+    lines.append("")
+    lines.append("## Component scores")
+    lines.append("")
+    for label in ("q2_rtx", "wolf3d"):
+        w = report["worlds"][label]
+        lines.append(f"### {label}")
+        lines.append("")
+        lines.append("Level components:")
+        for k, v in w["level_score"]["components"].items():
+            lines.append(f"- {k}: {v:.4f} (weight {w['level_score']['weights'][k]:.2f})")
+        lines.append("")
+        lines.append("Surface components:")
+        for k, v in w["score"]["surface"]["components"].items():
+            lines.append(f"- {k}: {v:.4f} (weight {w['score']['surface']['weights'][k]:.2f})")
+        lines.append("")
+        lines.append("Object components:")
+        for k, v in w["score"]["objects"]["components"].items():
+            lines.append(f"- {k}: {v:.4f} (weight {w['score']['objects']['weights'][k]:.2f})")
+        lines.append("")
+        lines.append(
+            f"Key level metrics: graph jaccard {w['level']['closure_graph']['jaccard']:.4f}, "
+            f"edge precision {w['level']['closure_graph']['precision']:.4f}, "
+            f"recall {w['level']['closure_graph']['recall']:.4f}, "
+            f"chronology top1 {w['level']['chronology']['fit_top1_hit']:.4f}, "
+            f"top4-contact {w['level']['chronology']['fit_top4_contact_hit']:.4f}, "
+            f"NLL {w['level']['chronology']['fit_nll']:.4f}, "
+            f"perplexity {w['level']['chronology']['fit_perplexity']:.3f}, "
+            f"skill {w['level']['chronology']['chronology_skill_over_order0']:.4f}, "
+            f"source transition entropy "
+            f"{w['level']['chronology']['source_conditional_transition_entropy_bits']:.4f} bits."
+        )
+        lines.append(
+            f"Key surface metrics: detail src/ren "
+            f"{w['surface']['global']['source']['detail_norm']:.4f}/"
+            f"{w['surface']['global']['render']['detail_norm']:.4f}, "
+            f"hf src/ren {w['surface']['global']['source']['fft_hf_ratio']:.4f}/"
+            f"{w['surface']['global']['render']['fft_hf_ratio']:.4f}, "
+            f"orientation BC {w['surface']['global']['orientation_bc']:.4f}, "
+            f"chroma L1 {w['surface']['global']['chroma_l1']:.4f}, "
+            f"luma L1 {w['surface']['global']['luma_l1']:.4f}, "
+            f"form agreement {w['surface']['form_agreement']:.4f}."
+        )
+        lines.append(
+            f"Key object metrics: world features {w['objects']['closure']['total_world_features']}, "
+            f"detection precision {w['objects']['detection_global']['precision']:.4f}, "
+            f"recall {w['objects']['detection_global']['recall']:.4f}, "
+            f"anchor MAE {w['objects']['detection_global']['anchor_mae']:.4f}, "
+            f"extent log error {w['objects']['detection_global']['extent_log_error']:.4f}, "
+            f"support agreement {w['objects']['detection_global']['support_agreement']:.4f}, "
+            f"closure recall component {w['objects']['closure']['closure_recall_component']:.4f}, "
+            f"duplication {w['objects']['closure']['duplication_rate']:.4f}, "
+            f"render density similarity {w['objects']['render_density_similarity']:.4f}."
+        )
+        lines.append("")
+    lines.append("## Controls")
+    lines.append("")
+    lines.append(
+        "| control | target/source | overall | level | surface | objects | margin vs matched |"
+    )
+    lines.append("|---|---|---|---|---|---|---|")
+    for name, c in report["controls"]["video_swap"].items():
+        matched = report["worlds"][c["target_world"]]["score"]["overall"]
+        lines.append(
+            f"| video_swap | {c['target_world']} / {c['source_world']} | {c['overall']:.4f} | "
+            f"{c['level_score']['score']:.4f} | {c['surface_score']['score']:.4f} | "
+            f"{c['object_score']['score']:.4f} | {matched - c['overall']:.4f} |"
+        )
+    for kind in ("frame_shuffle", "tile_shuffle", "static_source"):
+        for label, c in report["controls"][kind].items():
+            matched = report["worlds"][label]["score"]["overall"]
+            lines.append(
+                f"| {kind} | {label} | {c['overall']:.4f} | {c['level_score']['score']:.4f} | "
+                f"{c['surface_score']['score']:.4f} | {c['object_score']['score']:.4f} | "
+                f"{matched - c['overall']:.4f} |"
+            )
+    for label, c in report["controls"]["generic_closure"].items():
+        matched = report["worlds"][label]["level_score"]["score"]
+        lines.append(
+            f"| generic_closure (level only) | {label} | {c['level_score']['score']:.4f} | "
+            f"{c['level_score']['score']:.4f} | - | - | {matched - c['level_score']['score']:.4f} |"
+        )
+    lines.append("")
+    lines.append("## Checks")
+    lines.append("")
+    for chk in report["checks"]:
+        lines.append(
+            f"- [{'ok' if chk['ok'] else 'FAIL'}] {chk['label']}"
+            + (f" — {chk['detail']}" if chk["detail"] else "")
+        )
+    lines.append("")
+    lines.append("## Evidence")
+    lines.append("")
+    lines.append(f"- JSON: `{report['evidence']['report']}`")
+    lines.append(f"- summary: `{report['evidence']['summary']}`")
+    for label, sheet in report["evidence"]["sheets"].items():
+        if sheet:
+            lines.append(f"- {label} surface sheet: `{sheet['path']}`")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--q2", default=str(DEFAULT_Q2))
+    parser.add_argument("--wolf", default=str(DEFAULT_WOLF))
+    parser.add_argument("--q2-clip", default=str(DEFAULT_Q2_CLIP))
+    parser.add_argument("--wolf-clip", default=str(DEFAULT_WOLF_CLIP))
+    parser.add_argument("--out-dir", default=str(DEFAULT_OUT))
+    parser.add_argument("--work-dir", default=str(DEFAULT_WORK))
+    parser.add_argument("--report", default=None)
+    parser.add_argument("--no-sheets", action="store_true")
+    args = parser.parse_args()
+
+    t_start = time.perf_counter()
+    out_dir = Path(args.out_dir)
+    work_dir = Path(args.work_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    report_path = Path(args.report) if args.report else out_dir / "source_fidelity.json"
+    summary_path = out_dir / "summary.md"
+
+    specs = [
+        ("q2_rtx", Path(args.q2), Path(args.q2_clip)),
+        ("wolf3d", Path(args.wolf), Path(args.wolf_clip)),
+    ]
+    inputs: dict[str, dict] = {}
+    for label, bundle, clip in specs:
+        inputs[label] = collect_inputs(label, bundle, clip, work_dir)
+
+    world_data: dict[str, WorldData] = {}
+    baseline: dict[str, dict] = {}
+    for label, _bundle, _clip in specs:
+        data = WorldData(label, inputs[label])
+        world_data[label] = data
+        baseline[label] = evaluate_world(data, no_sheets=args.no_sheets)
+
+    t_controls = time.perf_counter()
+    controls = evaluate_controls(world_data, baseline)
+    controls_secs = time.perf_counter() - t_controls
+
+    sheets: dict[str, dict | None] = {}
+    for label, data in world_data.items():
+        if args.no_sheets:
+            sheets[label] = None
+        else:
+            sheets[label] = write_surface_sheet(data, baseline[label], out_dir)
+
+    # Deterministic repeat of scoring on cached arrays.
+    repeat_payload = {}
+    for label in ("q2_rtx", "wolf3d"):
+        data = world_data[label]
+        level = level_metrics(data.world, data.diag, data.trace, data.chronology)
+        so = score_world_surface_and_objects(
+            data,
+            data.source_metrics,
+            data.region_frames,
+            data.world,
+            data.chronology,
+            detection_mode="original",
+        )
+        combined = combine_scores(
+            level,
+            so["surface_scores"],
+            so["form"]["agreement"],
+            so["objects"]["scores"],
+        )
+        repeat_payload[label] = {
+            "overall": combined["overall"],
+            "level_score": combined["level"],
+            "surface_score": combined["surface"],
+            "object_score": combined["objects"],
+        }
+    repeat_digest = canonical_digest(clean(repeat_payload))
+    first_payload = {}
+    for label in ("q2_rtx", "wolf3d"):
+        w = baseline[label]
+        first_payload[label] = {
+            "overall": w["score"]["overall"],
+            "level_score": w["level_score"],
+            "surface_score": w["surface_score"],
+            "object_score": w["object_score"],
+        }
+    repeat_compare = canonical_digest(clean(first_payload)) == repeat_digest
+    deterministic_ok = repeat_compare
+
+    # Report skeleton; checks need baseline+controls and evidence path.
+    report = {
+        "schema": SCHEMA,
+        "harness": {
+            "script": "scripts/source_fidelity_gate.py",
+            "version": "1",
+            "python": sys.version.split()[0],
+            "numpy": np.__version__,
+            "pillow": Image.__version__,
+            "crop_box": list(CROP_BOX),
+            "crop_size": [CROP_W, CROP_H],
+            "warmup_frames": WARMUP_FRAMES,
+            "source_chronology_stride": "max(1, len(source_frames)//len(chronology))",
+            "no_log_parsing": True,
+        },
+        "weights": WEIGHTS,
+        "thresholds": THRESHOLDS,
+        "weights_digest": weights_digest(),
+        "worlds": baseline,
+        "controls": controls,
+        "determinism": {
+            "ok": deterministic_ok,
+            "cached_scoring_digest": repeat_digest,
+            "repeat_digest": canonical_digest(clean(first_payload)),
+            "method": "same scoring functions rerun on cached frame metrics/arrays",
+        },
+        "evidence": {
+            "report": str(report_path),
+            "summary": str(summary_path),
+            "sheets": sheets,
+        },
+    }
+    checks = build_checks(inputs, baseline, controls)
+    checks.append(
+        {
+            "label": "deterministic scoring repeat",
+            "ok": deterministic_ok,
+            "detail": f"digest={repeat_digest[:16]} repeat_match={deterministic_ok}",
+        }
+    )
+    if not args.no_sheets:
+        for label, sheet in sheets.items():
+            checks.append(
+                {
+                    "label": f"{label}: source_vs_render_surface sheet written",
+                    "ok": bool(sheet)
+                    and Path(sheet["path"]).exists()
+                    and Path(sheet["path"]).stat().st_size > 10_000,
+                    "detail": f"{Path(sheet['path']).name} bytes={sheet['bytes']}"
+                    if sheet
+                    else "sheet not generated",
+                }
+            )
+    # Add honest baseline gap check/report line (always records the gap).
+    gaps = {label: baseline[label]["score"]["baseline_gap"] for label in baseline}
+    checks.append(
+        {
+            "label": "honest baseline fidelity gap recorded",
+            "ok": all(isinstance(v, float) and v >= 0.0 for v in gaps.values()),
+            "detail": " ".join(f"{k} gap_to_ideal={v:.4f}" for k, v in gaps.items()),
+        }
+    )
+    report["checks"] = checks
+    report["pass"] = all(chk["ok"] for chk in checks)
+    report["baseline_gap"] = gaps
+    report["timing"] = {
+        "total_s": round(time.perf_counter() - t_start, 3),
+        "controls_s": round(controls_secs, 3),
+        "world_internal": {
+            label: baseline[label].get("timing_internal", {}) for label in baseline
+        },
+    }
+    # Remove per-world internal timings from deterministic JSON? Keep timing
+    # out of the hashed/deterministic report body (runtime is printed only).
+    for label in baseline:
+        baseline[label].pop("timing_internal", None)
+    report.pop("timing", None)
+    clean_report = clean(report)
+    report_path.write_text(json.dumps(clean_report, indent=2, sort_keys=True) + "\n")
+    summary_path.write_text(build_summary(clean_report))
+    elapsed = time.perf_counter() - t_start
+
+    # Concise stdout summary.
+    print(f"source-fidelity gate: pass={clean_report['pass']} elapsed={elapsed:.2f}s")
+    for label in ("q2_rtx", "wolf3d"):
+        w = clean_report["worlds"][label]
+        print(
+            f"  {label}: overall={w['score']['overall']:.4f} gap={w['score']['baseline_gap']:.4f} "
+            f"level={w['score']['level']['score']:.4f} "
+            f"surface={w['score']['surface']['score']:.4f} "
+            f"objects={w['score']['objects']['score']:.4f} "
+            f"[{w['score']['level']['components']}]"
+        )
+        print(
+            f"    surface={w['score']['surface']['components']} objects={w['score']['objects']['components']}"
+        )
+    print("  controls:")
+    for kind in ("video_swap", "frame_shuffle", "tile_shuffle", "static_source"):
+        for name, c in clean_report["controls"][kind].items():
+            print(f"    {kind}/{name}: overall={c['overall']:.4f}")
+    for label, c in clean_report["controls"]["generic_closure"].items():
+        print(
+            f"    generic_closure/{label}: level={c['level_score']['score']:.4f} "
+            f"structural_failure={c['structural_failure']}"
+        )
+    print("  checks:")
+    for chk in clean_report["checks"]:
+        print(f"    [{'ok' if chk['ok'] else 'FAIL'}] {chk['label']} — {chk['detail']}")
+    return 0 if clean_report["pass"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

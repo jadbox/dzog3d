@@ -181,7 +181,7 @@ attested measurement.
   8/8, conformance 25/25, diversity 35/35, lawful 33/33, single-world 9/9,
   observer 18/18, D1 21/21) and storage 1.7 GiB; Rheo `inspect_media` visual
   audit + copied pairs in `visual_audit_2026-12-17.md`.
-- [ ] **F0.2 — Source-fidelity report and gate.** Add
+- [x] **F0.2 — Source-fidelity report and gate.** Add
   `scripts/source_fidelity_gate.py` producing `rheo-source-fidelity/1` JSON,
   wired into `qa.py gates`, measuring source vs world/render on **held-out**
   source frames/windows and matched observed poses/regions:
@@ -200,6 +200,25 @@ attested measurement.
     tables and source/render crop sheets (including the three-axis visual audit:
     surfaces/materials, objects, level structure). Thresholds are frozen with
     the F0 baseline report and not moved mid-plan.
+  **Evidence (2026-12-17):** `scripts/source_fidelity_gate.py` (3,508 lines,
+  numpy+PIL only, cached/verified reports, no renders/log parsing, ~8 s warm)
+  wired into `qa.py STANDARD_GATES`; frozen weights/thresholds digest
+  `9ea2d890b82e…`; report `source_fidelity.json` 24/24 checks PASS, summary +
+  source/render surface sheets under `/mnt/storage/opencode/source_fidelity/`
+  (`f0_2_baseline` copy preserved). Frozen baseline scores: Q2 overall
+  `0.4926` / gap `0.5074` (level `0.3207`, surface `0.6348`, objects `0.5271`,
+  coverage 0.717); Wolf `0.4467` / gap `0.5533` (level `0.1916`, surface
+  `0.6541`, objects `0.5025`, coverage 0.953); provenance honesty `0.0` both
+  (baseline bug). Controls rejected by ≥0.01 margin: video swap Q2/Wolf
+  `0.4088` / Wolf/Q2 `0.4270`; frame shuffle `0.4707` / `0.4348`; tile shuffle
+  `0.4685` / `0.4160`; static source `0.4700` / `0.3620`; generic 8-chamber
+  cyclic closure level `0.2906` / `0.1546`, both below actual level scores
+  (`0.3207` / `0.1916`) with structural failure; deterministic scoring repeat
+  `66d7873391f9…` matches. Key baseline gaps: Q2 graph Jaccard 0.127,
+  chronology skill 0.046, HF detail sim 0.240, chroma sim 0.316, form
+  agreement 0.571, detection precision 0.179; Wolf graph Jaccard 0.127,
+  chronology skill 0.050, sky match 0.0, HF detail sim 0.143, form agreement
+  0.867.
 - [x] **F0.3 — One record schema (`rheo-observed-world/2`).** Promote
   `ObservedWorld` into the single record carrying:
   - `WorldRegion`: support surfaces/patches, measured extents/aspect/floor/

@@ -32,6 +32,7 @@ STANDARD_GATES = [
     "lawful_projection_gate.py",
     "single_world_gate.py",
     "world_diversity_gate.py",
+    "source_fidelity_gate.py",
 ]
 
 
