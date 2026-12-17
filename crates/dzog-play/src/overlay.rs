@@ -872,6 +872,23 @@ fn draw_classic_face(pixels: &mut [u8], x0: i32, y0: i32, size: i32, ratio: f32,
 /// Alpha-composite the rasterized HUD over a finished frame. Used after
 /// palette quantisation so dithering never touches text.
 pub fn composite(frame: &mut [u8], width: u32, height: u32, hud: &[u8], x0: u32, y0: u32) {
+    composite_scaled(frame, width, height, hud, x0, y0, 1.0);
+}
+
+/// Alpha-composite the HUD with a process-derived overlay opacity in `[0, 1]`.
+pub fn composite_scaled(
+    frame: &mut [u8],
+    width: u32,
+    height: u32,
+    hud: &[u8],
+    x0: u32,
+    y0: u32,
+    opacity: f32,
+) {
+    let opacity = opacity.clamp(0.0, 1.0);
+    if opacity <= 0.0 {
+        return;
+    }
     for y in 0..HEIGHT {
         let fy = y0 + y;
         if fy >= height {
@@ -883,7 +900,7 @@ pub fn composite(frame: &mut [u8], width: u32, height: u32, hud: &[u8], x0: u32,
                 break;
             }
             let src = ((y * WIDTH + x) * 4) as usize;
-            let alpha = hud[src + 3] as u32;
+            let alpha = ((hud[src + 3] as f32) * opacity).round() as u32;
             if alpha == 0 {
                 continue;
             }

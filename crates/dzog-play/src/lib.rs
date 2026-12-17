@@ -9,6 +9,7 @@ pub mod nav;
 pub mod overlay;
 pub mod play;
 pub mod play_window;
+pub mod presentation;
 pub mod process_runtime;
 pub mod scene_runtime;
 pub mod synth;

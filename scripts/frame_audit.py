@@ -116,6 +116,10 @@ def structured_walk(trace_path, manifest_path):
         }
         if raw.get("floor") is not None:
             out["floor"] = float(raw["floor"])
+        if raw.get("scene_floor") is not None:
+            out["scene_floor"] = float(raw["scene_floor"])
+        if raw.get("scene_floor_source") is not None:
+            out["scene_floor_source"] = str(raw["scene_floor_source"])
         return out
 
     if trace_path.exists():
@@ -225,7 +229,13 @@ def main():
     print(f"  scene camera: {camera.get('position')} fov {camera.get('fov_deg')}")
     datum = scene.get("floor")
     authored_floor = float(scene.get("floor_scene", room["min"][1]))
+    # An explicit bundle datum is authoritative. When the bundle authored no
+    # datum (unfolded bundles whose room min carries a completion margin), the
+    # runtime's shared measured/support floor datum is authoritative and is
+    # carried in the structured walk summary; raw room.min is only the legacy
+    # fallback for old players without a structured summary.
     scene_floor = float(datum) if datum is not None else authored_floor
+    scene_floor_source = "bundle" if datum is not None else "room_min"
     scene_camera = list(camera.get("position", [0.0, 0.0, 0.0]))
     if datum is not None:
         shift = scene_floor - authored_floor
@@ -275,6 +285,13 @@ def main():
 
     rc, walk, text = run_walk()
     check(rc == 0, "walk process", f"exit {rc}")
+    if datum is None and walk.get("scene_floor") is not None:
+        scene_floor = float(walk["scene_floor"])
+        scene_floor_source = str(walk.get("scene_floor_source", "runtime"))
+        print(
+            f"  scene datum: floor {scene_floor:.3f} "
+            f"(source {scene_floor_source}, no authored datum)"
+        )
     if walk:
         reached = walk.get("reached")
         reached_text = str(reached).lower() if isinstance(reached, bool) else reached
@@ -290,7 +307,8 @@ def main():
         check(
             residual <= FLOOR_TOL,
             "scene floor = walk floor",
-            f"scene {scene_floor:.3f} walk {walk_floor:.3f} residual {residual:.3f} m",
+            f"scene {scene_floor:.3f} walk {walk_floor:.3f} residual {residual:.3f} m "
+            f"({scene_floor_source})",
         )
 
     if walk:

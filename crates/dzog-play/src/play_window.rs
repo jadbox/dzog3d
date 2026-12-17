@@ -286,6 +286,33 @@ impl ApplicationHandler for App {
     }
 }
 
+fn log_runtime_diagnostics(runtime: &crate::scene_runtime::SceneRuntime) {
+    if let Some(diagnostics) = runtime.route_closure_diagnostics() {
+        if let (Some(route), Some(closure)) = (
+            diagnostics.get("route"),
+            diagnostics.get("closure"),
+        ) {
+            eprintln!(
+                "window route: {} stops across {}/{} biome regions, {} portals, {} features, digest {}",
+                route["stops"],
+                route["distinct_regions"],
+                route["biome_regions"],
+                route["portals"],
+                route["features"],
+                route["digest"].as_str().unwrap_or("").chars().take(12).collect::<String>(),
+            );
+            eprintln!(
+                "window closure: {} chambers, {} edges, {} branches, {} loops, digest {}",
+                closure["chambers"],
+                closure["edges"],
+                closure["branches"],
+                closure["loops"],
+                closure["digest"].as_str().unwrap_or("").chars().take(12).collect::<String>(),
+            );
+        }
+    }
+}
+
 #[derive(Default)]
 struct Keys {
     forward: bool,
@@ -329,6 +356,9 @@ struct WindowState {
     clock: FrameClock,
     /// One runtime process channel (world + observer-attached/free layers).
     processes: crate::process_runtime::ProcessTimeline,
+    runtime_layers: crate::presentation::RuntimeLayerIds,
+    style: Option<crate::play::StyleData>,
+    carrier: crate::scene_runtime::ObservedCarrier,
     walk_speed: f32,
     walk_speed_override: Option<f32>,
     stream_step: Option<f32>,
@@ -743,18 +773,21 @@ impl WindowState {
         surface.configure(&device, &config);
         let runtime =
             crate::scene_runtime::window_scene_runtime(&options.bundle, Some(authored.clone()))?;
+        log_runtime_diagnostics(&runtime);
         let crate::scene_runtime::SceneRuntime {
             scene: _,
             observed,
             mesh: mesh_carrier,
             density,
             support: runtime_support,
-            field_texture: _,
+            field_texture,
             seed: _,
             frame_scale,
             carrier,
             walk_cell: _,
             bundle: _,
+            scene_floor: _,
+            scene_floor_source: _,
             processes: process_timeline,
         } = runtime;
         let (gi_dims, optics_dims, scatter_dims, local_dims) =
@@ -772,11 +805,24 @@ impl WindowState {
         // from any angle. When present it replaces both the density march
         // and the GPU witness warp, which fit observed views and melt off
         // them (measured: window W-walk clean at spawn, melted by x=1.0).
+        let applied_carrier = crate::scene_runtime::apply_common_presentation(
+            &mut renderer,
+            &queue,
+            carrier,
+            &observed,
+            field_texture.as_ref(),
+        );
         let mesh_geometry = mesh_carrier.map(|carrier| carrier.geometry);
         if mesh_geometry.is_none()
             && let Some(grid) = density.as_ref()
         {
-            grid.upload(&mut renderer, &device, &queue, "window");
+            crate::scene_runtime::upload_runtime_density(
+                &mut renderer,
+                &device,
+                &queue,
+                grid,
+                "window",
+            );
         }
         let overlay = Overlay::new(&device, format);
         let mut world_scene = None;
@@ -873,11 +919,9 @@ impl WindowState {
             initial_stream_path = path;
         }
         // Witness-warp appearance on the mesh carrier (see play.rs): the same
-        // observed-depth carrier decision as the headless path.
-        let witness_mesh = has_mesh && carrier.witness_warp;
-        if witness_mesh {
-            crate::play::upload_witness_views(&mut renderer, &queue, &observed.views);
-        }
+        // observed-depth carrier decision as the headless path, applied by
+        // `apply_common_presentation`.
+        let witness_mesh = has_mesh && applied_carrier.witness_warp;
         // Spawn at the first observed view, in its own convention. The
         // authored seed camera sits at eye height in the room frame and
         // looks out of the density grid (measured: uniform grey at spawn
@@ -945,6 +989,9 @@ impl WindowState {
             started: std::time::Instant::now(),
             clock: FrameClock::new(options.fps),
             processes: process_timeline,
+            runtime_layers: crate::presentation::RuntimeLayerIds::default(),
+            style: style.clone(),
+            carrier: applied_carrier,
             stream_step,
             stream_min_z,
             stream_offset: 0.0,
@@ -1020,7 +1067,8 @@ impl WindowState {
             padded,
             _instance: instance,
         };
-        state.ingest_runtime_processes(style.as_ref());
+        state.ingest_runtime_processes();
+        state.upload_runtime_billboards();
         if std::env::var("RHEO_WARP_DEBUG").is_ok() {
             eprintln!(
                 "window spawn: camera pos {:?} yaw {:.3} pitch {:.3} fov {:.2} actor {}",
@@ -1546,39 +1594,87 @@ impl WindowState {
                 }
             }
         }
+        if let Err(error) = crate::presentation::refresh_runtime_layers(
+            &mut self.processes,
+            &self.runtime_layers,
+            self.style.as_ref(),
+            self.actor.as_ref(),
+            &self.interactables,
+        ) {
+            eprintln!("window process layer refresh: {error}");
+        }
+        let presentation = crate::presentation::PresentationFrame::compose(&self.processes);
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         if let Some(actor) = self.actor.as_ref() {
-            let mut dynamic = if self.first_person {
-                Vec::new()
-            } else {
-                vec![actor.capsule()]
-            };
-            dynamic.extend(
-                self.interactables
-                    .iter()
-                    .filter(|interactable| interactable.visible())
-                    .flat_map(|object| {
-                        object.capsules([0.60, 0.08, 0.06], crate::play::DoorMotion::Slide)
-                    }),
-            );
-            if let Some(combat) = self.combat.as_mut() {
-                let eye = self.scene.camera.position;
-                dynamic.extend(combat.enemy_capsules(eye));
-                dynamic.extend(combat.projectile_capsules());
-                if self.first_person {
-                    dynamic.extend(combat.viewmodel_capsules(actor));
-                } else {
-                    dynamic.extend(combat.weapon_capsules(actor));
+            let mut bound: Vec<(u32, Vec<rheo_dzog_render::room::Capsule>)> = Vec::new();
+            let mut unbound: Vec<rheo_dzog_render::room::Capsule> = Vec::new();
+            if !self.first_person {
+                match self.runtime_layers.actor {
+                    Some(id) => {
+                        let local =
+                            presentation.local_capsules(id, &[actor.capsule()]);
+                        bound.push((id, local));
+                    }
+                    None => unbound.push(actor.capsule()),
                 }
             }
+            for (index, object) in self.interactables.iter().enumerate() {
+                if !object.visible() {
+                    continue;
+                }
+                let capsules = object.capsules([0.60, 0.08, 0.06], crate::play::DoorMotion::Slide);
+                if capsules.is_empty() {
+                    continue;
+                }
+                match self.runtime_layers.interactables.get(index).copied() {
+                    Some(id) => {
+                        let local = presentation.local_capsules(id, &capsules);
+                        bound.push((id, local));
+                    }
+                    None => unbound.extend(capsules),
+                }
+            }
+            if let Some(combat) = self.combat.as_mut() {
+                let eye = self.scene.camera.position;
+                unbound.extend(combat.enemy_capsules(eye));
+                unbound.extend(combat.projectile_capsules());
+                let held = if self.first_person {
+                    combat.viewmodel_capsules(actor)
+                } else {
+                    combat.weapon_capsules(actor)
+                };
+                match self.runtime_layers.held.get(combat.weapon).copied() {
+                    Some(id) if !held.is_empty() => {
+                        let local = presentation.local_capsules(id, &held);
+                        bound.push((id, local));
+                    }
+                    _ => unbound.extend(held),
+                }
+            }
+            let dynamic =
+                crate::presentation::compose_capsules(&presentation, &bound, &unbound);
             self.complex.set_dynamic(&mut level_frame, &dynamic);
         }
-        if self.witness_mesh {
-            let slots =
-                crate::play::witness_slots(&self.observed.views, self.scene.camera.position);
+        if self.carrier.witness_warp || self.mesh_collider.is_some() {
+            let slots = if self.carrier.witness_warp {
+                crate::play::witness_slots(&self.observed.views, self.scene.camera.position)
+            } else {
+                Vec::new()
+            };
             let gauge = self.frame_scale.unwrap_or(1.0);
-            self.renderer
-                .set_witness_slots(&self.queue, &slots, gauge, true, 0.0, false);
+            let support_slack = self
+                .density_grid
+                .as_ref()
+                .map(|grid| grid.voxel * 2.0)
+                .unwrap_or(0.2);
+            self.renderer.set_witness_slots(
+                &self.queue,
+                &slots,
+                gauge,
+                true,
+                support_slack,
+                self.carrier.observed_depth_pass,
+            );
         }
         self.renderer
             .update_with_frame(&self.queue, &self.scene, &level_frame.field)?;
@@ -2095,7 +2191,9 @@ impl WindowState {
                     occlusion_query_set: None,
                     multiview_mask: None,
                 });
-                if std::env::var_os("RHEO_NO_OVERLAY").is_none() {
+                if std::env::var_os("RHEO_NO_OVERLAY").is_none()
+                    && presentation.viewport_opacity(&self.runtime_layers) > 0.0
+                {
                     self.overlay.draw(&mut pass);
                 }
             }
@@ -2286,20 +2384,30 @@ impl WindowState {
 
     fn load_bundle(&mut self, path: &Path) -> Result<(), String> {
         let runtime = crate::scene_runtime::window_scene_runtime(path, None)?;
+        log_runtime_diagnostics(&runtime);
         let crate::scene_runtime::SceneRuntime {
             mut scene,
             observed,
             mesh: mesh_carrier,
             density,
             support: runtime_support,
-            field_texture: _,
+            field_texture,
             seed: _,
             frame_scale,
             carrier,
             walk_cell: _,
             bundle: _,
+            scene_floor: _,
+            scene_floor_source: _,
             processes: process_timeline,
         } = runtime;
+        let applied_carrier = crate::scene_runtime::apply_common_presentation(
+            &mut self.renderer,
+            &self.queue,
+            carrier,
+            &observed,
+            field_texture.as_ref(),
+        );
         let mut complex = FieldComplex::from_scene_sections(
             &scene,
             FIELD_COMPLEX_RADIUS,
@@ -2338,22 +2446,17 @@ impl WindowState {
         self.support = runtime_support.map(|runtime| (runtime.support, runtime.eye));
         self.observed = observed;
         self.mesh_collider = mesh_collider;
-        self.witness_mesh = has_mesh && carrier.witness_warp;
-        if self.witness_mesh {
-            crate::play::upload_witness_views(
-                &mut self.renderer,
-                &self.queue,
-                &self.observed.views,
-            );
-        }
+        self.witness_mesh = has_mesh && applied_carrier.witness_warp;
+        self.carrier = applied_carrier;
         if has_mesh {
             self.density_grid = density;
         } else {
             if let Some(grid) = density.as_ref() {
-                grid.upload(
+                crate::scene_runtime::upload_runtime_density(
                     &mut self.renderer,
                     &self.device,
                     &self.queue,
+                    grid,
                     "window",
                 );
             }
@@ -2385,67 +2488,44 @@ impl WindowState {
             .then(|| SessionBot::new(self.interactables.len()));
         self.combat = (self.session && self.combat.is_some()).then(|| Combat::new(&self.scene));
         self.processes = process_timeline;
-        let style = crate::play::load_style(path).ok();
-        self.ingest_runtime_processes(style.as_ref());
+        self.style = crate::play::load_style(path).ok();
+        self.runtime_layers = crate::presentation::RuntimeLayerIds::default();
+        self.ingest_runtime_processes();
+        self.upload_runtime_billboards();
         Ok(())
     }
 
-    /// Collapse runtime actor/HUD/viewmodel/interactable/billboard/body-plan
-    /// layers onto the one process normal form. They remain runtime processes:
-    /// never injected into the world seed/pages/GI.
-    fn ingest_runtime_processes(&mut self, style: Option<&crate::play::StyleData>) {
-        let mut next_id = self.processes.next_id();
-        let mut layers = Vec::new();
-        let hud = style.map(|s| &s.hud).cloned().unwrap_or_default();
-        layers.push(crate::process_runtime::hud_process(
-            next_id,
-            &hud,
-            self.config.width,
-            self.config.height,
-            0,
-        ));
-        next_id = next_id.saturating_add(1);
-        if let Some(actor) = self.actor.as_ref() {
-            if let Some(style) = style {
-                for spec in &style.weapons {
-                    layers.push(crate::process_runtime::viewmodel_process(
-                        next_id, actor, spec, 0,
-                    ));
-                    next_id = next_id.saturating_add(1);
-                }
-            }
-            layers.push(crate::process_runtime::actor_process(
-                next_id, actor, 0, 0,
-            ));
-            next_id = next_id.saturating_add(1);
-            layers.push(crate::process_runtime::body_plan_process(
-                next_id,
-                &crate::play::actor_plan(),
-                actor.position,
-                actor.yaw,
-                0,
-            ));
-            next_id = next_id.saturating_add(1);
+    /// Collapse runtime actor/HUD/viewmodel/interactable/billboard/overlay/
+    /// body-plan layers onto the one process normal form, shared with headless.
+    fn ingest_runtime_processes(&mut self) {
+        match crate::presentation::ingest_runtime_layers(
+            &mut self.processes,
+            crate::presentation::RuntimeLayerInputs {
+                style: self.style.as_ref(),
+                actor: self.actor.as_ref(),
+                interactables: &self.interactables,
+                overlay: None,
+                width: self.config.width,
+                height: self.config.height,
+            },
+        ) {
+            Ok(ids) => self.runtime_layers = ids,
+            Err(error) => eprintln!("window process layer: {error}"),
         }
-        for item in &self.interactables {
-            layers.push(crate::process_runtime::interactable_process(
-                next_id, item, 0,
-            ));
-            next_id = next_id.saturating_add(1);
+    }
+
+    fn upload_runtime_billboards(&mut self) {
+        let Some(style) = self.style.as_ref() else {
+            return;
+        };
+        if style.billboards.is_empty() {
+            return;
         }
-        if let Some(style) = style {
-            for board in &style.billboards {
-                layers.push(crate::process_runtime::billboard_process(
-                    next_id, board, 0,
-                ));
-                next_id = next_id.saturating_add(1);
-            }
-        }
-        for record in layers {
-            if let Err(error) = self.processes.ingest(record) {
-                eprintln!("window process layer: {error}");
-            }
-        }
+        let presentation = crate::presentation::PresentationFrame::compose(&self.processes);
+        let sprites =
+            presentation.compose_billboards(style, &self.runtime_layers, &[]);
+        self.renderer
+            .set_billboards(&self.device, &self.queue, &sprites);
     }
 
     fn finish_recording(&mut self) {
@@ -2589,6 +2669,84 @@ mod tests {
         assert!(bundles[0].ends_with("a.rheob"));
         assert!(bundles[1].ends_with("b.rheob"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn window_adapter_shares_carrier_support_density_and_process_digests() {
+        let bytes = crate::scene_runtime::tests::test_bundle();
+        let path = crate::scene_runtime::tests::temp_bundle(&bytes);
+        let headless = crate::scene_runtime::load_headless_runtime(&path).unwrap();
+        let window = crate::scene_runtime::load_window_runtime(&path).unwrap();
+        assert_eq!(headless.scene_digest(), window.scene_digest());
+        assert_eq!(headless.carrier, window.carrier);
+        assert_eq!(headless.effective_carrier(), window.effective_carrier());
+        assert_eq!(headless.density_digest(), window.density_digest());
+        assert_eq!(headless.support_digest(), window.support_digest());
+        assert_eq!(headless.mesh_digest(), window.mesh_digest());
+        assert_eq!(headless.observed_digest(), window.observed_digest());
+        assert_eq!(
+            headless.field_texture_digest(),
+            window.field_texture_digest()
+        );
+        assert_eq!(headless.scene_floor, window.scene_floor);
+        assert_eq!(headless.processes, window.processes);
+        assert_eq!(
+            headless.processes.manifest_json(),
+            window.processes.manifest_json()
+        );
+        assert_eq!(
+            headless.route_closure_diagnostics(),
+            window.route_closure_diagnostics()
+        );
+        // Runtime layers ingested by the window presentation share the same
+        // process normal form and world digest as the headless path.
+        let style = crate::play::load_style(&path).unwrap();
+        let actor = crate::play::SessionActor {
+            position: [0.25, 0.0, -0.25],
+            yaw: 0.4,
+            radius: 0.3,
+            distance: 0.0,
+            speed: 0.0,
+        };
+        let items = vec![Interactable {
+            position: [0.5, 0.0, -0.5],
+            radius: 1.2,
+            action: ActionKind::Pickup,
+            state: 0,
+            span: 0.0,
+        }];
+        let mut h = headless.processes.clone();
+        let mut w = window.processes.clone();
+        let ids_h = crate::presentation::ingest_runtime_layers(
+            &mut h,
+            crate::presentation::RuntimeLayerInputs {
+                style: Some(&style),
+                actor: Some(&actor),
+                interactables: &items,
+                overlay: None,
+                width: 640,
+                height: 360,
+            },
+        )
+        .unwrap();
+        let ids_w = crate::presentation::ingest_runtime_layers(
+            &mut w,
+            crate::presentation::RuntimeLayerInputs {
+                style: Some(&style),
+                actor: Some(&actor),
+                interactables: &items,
+                overlay: None,
+                width: 640,
+                height: 360,
+            },
+        )
+        .unwrap();
+        assert_eq!(ids_h, ids_w);
+        let frame_h = crate::presentation::PresentationFrame::compose(&h);
+        let frame_w = crate::presentation::PresentationFrame::compose(&w);
+        assert_eq!(frame_h.world_digest(), frame_w.world_digest());
+        assert_eq!(frame_h.recorded_json(), frame_w.recorded_json());
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

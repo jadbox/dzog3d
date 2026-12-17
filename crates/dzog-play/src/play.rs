@@ -4148,14 +4148,27 @@ pub(crate) fn reproject_observed(
 /// The rect is normalized to the output frame, so one seed serves every output
 /// size. The overlay is screen-fixed by definition; it must not be rolled with
 /// the world.
+#[cfg(test)]
 fn composite_overlay(frame: &mut [u8], width: usize, height: usize, overlay: &PlayOverlay) {
-    if width == 0 || height == 0 || overlay.width == 0 || overlay.height == 0 {
+    composite_overlay_at(frame, width, height, overlay, overlay.rect, 1.0);
+}
+
+fn composite_overlay_at(
+    frame: &mut [u8],
+    width: usize,
+    height: usize,
+    overlay: &PlayOverlay,
+    rect: [f32; 4],
+    opacity: f32,
+) {
+    let opacity = opacity.clamp(0.0, 1.0);
+    if width == 0 || height == 0 || overlay.width == 0 || overlay.height == 0 || opacity <= 0.0 {
         return;
     }
-    let x0 = (overlay.rect[0] * width as f32).round().clamp(0.0, width as f32) as usize;
-    let y0 = (overlay.rect[1] * height as f32).round().clamp(0.0, height as f32) as usize;
-    let x1 = (overlay.rect[2] * width as f32).round().clamp(0.0, width as f32) as usize;
-    let y1 = (overlay.rect[3] * height as f32).round().clamp(0.0, height as f32) as usize;
+    let x0 = (rect[0] * width as f32).round().clamp(0.0, width as f32) as usize;
+    let y0 = (rect[1] * height as f32).round().clamp(0.0, height as f32) as usize;
+    let x1 = (rect[2] * width as f32).round().clamp(0.0, width as f32) as usize;
+    let y1 = (rect[3] * height as f32).round().clamp(0.0, height as f32) as usize;
     if x1 <= x0 || y1 <= y0 {
         return;
     }
@@ -4170,7 +4183,7 @@ fn composite_overlay(frame: &mut [u8], width: usize, height: usize, overlay: &Pl
                 continue;
             }
             let source = (sy * overlay.width + sx) * 4;
-            let alpha = overlay.rgba[source + 3] as u32;
+            let alpha = ((overlay.rgba[source + 3] as f32) * opacity).round() as u32;
             if alpha == 0 {
                 continue;
             }
@@ -9102,33 +9115,10 @@ fn walk_floor_env() -> Option<(f32, f32)> {
         .map(|floor| (floor[0], floor[1]))
 }
 
-/// Lowest observed-leaf vertex height: the floor datum when a capture's
-/// depth field is flat (no measured floor plane in the depth map).
-fn observed_mesh_floor_y(path: &std::path::Path) -> Option<f32> {
-    let bytes = std::fs::read(path).ok()?;
-    let raw = read_section(&bytes, "evidence/mesh").ok()?;
-    if raw.len() < 14 || (&raw[0..6] != b"DMESH3" && &raw[0..6] != b"DMESH4") {
-        return None;
-    }
-    let vcount = u32::from_le_bytes(raw[6..10].try_into().ok()?) as usize;
-    if raw.len() < 14 + vcount * 36 {
-        return None;
-    }
-    let mut min_y = f32::INFINITY;
-    for i in 0..vcount {
-        let at = 14 + i * 36 + 4;
-        let y = f32::from_le_bytes(raw[at..at + 4].try_into().ok()?);
-        if y.is_finite() {
-            min_y = min_y.min(y);
-        }
-    }
-    min_y.is_finite().then_some(min_y)
-}
-
 /// Measured floor datum from the first observed view carrying dense depth:
 /// bottom-centre depth rays hit the floor below the camera. Returns
 /// `(floor_y, down_sign, eye_height_m)`.
-fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
+pub(crate) fn measured_walk_floor(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
     let v = views
         .iter()
         .find(|v| v.depth_width > 0 && v.depth_height > 0 && !v.depth.is_empty())?;
@@ -9569,6 +9559,8 @@ fn record(
         bundle: _,
         scene: _,
         walk_cell: _,
+        scene_floor: runtime_scene_floor,
+        scene_floor_source: runtime_scene_floor_source,
         processes: mut process_timeline,
     } = runtime;
     let observed_first_pose = runtime_observed
@@ -9659,17 +9651,12 @@ fn record(
         fit_cfg.apply_to_arch_fit(&mut bundle_arch_fit);
     }
     let measured_floor = if options.walk {
-        measured_walk_floor(&observed_field.views).or_else(|| {
-            // Flat/absent depth cannot identify a floor; use the lowest
-            // observed mesh surface as the standing datum for that world.
-            let y = observed_mesh_floor_y(&options.bundle)?;
-            let eye = (y - authored.camera.position[1]).abs();
-            if (0.6..=3.0).contains(&eye) {
-                let down = if y >= authored.camera.position[1] { 1.0 } else { -1.0 };
-                Some((y, down, eye))
-            } else {
-                None
-            }
+        runtime_support.as_ref().map(|runtime| {
+            (
+                runtime.support.floor_y,
+                runtime.support.down_y,
+                runtime.eye,
+            )
         })
     } else {
         None
@@ -9682,6 +9669,8 @@ fn record(
     let mut walk_summary = serde_json::json!({
         "schema": "rheo-walk-summary/1",
         "enabled": options.walk,
+        "scene_floor": runtime_scene_floor,
+        "scene_floor_source": runtime_scene_floor_source,
     });
     if options.walk
         && env_walk_floor.is_none()
@@ -10049,7 +10038,7 @@ fn record(
         gain: f32,
         bg: [f32; 3],
     }
-    let mut density_grid: Option<(Vec<f32>, [f32; 3], [u32; 3], f32, f32)> = None;
+    let mut density_grid: Option<(crate::scene_runtime::DensityGrid, f32)> = None;
     // RHEO_NO_DENSITY: score the mesh carrier (evidence/mesh) headless
     // without the density march shadowing it.
     let density_cfg = &config.config.density;
@@ -10076,13 +10065,7 @@ fn record(
             let cut = split_z as usize * layer * 4;
             let gain = grid.gain_with(density_cfg.gain);
             if density_cfg.bypass != Some(true) {
-                density_grid = Some((
-                    grid.data.clone(),
-                    grid.lo,
-                    dims,
-                    grid.voxel,
-                    gain,
-                ));
+                density_grid = Some((grid, gain));
                 None
             } else {
                 let all_f32 = &grid.data;
@@ -10659,28 +10642,36 @@ fn record(
         flat_depth,
         witness_warp,
         observed_depth_pass,
-    } = if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
-        crate::scene_runtime::ObservedCarrier::default()
-    } else {
-        runtime_carrier
-    };
+    } = crate::scene_runtime::apply_common_presentation(
+        &mut renderer,
+        &queue,
+        runtime_carrier,
+        &observed_field,
+        field_texture_upload.as_ref(),
+    );
     // Display identity is per-frame carrier state: observed-radiance frames
     // are display-referred footage; inferred reflectance frames take the one
     // filmic display curve and linear radiance.
-    if witness_warp {
-        upload_witness_views(&mut renderer, &queue, &observed_field.views);
-    }
-    renderer.set_observed_depth(observed_depth_pass);
     renderer.set_shadow_mask(std::env::var_os("RHEO_SHADOW_MASK").is_some());
     // The fused surface's own quantisation, read from the support the bundle
     // carries: a depth crossing within two cells of the mesh is the same
     // surface, so the crossing (not the quantised mesh) is the hit.
-    let support_slack = density_grid.as_ref().map(|grid| grid.3 * 2.0).unwrap_or(0.2);
-    if let Some((cells, lo, dims, voxel, gain)) = density_grid {
-        if !scene_base {
-            renderer.set_density_grid(&device, &queue, cells, lo, dims, voxel, gain);
-            eprintln!("density carrier: in-renderer march active");
-        }
+    let support_slack = density_grid
+        .as_ref()
+        .map(|(grid, _)| grid.voxel * 2.0)
+        .unwrap_or(0.2);
+    if let Some((grid, gain)) = density_grid
+        && !scene_base
+    {
+        crate::scene_runtime::upload_runtime_density_with_gain(
+            &mut renderer,
+            &device,
+            &queue,
+            &grid,
+            "headless",
+            gain,
+        );
+        eprintln!("density carrier: in-renderer march active");
     }
     // Seed harmonic appearance bands: per-pixel evaluation on inferred Holon
     // surfaces through the same seed that drove unfoldment.
@@ -10690,25 +10681,6 @@ fn record(
                 renderer.set_holon_bands(&queue, &seed.appearance);
             }
         }
-    }
-    // The field atlas, carried onto the generated surfaces.
-    if let Some(field) = field_texture_upload.as_ref() {
-        let tiles = field.material_tiles.iter().filter(|tile| tile.is_some()).count();
-        eprintln!(
-            "field texture loaded: {}x{} rgba {} bytes, {} material tiles, legacy {}",
-            field.width,
-            field.height,
-            field.rgba.len(),
-            tiles,
-            field.legacy
-        );
-        renderer.set_field_texture(
-            &queue,
-            &field.rgba,
-            field.width,
-            field.height,
-            field.thresholds,
-        );
     }
     // The observed crops are drawn by the renderer's own depth-tested pass.
     // Appearance is observed; the support remains a labelled inference.
@@ -11091,59 +11063,25 @@ fn record(
         }
         combat.select_weapon(options.weapon);
     }
-    // Runtime actor/HUD/viewmodel/interactable/billboard/body-plan layers
-    // collapse onto the one process normal form. They stay runtime processes:
-    // never injected into world seed/pages/GI.
-    {
-        let mut next_id = process_timeline.next_id();
-        let mut layers = Vec::new();
-        layers.push(crate::process_runtime::hud_process(
-            next_id,
-            &style.hud,
-            options.width,
-            options.height,
-            0,
-        ));
-        next_id = next_id.saturating_add(1);
-        if let Some(actor) = actor.as_ref() {
-            for spec in &style.weapons {
-                layers.push(crate::process_runtime::viewmodel_process(
-                    next_id, actor, spec, 0,
-                ));
-                next_id = next_id.saturating_add(1);
-            }
-            layers.push(crate::process_runtime::actor_process(
-                next_id, actor, 0, 0,
-            ));
-            next_id = next_id.saturating_add(1);
-            layers.push(crate::process_runtime::body_plan_process(
-                next_id,
-                &actor_plan(),
-                actor.position,
-                actor.yaw,
-                0,
-            ));
-            next_id = next_id.saturating_add(1);
-        }
-        for item in interactables.iter().flatten() {
-            layers.push(crate::process_runtime::interactable_process(
-                next_id, item, 0,
-            ));
-            next_id = next_id.saturating_add(1);
-        }
-        for board in &style.billboards {
-            layers.push(crate::process_runtime::billboard_process(
-                next_id, board, 0,
-            ));
-            next_id = next_id.saturating_add(1);
-        }
-        for record in layers {
-            if let Err(error) = process_timeline.ingest(record) {
-                eprintln!("process layer: {error}");
-            }
-        }
-        trace.event("process", process_timeline.trace_fields());
-    }
+    // Runtime actor/HUD/viewmodel/interactable/billboard/overlay/body-plan
+    // layers collapse onto the one process normal form, shared with the window.
+    let runtime_layers = crate::presentation::ingest_runtime_layers(
+        &mut process_timeline,
+        crate::presentation::RuntimeLayerInputs {
+            style: Some(&style),
+            actor: actor.as_ref(),
+            interactables: interactables.as_deref().unwrap_or(&[]),
+            overlay: overlay.as_ref(),
+            width: options.width,
+            height: options.height,
+        },
+    )
+    .map_err(|error| format!("process layer: {error}"))?;
+    trace.event("process", process_timeline.trace_fields());
+    trace.event(
+        "presentation",
+        crate::presentation::PresentationFrame::compose(&process_timeline).summary_json(),
+    );
     let mut mission = options.mission.then(MissionBot::new);
     let learned = options.learned.then(|| {
         let spawned = Interactable::spawn_all(authored);
@@ -11191,6 +11129,7 @@ fn record(
     let mut previous_enemy_health = i32::MAX;
     // The taken supports, so a sprite can leave with the thing it depicts.
     let mut taken_supports: Vec<[f32; 3]> = Vec::new();
+    let mut billboards_uploaded = false;
     // The world's door leaves, read once: a leaf is a slab in an aperture.
     let door_leaves = load_doors(&options.bundle);
     let mut roll = 0.0f32;
@@ -11706,19 +11645,38 @@ fn record(
         complex.update(scene.camera.position, scene.camera.forward(), 64.0);
         complex.flush();
         let mut level_frame = complex.prepare(scene.camera.position);
+        if let Some(actor) = actor.as_ref() {
+            if let Err(error) = crate::presentation::refresh_runtime_layers(
+                &mut process_timeline,
+                &runtime_layers,
+                Some(&style),
+                Some(actor),
+                interactables.as_deref().unwrap_or(&[]),
+            ) {
+                eprintln!("process layer refresh: {error}");
+            }
+        }
+        let presentation = crate::presentation::PresentationFrame::compose(&process_timeline);
         if let Some((lf, actor)) = learned_actor.as_ref() {
-            let mut dynamic = if options.first_person {
-                Vec::new()
-            } else {
-                vec![actor.capsule()]
-            };
+            let mut bound: Vec<(u32, Vec<Capsule>)> = Vec::new();
+            let mut unbound: Vec<Capsule> = Vec::new();
+            if !options.first_person {
+                match runtime_layers.actor {
+                    Some(id) => {
+                        let local =
+                            presentation.local_capsules(id, &[actor.capsule()]);
+                        bound.push((id, local));
+                    }
+                    None => unbound.push(actor.capsule()),
+                }
+            }
             for (position, kind, done) in &lf.objects {
                 if let Some(capsule) = learn::object_capsule(*position, *kind, *done) {
-                    dynamic.push(capsule);
+                    unbound.push(capsule);
                 }
             }
             if let Some((enemy, _)) = lf.enemy {
-                dynamic.push(Capsule::new(
+                unbound.push(Capsule::new(
                     [enemy[0], enemy[1] + 0.5, enemy[2]],
                     [enemy[0], enemy[1] + 1.3, enemy[2]],
                     0.22,
@@ -11726,26 +11684,45 @@ fn record(
                     0.5,
                 ));
             }
-            dynamic.extend(faced_bodies(
+            unbound.extend(faced_bodies(
                 &body_capsules,
                 &body_supports,
                 &built_yaws,
                 scene.camera.position,
             ));
+            let dynamic =
+                crate::presentation::compose_capsules(&presentation, &bound, &unbound);
             complex.set_dynamic(&mut level_frame, &dynamic);
         } else if let Some(actor) = actor.as_ref() {
-            let mut dynamic = if options.first_person {
-                Vec::new()
-            } else {
-                vec![actor.capsule()]
-            };
-            if let Some(interactables) = interactables.as_ref() {
-                dynamic.extend(
-                    interactables
-                        .iter()
-                        .filter(|interactable| interactable.visible())
-                        .flat_map(|object| object.capsules(style.door, style.door_motion)),
-                );
+            let mut bound: Vec<(u32, Vec<Capsule>)> = Vec::new();
+            let mut unbound: Vec<Capsule> = Vec::new();
+            if !options.first_person {
+                match runtime_layers.actor {
+                    Some(id) => {
+                        let local =
+                            presentation.local_capsules(id, &[actor.capsule()]);
+                        bound.push((id, local));
+                    }
+                    None => unbound.push(actor.capsule()),
+                }
+            }
+            if let Some(set) = interactables.as_ref() {
+                for (index, object) in set.iter().enumerate() {
+                    if !object.visible() {
+                        continue;
+                    }
+                    let capsules = object.capsules(style.door, style.door_motion);
+                    if capsules.is_empty() {
+                        continue;
+                    }
+                    match runtime_layers.interactables.get(index).copied() {
+                        Some(id) => {
+                            let local = presentation.local_capsules(id, &capsules);
+                            bound.push((id, local));
+                        }
+                        None => unbound.extend(capsules),
+                    }
+                }
             }
             let taken: Vec<[f32; 3]> = interactables.as_ref().map_or_else(Vec::new, |set| {
                 set.iter()
@@ -11753,7 +11730,7 @@ fn record(
                     .map(|object| object.position)
                     .collect()
             });
-            dynamic.extend(
+            unbound.extend(
                 props
                     .iter()
                     .filter(|capsule| {
@@ -11765,29 +11742,38 @@ fn record(
                     .cloned(),
             );
             if let Some(combat) = combat.as_ref() {
-            let hit = combat.enemy_health < previous_enemy_health;
-            previous_enemy_health = combat.enemy_health;
-            if combat.enemy_health > 0 || !mover_trace.is_empty() {
-                mover_trace.push((frame, combat.enemy_position, hit));
-            }
-        }
-        if let Some(combat) = combat.as_mut() {
-                // The enemy is its field capsules, like every other body: a baked
-                // mesh is a second surface of the same thing.
-                dynamic.extend(combat.enemy_capsules(scene.camera.position));
-                dynamic.extend(combat.projectile_capsules());
-                if options.first_person {
-                    dynamic.extend(combat.viewmodel_capsules(actor));
-                } else {
-                    dynamic.extend(combat.weapon_capsules(actor));
+                let hit = combat.enemy_health < previous_enemy_health;
+                previous_enemy_health = combat.enemy_health;
+                if combat.enemy_health > 0 || !mover_trace.is_empty() {
+                    mover_trace.push((frame, combat.enemy_position, hit));
                 }
             }
-            dynamic.extend(faced_bodies(
+            if let Some(combat) = combat.as_mut() {
+                // The enemy is its field capsules, like every other body: a baked
+                // mesh is a second surface of the same thing.
+                unbound.extend(combat.enemy_capsules(scene.camera.position));
+                unbound.extend(combat.projectile_capsules());
+                let held = if options.first_person {
+                    combat.viewmodel_capsules(actor)
+                } else {
+                    combat.weapon_capsules(actor)
+                };
+                match runtime_layers.held.get(combat.weapon).copied() {
+                    Some(id) if !held.is_empty() => {
+                        let local = presentation.local_capsules(id, &held);
+                        bound.push((id, local));
+                    }
+                    _ => unbound.extend(held),
+                }
+            }
+            unbound.extend(faced_bodies(
                 &body_capsules,
                 &body_supports,
                 &built_yaws,
                 scene.camera.position,
             ));
+            let dynamic =
+                crate::presentation::compose_capsules(&presentation, &bound, &unbound);
             complex.set_dynamic(&mut level_frame, &dynamic);
         }
         // A body is the frame's dynamic section, however the mode reached this
@@ -12039,27 +12025,14 @@ fn record(
                     .map(|object| object.position)
                     .collect()
             });
-            if taken != taken_supports {
+            if !billboards_uploaded || taken != taken_supports {
+                billboards_uploaded = true;
                 taken_supports = taken;
-                let sprites: Vec<rheo_dzog_render::room::BillboardSprite> = style
-                    .billboards
-                    .iter()
-                    .filter(|board| {
-                        !taken_supports.iter().any(|support| {
-                            (support[0] - board.position[0]).abs() < 0.05
-                                && (support[2] - board.position[2]).abs() < 0.05
-                        })
-                    })
-                    .map(|b| rheo_dzog_render::room::BillboardSprite {
-                        position: b.position,
-                        up: b.up,
-                        width: b.width,
-                        height: b.height,
-                        width_px: b.width_px,
-                        height_px: b.height_px,
-                        rgba: b.rgba.clone(),
-                    })
-                    .collect();
+                let sprites = presentation.compose_billboards(
+                    &style,
+                    &runtime_layers,
+                    &taken_supports,
+                );
                 renderer.set_billboards(&device, &queue, &sprites);
             }
         }
@@ -12691,12 +12664,18 @@ fn record(
         // replaces the other. RHEO_NO_OVERLAY is the A/B control.
         if std::env::var("RHEO_NO_OVERLAY").is_err() {
             if let Some(overlay) = overlay.as_ref() {
-                composite_overlay(
-                    &mut rgba,
-                    options.width as usize,
-                    options.height as usize,
-                    overlay,
-                );
+                if let Some((rect, alpha)) =
+                    presentation.overlay_rect(&runtime_layers, options.width, options.height)
+                {
+                    composite_overlay_at(
+                        &mut rgba,
+                        options.width as usize,
+                        options.height as usize,
+                        overlay,
+                        rect,
+                        alpha,
+                    );
+                }
             }
         }
         // The observer's face is a screen-fixed inference, not world content.
@@ -12708,9 +12687,20 @@ fn record(
             && !renderer.density_active()
             && std::env::var_os("RHEO_NO_OVERLAY").is_none()
         {
-            let hud = crate::overlay::rasterize_status(&status);
-            let hud_y = options.height.saturating_sub(300);
-            crate::overlay::composite(&mut rgba, options.width, options.height, &hud, 8, hud_y);
+            let hud_alpha = presentation.viewport_opacity(&runtime_layers);
+            if hud_alpha > 0.0 {
+                let hud = crate::overlay::rasterize_status(&status);
+                let hud_y = options.height.saturating_sub(300);
+                crate::overlay::composite_scaled(
+                    &mut rgba,
+                    options.width,
+                    options.height,
+                    &hud,
+                    8,
+                    hud_y,
+                    hud_alpha,
+                );
+            }
         }
         if let (Some(dir), true) = (record_dir.as_ref(), frame >= warmup) {
             let path = dir.join(format!("frame_{:04}.png", frame - warmup));
@@ -12920,6 +12910,8 @@ fn record(
         })
         .collect();
     let process_manifest = process_timeline.manifest_json();
+    let presentation_manifest =
+        crate::presentation::PresentationFrame::compose(&process_timeline).summary_json();
     let closure_manifest = closure_summary.unwrap_or_else(|| {
         serde_json::json!({
             "schema": "rheo-closure-summary/1",
@@ -13034,6 +13026,7 @@ fn record(
         "route": route_manifest,
         "implicate_sha256": implicate_sha256,
         "processes": process_manifest,
+        "presentation": presentation_manifest,
         "walk": walk_summary,
         "render": {
             "width": options.width,

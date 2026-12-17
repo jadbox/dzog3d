@@ -164,6 +164,17 @@ impl DensityGrid {
         label: &str,
     ) {
         let gain = self.gain();
+        self.upload_with_gain(renderer, device, queue, label, gain);
+    }
+
+    pub fn upload_with_gain(
+        &self,
+        renderer: &mut RoomRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        label: &str,
+        gain: f32,
+    ) {
         renderer.set_density_grid(
             device,
             queue,
@@ -894,6 +905,73 @@ pub fn observed_carrier(observed: &ObservedField) -> ObservedCarrier {
     }
 }
 
+/// Apply the RHEO_NO_OBSERVED_FIELD override uniformly for headless and window.
+pub fn effective_observed_carrier(carrier: ObservedCarrier) -> ObservedCarrier {
+    if std::env::var("RHEO_NO_OBSERVED_FIELD").is_ok() {
+        ObservedCarrier::default()
+    } else {
+        carrier
+    }
+}
+
+/// Shared presentation setup applied by both headless and window renderer
+/// creation: observed-depth carrier flag, witness view upload and field atlas.
+pub fn apply_common_presentation(
+    renderer: &mut RoomRenderer,
+    queue: &wgpu::Queue,
+    carrier: ObservedCarrier,
+    observed: &ObservedField,
+    field_texture: Option<&FieldTextureUpload>,
+) -> ObservedCarrier {
+    let carrier = effective_observed_carrier(carrier);
+    renderer.set_observed_depth(carrier.observed_depth_pass);
+    if carrier.witness_warp {
+        crate::play::upload_witness_views(renderer, queue, &observed.views);
+    }
+    if let Some(field) = field_texture {
+        let tiles = field.material_tiles.iter().filter(|tile| tile.is_some()).count();
+        eprintln!(
+            "field texture loaded: {}x{} rgba {} bytes, {} material tiles, legacy {}",
+            field.width,
+            field.height,
+            field.rgba.len(),
+            tiles,
+            field.legacy
+        );
+        renderer.set_field_texture(
+            queue,
+            &field.rgba,
+            field.width,
+            field.height,
+            field.thresholds,
+        );
+    }
+    carrier
+}
+
+/// Shared density carrier upload. Both paths call this same law when their
+/// carrier selection enables the density grid.
+pub fn upload_runtime_density(
+    renderer: &mut RoomRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    density: &DensityGrid,
+    label: &str,
+) {
+    density.upload(renderer, device, queue, label);
+}
+
+pub fn upload_runtime_density_with_gain(
+    renderer: &mut RoomRenderer,
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    density: &DensityGrid,
+    label: &str,
+    gain: f32,
+) {
+    density.upload_with_gain(renderer, device, queue, label, gain);
+}
+
 /// Shared support state: one `FieldSupport` and the measured eye height.
 #[derive(Clone, Debug)]
 pub struct SupportRuntime {
@@ -1030,70 +1108,11 @@ fn walk_floor_env() -> Option<(f32, f32)> {
     crate::config::env_walk().floor.map(|floor| (floor[0], floor[1]))
 }
 
-/// Measured floor datum from the first observed view carrying dense depth:
-/// bottom-centre depth rays hit the floor below the camera.
-fn floor_from_observed(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
-    for view in views {
-        let (dw, dh) = (view.depth_width, view.depth_height);
-        if dw == 0 || dh == 0 || view.depth.len() != dw * dh {
-            continue;
-        }
-        let fwd = [
-            view.yaw.sin() * view.pitch.cos(),
-            view.pitch.sin(),
-            view.yaw.cos() * view.pitch.cos(),
-        ];
-        let right = {
-            let v = [fwd[2], 0.0, -fwd[0]];
-            let n = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1e-9);
-            [v[0] / n, v[1] / n, v[2] / n]
-        };
-        let up = [
-            fwd[1] * right[2] - fwd[2] * right[1],
-            fwd[2] * right[0] - fwd[0] * right[2],
-            fwd[0] * right[1] - fwd[1] * right[0],
-        ];
-        let aspect = dw as f32 / dh.max(1) as f32;
-        let tan = (0.5 * view.fov_deg.to_radians()).tan();
-        let mut ys: Vec<f32> = Vec::new();
-        for iv in 0..8 {
-            for iu in 0..5 {
-                let u = 0.40 + 0.05 * iu as f32;
-                let vv = 0.80 + 0.02 * iv as f32;
-                let x = ((u * dw as f32) as usize).min(dw - 1);
-                let y = ((vv * dh as f32) as usize).min(dh - 1);
-                let d = view.depth[y * dw + x];
-                if !(d.is_finite() && d > 0.2 && d < 80.0) {
-                    continue;
-                }
-                let ray = [
-                    fwd[0] + right[0] * (2.0 * u - 1.0) * tan * aspect
-                        + up[0] * (1.0 - 2.0 * vv) * tan,
-                    fwd[1] + right[1] * (2.0 * u - 1.0) * tan * aspect
-                        + up[1] * (1.0 - 2.0 * vv) * tan,
-                    fwd[2] + right[2] * (2.0 * u - 1.0) * tan * aspect
-                        + up[2] * (1.0 - 2.0 * vv) * tan,
-                ];
-                let denom = ray[0] * fwd[0] + ray[1] * fwd[1] + ray[2] * fwd[2];
-                if denom <= 1e-4 {
-                    continue;
-                }
-                let t = d / denom;
-                ys.push(view.position[1] + ray[1] * t);
-            }
-        }
-        if ys.is_empty() {
-            continue;
-        }
-        ys.sort_by(f32::total_cmp);
-        let fy = ys[ys.len() / 2];
-        let down = if fy >= view.position[1] { 1.0 } else { -1.0 };
-        let measured = (fy - view.position[1]).abs();
-        if (0.3..=2.6).contains(&measured) {
-            return Some((fy, down, measured));
-        }
-    }
-    None
+/// Measured floor datum from the first observed view carrying dense depth.
+/// This is the same shared authority `play.rs` reports; the depth mask and
+/// flat-field refusal live there so headless and window support cannot diverge.
+fn measured_floor_from_views(views: &[ObservedView]) -> Option<(f32, f32, f32)> {
+    crate::play::measured_walk_floor(views)
 }
 
 /// Lowest mesh vertex height: the floor datum when depth is flat.
@@ -1157,7 +1176,7 @@ fn build_support_with_fallback(
     let envelope: Vec<[f32; 3]> = views.iter().map(|v| v.position).collect();
     let floor = match walk_floor_env() {
         Some(floor) => floor,
-        None => match floor_from_observed(views) {
+        None => match measured_floor_from_views(views) {
             Some((fy, down, _)) => (fy, down),
             None => fallback_floor?,
         },
@@ -1301,6 +1320,10 @@ pub struct SceneRuntime {
     pub frame_scale: Option<f32>,
     pub carrier: ObservedCarrier,
     pub walk_cell: f32,
+    /// Authoritative scene floor datum: explicit bundle datum when authored,
+    /// otherwise the shared measured/support floor (never a room bound margin).
+    pub scene_floor: f32,
+    pub scene_floor_source: &'static str,
     /// The one runtime process channel (world + observer-attached/free
     /// processes) on the shared clock.
     pub processes: crate::process_runtime::ProcessTimeline,
@@ -1384,6 +1407,19 @@ impl SceneRuntime {
             None
         };
         let carrier = observed_carrier(&observed);
+        let explicit_floor = read_section(bytes, "scene")
+            .ok()
+            .and_then(|section| serde_json::from_slice::<Value>(&section).ok())
+            .and_then(|value| value.get("floor").and_then(|v| v.as_f64()))
+            .map(|v| v as f32)
+            .filter(|v| v.is_finite());
+        let (scene_floor, scene_floor_source) = match explicit_floor {
+            Some(floor) => (floor, "bundle"),
+            None => match support.as_ref() {
+                Some(runtime) => (runtime.support.floor_y, "support"),
+                None => (scene.room_min[1], "room_min"),
+            },
+        };
         Ok(Self {
             bundle: bundle.to_path_buf(),
             scene,
@@ -1396,6 +1432,8 @@ impl SceneRuntime {
             frame_scale,
             carrier,
             walk_cell,
+            scene_floor,
+            scene_floor_source,
             processes,
         })
     }
@@ -1430,6 +1468,97 @@ impl SceneRuntime {
 
     pub fn observed_digest(&self) -> String {
         observed_digest(&self.observed)
+    }
+
+    /// Field atlas digest: decoded bytes, layout, thresholds and tile map.
+    pub fn field_texture_digest(&self) -> Option<String> {
+        let field = self.field_texture.as_ref()?;
+        let mut hasher = sha2::Sha256::new();
+        hash_str(&mut hasher, "rheo-field-atlas/1");
+        hash_u64(&mut hasher, field.width as u64);
+        hash_u64(&mut hasher, field.height as u64);
+        hash_f32(&mut hasher, field.thresholds[0]);
+        hash_f32(&mut hasher, field.thresholds[1]);
+        hash_u64(&mut hasher, field.legacy as u64);
+        hash_u64(&mut hasher, field.material_tiles.len() as u64);
+        for tile in &field.material_tiles {
+            match tile {
+                Some(value) => {
+                    hasher.update([1u8]);
+                    hash_u64(&mut hasher, u64::from(*value));
+                }
+                None => hasher.update([0u8]),
+            }
+        }
+        hash_bytes(&mut hasher, &field.rgba);
+        Some(hex(hasher.finalize().as_slice()))
+    }
+
+    pub fn effective_carrier(&self) -> ObservedCarrier {
+        effective_observed_carrier(self.carrier)
+    }
+
+    /// Shared route/closure diagnostics for a runtime, derived from the decoded
+    /// seed and the resident Holon window when present. Window and headless
+    /// consume this one computation instead of each inventing an option set.
+    pub fn route_closure_diagnostics(&self) -> Option<Value> {
+        let seed = self.seed.as_ref()?;
+        let mut options = WindowOptions::default();
+        if let Some(pack) = self.scene.options.holon_pack.as_deref() {
+            options.dims = [
+                pack.dims[0] as usize,
+                pack.dims[1] as usize,
+                pack.dims[2] as usize,
+            ];
+            options.cell = pack.support_cell;
+            options.origin = Some(pack.support_origin);
+        }
+        let origin = options.origin.unwrap_or(seed.bounds.min);
+        let high = [
+            origin[0] + options.dims[0] as f32 * options.cell,
+            origin[1] + options.dims[1] as f32 * options.cell,
+            origin[2] + options.dims[2] as f32 * options.cell,
+        ];
+        let route = RouteInput {
+            seed: seed.clone(),
+            options,
+            origin,
+            high,
+        }
+        .report(None);
+        let closure = rheo_dzog::unfoldment::closure_report(seed, options, origin, high);
+        Some(serde_json::json!({
+            "schema": "rheo-runtime-diagnostics/1",
+            "route": {
+                "digest": route.digest,
+                "stops": route.stops.len(),
+                "path_steps": route.path.len(),
+                "edges": route.edges.len(),
+                "branches": route.branches,
+                "loops": route.loops,
+                "levels": route.levels,
+                "components": route.components,
+                "distinct_regions": route.distinct_regions,
+                "biome_regions": route.biome_regions,
+                "coverage": route.route_theme_coverage,
+                "portals": route.portal_count,
+                "observed_luminaires": route.observed_luminaires,
+                "features": route.feature_count,
+                "walk_speed_mps": route.walk_speed_mps,
+                "source_frames": route.source_frames,
+            },
+            "closure": {
+                "digest": closure.digest,
+                "chambers": closure.chambers.len(),
+                "edges": closure.edges.len(),
+                "branches": closure.branches,
+                "loops": closure.loops,
+                "components": closure.components,
+                "levels": closure.levels,
+                "distinct_signatures": closure.distinct_signatures,
+                "repeated_ratio": closure.repeated_ratio,
+            },
+        }))
     }
 
     /// Route input adapter for the shared runtime seed and scene.
@@ -1737,7 +1866,7 @@ pub fn observed_digest(observed: &ObservedField) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use rheo_bundle::BundleSection;
     use rheo_dzog::implicate::{
@@ -1919,7 +2048,7 @@ mod tests {
         cells
     }
 
-    fn test_bundle() -> Vec<u8> {
+    pub(crate) fn test_bundle() -> Vec<u8> {
         let scene = serde_json::json!({
             "room": {"min": [-1.5, -1.0, -1.5], "max": [1.5, 2.0, 1.5]},
             "camera": {"position": [0.0, -0.5, 0.0], "yaw": 0.0, "pitch": 0.0, "fov_deg": 60.0},
@@ -1934,7 +2063,7 @@ mod tests {
             name,
             [0.0, -0.5, 0.0],
             0.0,
-            0.5,
+            0.0,
             60.0,
             0.0,
             4,
@@ -1942,9 +2071,19 @@ mod tests {
             &png,
         );
         let appearance = obsv(&[entry]);
-        let mut depth = vec![4.0f32; 64];
-        for value in depth.iter_mut().skip(32) {
-            *value = 3.6;
+        // Non-flat dense depth: top half far wall, lower rows slope toward the
+        // floor so the shared measured-floor authority finds a valid datum.
+        let mut depth = Vec::with_capacity(64);
+        for y in 0..8 {
+            for x in 0..8 {
+                depth.push(if y < 4 {
+                    4.0
+                } else if (x + y) % 2 == 0 {
+                    4.0
+                } else {
+                    2.5
+                });
+            }
         }
         let dense = dnsv(&[(name, 8, 8, &depth)]);
         let dims = [8usize, 8, 8];
@@ -1986,6 +2125,7 @@ mod tests {
         })
         .unwrap();
         let seed = seed.encode().unwrap();
+        let field_png = png_rgba(4, 4, [90, 110, 130, 255]);
         let sections = [
             BundleSection { name: "relations", role: "seed", bytes: b"{}" },
             BundleSection { name: "family", role: "seed", bytes: b"{}" },
@@ -1996,6 +2136,7 @@ mod tests {
             BundleSection { name: "evidence/dense", role: "evidence", bytes: &dense },
             BundleSection { name: "evidence/density", role: "evidence", bytes: &density },
             BundleSection { name: "evidence/mesh", role: "evidence", bytes: &mesh },
+            BundleSection { name: "field_texture", role: "evidence", bytes: &field_png },
             BundleSection { name: "implicate", role: "seed", bytes: &seed },
         ];
         rheo_bundle::write_seed_bundle(
@@ -2005,7 +2146,7 @@ mod tests {
         .unwrap()
     }
 
-    fn temp_bundle(bytes: &[u8]) -> PathBuf {
+    pub(crate) fn temp_bundle(bytes: &[u8]) -> PathBuf {
         let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
             "dzog-runtime-test-{}-{serial}.rheob",
@@ -2175,8 +2316,19 @@ mod tests {
         assert!(headless.mesh_digest().is_some());
         assert_eq!(headless.mesh_digest(), window.mesh_digest());
         assert_eq!(headless.observed_digest(), window.observed_digest());
+        assert!(headless.field_texture_digest().is_some());
+        assert_eq!(headless.field_texture_digest(), window.field_texture_digest());
         assert_eq!(headless.carrier, window.carrier);
+        assert_eq!(headless.effective_carrier(), window.effective_carrier());
+        assert_eq!(headless.scene_floor, window.scene_floor);
+        assert_eq!(headless.scene_floor_source, window.scene_floor_source);
         assert_eq!(headless.processes, window.processes);
+        // Route/closure diagnostics consumed by the window are the same shared
+        // computation over the decoded seed and residency.
+        assert_eq!(
+            headless.route_closure_diagnostics(),
+            window.route_closure_diagnostics()
+        );
         assert_eq!(
             headless.processes.manifest_json(),
             window.processes.manifest_json()
@@ -2214,9 +2366,14 @@ mod tests {
         assert_eq!(headless_pre.density_digest(), window_pre.density_digest());
         assert_eq!(headless_pre.mesh_digest(), window_pre.mesh_digest());
         assert_eq!(headless_pre.observed_digest(), window_pre.observed_digest());
+        assert_eq!(headless_pre.field_texture_digest(), window_pre.field_texture_digest());
+        assert_eq!(headless_pre.carrier, window_pre.carrier);
         assert_eq!(headless_pre.scene_digest(), headless.scene_digest());
         assert_eq!(headless_pre.support_digest(), headless.support_digest());
         assert_eq!(headless_pre.processes, window_pre.processes);
+        assert_eq!(headless_pre.scene_floor, headless.scene_floor);
+        assert_eq!(headless_pre.scene_floor, headless_pre.support.as_ref().unwrap().support.floor_y);
+        assert_eq!(headless_pre.scene_floor_source, "support");
 
         // Route inputs share the decoded seed and derive equal reports.
         let options = WindowOptions::default();
@@ -2228,6 +2385,66 @@ mod tests {
         );
         assert_eq!(route_headless.walk_path(), route_window.walk_path());
 
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn headless_and_window_runtime_layer_presentation_parity() {
+        let bytes = test_bundle();
+        let path = temp_bundle(&bytes);
+        let headless = load_headless_runtime(&path).unwrap();
+        let window = load_window_runtime(&path).unwrap();
+        let style = crate::play::load_style(&path).unwrap();
+        let actor = crate::play::SessionActor {
+            position: [0.25, 0.0, -0.25],
+            yaw: 0.5,
+            radius: 0.3,
+            distance: 0.0,
+            speed: 0.0,
+        };
+        let items = vec![crate::play::Interactable {
+            position: [0.5, 0.0, -0.5],
+            radius: 1.2,
+            action: crate::play::ActionKind::Pickup,
+            state: 0,
+            span: 0.0,
+        }];
+        let mut timeline_h = headless.processes.clone();
+        let mut timeline_w = window.processes.clone();
+        let ids_h = crate::presentation::ingest_runtime_layers(
+            &mut timeline_h,
+            crate::presentation::RuntimeLayerInputs {
+                style: Some(&style),
+                actor: Some(&actor),
+                interactables: &items,
+                overlay: None,
+                width: 320,
+                height: 180,
+            },
+        )
+        .unwrap();
+        let ids_w = crate::presentation::ingest_runtime_layers(
+            &mut timeline_w,
+            crate::presentation::RuntimeLayerInputs {
+                style: Some(&style),
+                actor: Some(&actor),
+                interactables: &items,
+                overlay: None,
+                width: 320,
+                height: 180,
+            },
+        )
+        .unwrap();
+        assert_eq!(ids_h, ids_w);
+        let frame_h = crate::presentation::PresentationFrame::compose(&timeline_h);
+        let frame_w = crate::presentation::PresentationFrame::compose(&timeline_w);
+        assert_eq!(frame_h, frame_w);
+        assert_eq!(frame_h.world_digest(), frame_w.world_digest());
+        assert_eq!(frame_h.recorded_json(), frame_w.recorded_json());
+        assert_eq!(
+            timeline_h.manifest_json()["world_digest"],
+            timeline_w.manifest_json()["world_digest"]
+        );
         let _ = std::fs::remove_file(path);
     }
 

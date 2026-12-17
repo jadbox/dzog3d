@@ -1574,15 +1574,23 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
             }
         }
     }
-    // Clearance to the nearest non-walkable cell (multi-source BFS).
+    // Clearance to the nearest physical obstacle cell (no ground support or
+    // blocked column), not to the eroded walkable mask. The mask is already
+    // inset by the body radius; measuring to its edge made the reported
+    // clearance shrink with the support cell size (0.5 m support reported
+    // 0.5 m where the same obstacle law at 0.125 m reported 0.125 m). Multi-
+    // source 4-neighbour BFS keeps the metric deterministic; the metre value
+    // subtracts half a cell so it is the gap from the path cell centre to the
+    // obstacle cell boundary.
     let mut clear = vec![u32::MAX; n];
     let mut q = std::collections::VecDeque::new();
     for i in 0..n {
-        if !support.walkable[i] {
+        if support.ground[i].is_none() || support.blocked[i] {
             clear[i] = 0;
             q.push_back(i);
         }
     }
+    // The grid exterior is an obstacle boundary too (one cell beyond the edge).
     while let Some(cur) = q.pop_front() {
         let ix = (cur % w) as i32;
         let iz = (cur / w) as i32;
@@ -1694,8 +1702,18 @@ pub fn field_walk(support: &FieldSupport, seed: [f32; 3], goal: [f32; 3]) -> Opt
         let iz = ((point[2] - support.min_z) / support.cell)
             .floor()
             .clamp(0.0, (h - 1) as f32) as usize;
-        let c = clear[iz * w + ix] as f32 * support.cell;
-        if c > 0.0 && c < min_clear {
+        let cells = clear[iz * w + ix];
+        // Open support with no obstacle anywhere: distance to the support edge.
+        let cells = if cells == u32::MAX {
+            (ix + 1)
+                .min(iz + 1)
+                .min(w - ix)
+                .min(h - iz)
+        } else {
+            cells as usize
+        };
+        let c = ((cells as f32) - 0.5).max(0.0) * support.cell;
+        if c >= 0.0 && c < min_clear {
             min_clear = c;
         }
         let narrow = c <= 1.0;
@@ -1763,6 +1781,56 @@ mod stream_walk_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn walk_clearance_is_physical_and_independent_of_support_cell() {
+        let corridor = |cell: f32| -> FieldSupport {
+            let width = (8.0f32 / cell).round() as usize;
+            let height = width;
+            let mut ground = vec![Some(0.0f32); width * height];
+            let mut blocked = vec![false; width * height];
+            for iz in 0..height {
+                for ix in 0..width {
+                    let x = (ix as f32 + 0.5) * cell;
+                    if x < 2.0 || x > 6.0 {
+                        let index = iz * width + ix;
+                        ground[index] = None;
+                        blocked[index] = true;
+                    }
+                }
+            }
+            let mut support = FieldSupport {
+                min_x: 0.0,
+                min_z: 0.0,
+                cell,
+                width,
+                height,
+                ground,
+                walkable: vec![true; width * height],
+                blocked,
+                floor_y: 0.0,
+                down_y: 1.0,
+                spawn: [4.0, 0.0, 1.0],
+                spawn_yaw: 0.0,
+                capture: Vec::new(),
+            };
+            support.recompute_walkable();
+            support
+        };
+        for cell in [0.5f32, 0.25, 0.125] {
+            let support = corridor(cell);
+            let walk = field_walk(&support, [4.0, 0.0, 1.0], [4.0, 0.0, 7.0]).unwrap();
+            assert!(walk.reached, "cell {cell}");
+            assert!(
+                walk.min_clearance >= 0.5,
+                "cell {cell} clearance {:.3}",
+                walk.min_clearance
+            );
+        }
+        let fine = field_walk(&corridor(0.125), [4.0, 0.0, 1.0], [4.0, 0.0, 7.0]).unwrap();
+        let coarse = field_walk(&corridor(0.5), [4.0, 0.0, 1.0], [4.0, 0.0, 7.0]).unwrap();
+        assert!((fine.min_clearance - coarse.min_clearance).abs() <= 0.5);
+    }
 
     #[test]
     fn a_floor_rect_expands_the_one_support() {
