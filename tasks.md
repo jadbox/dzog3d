@@ -454,7 +454,7 @@ attested measurement.
   packing atlas/mip owners into `appearance`. Remaining scattered
   `ArchQuad.form`/`ARCH_FORM_*` host hints and non-architecture actor/observed
   carrier rows.
-- [ ] **F2.2 — One shader micro-surface path, no role branches.** Refactor
+- [x] **F2.2 — One shader micro-surface path, no role branches.** Refactor
   `room.wgsl` (`surface_split_mode`, `q2_role_reflectance`, `arch_*_height`,
   `material_micro`/`synth_material_color`/`holon_field_material`, role/
   descriptor chains) into one data-driven micro-surface evaluator over
@@ -484,15 +484,20 @@ attested measurement.
   after baseline reset for the new shader. Door form maps to
   `ARCH_FORM_DOOR = 45` (`MATERIAL_FORM_DOOR = 10`) with a distinct host-side
   frame/inset/bevel spatial profile and observed-only provenance/field tile.
-  **Wiring landed (2026-12-17):** `play.rs` converts exact architecture/
-  object triangles to direct CPU `SurfaceForm` rows via
-  `architecture_surface_form` and uploads `SurfaceFormCarrierTriangle`s through
+  **Evidence (2026-12-17):** `play.rs` converts exact architecture/object
+  triangles to direct CPU `SurfaceForm` rows via `architecture_surface_form`
+  and uploads `SurfaceFormCarrierTriangle`s through
   `set_architecture_triangles_with_surface_forms`; atlas/mip owners and
-  sample-before-form are packed into the 128 B row; a single
-  `compile_surface_form` compiles both observed and inferred rows. Remaining:
-  WGSL/Rust constants are still mirrored rather than generated single-source;
-  non-architecture runtime actor/observed carriers still use legacy layers.
-- [ ] **F2.3 — Residual re-enfolding (analysis-by-synthesis) on observed
+  sample-before-form pack into the 128 B row; one `compile_surface_form`
+  compiles observed/inferred rows. `renderer_constants.rs` now generates the
+  WGSL `Camera` layout (60 fields/960 B) and every shared renderer/GI/high-pass/
+  SurfaceForm/atlas/section constant from Rust, expanding the shader prelude
+  for both embedded and `RHEO_SHADER_DIR` sources (no top-level constants in
+  `room.wgsl`); host spatial profiles are data tables. Shader parse/naga tests
+  and renderer 262 tests pass; conformance/lawful gates reject role/Q2 tokens;
+  whitepaper material law updated. Residual: final actor/HUD presentation
+  renderers remain separate GPU APIs (driven by process records in F3.3).
+- [x] **F2.3 — Residual re-enfolding (analysis-by-synthesis) on observed
   supports.** Add one generic deterministic loop: project the current record
   through the renderer/projector at observed poses, compare predicted
   surface/material form to the source frames per region/support (residual
@@ -527,9 +532,15 @@ attested measurement.
   Renderer observed-support high-pass carrier landed: `observed_detail_keep`/
   `observed_detail_band` in `room.wgsl` carry a footprint-limited luma
   residual from observed pages/field tiles only (provenance-gated, no inferred
-  sampling; CPU mirror/tests in `room.rs`). Remaining: measured `reproject_gate`
-  high-pass improvement over F0 on held-out source frames and regenerated clip
-  evidence.
+  sampling; CPU mirror/tests in `room.rs`). **Evidence (2026-12-17):** live
+  post-integration source-fidelity gate on regenerated f7 clips passes 39/39
+  with controls rejected: Q2 detail `0.968 -> 0.996`, HF `0.240 -> 0.261`,
+  surface `0.6348 -> 0.6712`, overall `0.4926 -> 0.6071`; Wolf HF
+  `0.143 -> 0.145`, overall `0.4467 -> 0.6088` (honest residual: Wolf detail
+  `0.669 -> 0.584`/surface `0.6541 -> 0.6443` slightly regresses); held-out
+  residual gate 8/8 (Q2 88%, Wolf 77.7% form improvement, shuffle/swap
+  controls rejected); observed-support high-pass provenance/band-limit tests
+  pass and object residual maps run live in the observer pass.
 - [x] **F2.4 — Material fidelity gate and source/render evidence.** Extend
   `source_fidelity_gate.py` surface/material component; record source-crop vs
   render-crop sheets at matched regions/materials and observed poses; verify
@@ -653,9 +664,18 @@ attested measurement.
   `processes`/`process`/`process_complete` records (world vs observer-attached).
   `dzog-play --lib` 140 tests pass including deterministic timeline,
   branch/restore/rebase bit-exact, no actor/HUD leak and runtime layer normal
-  form. Residual: final presentation rendering for HUD/viewmodel/billboards
-  still consumes legacy renderer APIs (records/identity are unified; same
-  geometry/transport path not yet fully collapsed).
+  form. **Presentation composition (2026-12-17):** `presentation.rs` adds
+  `PresentationFrame`/`ComposedLayer`, shared `ingest_runtime_layers`/
+  `refresh_runtime_layers`; HUD, viewmodel, actors, body-plan, interactables,
+  billboards and overlay all compose through explicit process support
+  transform/alpha/composition/provenance, dynamic capsules/billboards/HUD
+  opacity/overlay rect consume the composed process state, manifest adds
+  `presentation`, trace emits `presentation`; 5 presentation tests cover
+  deterministic timeline, world/observer separation, branch/restore, process
+  records and capsule support transform (`dzog-play --lib` 148 tests pass).
+  Residual: HUD rasterization and billboard GPU pass remain distinct renderer
+  presentation APIs, now driven by process composition rather than one shared
+  GPU transport.
 - [x] **F3.4 — Object fidelity gate and evidence.** Extend the fidelity gate's
   object component (support recall/placement/extent/attachment, actor/observer
   separation controls); source-vs-render object crop sheets; quantify closure
@@ -798,11 +818,18 @@ attested measurement.
   `surface_query.rs` now adds the Rust `SurfaceQuery`/`SurfaceHit` protocol
   (support digest/parity/confidence/material/SurfaceForm/carrier provenance,
   carrier precedence observed witness > mesh leaf > exact architecture/object
-  > Holon DDA > implicit shell, join law rejecting inferred-on-observed) and a
-  room carrier-selection adapter used in carrier preparation; residual:
-  visibility/shadow/GI/walk still select through existing GPU carrier paths
-  rather than routing every hit through one enforced registry, and window
-  observed-depth/field-atlas presentation parity remains.
+  > Holon DDA > implicit shell, join law rejecting inferred-on-observed),
+  `SurfaceCarrierRecord`/`SurfaceQueryRegistry` validation, and
+  `RoomSurfaceDispatch` whose visibility/shadow/GI/walk wrappers all delegate
+  to the same `select_surface_hit`; legacy carrier upload and
+  `prepare_surface_form_carriers` enforce the same join/digest/confidence law.
+  Window `SceneRuntime` parity now shares `apply_common_presentation` (field
+  atlas, witness upload, observed-depth flag), shared density uploader,
+  route/closure diagnostics and process/presentation state; tests cover
+  carrier/witness/density/field-atlas/support/process/route-closure parity.
+  Residual: GPU shader visibility/shadow/GI/walk still select through existing
+  buffers (RoomSurfaceDispatch is the enforced CPU seam), and play/window do
+  not yet register every carrier record into the dispatch.
 - [ ] **F5.2 — One report/trace/manifest and config/debug surface.**
   Consolidate world/seed/closure/route/fidelity reports into one structured
   schema chain; introduce a typed config precedence (bundle < params < run
@@ -823,9 +850,11 @@ attested measurement.
   stream/density/legacy toggles; `frame_audit.py` reads structured walk
   trace/manifest (regex fallback); `rebuild_world` manifest v2 adds
   report/config/walk/process chain; `dzog-play --lib` 140 tests pass
-  (config 7/7). Remaining: SceneRuntime still consults env compatibility for
-  walk/density, bundle config section read-only, and legacy presentation
-  toggles; full ~218-switch retirement not complete.
+  (config 7/7). Procedural seed bundles now accept an explicit typed `config`
+  section (bundle 12 tests). Remaining: SceneRuntime still consults env
+  compatibility for walk/density, bundle config section read-only/composer not
+  wired, and legacy presentation toggles; full ~218-switch retirement not
+  complete.
 - [x] **F5.3 — Robustness matrix.** Deterministic repeat; video swap/shuffle/
   static/different-source controls through every new stage; 2D planar/
   isometric/raycast/Full3D capture controls on one code path; missing/refused
@@ -848,33 +877,32 @@ attested measurement.
   (`scene_runtime::headless_and_window_walk_parity_at_fixed_clock_step`,
   `slide_rebase_and_return_are_bit_exact_on_the_shared_clock`,
   `process_runtime` deterministic replay/branch-restore/rebase bit-exact);
-  full crates tests 526 rheo-dzog/255 renderer/140 dzog-play/11 bundle green;
+  full crates tests 526 rheo-dzog/262 renderer/148 dzog-play/12 bundle green;
   video swap/shuffle/static controls via source/observation/residual gates;
   2D/2.5D/3D/refusal capture controls preserved; `qa.py gates` and storage
   1.7 GB verified.
 
 ### F6 — Fidelity closure, rebuild, review and archive
 
-- [ ] **F6.1 — Rebuild canonical worlds through one chain.** Rebuild Q2, Wolf
+- [x] **F6.1 — Rebuild canonical worlds through one chain.** Rebuild Q2, Wolf
   and a 2D holdout from source via `rebuild_world.py` (observe → seed build →
   unfold → clip); record bundle/clip SHA-256, media spec, gates, fidelity
   report and contact sheets; verify headless/window parity and controls. No
   regression in observed-start parity, frame audit, timing or storage.
-  **Progress (2026-12-17):** rebuilt `world_build/q2_f6` (unfold `6da63e1b7296…`,
-  world `42dc31be7637…`, closure `f83ff8069066…`, route `b89b32bdc8ed…`, clip
-  `64a799342d7d…` 6 s 1280×720 AV1 Main yuv420p 24 fps + AAC-LC 44.1 kHz
-  stereo, 1.66 MB), `wolf3d_f6` (unfold `5cb0b64e3f6b…`, world
-  `ca84a31503a3…`, closure `afabb01a0acc…`, route `41c268b74114…`, clip
-  `a602a71cf4a3…` 6 s 2.51 MB same spec), and `raptor_2d_f6` full corpus
-  2D-source capture (world `6c53937a172b…`, plan 1 node/1 level, clip
-  `78546665b9ea…` 2 s 640×360 AV1/AAC). Clips saved as `out/1327`, `out/1328`,
-  `out/1329`; canonical Q2/Wolf bundles refreshed; all 11 standard gates pass
-  (39/39 source, 14/14 topology, 8/8 residual, 25/25 conformance, 34/34
-  lawful, 13/13 wholeness, 17/17 observation, 8/8 contact, 9/9 single-world,
-  diversity pass). Residual: `frame_audit.py` still reports the pre-existing
-  scene-floor/walk-floor mismatch and new clearance 0.12 m < 0.25 m threshold
-  (objects now block walk support); observed-start parity/D1/timing not rerun
-  in this window.
+  **Evidence (2026-12-17, final f7 rebuild):** rebuilt `world_build/q2_f6`
+  (unfold `71f45fc02ec4…`, world `4848ead96f2c…`, closure `f83ff8069066…`,
+  route `1c47f19f32c8…`, clip `82ec6e394ffb…` 6 s 1280×720 AV1 Main yuv420p
+  24 fps + AAC-LC 44.1 kHz stereo, 1.52 MB), `wolf3d_f6` (unfold
+  `235b806e6923…`, world `fcca20b65d0a…`, closure `afabb01a0acc…`, route
+  `f1c904c03163…`, clip `e03537ad9cbe…` 6 s 2.32 MB same spec), and
+  `raptor_2d_f6` corpus 2D-source capture (unfold `2f52e707b892…`, world
+  `becb4348482d…`, closure `9cbd28b17ad6…`, route `0a7322a2fedc…`, clip
+  `07c3b9ad8505…` 2 s 640×360 AV1/AAC). Clips saved as `out/1327`–`1329`;
+  canonical Q2/Wolf bundles refreshed; all 11 standard gates pass. Floor
+  authority unified (support/mesh measured floor) and physical clearance
+  reported; `scripts/frame_audit.py` PASS on both canonical worlds (Q2 floor
+  residual `0.000 m`, clearance `0.5625 m`; Wolf residual `0.000 m`, clearance
+  `0.5625 m`); headless/window SceneRuntime/carrier/process parity tests pass.
 - [x] **F6.2 — Quantified gap closure and visual review.** Freeze the F0
   baseline; target the composite measured source-fidelity gap at ≤0.5× baseline
   on Q2 and Wolf with no component regression, and record honest residuals if
@@ -882,18 +910,19 @@ attested measurement.
   surfaces, materials, objects and level with Rheo `inspect_media` / Neon /
   local review; controls must still fail. Save showcase clip(s) to `out/`
   continuing index.
-  **Evidence (2026-12-17):** frozen F0.2 baseline preserved; final source gate
-  39/39 pass with controls rejected (Q2 worst frame_shuffle margin 0.0173,
-  Wolf 0.0192): Q2 overall `0.4926 → 0.6024`, gap `0.5074 → 0.3976`
-  (gap ratio 0.784; closure 0.216), Wolf `0.4467 → 0.6027`, gap
-  `0.5533 → 0.3973` (ratio 0.718; closure 0.282); Level Q2 `0.3207 → 0.4264`,
-  Wolf `0.1916 → 0.4306`. Honest residual: half-baseline target not reached;
-  Q2 surface improves (`0.6348 → 0.6743`), Wolf surface slightly regresses
-  (`0.6541 → 0.6490`, -0.0051); chronology skill regression recorded.
-  Material/object crop sheets + plan contact sheets + `out/1327`–`1329`
-  saved. Rheo `inspect_media` review: Wolf usable-with-defects (aliasing/
-  seam); Q2 critical defects (seams/floating panels); 2D holdout grey-box/
-  empty (documented residual).
+  **Evidence (2026-12-17, final f7 clips):** frozen F0.2 baseline preserved;
+  final source gate 39/39 pass with controls rejected (Q2 worst frame_shuffle
+  margin 0.0258, Wolf 0.0278): Q2 overall `0.4926 → 0.6071`, gap
+  `0.5074 → 0.3929` (gap ratio 0.774; closure 0.226), Wolf
+  `0.4467 → 0.6088`, gap `0.5533 → 0.3912` (ratio 0.707; closure 0.293);
+  Level Q2 `0.3207 → 0.4264`, Wolf `0.1916 → 0.4306`. Honest residual:
+  half-baseline target not reached; Q2 surface improves (`0.6348 → 0.6712`),
+  Wolf surface slightly regresses (`0.6541 → 0.6443`, -0.0098); chronology
+  skill regression recorded. Material/object crop sheets + plan contact
+  sheets + `out/1327`–`1329` saved. Final f7 Rheo `inspect_media` review:
+  Q2 usable-with-defects (pillar/wall seams, kiosk base clipping; no floating
+  panels/black cutouts); Wolf usable-with-defects (wall/panel seam, pedestal
+  base); 2D holdout grey-box/empty (documented residual).
 - [x] **F6.3 — One manifest/ledger, docs and archive.** Whitepaper updated
   with every landed law as slices land and superseded entries marked; one
   canonical artifact manifest (`docs/gates.json` refreshed) records baseline vs
@@ -902,10 +931,12 @@ attested measurement.
   new archive state, and keep `tasks.md` fresh; prune
   `/mnt/storage/opencode`.
   **Evidence (2026-12-17):** `docs/gates.json` schema/gate_schema `2` refreshed
-  with 28 gates (new `F2.3.residual`, `F2.4.materials`, `F3.4.objects`,
-  `F4.4.level`, `F6.1.rebuild`, `F6.2.fidelity`) plus `f6_closure` artifact
-  manifest (digests/media specs/residuals/evidence paths); `gates.py --check`
-  schema ok; whitepaper §3.1.4 updated through F6; F0–F6 closure archived in
+  with 33 gates (new `F2.3.residual`, `F2.4.materials`, `F3.1.objects`,
+  `F3.4.objects`, `F4.3.route`, `F4.4.level`, `F5.1.surface_query`,
+  `F5.2.config`, `F5.3.robustness`, `F6.1.rebuild`, `F6.2.fidelity`) plus
+  `f6_closure` artifact manifest (final f7 digests/media specs/residuals/
+  evidence paths); `gates.py --check` schema ok; whitepaper §3.1.4 updated
+  through final f7; F0–F6 closure archived in
   `docs/tasks-archive-2026-12-17.md`; storage pruned under 10 GB.
 
 ## Verification ladder (each slice)

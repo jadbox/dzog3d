@@ -670,10 +670,10 @@
       "measured": {
         "pass": true,
         "checks": 39,
-        "q2_overall": 0.6024,
-        "q2_gap": 0.3976,
-        "wolf_overall": 0.602665,
-        "wolf_gap": 0.397335,
+        "q2_overall": 0.607119,
+        "q2_gap": 0.392881,
+        "wolf_overall": 0.608789,
+        "wolf_gap": 0.391211,
         "q2_material_ok": true,
         "wolf_material_ok": true
       },
@@ -682,7 +682,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "bac0548789f49e7fbdaf144c772e539bcab207bd2290c805f9ba3be4edcce012"
+        "sha256": "9f17216f90a6d1e59f976b356c0c8f4eebe567e77838134306f6fa424993519a"
       },
       "updated": "2026-12-17"
     },
@@ -703,10 +703,10 @@
       },
       "measured": {
         "pass": true,
-        "q2_object_fidelity": 0.687342,
-        "q2_object_gap": 0.312658,
-        "wolf_object_fidelity": 0.659524,
-        "wolf_object_gap": 0.340476,
+        "q2_object_fidelity": 0.686166,
+        "q2_object_gap": 0.313834,
+        "wolf_object_fidelity": 0.65553,
+        "wolf_object_gap": 0.34447,
         "q2_detection_precision": 0.191558,
         "q2_detection_recall": 0.746835,
         "wolf_detection_precision": 0.156989,
@@ -717,7 +717,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "bac0548789f49e7fbdaf144c772e539bcab207bd2290c805f9ba3be4edcce012"
+        "sha256": "9f17216f90a6d1e59f976b356c0c8f4eebe567e77838134306f6fa424993519a"
       },
       "updated": "2026-12-17"
     },
@@ -786,8 +786,8 @@
       "measured": {
         "worlds": {
           "q2_f6": {
-            "unfolded_sha256": "6da63e1b7296f2d21ccad3ed7b1f4af0f4806539768d1c6c488e371022a2f0a1",
-            "clip_sha256": "64a799342d7d47e57bb90b5b882549156db9db0022ca392aff94567ca644bf3e",
+            "unfolded_sha256": "71f45fc02ec4202d303c86f0c7789aa0885f5c9301a5dd7cfa98c164e4f37f7d",
+            "clip_sha256": "82ec6e394ffb23323c4f908fafd6c204cf6be9afb5c26b6f14009b0fa376b238",
             "clip_duration": "6.000000",
             "clip_codec": [
               "av1",
@@ -795,8 +795,8 @@
             ]
           },
           "wolf3d_f6": {
-            "unfolded_sha256": "5cb0b64e3f6b64e8d5245aab2656fd6b7284bc227e2a6e1a8c972e489236d3e8",
-            "clip_sha256": "a602a71cf4a3d7d0cae265e2ed6644830e1d10e6b2a42b6ac19901a9a4d59e68",
+            "unfolded_sha256": "235b806e6923a4b1c76a9fa54fe6a9005b883d52d0828a797b2022749f3a3b46",
+            "clip_sha256": "e03537ad9cbeef2d53c6c5cb3f3e751fcf5f26563585c656f9016a05d23de656",
             "clip_duration": "6.000000",
             "clip_codec": [
               "av1",
@@ -804,14 +804,18 @@
             ]
           },
           "raptor_2d_f6": {
-            "unfolded_sha256": "ad77b1f02d0104d4c61686d19bb931e35a5b7d8ae3f59efbe3f69a1c6ca43b25",
-            "clip_sha256": "78546665b9ea4b02b65811533d54c135eaaa19a2de3989d8681c235e3463fd22",
+            "unfolded_sha256": "2f52e707b89282798073cfca87d7f3b1794af026f35c48812ed52de4c938dd13",
+            "clip_sha256": "07c3b9ad8505e8ed9e9780bd8578186e595c7fd165fca133650db3a84646116c",
             "clip_duration": "2.000000",
             "clip_codec": [
               "av1",
               "aac"
             ]
           }
+        },
+        "frame_audit": {
+          "q2": "PASS floor residual 0.000m clearance 0.5625m",
+          "wolf": "PASS floor residual 0.000m clearance 0.5625m"
         }
       },
       "rule": "bundle/clip digests and media spec recorded; diagnostics/contact sheets present; runtime parity tests green; controls rejected",
@@ -837,23 +841,23 @@
       },
       "measured": {
         "q2_baseline": 0.492552,
-        "q2_final": 0.6024,
-        "q2_gap": 0.3976,
-        "q2_gap_ratio": 0.7835285585912252,
+        "q2_final": 0.607119,
+        "q2_gap": 0.392881,
+        "q2_gap_ratio": 0.7742290835711245,
         "wolf_baseline": 0.446741,
-        "wolf_final": 0.602665,
-        "wolf_gap": 0.397335,
-        "wolf_gap_ratio": 0.7181717784979549,
+        "wolf_final": 0.608789,
+        "wolf_gap": 0.391211,
+        "wolf_gap_ratio": 0.7071028216441124,
         "controls_rejected": true,
         "target_half_baseline_gap_met": false,
-        "visual_review": "Rheo inspect_media: Wolf usable-with-defects; Q2 critical artifacts (seams/floating panels); 2D holdout greybox/empty; surfaces/materials/objects crop sheets recorded."
+        "visual_review": "Rheo f7 inspect_media: Q2/Wolf usable-with-defects (seams/kiosk clipping, no floating panels/black cutouts); 2D holdout grey-box/empty."
       },
-      "rule": "freeze baseline and record honest gap closure/residuals; controls still fail; visual review and showcase clips saved",
+      "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and f7 showcase clips saved",
       "verdict": "pass",
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "bac0548789f49e7fbdaf144c772e539bcab207bd2290c805f9ba3be4edcce012"
+        "sha256": "9f17216f90a6d1e59f976b356c0c8f4eebe567e77838134306f6fa424993519a"
       },
       "updated": "2026-12-17"
     },
@@ -1008,15 +1012,16 @@
         "build_manifest": "/mnt/storage/opencode/world_build/q2_f6/build_manifest.json",
         "digests": {
           "source": "ed0d05cd368092aebe6df86c23e8e5f3bde667c59bc0dd08ffb50720f14e4cd7",
-          "observer": "42dc31be7637efbe1fa7621902df8afdbae6a0940585cc60f7f433f53fe0597f",
-          "world": "42dc31be7637efbe1fa7621902df8afdbae6a0940585cc60f7f433f53fe0597f",
+          "observer": "4848ead96f2c948c24d2fc1a5c1ebb267dfa784e5881d65cc61bee8072be7151",
+          "world": "4848ead96f2c948c24d2fc1a5c1ebb267dfa784e5881d65cc61bee8072be7151",
           "closure": "f83ff80690663d2e57cbd5ecbc5e40a076be172241e300a6db6ceb9a67b45afa",
-          "route": "b89b32bdc8ed037b97f7c77f84c0adff289a77617124a1042fd7516007d5a310",
-          "render": "6da63e1b7296f2d21ccad3ed7b1f4af0f4806539768d1c6c488e371022a2f0a1"
+          "route": "1c47f19f32c885ee3d57247583dc90ef03f6b9b695b661215e9e62eaa106a613",
+          "config": "e72452f75cca7f6f3f28f9537d5e09dcb4e437e53e17f64114164bf963dcd68a",
+          "render": "71f45fc02ec4202d303c86f0c7789aa0885f5c9301a5dd7cfa98c164e4f37f7d"
         },
-        "unfolded_sha256": "6da63e1b7296f2d21ccad3ed7b1f4af0f4806539768d1c6c488e371022a2f0a1",
+        "unfolded_sha256": "71f45fc02ec4202d303c86f0c7789aa0885f5c9301a5dd7cfa98c164e4f37f7d",
         "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1327_q2_holon_free_6s.mp4",
-        "clip_sha256": "64a799342d7d47e57bb90b5b882549156db9db0022ca392aff94567ca644bf3e",
+        "clip_sha256": "82ec6e394ffb23323c4f908fafd6c204cf6be9afb5c26b6f14009b0fa376b238",
         "media": {
           "streams": [
             {
@@ -1037,7 +1042,7 @@
           ],
           "format": {
             "duration": "6.000000",
-            "size": "1663053"
+            "size": "1519962"
           }
         },
         "contact_closed": "/mnt/storage/opencode/world_build/q2_f6/contact_sheets/q2_f6/closed_chambers.png",
@@ -1049,15 +1054,16 @@
         "build_manifest": "/mnt/storage/opencode/world_build/wolf3d_f6/build_manifest.json",
         "digests": {
           "source": "2f540f3d80c1a21644981b4983f31562b0d42ae81ce71c544ed24125df5644a4",
-          "observer": "ca84a31503a32a4d49d858c4c96104512414983f98a62e46c32442551b8eb68c",
-          "world": "ca84a31503a32a4d49d858c4c96104512414983f98a62e46c32442551b8eb68c",
+          "observer": "fcca20b65d0af580b8a0dda6c1d0b97b463f6451aae38a09d26273092ca0a0c0",
+          "world": "fcca20b65d0af580b8a0dda6c1d0b97b463f6451aae38a09d26273092ca0a0c0",
           "closure": "afabb01a0acc57416e211212c434e620d0aa1f814e3338eaaf230589fe53afb2",
-          "route": "41c268b741149ec5baa91f42c1c0fbe5d1fbdf6ced54abd4bc3784af6e8d80f4",
-          "render": "5cb0b64e3f6b64e8d5245aab2656fd6b7284bc227e2a6e1a8c972e489236d3e8"
+          "route": "f1c904c031632cbf83a3664829a268b39e3b4afa622a70c17263fd8ca1972cf6",
+          "config": "e72452f75cca7f6f3f28f9537d5e09dcb4e437e53e17f64114164bf963dcd68a",
+          "render": "235b806e6923a4b1c76a9fa54fe6a9005b883d52d0828a797b2022749f3a3b46"
         },
-        "unfolded_sha256": "5cb0b64e3f6b64e8d5245aab2656fd6b7284bc227e2a6e1a8c972e489236d3e8",
+        "unfolded_sha256": "235b806e6923a4b1c76a9fa54fe6a9005b883d52d0828a797b2022749f3a3b46",
         "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1328_wolf3d_holon_free_6s.mp4",
-        "clip_sha256": "a602a71cf4a3d7d0cae265e2ed6644830e1d10e6b2a42b6ac19901a9a4d59e68",
+        "clip_sha256": "e03537ad9cbeef2d53c6c5cb3f3e751fcf5f26563585c656f9016a05d23de656",
         "media": {
           "streams": [
             {
@@ -1078,7 +1084,7 @@
           ],
           "format": {
             "duration": "6.000000",
-            "size": "2508135"
+            "size": "2320280"
           }
         },
         "contact_closed": "/mnt/storage/opencode/world_build/wolf3d_f6/contact_sheets/wolf3d_f6/closed_chambers.png",
@@ -1090,15 +1096,16 @@
         "build_manifest": "/mnt/storage/opencode/world_build/raptor_2d_f6/build_manifest.json",
         "digests": {
           "source": "631d23bfed449d965e154dbb7b7aa17faafc0834d301d80a0142c6738204ec98",
-          "observer": "6c53937a172b53875177947416fb0be6f0cb0362c5556e94f4a53de775a3c24b",
-          "world": "6c53937a172b53875177947416fb0be6f0cb0362c5556e94f4a53de775a3c24b",
+          "observer": "becb4348482d61e1c404b9057a1c72af012c3c9eba93d12614b60f98bf58c6b4",
+          "world": "becb4348482d61e1c404b9057a1c72af012c3c9eba93d12614b60f98bf58c6b4",
           "closure": "9cbd28b17ad6bdbbe73a93e114f8c87b496dd044661f7a159ed229b9583554e6",
           "route": "0a7322a2fedc0818102cd51d5ed43f1460184fcbbeb943475b1ed0f72c77a044",
-          "render": "ad77b1f02d0104d4c61686d19bb931e35a5b7d8ae3f59efbe3f69a1c6ca43b25"
+          "config": "e72452f75cca7f6f3f28f9537d5e09dcb4e437e53e17f64114164bf963dcd68a",
+          "render": "2f52e707b89282798073cfca87d7f3b1794af026f35c48812ed52de4c938dd13"
         },
-        "unfolded_sha256": "ad77b1f02d0104d4c61686d19bb931e35a5b7d8ae3f59efbe3f69a1c6ca43b25",
+        "unfolded_sha256": "2f52e707b89282798073cfca87d7f3b1794af026f35c48812ed52de4c938dd13",
         "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1329_raptor_2d_holdout_2s.mp4",
-        "clip_sha256": "78546665b9ea4b02b65811533d54c135eaaa19a2de3989d8681c235e3463fd22",
+        "clip_sha256": "07c3b9ad8505e8ed9e9780bd8578186e595c7fd165fca133650db3a84646116c",
         "media": {
           "streams": [
             {
@@ -1119,7 +1126,7 @@
           ],
           "format": {
             "duration": "2.000000",
-            "size": "43066"
+            "size": "46063"
           }
         },
         "contact_closed": "/mnt/storage/opencode/world_build/raptor_2d_f6/contact_sheets/raptor_2d_f6/closed_chambers.png",
@@ -1129,38 +1136,27 @@
       }
     },
     "residuals": [
-      "F2.1/F2.2: play architecture path still encodes role/descriptor hints recompiled in room.rs; direct CPU SurfaceForm rows not emitted; GPU row omits CPU atlas/mip owners.",
-      "F2.3: live renderer/projector high-pass carry and object residual maps remain open; observed material form residual loop landed.",
-      "F3.1/F3.3: fission/fusion and actor silhouette/trajectory fields partial; process.rs normal form/clock not yet wired to runtime manifest/trace.",
-      "F4.3/F5.1: headless --walk local support and window field atlas/route/observed-depth presentation remain; no Rust SurfaceQuery GPU registry.",
-      "F5.2: typed config precedence and full env consolidation remain; docs/gates.json refreshed.",
-      "F6.2: half-baseline gap target not reached (Q2 gap ratio 0.784, Wolf 0.718); Wolf surface component slight regression (-0.0051); visual review residual artifacts noted."
+      "F2.1: ArchQuad.form/ARCH_FORM_* host descriptors and non-architecture actor/observed SurfaceForm rows remain scattered.",
+      "F3.3: HUD rasterization and billboard GPU pass remain distinct renderer presentation APIs (driven by process composition).",
+      "F5.1: GPU shader visibility/shadow/GI/walk still use existing buffers; RoomSurfaceDispatch/Registry is enforced CPU seam and play/window do not register every carrier.",
+      "F5.2: SceneRuntime env compatibility for walk/density, bundle config composer and full ~218-switch retirement remain.",
+      "F6.2: half-baseline gap target not reached (Q2 ratio 0.774, Wolf 0.707); Wolf surface component slight regression (-0.0098); chronology skill regression; visual seams/clipping and 2D grey-box residuals."
     ],
-    "post_integration": {
-      "commits": [
-        "4311019d",
-        "9835a3ff",
-        "004d4dc9",
-        "cd936e5b",
-        "ca2f6a75"
-      ],
+    "final_f7": {
+      "source_gate": {
+        "q2_overall": 0.607119,
+        "q2_gap": 0.392881,
+        "wolf_overall": 0.608789,
+        "wolf_gap": 0.391211
+      },
+      "frame_audit": "PASS q2/wolf (floor 0.000m, clearance 0.5625m)",
       "tests": {
         "rheo_dzog": 526,
-        "rheo_dzog_render": 255,
-        "dzog_play": 140,
-        "rheo_bundle": 11
+        "renderer": 262,
+        "dzog_play": 148,
+        "bundle": 12
       },
-      "gates_script_gate_fix": "single_world_gate updated to shared SceneRuntime/Holon walk support authority",
-      "residual_unchecked": [
-        "F2.1 scattered host form fields/actor rows",
-        "F2.2 single-source WGSL constants and runtime actor/observed carriers",
-        "F2.3 real reproject high-pass gate improvement",
-        "F3.3 final presentation path collapse",
-        "F5.1 GPU SurfaceQuery routing/window presentation parity",
-        "F5.2 remaining env compatibility/bundle config section",
-        "F6.1 frame-audit scene-floor/clearance residual"
-      ],
-      "gates": "all 11 standard gates green after integration (see /tmp/opencode/f6/gates_post_integration_final.log)"
+      "gates": "11/11 standard gates passed (log /tmp/opencode/f7/gates_final.log)"
     }
   }
 }

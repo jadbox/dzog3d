@@ -4670,3 +4670,11 @@ and `docs/gates.json` (`rheo-gates/2`, 28 gates + `f6_closure` manifest).
 - F5.3 full clock/rebase slide-return and observed-start/frame-audit regression closure.
 - F6.1 frame-audit clearance/shadow-floor residual and observed-start/timing regression rerun.
 
+### Final f7 rebuild addendum (2026-12-17 post-integration)
+- Rebuilt Q2/Wolf/2D with observed tracks/object residual, direct CPU SurfaceForm rows, generated renderer constants, high-pass observed carrier, presentation process composition and shared SceneRuntime/window parity.
+- Final hashes: Q2 unfolded `71f45fc02ec4…` / world `4848ead96f2c…` / clip `82ec6e394ffb…`; Wolf `235b806e6923…` / `fcca20b65d0a…` / `e03537ad9cbe…`; 2D `2f52e707b892…` / `becb4348482d…` / `07c3b9ad8505…`; clips `out/1327`–`1329`.
+- Source fidelity 39/39: Q2 `0.6071`/gap `0.3929` (baseline `0.4926`/`0.5074`), Wolf `0.6088`/gap `0.3912` (baseline `0.4467`/`0.5533`); controls rejected margins `0.0258`/`0.0278`. Half-baseline target not reached; Wolf surface residual `-0.0098`; chronology regression recorded.
+- `frame_audit.py` PASS Q2/Wolf (floor residual `0.000 m`, clearance `0.5625 m`); all 11 standard gates green; tests 526 rheo-dzog / 262 renderer / 148 dzog-play / 12 bundle.
+- Final Rheo `inspect_media`: Q2 usable-with-defects (seams/kiosk clipping; no floating panels/black cutouts); Wolf usable-with-defects (wall/panel seam, pedestal base); 2D holdout grey-box.
+- Checked tasks `21/25`; remaining honest unchecked: F2.1 host ArchQuad/ARCH_FORM maps and actor rows; F3.3 HUD/billboard GPU transport APIs (process-composed); F5.1 GPU buffer routing not through SurfaceDispatch registry/window registration; F5.2 SceneRuntime env compatibility/bundle composer/full switch retirement.
+
