@@ -126,6 +126,15 @@ THRESHOLDS = {
     "crop_size": [CROP_W, CROP_H],
 }
 
+# Additive evidence bounds (not part of the frozen WEIGHTS/THRESHOLDS digest).
+EVIDENCE_SCHEMA = "rheo-source-fidelity-evidence/1"
+BASELINE_FILENAME = "source_fidelity_f0_2_baseline.json"
+EVIDENCE_BOUNDS = {
+    "max_global_hf_ratio": 2.0,
+    "max_render_clip_fraction": 0.02,
+    "max_observed_radiance_leak": 0,
+}
+
 
 # ------------------------------------------------------------------ utilities
 
@@ -1379,6 +1388,137 @@ def level_score_components(metrics: dict) -> dict:
     return {"components": comps, "score": score, "weights": dict(w)}
 
 
+def plan_topology_metrics(diag: dict, world: dict | None = None) -> dict:
+    """Additive RegionComplexPlan topology/source-alignment evidence."""
+    projection = (diag.get("projection") or {}) if isinstance(diag, dict) else {}
+    plan = projection.get("plan") if isinstance(projection, dict) else None
+    if not isinstance(plan, dict):
+        plan = diag.get("plan") if isinstance(diag, dict) else None
+    closure = (projection.get("closure") or {}) if isinstance(projection, dict) else {}
+    chambers = closure.get("chambers") or []
+    route = (diag.get("route") or {}) if isinstance(diag, dict) else {}
+    source_regions = set()
+    if isinstance(world, dict):
+        source_regions = {
+            int(r["id"]) for r in world.get("regions", []) if "id" in r
+        }
+    if not isinstance(plan, dict):
+        return {"present": False, "reason": "plan absent"}
+    nodes = [n for n in (plan.get("nodes") or []) if isinstance(n, dict)]
+    edges = [e for e in (plan.get("edges") or []) if isinstance(e, dict)]
+    if not nodes:
+        return {"present": False, "reason": "plan nodes empty"}
+    required_node = (
+        "u0",
+        "u1",
+        "v0",
+        "v1",
+        "floor_y",
+        "ceil_y",
+        "openness",
+        "sky",
+        "material_form",
+        "region",
+    )
+    required_edge = ("a", "b", "tree", "portal_kind")
+    missing_node = sum(
+        1 for n in nodes if any(field not in n for field in required_node)
+    )
+    missing_edge = sum(
+        1 for e in edges if any(field not in e for field in required_edge)
+    )
+    node_regions = set()
+    for n in nodes:
+        try:
+            node_regions.add(int(n.get("region", -1)))
+        except (TypeError, ValueError):
+            pass
+    closure_regions = set()
+    for c in chambers:
+        try:
+            closure_regions.add(int(c.get("region", -1)))
+        except (TypeError, ValueError):
+            pass
+    route_region_list = []
+    for s in route.get("stops") or []:
+        try:
+            route_region_list.append(int(s.get("region", -1)))
+        except (TypeError, ValueError):
+            pass
+    route_regions = set(route_region_list)
+    tree_edges = sum(1 for e in edges if e.get("tree"))
+    loop_edges = len(edges) - tree_edges
+    components = int(plan.get("components", 1) or 1)
+    loops_formula = len(edges) - len(nodes) + components
+    loops_declared = plan.get("loops")
+    try:
+        loops_consistent = (
+            loops_declared is not None and int(loops_declared) == loops_formula
+        )
+    except (TypeError, ValueError):
+        loops_consistent = False
+    portal_kinds = sorted(
+        {
+            int(e.get("portal_kind"))
+            for e in edges
+            if isinstance(e.get("portal_kind"), (int, float))
+        }
+    )
+    portal_relations = sum(1 for e in edges if isinstance(e.get("portal"), dict))
+    level_or_dihedral = sum(
+        1
+        for e in edges
+        if e.get("level_delta") is not None or e.get("dihedral") is not None
+    )
+    motor_relations = sum(1 for e in edges if e.get("motor") is not None)
+    sky_nodes = sum(1 for n in nodes if bool(n.get("sky")))
+    measured_nodes = sum(1 for n in nodes if bool(n.get("measured")))
+    provenance_counts: dict[str, int] = {}
+    for n in nodes:
+        prov = n.get("provenance") if isinstance(n.get("provenance"), dict) else {}
+        origin = str(prov.get("origin", "unknown"))
+        provenance_counts[origin] = provenance_counts.get(origin, 0) + 1
+    floor_ys = [float(n.get("floor_y", 0.0)) for n in nodes]
+    ceil_ys = [float(n.get("ceil_y", 0.0)) for n in nodes]
+    return {
+        "present": True,
+        "schema": plan.get("schema"),
+        "nodes": len(nodes),
+        "edges": len(edges),
+        "tree_edges": tree_edges,
+        "loop_edges": loop_edges,
+        "branches": plan.get("branches"),
+        "loops": loops_declared,
+        "loops_formula": loops_formula,
+        "loops_consistent": loops_consistent,
+        "levels": plan.get("levels"),
+        "components": components,
+        "root": plan.get("root"),
+        "sky_nodes": sky_nodes,
+        "measured_nodes": measured_nodes,
+        "missing_required_node_fields": missing_node,
+        "missing_required_edge_fields": missing_edge,
+        "node_regions": sorted(node_regions),
+        "node_regions_match_closure": node_regions == closure_regions
+        if closure_regions
+        else False,
+        "node_regions_in_source": node_regions.issubset(source_regions)
+        if source_regions
+        else None,
+        "route_stops": len(route_region_list),
+        "route_regions_match_nodes": route_regions == node_regions
+        if route_region_list
+        else None,
+        "portal_relations": portal_relations,
+        "portal_kinds": portal_kinds,
+        "level_or_dihedral_relations": level_or_dihedral,
+        "motor_relations": motor_relations,
+        "node_provenance_counts": provenance_counts,
+        "floor_y_range": [min(floor_ys), max(floor_ys)] if floor_ys else None,
+        "ceil_y_range": [min(ceil_ys), max(ceil_ys)] if ceil_ys else None,
+    }
+
+
 def make_synthetic_closure(n_regions: int = 8) -> dict:
     chambers = []
     for k in range(n_regions):
@@ -1734,6 +1874,34 @@ def level_metrics(
             "match": extent_match,
         },
         "matched_regions": len(matched_ids),
+        "plan_topology": plan_topology_metrics(diag, world),
+        "component_agreement": {
+            "contact_graph": {
+                "closure_jaccard": closure_graph["jaccard"],
+                "closure_precision": closure_graph["precision"],
+                "closure_recall": closure_graph["recall"],
+                "route_jaccard": route_graph["jaccard"],
+                "play_jaccard": play_graph["jaccard"],
+            },
+            "portal": {
+                "aperture_portal_match": aperture_portal_match,
+                "portal_non_cyclic": clamp01(1.0 - cyclic_fraction),
+                "portal_width_mae": portal_width_mae,
+                "cyclic_fraction": cyclic_fraction,
+            },
+            "open_sky": {
+                "sky_match": sky_match,
+                "closure_sky_mass_fraction": closure_sky_mass,
+                "source_sky_mass_fraction_weighted": sky_mass,
+                "closure_sky_recall": closure_sky_recall,
+            },
+            "extent": {
+                "extent_match": extent_match,
+                "extent_normalized_w1": extent_w1,
+                "aspect_normalized_w1": aspect_w1,
+                "height_cv_ratio": height_cv_ratio,
+            },
+        },
     }
     return metrics
 
@@ -2693,6 +2861,566 @@ def surface_region_table(
     return rows
 
 
+def _clip_fraction_stats(crops: list[np.ndarray], indices: list[int] | None = None) -> dict:
+    if indices is None:
+        indices = list(range(len(crops)))
+    bright = []
+    dark = []
+    for index in indices:
+        if index < 0 or index >= len(crops):
+            continue
+        arr = crops[index]
+        if arr.size == 0:
+            continue
+        max_channel = arr.max(axis=2)
+        bright.append(float((max_channel >= 254).mean()))
+        dark.append(float((max_channel <= 2).mean()))
+    return {
+        "frames": len(bright),
+        "bright_clip_fraction": float(np.mean(bright)) if bright else 0.0,
+        "dark_clip_fraction": float(np.mean(dark)) if dark else 0.0,
+    }
+
+
+def _plan_nodes_by_region(diag: dict) -> dict[int, dict]:
+    projection = (diag.get("projection") or {}) if isinstance(diag, dict) else {}
+    plan = projection.get("plan") if isinstance(projection, dict) else None
+    if not isinstance(plan, dict):
+        plan = diag.get("plan") if isinstance(diag, dict) else None
+    out: dict[int, dict] = {}
+    if not isinstance(plan, dict):
+        return out
+    for node in plan.get("nodes") or []:
+        if not isinstance(node, dict):
+            continue
+        try:
+            rid = int(node.get("region", -1))
+        except (TypeError, ValueError):
+            continue
+        out.setdefault(rid, node)
+    return out
+
+
+def _observer_implied(detail: dict | None) -> bool:
+    if not isinstance(detail, dict):
+        return False
+    return (
+        bool(detail.get("observer_attached"))
+        or str(detail.get("temporal", "")) == "observer_attached"
+        or str(detail.get("attachment", "")) in OBSERVER_ATTACHMENTS
+    )
+
+
+def _observer_surface_leak_count(world: dict) -> int:
+    count = 0
+    for feature in world.get("features", []) or []:
+        detail = feature.get("object") if isinstance(feature.get("object"), dict) else None
+        if _observer_implied(detail) and str(detail.get("attachment", "surface")) == "surface":
+            count += 1
+    return count
+
+
+def material_evidence(data: "WorldData", surface_object: dict) -> dict:
+    """F2.4 additive material/surface crop evidence and honesty checks."""
+    world = data.world
+    regions_by_id = {
+        int(r["id"]): r for r in world.get("regions", []) if "id" in r
+    }
+    surface_regions = surface_object.get("surface_regions") or []
+    form = surface_object.get("form") or {}
+    form_rows = form.get("rows") or []
+    form_by_region = {
+        int(r["region"]): r for r in form_rows if isinstance(r, dict) and "region" in r
+    }
+    plan_nodes = _plan_nodes_by_region(data.diag)
+    global_compare = surface_object.get("surface_global_compare") or {}
+    global_src = global_compare.get("source") or {}
+    global_ren = global_compare.get("render") or {}
+    global_scores = surface_object.get("surface_scores") or {}
+    world_stats = (
+        (surface_object.get("surface_score_bundle") or {}).get("world_material_stats")
+        or world_material_stats(world)
+    )
+
+    materials = world.get("materials", []) or []
+    face_counts: dict[str, int] = {}
+    material_provenance_counts: dict[str, int] = {}
+    radiance_face_count = 0
+    sample_before_form_count = 0
+    appearance_missing_count = 0
+    for material in materials:
+        appearance = (
+            material.get("appearance")
+            if isinstance(material.get("appearance"), dict)
+            else None
+        )
+        if appearance is None:
+            appearance_missing_count += 1
+            continue
+        prov = (
+            appearance.get("provenance")
+            if isinstance(appearance.get("provenance"), dict)
+            else {}
+        )
+        origin = str(prov.get("origin", "unknown"))
+        material_provenance_counts[origin] = material_provenance_counts.get(origin, 0) + 1
+        record = (
+            appearance.get("appearance")
+            if isinstance(appearance.get("appearance"), dict)
+            else {}
+        )
+        face = str(record.get("face", "unknown"))
+        face_counts[face] = face_counts.get(face, 0) + 1
+        if face != "reflectance":
+            radiance_face_count += 1
+        if bool(record.get("sample_before_form")):
+            sample_before_form_count += 1
+    observer_on_surface = _observer_surface_leak_count(world)
+    leak_count = radiance_face_count + sample_before_form_count + observer_on_surface
+
+    region_rows = []
+    for row in surface_regions:
+        rid = int(row["region"])
+        s_met = row.get("source_metrics") or {}
+        r_met = row.get("render_metrics") or {}
+        scores = row.get("scores") or {}
+        form_row = form_by_region.get(rid, {})
+        plan_node = plan_nodes.get(rid)
+        world_region = regions_by_id.get(rid, {})
+        source_wall_form = world_region.get("wall_form", world_region.get("form"))
+        plan_form = (
+            plan_node.get("material_form") if isinstance(plan_node, dict) else None
+        )
+        plan_form_match = None
+        if plan_form is not None and source_wall_form is not None:
+            try:
+                plan_form_match = int(plan_form) == int(source_wall_form)
+            except (TypeError, ValueError):
+                plan_form_match = None
+        source_frames = data.region_frames.get(rid, [])
+        if source_frames:
+            source_frame = int(source_frames[len(source_frames) // 2])
+        else:
+            source_frame = next(
+                (i for i, r in enumerate(data.chronology) if int(r) != 0xFFFF), 0
+            )
+        source_frame = min(max(source_frame, 0), max(len(data.source_crops) - 1, 0))
+        start = int(row.get("start", 0))
+        end = int(row.get("end", start + 1))
+        render_frame = int((start + max(end, start + 1) - 1) // 2)
+        render_frame = min(max(render_frame, 0), max(len(data.render_crops) - 1, 0))
+        shared_floor = 1e-5
+        sharpness_src = float(s_met.get("sharpness", 0.0))
+        sharpness_ren = float(r_met.get("sharpness", 0.0))
+        hf_src = float(s_met.get("fft_hf_ratio", 0.0))
+        hf_ren = float(r_met.get("fft_hf_ratio", 0.0))
+        region_rows.append(
+            {
+                "region": rid,
+                "source_frames": int(row.get("source_frames", 0)),
+                "render_frames": int(row.get("render_frames", 0)),
+                "source_frame": source_frame,
+                "render_frame": render_frame,
+                "slice": [start, end],
+                "source_wall_form": source_wall_form,
+                "measured_wall_class": form_row.get("measured_wall_class"),
+                "material_form_agreement": form_row.get("agree"),
+                "plan_material_form": plan_form,
+                "plan_form_match": plan_form_match,
+                "detail_similarity": float(scores.get("detail", 0.0)),
+                "sharpness_similarity": ratio_sim(sharpness_src, sharpness_ren, floor=shared_floor),
+                "orientation_bc": float(scores.get("orientation_bc", 0.0)),
+                "source_detail_norm": float(s_met.get("detail_norm", 0.0)),
+                "render_detail_norm": float(r_met.get("detail_norm", 0.0)),
+                "source_sharpness": sharpness_src,
+                "render_sharpness": sharpness_ren,
+                "source_hf_ratio": hf_src,
+                "render_hf_ratio": hf_ren,
+                "hf_ratio": hf_ren / max(hf_src, 1e-6),
+                "source_clip": float(s_met.get("clip", 0.0)),
+                "render_clip": float(r_met.get("clip", 0.0)),
+            }
+        )
+
+    plan_form_rows = [
+        node
+        for node in plan_nodes.values()
+        if node.get("material_form") is not None
+        and int(node.get("region", -1)) in regions_by_id
+    ]
+    plan_form_matches = 0
+    for node in plan_form_rows:
+        rid = int(node.get("region", -1))
+        source_form = regions_by_id[rid].get(
+            "wall_form", regions_by_id[rid].get("form")
+        )
+        try:
+            if source_form is not None and int(node.get("material_form")) == int(source_form):
+                plan_form_matches += 1
+        except (TypeError, ValueError):
+            pass
+    plan_form_fraction = plan_form_matches / max(len(plan_form_rows), 1) if plan_form_rows else 0.0
+
+    global_hf_ratio = float(global_ren.get("fft_hf_ratio", 0.0)) / max(
+        float(global_src.get("fft_hf_ratio", 0.0)), 1e-6
+    )
+    global_detail_sim = float(global_scores.get("detail", 0.0))
+    global_sharpness_sim = ratio_sim(
+        float(global_src.get("sharpness", 0.0)),
+        float(global_ren.get("sharpness", 0.0)),
+        floor=1e-5,
+    )
+    global_orientation_bc = float(
+        global_compare.get("orientation_bc", global_scores.get("orientation_bc", 0.0))
+    )
+    region_agreement_rows = [
+        r for r in region_rows if r["material_form_agreement"] is not None
+    ]
+    region_material_agreement = (
+        sum(1 for r in region_agreement_rows if r["material_form_agreement"])
+        / max(len(region_agreement_rows), 1)
+        if region_agreement_rows
+        else float(form.get("agreement", 0.0))
+    )
+
+    source_clip_stats = _clip_fraction_stats(data.source_crops)
+    render_clip_stats = _clip_fraction_stats(data.render_crops)
+    clip_bound = float(EVIDENCE_BOUNDS["max_render_clip_fraction"])
+    clip_ok = (
+        render_clip_stats["bright_clip_fraction"] <= clip_bound
+        and render_clip_stats["dark_clip_fraction"] <= clip_bound
+        and render_clip_stats["bright_clip_fraction"]
+        <= source_clip_stats["bright_clip_fraction"] + clip_bound
+        and render_clip_stats["dark_clip_fraction"]
+        <= source_clip_stats["dark_clip_fraction"] + clip_bound
+    )
+    hf_ratio_bound = float(EVIDENCE_BOUNDS["max_global_hf_ratio"])
+    aliasing_ok = global_hf_ratio <= hf_ratio_bound
+    leak_ok = leak_count <= int(EVIDENCE_BOUNDS["max_observed_radiance_leak"])
+    return {
+        "schema": EVIDENCE_SCHEMA,
+        "global": {
+            "detail_similarity": global_detail_sim,
+            "sharpness_similarity": global_sharpness_sim,
+            "orientation_bc": global_orientation_bc,
+            "material_form_agreement": float(form.get("agreement", region_material_agreement)),
+            "region_material_form_agreement": region_material_agreement,
+            "material_form_regions": int(form.get("regions_with_source", 0)),
+            "plan_material_form_matches": plan_form_matches,
+            "plan_material_form_total": len(plan_form_rows),
+            "plan_material_form_match_fraction": plan_form_fraction,
+            "source_detail_norm": float(global_src.get("detail_norm", 0.0)),
+            "render_detail_norm": float(global_ren.get("detail_norm", 0.0)),
+            "source_sharpness": float(global_src.get("sharpness", 0.0)),
+            "render_sharpness": float(global_ren.get("sharpness", 0.0)),
+            "source_hf_ratio": float(global_src.get("fft_hf_ratio", 0.0)),
+            "render_hf_ratio": float(global_ren.get("fft_hf_ratio", 0.0)),
+            "hf_ratio": global_hf_ratio,
+            "source_clip": float(global_src.get("clip", 0.0)),
+            "render_clip": float(global_ren.get("clip", 0.0)),
+        },
+        "material_stats": world_stats,
+        "regions": region_rows,
+        "aliasing": {
+            "hf_ratio": global_hf_ratio,
+            "hf_excess_ratio": max(0.0, global_hf_ratio - 1.0),
+            "max_region_hf_ratio": max(
+                (float(r["hf_ratio"]) for r in region_rows), default=0.0
+            ),
+            "max_global_hf_ratio": hf_ratio_bound,
+            "ok": bool(aliasing_ok),
+            "label": "global render FFT high-frequency power <= bound x source (aliasing excess)",
+        },
+        "clipping": {
+            "source": source_clip_stats,
+            "render": render_clip_stats,
+            "max_render_clip_fraction": clip_bound,
+            "ok": bool(clip_ok),
+        },
+        "observed_radiance_leak": {
+            "material_face_counts": face_counts,
+            "material_provenance_counts": material_provenance_counts,
+            "radiance_face_count": radiance_face_count,
+            "sample_before_form_count": sample_before_form_count,
+            "observer_on_surface_count": observer_on_surface,
+            "appearance_missing_count": appearance_missing_count,
+            "leak_count": leak_count,
+            "max_allowed": int(EVIDENCE_BOUNDS["max_observed_radiance_leak"]),
+            "ok": bool(leak_ok),
+        },
+        "ok": bool(aliasing_ok and clip_ok and leak_ok),
+    }
+
+
+def _feature_markers(features: list[dict], limit: int = 24) -> list[dict]:
+    markers = []
+    for feature in features:
+        try:
+            x, y = feature_anchor_crop(feature)
+        except (KeyError, TypeError, ValueError):
+            continue
+        half = feature.get("half_extent") or [0.05, 0.05]
+        detail = feature.get("object") if isinstance(feature.get("object"), dict) else {}
+        markers.append(
+            {
+                "center": [float(x), float(y)],
+                "half_extent": [float(half[0]), float(half[1])],
+                "support": int(feature.get("support", 1)),
+                "attachment": str(detail.get("attachment", "surface")),
+                "observer_attached": bool(detail.get("observer_attached", False)),
+            }
+        )
+        if len(markers) >= limit:
+            break
+    return markers
+
+
+def _detection_markers(detections: list[dict], limit: int = 24) -> list[dict]:
+    markers = []
+    for det in detections:
+        half = det.get("half_extent") or [0.05, 0.05]
+        markers.append(
+            {
+                "center": [float(det.get("cx", 0.5)), float(det.get("cy", 0.5))],
+                "half_extent": [float(half[0]), float(half[1])],
+                "support": int(det.get("support", 1)),
+                "emission": float(det.get("emission", 0.0)),
+            }
+        )
+        if len(markers) >= limit:
+            break
+    return markers
+
+
+def object_crop_cases(
+    data: "WorldData", surface_object: dict, max_regions: int = 5
+) -> list[dict]:
+    """Deterministic matched-region/anchor crop cases for the object sheet."""
+    features_by_region: dict[int, list[dict]] = {}
+    for index, feature in enumerate(data.world.get("features", []) or []):
+        try:
+            rid = int(feature.get("region", -1))
+        except (TypeError, ValueError):
+            continue
+        copy = dict(feature)
+        copy["_index"] = index
+        features_by_region.setdefault(rid, []).append(copy)
+    cases = []
+    for sl in data.render_slices:
+        if len(cases) >= max_regions:
+            break
+        rid = int(sl["region"])
+        source_frames = data.region_frames.get(rid, [])
+        if not source_frames or not data.source_crops or not data.render_crops:
+            continue
+        source_frame = int(source_frames[len(source_frames) // 2])
+        source_frame = min(max(source_frame, 0), len(data.source_crops) - 1)
+        start = int(sl["start"])
+        end = int(sl["end"])
+        render_frame = int((start + max(end, start + 1) - 1) // 2)
+        render_frame = min(max(render_frame, 0), len(data.render_crops) - 1)
+        source_dets = detect_objects(data.source_crops[source_frame])
+        render_dets = detect_objects(data.render_crops[render_frame])
+        features = features_by_region.get(rid, [])
+        match = match_features(
+            features, source_dets, float(THRESHOLDS["anchor_distance_max"])
+        )
+        selected = None
+        match_info = None
+        if match["matches"]:
+            best = min(
+                match["matches"],
+                key=lambda m: (float(m["distance"]), int(m["feature_index"])),
+            )
+            fi = int(best["feature"])
+            if 0 <= fi < len(features):
+                selected = features[fi]
+                match_info = best
+        if selected is None and features:
+            _, selected = max(
+                enumerate(features),
+                key=lambda pair: (
+                    float(pair[1].get("weight", 0.0)),
+                    float(pair[1].get("confidence", 0.0)),
+                    -pair[0],
+                ),
+            )
+        anchor = [0.5, 0.5]
+        if selected is not None:
+            try:
+                ax, ay = feature_anchor_crop(selected)
+                anchor = [
+                    float(min(1.0, max(0.0, ax))),
+                    float(min(1.0, max(0.0, ay))),
+                ]
+            except (KeyError, TypeError, ValueError):
+                pass
+        detail = (
+            selected.get("object")
+            if selected is not None and isinstance(selected.get("object"), dict)
+            else {}
+        )
+        cases.append(
+            {
+                "region": rid,
+                "source_frame": source_frame,
+                "render_frame": render_frame,
+                "slice": [start, end],
+                "anchor": anchor,
+                "feature_index": int(selected.get("_index", -1))
+                if selected is not None
+                else None,
+                "anchor_2d": selected.get("anchor") if selected is not None else None,
+                "half_extent": selected.get("half_extent") if selected is not None else None,
+                "support": int(selected.get("support", 1)) if selected is not None else None,
+                "attachment": str(detail.get("attachment", "surface")) if detail else None,
+                "temporal": str(detail.get("temporal", "static")) if detail else None,
+                "observer_attached": bool(detail.get("observer_attached", False))
+                if detail
+                else False,
+                "emission": float(selected.get("emission", 0.0))
+                if selected is not None
+                else None,
+                "matched": bool(match_info is not None),
+                "match_distance": float(match_info["distance"]) if match_info else None,
+                "region_features": len(features),
+                "source_detections": len(source_dets),
+                "render_detections": len(render_dets),
+                "region_matches": int(match["n_matches"]),
+                "region_precision": float(match["precision"]),
+                "region_recall": float(match["recall"]),
+                "feature_markers": _feature_markers(features),
+                "detection_markers": _detection_markers(render_dets),
+            }
+        )
+    return cases
+
+
+def object_evidence(data: "WorldData", surface_object: dict) -> dict:
+    """F3.4 additive object detail/placement/attachment/observer evidence."""
+    objects = surface_object.get("objects") or {}
+    fidelity = objects.get("object_detail_fidelity") or {}
+    provenance = objects.get("provenance") or {}
+    closure = objects.get("closure") or {}
+    observer = objects.get("observer_mask") or {}
+    det_global = objects.get("detection_global") or {}
+    det_regions = objects.get("detection_regions") or []
+    render_regions = objects.get("render_detection_regions") or []
+    det_by_region = {
+        int(r["region"]): r for r in det_regions if isinstance(r, dict) and "region" in r
+    }
+    render_by_region = {
+        int(r["region"]): r
+        for r in render_regions
+        if isinstance(r, dict) and "region" in r
+    }
+    matched_render_ids = sorted(set(det_by_region) & set(render_by_region))
+    placement_rows = []
+    for row in det_regions:
+        if not isinstance(row, dict) or "region" not in row:
+            continue
+        rid = int(row["region"])
+        rr = render_by_region.get(rid)
+        placement_rows.append(
+            {
+                "region": rid,
+                "source_frames_total": row.get("source_frames_total"),
+                "sampled_frames": row.get("sampled_frames"),
+                "world_features": row.get("world_features"),
+                "detections_clustered": row.get("detections_clustered"),
+                "raw_detections": row.get("raw_detections"),
+                "matches": row.get("matches"),
+                "precision": row.get("precision"),
+                "recall": row.get("recall"),
+                "anchor_mae": row.get("anchor_mae"),
+                "extent_log_error": row.get("extent_log_error"),
+                "support_agreement": row.get("support_agreement"),
+                "emission_abs_error": row.get("emission_abs_error"),
+                "orientation_abs_error": row.get("orientation_abs_error"),
+                "orientation_detail_matches": row.get("orientation_detail_matches"),
+                "rich_detail_matches": row.get("rich_detail_matches"),
+                "render_slice_present": rr is not None,
+                "render_density_similarity": rr.get("density_similarity") if rr else None,
+                "render_area_similarity": rr.get("area_similarity") if rr else None,
+                "render_orientation_bc": rr.get("orientation_bc") if rr else None,
+            }
+        )
+    observer_surface_leak = _observer_surface_leak_count(data.world)
+    cases = object_crop_cases(data, surface_object)
+    return {
+        "schema": EVIDENCE_SCHEMA,
+        "detail_fidelity": {
+            "object_fidelity_score": fidelity.get("object_fidelity_score"),
+            "object_fidelity_gap": fidelity.get("object_fidelity_gap"),
+            "base_contract_score": fidelity.get("base_contract_score"),
+            "measured_detail_score": fidelity.get("measured_detail_score"),
+            "field_counts": fidelity.get("field_counts"),
+            "field_coverage": fidelity.get("field_coverage"),
+            "base_field_counts": fidelity.get("base_field_counts"),
+            "base_field_coverage": fidelity.get("base_field_coverage"),
+            "invalid_object_detail": fidelity.get("invalid_object_detail"),
+            "detail_valid_count": fidelity.get("detail_valid_count"),
+            "observer_flag_mismatch": fidelity.get("observer_flag_mismatch"),
+            "attachment_counts": fidelity.get("attachment_counts"),
+            "temporal_counts": fidelity.get("temporal_counts"),
+            "world_surface_count": fidelity.get("world_surface_count"),
+            "observer_attached_count": fidelity.get("observer_attached_count"),
+        },
+        "placement": {
+            "features": det_global.get("features"),
+            "detections": det_global.get("detections"),
+            "matches": det_global.get("matches"),
+            "precision": det_global.get("precision"),
+            "recall": det_global.get("recall"),
+            "anchor_mae": det_global.get("anchor_mae"),
+            "extent_log_error": det_global.get("extent_log_error"),
+            "support_agreement": det_global.get("support_agreement"),
+            "emission_abs_error": det_global.get("emission_abs_error"),
+            "orientation_abs_error": det_global.get("orientation_abs_error"),
+            "orientation_detail_matches": det_global.get("orientation_detail_matches"),
+            "rich_detail_matches": det_global.get("rich_detail_matches"),
+            "regions_with_matches": det_global.get("regions_with_matches"),
+            "source_region_count": len(det_regions),
+            "render_slice_count": len(render_regions),
+            "matched_render_slices": len(matched_render_ids),
+            "matched_render_slice_regions": matched_render_ids,
+            "render_density_similarity": objects.get("render_density_similarity"),
+            "regions": placement_rows,
+        },
+        "attachment": {
+            "attachment_counts": fidelity.get("attachment_counts"),
+            "temporal_counts": fidelity.get("temporal_counts"),
+            "world_surface_count": fidelity.get("world_surface_count"),
+            "observer_attached_count": fidelity.get("observer_attached_count"),
+            "attachment_kinds": provenance.get("v2_attachment_kinds"),
+            "observer_layer_separation": provenance.get("observer_layer_separation"),
+            "observer_attached_process_count": closure.get(
+                "observer_attached_process_count"
+            ),
+            "free_process_count": closure.get("free_process_count"),
+            "non_surface_process_count": closure.get("non_surface_process_count"),
+            "surface_world_features": closure.get("surface_world_features"),
+            "total_world_features": closure.get("total_world_features"),
+        },
+        "observer_separation": {
+            "invalid_observed_provenance": provenance.get(
+                "invalid_observed_provenance"
+            ),
+            "observer_flag_mismatch": fidelity.get("observer_flag_mismatch"),
+            "observer_layer_separation": provenance.get("observer_layer_separation"),
+            "observer_attached_count": fidelity.get("observer_attached_count"),
+            "observer_surface_leak": observer_surface_leak,
+            "observer_mask_present": observer.get("present"),
+            "observer_mask_honest": observer.get("honest"),
+            "mask_file_coverage": observer.get("mask_file_coverage"),
+            "crop_observer_fraction": observer.get("crop_observer_fraction"),
+            "bottom_band_world_leak": observer.get("bottom_band_world_leak"),
+        },
+        "crop_cases": cases,
+        "sheet_cases": len(cases),
+    }
+
+
 def combine_scores(
     level_metrics_dict: dict,
     surface_scores: dict,
@@ -2930,6 +3658,9 @@ def evaluate_world(data: WorldData, no_sheets: bool = False) -> dict:
         surface_object["form"]["agreement"],
         surface_object["objects"]["scores"],
     )
+    material_bundle = surface_object["surface_score_bundle"]
+    material_bundle["material_evidence"] = material_evidence(data, surface_object)
+    surface_object["objects"]["object_evidence"] = object_evidence(data, surface_object)
 
     # Region table (level chambers + surface slice + object matching).
     closure_ch = closure_chambers_sorted(data.diag)
@@ -3365,10 +4096,499 @@ def write_surface_sheet(data: WorldData, result: dict, out_dir: Path) -> dict:
     }
 
 
+def _tile_from_crop(
+    rgb: np.ndarray,
+    size: tuple[int, int] = (240, 135),
+    box: tuple[float, float, float, float] | None = None,
+) -> Image.Image:
+    image = Image.fromarray(rgb)
+    if box is None:
+        return image.resize(size, Image.Resampling.BILINEAR)
+    w, h = image.size
+    x0, y0, x1, y1 = box
+    x0 = max(0.0, min(0.999, x0))
+    x1 = max(x0 + 0.001, min(1.0, x1))
+    y0 = max(0.0, min(0.999, y0))
+    y1 = max(y0 + 0.001, min(1.0, y1))
+    return image.resize(
+        size,
+        Image.Resampling.BILINEAR,
+        box=(x0 * w, y0 * h, x1 * w, y1 * h),
+    )
+
+
+def _caption(draw: ImageDraw.ImageDraw, x: float, y: float, text: str) -> None:
+    fnt = deterministic_font(10)
+    width = max(60, int(draw.textlength(text, font=fnt)) + 8)
+    draw.rectangle([x, y, x + width, y + 14], fill=(22, 24, 28))
+    draw.text((x + 3, y + 1), text, fill=(236, 238, 242), font=fnt)
+
+
+def write_material_sheet(data: WorldData, result: dict, out_dir: Path) -> dict:
+    label_short = "q2" if data.label == "q2_rtx" else "wolf"
+    target_dir = out_dir / label_short
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path = target_dir / "source_vs_render_materials.png"
+    evidence = (result.get("surface") or {}).get("material_evidence") or {}
+    regions = evidence.get("regions") or []
+    thumb_w, thumb_h = 240, 135
+    label_w = 360
+    pad = 8
+    title_h = 42
+    rows = max(len(regions), 1)
+    width = label_w + 3 * (thumb_w + pad) + pad
+    height = title_h + rows * (thumb_h + pad) + 30
+    sheet = Image.new("RGB", (width, height), (22, 24, 28))
+    draw = ImageDraw.Draw(sheet)
+    fnt_title = deterministic_font(12)
+    fnt = deterministic_font(10)
+    global_ev = evidence.get("global") or {}
+    aliasing = evidence.get("aliasing") or {}
+    clipping = evidence.get("clipping") or {}
+    leak = evidence.get("observed_radiance_leak") or {}
+    draw.text(
+        (6, 4),
+        f"{label_short}: material/surface crop evidence — detail {float(global_ev.get('detail_similarity', 0)):.3f} "
+        f"sharpness {float(global_ev.get('sharpness_similarity', 0)):.3f} "
+        f"orientation {float(global_ev.get('orientation_bc', 0)):.3f} "
+        f"form {float(global_ev.get('material_form_agreement', 0)):.3f}",
+        fill=(230, 232, 236),
+        font=fnt_title,
+    )
+    draw.text(
+        (6, 22),
+        f"plan_form {int(global_ev.get('plan_material_form_matches', 0))}/"
+        f"{int(global_ev.get('plan_material_form_total', 0))} | "
+        f"aliasing ok={aliasing.get('ok')} | clipping ok={clipping.get('ok')} | "
+        f"radiance leak ok={leak.get('ok')}",
+        fill=(175, 195, 210),
+        font=fnt,
+    )
+    if not regions:
+        draw.text((6, title_h + 10), "no matched source/render surface regions", fill=(180, 180, 180), font=fnt)
+    frames = []
+    for row_index, row in enumerate(regions):
+        rid = int(row.get("region", -1))
+        source_frame = int(row.get("source_frame", 0))
+        render_frame = int(row.get("render_frame", 0))
+        source_frame = min(max(source_frame, 0), max(len(data.source_crops) - 1, 0))
+        render_frame = min(max(render_frame, 0), max(len(data.render_crops) - 1, 0))
+        frames.append(
+            {
+                "region": rid,
+                "source_frame": source_frame,
+                "render_frame": render_frame,
+                "slice": row.get("slice"),
+            }
+        )
+        y = title_h + row_index * (thumb_h + pad)
+        src = data.source_crops[source_frame] if data.source_crops else np.zeros((CROP_H, CROP_W, 3), np.uint8)
+        ren = data.render_crops[render_frame] if data.render_crops else np.zeros((CROP_H, CROP_W, 3), np.uint8)
+        label_lines = [
+            f"r{rid} src f{source_frame + 1} ren f{render_frame} slice {row.get('slice')}",
+            f"detail {float(row.get('detail_similarity', 0)):.3f} "
+            f"sharp {float(row.get('sharpness_similarity', 0)):.3f} "
+            f"orient {float(row.get('orientation_bc', 0)):.3f}",
+            f"form src {row.get('source_wall_form')} meas {row.get('measured_wall_class')} "
+            f"plan {row.get('plan_material_form')} agree {row.get('material_form_agreement')}",
+            f"detail S/R {float(row.get('source_detail_norm', 0)):.4f}/"
+            f"{float(row.get('render_detail_norm', 0)):.4f}",
+            f"hf S/R {float(row.get('source_hf_ratio', 0)):.4f}/"
+            f"{float(row.get('render_hf_ratio', 0)):.4f} ratio {float(row.get('hf_ratio', 0)):.2f}",
+            f"clip S/R {float(row.get('source_clip', 0)):.4f}/"
+            f"{float(row.get('render_clip', 0)):.4f}",
+            f"frames S/R {int(row.get('source_frames', 0))}/{int(row.get('render_frames', 0))}",
+        ]
+        for line_index, line in enumerate(label_lines):
+            draw.text((6, y + 4 + line_index * 15), line, fill=(224, 228, 234), font=fnt)
+        x0 = label_w
+        source_tile = _tile_from_crop(src, (thumb_w, thumb_h))
+        render_tile = _tile_from_crop(ren, (thumb_w, thumb_h))
+        detail_tile = Image.new("RGB", (thumb_w, thumb_h), (22, 24, 28))
+        half_w, half_h = thumb_w // 2, thumb_h // 2
+        detail_tile.paste(
+            _tile_from_crop(src, (half_w, half_h), (0.20, 0.22, 0.80, 0.68)), (0, 0)
+        )
+        detail_tile.paste(
+            _tile_from_crop(ren, (half_w, half_h), (0.20, 0.22, 0.80, 0.68)), (half_w, 0)
+        )
+        detail_tile.paste(
+            _tile_from_crop(src, (half_w, half_h), (0.15, 0.70, 0.85, 1.0)), (0, half_h)
+        )
+        detail_tile.paste(
+            _tile_from_crop(ren, (half_w, half_h), (0.15, 0.70, 0.85, 1.0)),
+            (half_w, half_h),
+        )
+        for col, (tile, caption) in enumerate(
+            (
+                (source_tile, "source crop"),
+                (render_tile, "render crop"),
+                (detail_tile, "wall S/R top, floor S/R bottom"),
+            )
+        ):
+            x = x0 + col * (thumb_w + pad)
+            sheet.paste(tile, (x, y))
+            _caption(draw, x + 3, y + 3, caption)
+    draw.text(
+        (6, height - 22),
+        f"aliasing hf_ratio {float(aliasing.get('hf_ratio', 0)):.3f} ok={aliasing.get('ok')} | "
+        f"clip render bright/dark {float((clipping.get('render') or {}).get('bright_clip_fraction', 0)):.4f}/"
+        f"{float((clipping.get('render') or {}).get('dark_clip_fraction', 0)):.4f} ok={clipping.get('ok')} | "
+        f"radiance leak {int(leak.get('leak_count', 0))} ok={leak.get('ok')} | "
+        f"materials {int((evidence.get('material_stats') or {}).get('material_count', 0) or 0)}",
+        fill=(150, 160, 172),
+        font=fnt,
+    )
+    sheet.save(path)
+    return {
+        "path": str(path),
+        "bytes": path.stat().st_size,
+        "regions": len(regions),
+        "frames": frames,
+        "global": global_ev,
+        "aliasing_ok": bool(aliasing.get("ok")),
+        "clipping_ok": bool(clipping.get("ok")),
+        "radiance_leak_ok": bool(leak.get("ok")),
+    }
+
+
+def _marked_tile(
+    rgb: np.ndarray,
+    size: tuple[int, int],
+    markers: list[dict],
+    anchor: list[float] | tuple[float, float],
+    color: tuple[int, int, int],
+) -> Image.Image:
+    tile = _tile_from_crop(rgb, size)
+    draw = ImageDraw.Draw(tile)
+    w, h = size
+    for marker in markers or []:
+        center = marker.get("center") or [0.5, 0.5]
+        half = marker.get("half_extent") or [0.05, 0.05]
+        cx, cy = float(center[0]), float(center[1])
+        hx, hy = float(half[0]), float(half[1])
+        x0 = int(round((cx - hx) * w))
+        x1 = int(round((cx + hx) * w))
+        y0 = int(round((cy - hy) * h))
+        y1 = int(round((cy + hy) * h))
+        x0 = max(0, min(w - 1, x0))
+        x1 = max(0, min(w - 1, x1))
+        y0 = max(0, min(h - 1, y0))
+        y1 = max(0, min(h - 1, y1))
+        if x1 > x0 and y1 > y0:
+            draw.rectangle([x0, y0, x1, y1], outline=color, width=1)
+    ax = int(round(float(anchor[0]) * (w - 1)))
+    ay = int(round(float(anchor[1]) * (h - 1)))
+    draw.line([ax - 7, ay, ax + 7, ay], fill=(255, 80, 80), width=2)
+    draw.line([ax, ay - 7, ax, ay + 7], fill=(255, 80, 80), width=2)
+    return tile
+
+
+def write_object_sheet(data: WorldData, result: dict, out_dir: Path) -> dict:
+    label_short = "q2" if data.label == "q2_rtx" else "wolf"
+    target_dir = out_dir / label_short
+    target_dir.mkdir(parents=True, exist_ok=True)
+    path = target_dir / "source_vs_render_objects.png"
+    evidence = (result.get("objects") or {}).get("object_evidence") or {}
+    cases = evidence.get("crop_cases") or []
+    detail_fidelity = evidence.get("detail_fidelity") or {}
+    placement = evidence.get("placement") or {}
+    attachment = evidence.get("attachment") or {}
+    observer = evidence.get("observer_separation") or {}
+    thumb_w, thumb_h = 240, 135
+    label_w = 390
+    pad = 8
+    title_h = 42
+    rows = max(len(cases), 1)
+    width = label_w + 4 * (thumb_w + pad) + pad
+    height = title_h + rows * (thumb_h + pad) + 30
+    sheet = Image.new("RGB", (width, height), (22, 24, 28))
+    draw = ImageDraw.Draw(sheet)
+    fnt_title = deterministic_font(12)
+    fnt = deterministic_font(10)
+    title = (
+        f"{label_short}: objects — detail {float(detail_fidelity.get('object_fidelity_score') or 0):.3f} "
+        f"gap {float(detail_fidelity.get('object_fidelity_gap') or 0):.3f} | "
+        f"placement P/R {float(placement.get('precision') or 0):.3f}/{float(placement.get('recall') or 0):.3f} "
+        f"anchor {float(placement.get('anchor_mae') or 0):.3f} matches {placement.get('matches')}/"
+        f"{placement.get('features')}"
+    )
+    draw.text((6, 4), title, fill=(230, 232, 236), font=fnt_title)
+    draw.text(
+        (6, 22),
+        f"attachments {attachment.get('attachment_counts')} | "
+        f"observer_attached {attachment.get('observer_attached_count')} | "
+        f"separation {float(observer.get('observer_layer_separation') or 0):.3f} | "
+        f"mask_honest={observer.get('observer_mask_honest')} | "
+        f"surface_leak={observer.get('observer_surface_leak')}",
+        fill=(175, 195, 210),
+        font=fnt,
+    )
+    if not cases:
+        draw.text((6, title_h + 10), "no matched source/render object regions", fill=(180, 180, 180), font=fnt)
+    frames = []
+    for row_index, case in enumerate(cases):
+        rid = int(case.get("region", -1))
+        source_frame = int(case.get("source_frame", 0))
+        render_frame = int(case.get("render_frame", 0))
+        source_frame = min(max(source_frame, 0), max(len(data.source_crops) - 1, 0))
+        render_frame = min(max(render_frame, 0), max(len(data.render_crops) - 1, 0))
+        frames.append(
+            {
+                "region": rid,
+                "source_frame": source_frame,
+                "render_frame": render_frame,
+                "anchor": case.get("anchor"),
+                "feature_index": case.get("feature_index"),
+            }
+        )
+        y = title_h + row_index * (thumb_h + pad)
+        src = data.source_crops[source_frame] if data.source_crops else np.zeros((CROP_H, CROP_W, 3), np.uint8)
+        ren = data.render_crops[render_frame] if data.render_crops else np.zeros((CROP_H, CROP_W, 3), np.uint8)
+        anchor = case.get("anchor") or [0.5, 0.5]
+        ax, ay = float(anchor[0]), float(anchor[1])
+        box = (ax - 0.16, ay - 0.16, ax + 0.16, ay + 0.16)
+        label_lines = [
+            f"r{rid} src f{source_frame + 1} ren f{render_frame} feat#{case.get('feature_index')} "
+            f"match={case.get('matched')} dist={case.get('match_distance')}",
+            f"anchor ({ax:.2f},{ay:.2f}) attach {case.get('attachment')} "
+            f"temporal {case.get('temporal')} obs {case.get('observer_attached')}",
+            f"features {case.get('region_features')} src_dets {case.get('source_detections')} "
+            f"ren_dets {case.get('render_detections')} matches {case.get('region_matches')}",
+            f"precision {float(case.get('region_precision', 0)):.3f} "
+            f"recall {float(case.get('region_recall', 0)):.3f}",
+            f"detail {float(detail_fidelity.get('object_fidelity_score') or 0):.3f} "
+            f"gap {float(detail_fidelity.get('object_fidelity_gap') or 0):.3f} "
+            f"obs_sep {float(observer.get('observer_layer_separation') or 0):.2f}",
+        ]
+        for line_index, line in enumerate(label_lines):
+            draw.text((6, y + 4 + line_index * 15), line, fill=(224, 228, 234), font=fnt)
+        tiles = [
+            (
+                _marked_tile(
+                    src,
+                    (thumb_w, thumb_h),
+                    case.get("feature_markers") or [],
+                    anchor,
+                    (245, 205, 110),
+                ),
+                "source + features",
+            ),
+            (
+                _marked_tile(
+                    ren,
+                    (thumb_w, thumb_h),
+                    case.get("detection_markers") or [],
+                    anchor,
+                    (120, 220, 240),
+                ),
+                "render + detections",
+            ),
+            (
+                _tile_from_crop(src, (thumb_w, thumb_h), box),
+                "anchor detail S",
+            ),
+            (
+                _tile_from_crop(ren, (thumb_w, thumb_h), box),
+                "anchor detail R",
+            ),
+        ]
+        for col, (tile, caption) in enumerate(tiles):
+            x = label_w + col * (thumb_w + pad)
+            sheet.paste(tile, (x, y))
+            _caption(draw, x + 3, y + 3, caption)
+    draw.text(
+        (6, height - 22),
+        f"observer mask honest={observer.get('observer_mask_honest')} "
+        f"invalid_provenance={observer.get('invalid_observed_provenance')} "
+        f"observer_surface_leak={observer.get('observer_surface_leak')} "
+        f"detail_valid={detail_fidelity.get('detail_valid_count')} invalid_detail={detail_fidelity.get('invalid_object_detail')} "
+        f"matched_slices={placement.get('matched_render_slices')}",
+        fill=(150, 160, 172),
+        font=fnt,
+    )
+    sheet.save(path)
+    return {
+        "path": str(path),
+        "bytes": path.stat().st_size,
+        "regions": len(cases),
+        "cases": frames,
+        "detail_fidelity": detail_fidelity,
+        "placement": {
+            k: placement.get(k)
+            for k in (
+                "features",
+                "detections",
+                "matches",
+                "precision",
+                "recall",
+                "anchor_mae",
+                "extent_log_error",
+                "support_agreement",
+                "regions_with_matches",
+                "matched_render_slices",
+            )
+        },
+        "attachment": attachment,
+        "observer_separation": observer,
+    }
+
+
+def _score_gap_closure(base_score, current_score) -> dict:
+    base = float(base_score)
+    cur = float(current_score)
+    base_gap = max(0.0, 1.0 - base)
+    cur_gap = max(0.0, 1.0 - cur)
+    closed = base_gap - cur_gap
+    fraction = closed / base_gap if base_gap > 1e-9 else 0.0
+    return {
+        "baseline_score": base,
+        "current_score": cur,
+        "delta": cur - base,
+        "baseline_gap": base_gap,
+        "current_gap": cur_gap,
+        "gap_closed": closed,
+        "gap_closure_fraction": fraction,
+    }
+
+
+def load_baseline_snapshot(out_dir: Path) -> dict:
+    candidates = [
+        Path(out_dir) / BASELINE_FILENAME,
+        DEFAULT_OUT / BASELINE_FILENAME,
+    ]
+    path = next((p for p in candidates if p.exists()), None)
+    if path is None:
+        return {
+            "available": False,
+            "path": None,
+            "filename": BASELINE_FILENAME,
+            "reason": "baseline file not found",
+            "worlds": {},
+        }
+    try:
+        data = json.loads(path.read_text())
+    except Exception as error:
+        return {
+            "available": False,
+            "path": str(path),
+            "filename": path.name,
+            "reason": f"baseline parse failed: {error}",
+            "worlds": {},
+        }
+    worlds = {}
+    for label in ("q2_rtx", "wolf3d"):
+        world = (data.get("worlds") or {}).get(label)
+        if not isinstance(world, dict):
+            continue
+        score = world.get("score") or {}
+        level = world.get("level_score") or score.get("level") or {}
+        surface = world.get("surface_score") or score.get("surface") or {}
+        objects = world.get("object_score") or score.get("objects") or {}
+        worlds[label] = {
+            "overall": score.get("overall"),
+            "gap_to_ideal": score.get("baseline_gap", score.get("gap_to_ideal")),
+            "level": {
+                "score": level.get("score"),
+                "components": level.get("components") or {},
+            },
+            "surface": {
+                "score": surface.get("score"),
+                "components": surface.get("components") or {},
+            },
+            "objects": {
+                "score": objects.get("score"),
+                "components": objects.get("components") or {},
+            },
+            "object_detail_fidelity": (
+                (world.get("objects") or {}).get("object_detail_fidelity") or {}
+            ),
+        }
+    return {
+        "available": bool(worlds),
+        "path": str(path),
+        "filename": path.name,
+        "schema": data.get("schema"),
+        "weights_digest": data.get("weights_digest"),
+        "worlds": worlds,
+    }
+
+
+def build_baseline_comparison(current_worlds: dict[str, dict], snapshot: dict) -> dict:
+    comparison = {
+        "schema": "rheo-source-fidelity-baseline-comparison/1",
+        "baseline": {
+            key: snapshot.get(key)
+            for key in ("available", "path", "filename", "schema", "weights_digest", "reason")
+        },
+        "current_weights_digest": weights_digest(),
+        "weights_compatible": (
+            snapshot.get("weights_digest") == weights_digest()
+            if snapshot.get("available")
+            else None
+        ),
+        "worlds": {},
+    }
+    for label in ("q2_rtx", "wolf3d"):
+        current = current_worlds.get(label) or {}
+        base = (snapshot.get("worlds") or {}).get(label)
+        if not base or not current:
+            comparison["worlds"][label] = {"available": False}
+            continue
+        cur_score = current.get("score") or {}
+        cur_level = current.get("level_score") or cur_score.get("level") or {}
+        cur_surface = current.get("surface_score") or cur_score.get("surface") or {}
+        cur_objects = current.get("object_score") or cur_score.get("objects") or {}
+        level_components = {}
+        base_comps = (base.get("level") or {}).get("components") or {}
+        cur_comps = cur_level.get("components") or {}
+        for key in sorted(set(base_comps) | set(cur_comps)):
+            level_components[key] = _score_gap_closure(
+                base_comps.get(key, 0.0), cur_comps.get(key, 0.0)
+            )
+        cur_objects_bundle = current.get("objects") or {}
+        cur_detail = (
+            cur_objects_bundle.get("object_detail_fidelity")
+            or (cur_objects_bundle.get("provenance") or {}).get(
+                "object_detail_fidelity"
+            )
+            or {}
+        )
+        comparison["worlds"][label] = {
+            "available": True,
+            "overall": _score_gap_closure(
+                base.get("overall", 0.0), cur_score.get("overall", 0.0)
+            ),
+            "level": {
+                **_score_gap_closure(
+                    (base.get("level") or {}).get("score", 0.0),
+                    cur_level.get("score", 0.0),
+                ),
+                "components": level_components,
+            },
+            "surface": _score_gap_closure(
+                (base.get("surface") or {}).get("score", 0.0),
+                cur_surface.get("score", 0.0),
+            ),
+            "objects": _score_gap_closure(
+                (base.get("objects") or {}).get("score", 0.0),
+                cur_objects.get("score", 0.0),
+            ),
+            "object_detail_fidelity": {
+                "baseline_score": (
+                    base.get("object_detail_fidelity") or {}
+                ).get("object_fidelity_score"),
+                "current_score": cur_detail.get("object_fidelity_score"),
+            },
+        }
+    return comparison
+
+
 def build_checks(
     inputs: dict[str, dict],
     baseline: dict[str, dict],
     controls: dict,
+    baseline_comparison: dict | None = None,
 ) -> list[dict]:
     checks: list[dict] = []
 
@@ -3487,6 +4707,116 @@ def build_checks(
             f"crop_observer={obs['crop_observer_fraction']} "
             f"bottom_leak={obs['bottom_band_world_leak']} honest={obs['honest']}",
         )
+        topo = res["level"].get("plan_topology") or {}
+        nodes_n = int(topo.get("nodes", 0) or 0)
+        components_n = int(topo.get("components", 1) or 1)
+        tree_n = int(topo.get("tree_edges", 0) or 0)
+        topo_ok = (
+            bool(topo.get("present"))
+            and str(topo.get("schema")) == "rheo-region-complex-plan/1"
+            and nodes_n >= 3
+            and int(topo.get("edges", 0) or 0) >= max(nodes_n - components_n, 0)
+            and tree_n >= max(nodes_n - components_n, 0)
+            and bool(topo.get("loops_consistent"))
+            and int(topo.get("levels", 0) or 0) >= 1
+            and int(topo.get("missing_required_node_fields", 1)) == 0
+            and int(topo.get("missing_required_edge_fields", 1)) == 0
+            and bool(topo.get("node_regions_match_closure"))
+            and topo.get("node_regions_in_source") is not False
+            and topo.get("route_regions_match_nodes") is not False
+        )
+        check(
+            f"{label}: level RegionComplexPlan topology and source-region alignment",
+            topo_ok,
+            f"schema={topo.get('schema')} nodes={nodes_n} edges={topo.get('edges')} "
+            f"tree={tree_n} loops={topo.get('loops')}/{topo.get('loops_formula')} "
+            f"branches={topo.get('branches')} levels={topo.get('levels')} "
+            f"components={topo.get('components')} sky_nodes={topo.get('sky_nodes')} "
+            f"measured_nodes={topo.get('measured_nodes')} "
+            f"node_regions_match_closure={topo.get('node_regions_match_closure')} "
+            f"node_regions_in_source={topo.get('node_regions_in_source')} "
+            f"route_regions_match_nodes={topo.get('route_regions_match_nodes')} "
+            f"portal_kinds={topo.get('portal_kinds')} "
+            f"level_relations={topo.get('level_or_dihedral_relations')}",
+        )
+        mat = (res.get("surface") or {}).get("material_evidence") or {}
+        mat_global = mat.get("global") or {}
+        mat_ok = (
+            bool(mat)
+            and bool(mat.get("regions"))
+            and 0.0 <= float(mat_global.get("detail_similarity", -1.0)) <= 1.0
+            and 0.0 <= float(mat_global.get("sharpness_similarity", -1.0)) <= 1.0
+            and 0.0 <= float(mat_global.get("orientation_bc", -1.0)) <= 1.0
+            and 0.0 <= float(mat_global.get("material_form_agreement", -1.0)) <= 1.0
+            and 0.0 <= float(mat_global.get("plan_material_form_match_fraction", -1.0)) <= 1.0
+        )
+        check(
+            f"{label}: material surface evidence (detail/sharpness/orientation/form agreement)",
+            mat_ok,
+            f"detail={float(mat_global.get('detail_similarity', 0)):.4f} "
+            f"sharpness={float(mat_global.get('sharpness_similarity', 0)):.4f} "
+            f"orientation_bc={float(mat_global.get('orientation_bc', 0)):.4f} "
+            f"form_agreement={float(mat_global.get('material_form_agreement', 0)):.4f} "
+            f"plan_form={mat_global.get('plan_material_form_matches')}/"
+            f"{mat_global.get('plan_material_form_total')} "
+            f"regions={len(mat.get('regions') or [])}",
+        )
+        alias = mat.get("aliasing") or {}
+        clipping = mat.get("clipping") or {}
+        leak = mat.get("observed_radiance_leak") or {}
+        safe_ok = bool(alias.get("ok")) and bool(clipping.get("ok")) and bool(leak.get("ok"))
+        check(
+            f"{label}: no material aliasing excess, clipping, or observed-radiance leak",
+            safe_ok,
+            f"hf_ratio={float(alias.get('hf_ratio', 0)):.3f}/bound={alias.get('max_global_hf_ratio')} "
+            f"max_region_hf_ratio={float(alias.get('max_region_hf_ratio', 0)):.3f} "
+            f"render_clip_bright/dark="
+            f"{float((clipping.get('render') or {}).get('bright_clip_fraction', 0)):.4f}/"
+            f"{float((clipping.get('render') or {}).get('dark_clip_fraction', 0)):.4f} "
+            f"leak={leak.get('leak_count')} faces={leak.get('material_face_counts')} "
+            f"sample_before_form={leak.get('sample_before_form_count')} "
+            f"observer_on_surface={leak.get('observer_on_surface_count')}",
+        )
+        obj_ev = (res.get("objects") or {}).get("object_evidence") or {}
+        obj_fid = obj_ev.get("detail_fidelity") or {}
+        obj_place = obj_ev.get("placement") or {}
+        obj_att = obj_ev.get("attachment") or {}
+        obj_sep = obj_ev.get("observer_separation") or {}
+        attachment_sum = sum(
+            int(v) for v in (obj_att.get("attachment_counts") or {}).values()
+        )
+        obj_valid = int(obj_fid.get("detail_valid_count", 0) or 0)
+        obj_invalid = int(obj_fid.get("invalid_object_detail", 0) or 0)
+        obj_ev_ok = (
+            bool(obj_ev)
+            and 0.0 <= float(obj_fid.get("object_fidelity_score", -1.0)) <= 1.0
+            and 0.0 <= float(obj_fid.get("object_fidelity_gap", -1.0)) <= 1.0
+            and attachment_sum == obj_valid
+            and obj_valid + obj_invalid == int(prov.get("feature_count", 0) or 0)
+            and obj_sep.get("invalid_observed_provenance") == 0
+            and obj_sep.get("observer_flag_mismatch") == 0
+            and obj_sep.get("observer_surface_leak") == 0
+            and bool(obj_sep.get("observer_mask_honest"))
+            and 0.0 <= float(obj_sep.get("observer_layer_separation", -1.0)) <= 1.0
+            and 0.0 <= float(obj_place.get("precision", -1.0)) <= 1.0
+            and 0.0 <= float(obj_place.get("recall", -1.0)) <= 1.0
+        )
+        check(
+            f"{label}: object evidence detail/placement/attachment/observer separation",
+            obj_ev_ok,
+            f"detail={float(obj_fid.get('object_fidelity_score', 0)):.4f} "
+            f"gap={float(obj_fid.get('object_fidelity_gap', 0)):.4f} "
+            f"P/R={float(obj_place.get('precision', 0)):.4f}/"
+            f"{float(obj_place.get('recall', 0)):.4f} "
+            f"anchor_mae={float(obj_place.get('anchor_mae', 0)):.4f} "
+            f"matches={obj_place.get('matches')} features={obj_place.get('features')} "
+            f"matched_slices={obj_place.get('matched_render_slices')} "
+            f"attachments={obj_att.get('attachment_counts')} "
+            f"observer_attached={obj_att.get('observer_attached_count')} "
+            f"observer_separation={float(obj_sep.get('observer_layer_separation', 0)):.3f} "
+            f"observer_surface_leak={obj_sep.get('observer_surface_leak')} "
+            f"mask_honest={obj_sep.get('observer_mask_honest')}",
+        )
 
     # Determinism check is filled by main; structural checks here cover
     # controls.
@@ -3523,6 +4853,48 @@ def build_checks(
             f"actual_level={actual_level:.4f} generic_level={generic_level:.4f} "
             f"level_margin={level_margin:.4f} "
             f"structural_failure={structural_fallback}",
+        )
+    if baseline_comparison is not None:
+        base_meta = baseline_comparison.get("baseline") or {}
+        comparison_ok = bool(base_meta.get("available")) and bool(
+            baseline_comparison.get("weights_compatible")
+        )
+        detail_parts = [f"baseline={base_meta.get('path')}"]
+        for label in ("q2_rtx", "wolf3d"):
+            record = (baseline_comparison.get("worlds") or {}).get(label) or {}
+            if not record.get("available"):
+                comparison_ok = False
+                detail_parts.append(f"{label}=unavailable")
+                continue
+            for axis in ("overall", "level", "surface", "objects"):
+                axis_rec = record.get(axis) or {}
+                for key in (
+                    "baseline_score",
+                    "current_score",
+                    "delta",
+                    "gap_closed",
+                    "gap_closure_fraction",
+                ):
+                    if not _finite_number(axis_rec.get(key)):
+                        comparison_ok = False
+            for comp, comp_rec in (record.get("level", {}).get("components") or {}).items():
+                if not _finite_number(comp_rec.get("gap_closure_fraction")):
+                    comparison_ok = False
+            overall = record.get("overall") or {}
+            level = record.get("level") or {}
+            detail_parts.append(
+                f"{label} overall {float(overall.get('baseline_score', 0)):.4f}->"
+                f"{float(overall.get('current_score', 0)):.4f} "
+                f"delta={float(overall.get('delta', 0)):+.4f} "
+                f"gap_closure={float(overall.get('gap_closure_fraction', 0)):.3f}; "
+                f"level {float(level.get('baseline_score', 0)):.4f}->"
+                f"{float(level.get('current_score', 0)):.4f} "
+                f"gap_closure={float(level.get('gap_closure_fraction', 0)):.3f}"
+            )
+        check(
+            "baseline comparison vs F0.2 baseline recorded honestly",
+            comparison_ok,
+            " | ".join(detail_parts),
         )
     return checks
 
@@ -3640,6 +5012,85 @@ def build_summary(report: dict) -> str:
                 f"orientation match error {orientation_err_text} "
                 f"over {orientation_match} matches."
             )
+        topo = w["level"].get("plan_topology") or {}
+        if topo:
+            lines.append(
+                "Plan topology: "
+                f"present {topo.get('present')}, nodes {topo.get('nodes')}, "
+                f"edges {topo.get('edges')}, tree {topo.get('tree_edges')}, "
+                f"loops {topo.get('loops')}/{topo.get('loops_formula')}, "
+                f"branches {topo.get('branches')}, levels {topo.get('levels')}, "
+                f"components {topo.get('components')}, sky_nodes {topo.get('sky_nodes')}, "
+                f"measured_nodes {topo.get('measured_nodes')}, "
+                f"source_regions_match {topo.get('node_regions_match_closure')}, "
+                f"route_match {topo.get('route_regions_match_nodes')}."
+            )
+        mat = (w.get("surface") or {}).get("material_evidence") or {}
+        if mat:
+            mg = mat.get("global") or {}
+            alias = mat.get("aliasing") or {}
+            clipping = mat.get("clipping") or {}
+            leak = mat.get("observed_radiance_leak") or {}
+            lines.append(
+                "Material evidence: "
+                f"detail {float(mg.get('detail_similarity', 0)):.4f}, "
+                f"sharpness {float(mg.get('sharpness_similarity', 0)):.4f}, "
+                f"orientation BC {float(mg.get('orientation_bc', 0)):.4f}, "
+                f"form agreement {float(mg.get('material_form_agreement', 0)):.4f}, "
+                f"plan form {mg.get('plan_material_form_matches')}/"
+                f"{mg.get('plan_material_form_total')}; "
+                f"hf_ratio {float(alias.get('hf_ratio', 0)):.3f} ok={alias.get('ok')}, "
+                f"clip bright/dark "
+                f"{float((clipping.get('render') or {}).get('bright_clip_fraction', 0)):.4f}/"
+                f"{float((clipping.get('render') or {}).get('dark_clip_fraction', 0)):.4f} "
+                f"ok={clipping.get('ok')}, radiance leak {leak.get('leak_count')} "
+                f"ok={leak.get('ok')}."
+            )
+        obj_ev = (w.get("objects") or {}).get("object_evidence") or {}
+        if obj_ev:
+            op = obj_ev.get("placement") or {}
+            oa = obj_ev.get("attachment") or {}
+            os = obj_ev.get("observer_separation") or {}
+            lines.append(
+                "Object evidence: "
+                f"matched slices {op.get('matched_render_slices')}, "
+                f"P/R {float(op.get('precision', 0)):.4f}/{float(op.get('recall', 0)):.4f}, "
+                f"anchor MAE {float(op.get('anchor_mae', 0)):.4f}, "
+                f"attachments {oa.get('attachment_counts')}, "
+                f"observer attached {oa.get('observer_attached_count')}, "
+                f"separation {float(os.get('observer_layer_separation', 0)):.3f}, "
+                f"surface leak {os.get('observer_surface_leak')}."
+            )
+        lines.append("")
+    comparison = report.get("baseline_comparison") or {}
+    if comparison:
+        lines.append("## Baseline comparison (F0.2)")
+        lines.append("")
+        lines.append(
+            "| world | axis | baseline | current | delta | gap closure |"
+        )
+        lines.append("|---|---|---|---|---|---|")
+        for label in ("q2_rtx", "wolf3d"):
+            rec = (comparison.get("worlds") or {}).get(label) or {}
+            if not rec.get("available"):
+                lines.append(f"| {label} | unavailable | - | - | - | - |")
+                continue
+            for axis in ("overall", "level", "surface", "objects"):
+                axis_rec = rec.get(axis) or {}
+                lines.append(
+                    f"| {label} | {axis} | {float(axis_rec.get('baseline_score', 0)):.4f} | "
+                    f"{float(axis_rec.get('current_score', 0)):.4f} | "
+                    f"{float(axis_rec.get('delta', 0)):+.4f} | "
+                    f"{float(axis_rec.get('gap_closure_fraction', 0)):.3f} |"
+                )
+            for comp, comp_rec in (rec.get("level", {}).get("components") or {}).items():
+                lines.append(
+                    f"| {label} | level.{comp} | "
+                    f"{float(comp_rec.get('baseline_score', 0)):.4f} | "
+                    f"{float(comp_rec.get('current_score', 0)):.4f} | "
+                    f"{float(comp_rec.get('delta', 0)):+.4f} | "
+                    f"{float(comp_rec.get('gap_closure_fraction', 0)):.3f} |"
+                )
         lines.append("")
     lines.append("## Controls")
     lines.append("")
@@ -3684,6 +5135,12 @@ def build_summary(report: dict) -> str:
     for label, sheet in report["evidence"]["sheets"].items():
         if sheet:
             lines.append(f"- {label} surface sheet: `{sheet['path']}`")
+    for label, sheet in (report["evidence"].get("material_sheets") or {}).items():
+        if sheet:
+            lines.append(f"- {label} material sheet: `{sheet['path']}`")
+    for label, sheet in (report["evidence"].get("object_sheets") or {}).items():
+        if sheet:
+            lines.append(f"- {label} object sheet: `{sheet['path']}`")
     lines.append("")
     return "\n".join(lines)
 
@@ -3728,11 +5185,17 @@ def main() -> int:
     controls_secs = time.perf_counter() - t_controls
 
     sheets: dict[str, dict | None] = {}
+    material_sheets: dict[str, dict | None] = {}
+    object_sheets: dict[str, dict | None] = {}
     for label, data in world_data.items():
         if args.no_sheets:
             sheets[label] = None
+            material_sheets[label] = None
+            object_sheets[label] = None
         else:
             sheets[label] = write_surface_sheet(data, baseline[label], out_dir)
+            material_sheets[label] = write_material_sheet(data, baseline[label], out_dir)
+            object_sheets[label] = write_object_sheet(data, baseline[label], out_dir)
 
     # Deterministic repeat of scoring on cached arrays.
     repeat_payload = {}
@@ -3772,6 +5235,18 @@ def main() -> int:
     repeat_compare = canonical_digest(clean(first_payload)) == repeat_digest
     deterministic_ok = repeat_compare
 
+    baseline_snapshot = load_baseline_snapshot(out_dir)
+    baseline_comparison = build_baseline_comparison(baseline, baseline_snapshot)
+    for label in ("q2_rtx", "wolf3d"):
+        record = (baseline_comparison.get("worlds") or {}).get(label) or {}
+        if record.get("available"):
+            baseline[label]["level"]["baseline_gap_closure"] = {
+                "overall": record["overall"],
+                "level": record["level"],
+                "surface": record["surface"],
+                "objects": record["objects"],
+            }
+
     # Report skeleton; checks need baseline+controls and evidence path.
     report = {
         "schema": SCHEMA,
@@ -3786,12 +5261,14 @@ def main() -> int:
             "warmup_frames": WARMUP_FRAMES,
             "source_chronology_stride": "max(1, len(source_frames)//len(chronology))",
             "no_log_parsing": True,
+            "evidence_schema": EVIDENCE_SCHEMA,
         },
         "weights": WEIGHTS,
         "thresholds": THRESHOLDS,
         "weights_digest": weights_digest(),
         "worlds": baseline,
         "controls": controls,
+        "baseline_comparison": baseline_comparison,
         "determinism": {
             "ok": deterministic_ok,
             "cached_scoring_digest": repeat_digest,
@@ -3802,9 +5279,11 @@ def main() -> int:
             "report": str(report_path),
             "summary": str(summary_path),
             "sheets": sheets,
+            "material_sheets": material_sheets,
+            "object_sheets": object_sheets,
         },
     }
-    checks = build_checks(inputs, baseline, controls)
+    checks = build_checks(inputs, baseline, controls, baseline_comparison)
     checks.append(
         {
             "label": "deterministic scoring repeat",
@@ -3821,6 +5300,32 @@ def main() -> int:
                     and Path(sheet["path"]).exists()
                     and Path(sheet["path"]).stat().st_size > 10_000,
                     "detail": f"{Path(sheet['path']).name} bytes={sheet['bytes']}"
+                    if sheet
+                    else "sheet not generated",
+                }
+            )
+        for label, sheet in material_sheets.items():
+            checks.append(
+                {
+                    "label": f"{label}: source_vs_render_materials sheet written",
+                    "ok": bool(sheet)
+                    and Path(sheet["path"]).exists()
+                    and Path(sheet["path"]).stat().st_size > 10_000,
+                    "detail": f"{Path(sheet['path']).name} bytes={sheet['bytes']} "
+                    f"regions={(sheet or {}).get('regions')}"
+                    if sheet
+                    else "sheet not generated",
+                }
+            )
+        for label, sheet in object_sheets.items():
+            checks.append(
+                {
+                    "label": f"{label}: source_vs_render_objects sheet written",
+                    "ok": bool(sheet)
+                    and Path(sheet["path"]).exists()
+                    and Path(sheet["path"]).stat().st_size > 10_000,
+                    "detail": f"{Path(sheet['path']).name} bytes={sheet['bytes']} "
+                    f"regions={(sheet or {}).get('regions')}"
                     if sheet
                     else "sheet not generated",
                 }
