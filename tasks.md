@@ -815,19 +815,25 @@ contact sign, seam, memory and controls.
     wall/bottom/top faces; open-sky crown trim now gated by
     `node_has_ceiling_for_walls`. Both `dzog-gen`/`dzog-play` rebuilt; bundle
     `q2_x5_scan/unfolded.lvl` rebuilt (`19.10 s`, observed_nodes 0,
-    surface_quads 13155? -> 13118, feature_quads 0). Fixed t=3 pose Rheo review:
+    surface_quads 13555 -> 13118, feature_quads 0). Fixed t=3 pose Rheo review:
     dark wall patch and pillar seam **resolved**; only one floating dark block
     at central pillar base remains. Fresh temp clip
     `/tmp/opencode/x6/clip_rolegeom.mp4` (support authority, path 11.25 m,
     traversed 4.8 m, exposure 0.371) has coherent t=3 scene but wall close-ups
     at t=0.8/1.0/5 and still leaves the observed→inferred handoff scene swap;
     source-fidelity probe 0.588716 (level .458553, surface .672783,
-    objects .642496). `rheo-dzog` 556 pass / 2 pre-existing failures
-    (`observed_default_path_keeps_feature_closure_and_no_template_grammar`,
-    `observed_projection_ab_path_uses_gated_observed_quads`, confirmed failing
-    at `de242877` too). X6 remains open on residual floating geometry,
-    observed→inferred scene continuity, wall-closeup camera path, seed-control
-    fixture redesign, and target gaps.
+    objects .642496). `rheo-dzog` 558 pass / 0 fail after `7bc9fc80` aligned
+    the two stale tests with current laws
+    (`observed_projection_ab_path_culls_unowned_observed_quads`;
+    non-luminaire feature fixture for inferred wall lamp role 8); both were
+    confirmed failing at `de242877` too. `rheo-dzog-render` 280 pass;
+    `demo3d --fixture` pass (p95 8.03/8.03 ms, parity 0 px). Explicit
+    inferred-start probe (`RHEO_HOLON_START=1`, speed 0.8, support authority)
+    `/tmp/opencode/x6/clip_inferred_start.mp4` has no observed→inferred swap
+    (handoff hidden from frame 0) but still starts on wall close-ups and shows
+    the residual floating block at t=3; not a clean showcase clip. X6 remains
+    open on residual floating geometry, observed→inferred scene continuity,
+    wall-closeup framing, seed-control fixture redesign, and target gaps.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
