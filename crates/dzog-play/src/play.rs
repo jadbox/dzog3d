@@ -24,7 +24,7 @@ use serde::Deserialize;
 use crate::config::{ResolvedConfig, RunConfig};
 use crate::scene_runtime::{
     DEFAULT_STREAM_STEP, DEFAULT_WALK_SPEED, FIELD_COMPLEX_BOUNCES, FIELD_COMPLEX_RADIUS,
-    GI_DIMS, parse_toroidal_period,
+    GI_DIMS,
 };
 
 /// The seed's playable extent: its own span, not a target.
@@ -10084,9 +10084,6 @@ fn record(
             window_origin[0] = min_x;
             window_origin[2] = min_z;
         }
-        let toroidal_period_m = parse_toroidal_period(
-            std::env::var("RHEO_TOROIDAL_PERIOD").ok().as_deref(),
-        );
         let win_options = WindowOptions {
             dims: window_dims,
             cell: pack.support_cell,
@@ -10095,7 +10092,7 @@ fn record(
             max_breadth: 6,
             progression_axis,
             progression_origin,
-            toroidal_period_m,
+            toroidal_period_m: config.config.stream.toroidal_period_m,
             periodic_tiling: config.config.legacy.periodic == Some(true),
             observed_only: config.config.generator.observed_only == Some(true),
             // Production default: observed-contact projection (with observed

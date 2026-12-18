@@ -30,33 +30,6 @@ pub const DEFAULT_WALK_SPEED: f32 = 2.0;
 pub const SCENE_WALK_SPEED_SCALE: f32 = 1.4;
 pub const DEFAULT_STREAM_STEP: f32 = 6.0;
 pub const WINDOW_STREAM_STEP: f32 = 8.0;
-
-/// Parse an optional toroidal continuation period (metres) from an environment
-/// override. Values at or below one metre or non-finite are ignored.
-pub fn parse_toroidal_period(value: Option<&str>) -> Option<f32> {
-    value
-        .and_then(|text| text.trim().parse::<f32>().ok())
-        .filter(|period| period.is_finite() && *period > 1.0)
-}
-
-/// Parse an optional positive unfold cell override (metres).
-pub fn unfold_cell_override(value: Option<&str>) -> Option<f32> {
-    value
-        .and_then(|text| text.trim().parse::<f32>().ok())
-        .filter(|cell| cell.is_finite() && *cell > 0.0)
-}
-
-/// Parse an optional `x,y,z` positive cell-count override for an unfold window.
-pub fn unfold_dims_override(value: Option<&str>) -> Option<[usize; 3]> {
-    let text = value?;
-    let parts: Vec<usize> = text
-        .split(',')
-        .map(str::trim)
-        .map(str::parse::<usize>)
-        .collect::<Result<_, _>>()
-        .ok()?;
-    (parts.len() == 3 && parts.iter().all(|dim| *dim > 0)).then(|| [parts[0], parts[1], parts[2]])
-}
 pub const FIELD_COMPLEX_RADIUS: f32 = 16.0;
 pub const FIELD_COMPLEX_BOUNCES: usize = 24;
 
@@ -2946,24 +2919,3 @@ pub(crate) mod tests {
     }
 }
 
-
-#[cfg(test)]
-mod env_override_tests {
-    use super::*;
-
-    #[test]
-    fn toroidal_period_and_unfold_overrides_parse_strictly() {
-        assert_eq!(parse_toroidal_period(Some("48")), Some(48.0));
-        assert_eq!(parse_toroidal_period(Some(" 24.5 ")), Some(24.5));
-        assert_eq!(parse_toroidal_period(Some("1.0")), None);
-        assert_eq!(parse_toroidal_period(Some("nan")), None);
-        assert_eq!(parse_toroidal_period(Some("bad")), None);
-        assert_eq!(parse_toroidal_period(None), None);
-        assert_eq!(unfold_cell_override(Some("0.25")), Some(0.25));
-        assert_eq!(unfold_cell_override(Some("0")), None);
-        assert_eq!(unfold_cell_override(Some("-0.25")), None);
-        assert_eq!(unfold_dims_override(Some("192,96,192")), Some([192, 96, 192]));
-        assert_eq!(unfold_dims_override(Some("192,0,192")), None);
-        assert_eq!(unfold_dims_override(Some("192,96")), None);
-    }
-}

@@ -907,19 +907,13 @@ fn unfold_field_scene(
     // inferred support joins the observed leaf without a step; the runtime
     // walk/architecture datum is shared separately from the seed frame.
     options.floor = None;
-    if let Some(cell) = dzog_play::scene_runtime::unfold_cell_override(
-        std::env::var("RHEO_UNFOLD_CELL").ok().as_deref(),
-    ) {
+    if let Some(cell) = generator.unfold_cell {
         options.cell = cell;
     }
-    if let Some(dims) = dzog_play::scene_runtime::unfold_dims_override(
-        std::env::var("RHEO_UNFOLD_DIMS").ok().as_deref(),
-    ) {
+    if let Some(dims) = generator.unfold_dims {
         options.dims = dims;
     }
-    options.toroidal_period_m = dzog_play::scene_runtime::parse_toroidal_period(
-        std::env::var("RHEO_TOROIDAL_PERIOD").ok().as_deref(),
-    );
+    options.toroidal_period_m = generator.toroidal_period_m;
     let brick = rheo_dzog::unfoldment::unfold_brick(
         &seed,
         rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),

@@ -293,6 +293,7 @@ pub struct StreamConfig {
     pub scene_step: Option<f32>,
     pub min_z: Option<f32>,
     pub disable: Option<bool>,
+    pub toroidal_period_m: Option<f32>,
 }
 
 impl StreamConfig {
@@ -300,6 +301,15 @@ impl StreamConfig {
         positive_opt("stream.step", self.step)?;
         positive_opt("stream.scene_step", self.scene_step)?;
         finite_opt("stream.min_z", self.min_z)?;
+        if let Some(period) = self.toroidal_period_m {
+            positive_opt("stream.toroidal_period_m", Some(period))?;
+            if period <= 1.0 {
+                return Err(ConfigError::new(
+                    "stream.toroidal_period_m",
+                    "must be greater than one metre",
+                ));
+            }
+        }
         Ok(())
     }
 }
@@ -669,6 +679,9 @@ pub struct GeneratorConfig {
     pub no_mesh: Option<bool>,
     pub periodic: Option<bool>,
     pub unfold_breadth: Option<u32>,
+    pub unfold_cell: Option<f32>,
+    pub unfold_dims: Option<[usize; 3]>,
+    pub toroidal_period_m: Option<f32>,
     pub observed_only: Option<bool>,
     pub unfold_diagnostics: Option<PathBuf>,
     pub unfold_forms: Option<bool>,
@@ -680,6 +693,16 @@ pub struct GeneratorConfig {
 
 impl GeneratorConfig {
     pub fn validate(&self) -> Result<(), ConfigError> {
+        positive_opt("generator.unfold_cell", self.unfold_cell)?;
+        if let Some(period) = self.toroidal_period_m {
+            positive_opt("generator.toroidal_period_m", Some(period))?;
+            if period <= 1.0 {
+                return Err(ConfigError::new(
+                    "generator.toroidal_period_m",
+                    "must be greater than one metre",
+                ));
+            }
+        }
         Ok(())
     }
 
@@ -1305,6 +1328,7 @@ fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     config.stream.scene_step = env_pos_f32(get, "RHEO_SCENE_STEP");
     config.stream.min_z = env_f32(get, "RHEO_STREAM_MIN_Z");
     config.stream.disable = env_present(get, "RHEO_NO_STREAM");
+    config.stream.toroidal_period_m = env_pos_f32(get, "RHEO_TOROIDAL_PERIOD");
 
     config.fit.path = env_path(get, "RHEO_ARCH_FIT");
     config.fit.geometry = env_present(get, "RHEO_FIT_GEOMETRY");
@@ -1443,6 +1467,9 @@ fn env_generator_patch_with(get: &dyn Fn(&str) -> Option<String>) -> GeneratorCo
         no_mesh: env_present(get, "DZOG_NO_MESH"),
         periodic: env_present(get, "DZOG_PERIODIC"),
         unfold_breadth: env_u32(get, "DZOG_UNFOLD_BREADTH"),
+        unfold_cell: env_pos_f32(get, "RHEO_UNFOLD_CELL"),
+        unfold_dims: env_dims3(get, "RHEO_UNFOLD_DIMS"),
+        toroidal_period_m: env_pos_f32(get, "RHEO_TOROIDAL_PERIOD"),
         observed_only: env_present(get, "DZOG_UNFOLD_OBSERVED_ONLY"),
         unfold_diagnostics: env_path_raw(get, "RHEO_UNFOLD_DIAGNOSTICS"),
         unfold_forms: env_present(get, "DZOG_UNFOLD_FORMS"),
@@ -2261,4 +2288,35 @@ mod tests {
         );
         let _ = std::fs::remove_file(path);
     }
+    #[test]
+    fn toroidal_and_unfold_env_overrides_parse_strictly() {
+        let env = serde_json::to_value(env_patch_from(&[("RHEO_TOROIDAL_PERIOD", "48")]))
+            .expect("env serializes");
+        assert_eq!(env["stream"]["toroidal_period_m"], 48.0);
+        let bad_stream = env_patch_from(&[("RHEO_TOROIDAL_PERIOD", "0.5")]);
+        assert!(bad_stream.stream.validate().is_err());
+        let generator = serde_json::to_value(generator_patch_from(&[
+            ("RHEO_UNFOLD_CELL", "0.25"),
+            ("RHEO_UNFOLD_DIMS", "192,96,192"),
+            ("RHEO_TOROIDAL_PERIOD", "48"),
+        ]))
+        .expect("generator serializes");
+        assert_eq!(generator["unfold_cell"], 0.25);
+        assert_eq!(generator["unfold_dims"], serde_json::json!([192, 96, 192]));
+        assert_eq!(generator["toroidal_period_m"], 48.0);
+        assert!(generator_patch_from(&[
+            ("RHEO_UNFOLD_CELL", "0.25"),
+            ("RHEO_UNFOLD_DIMS", "192,96,192"),
+            ("RHEO_TOROIDAL_PERIOD", "48"),
+        ])
+        .validate()
+        .is_ok());
+        let bad = generator_patch_from(&[
+            ("RHEO_UNFOLD_CELL", "-0.25"),
+            ("RHEO_UNFOLD_DIMS", "192,0,192"),
+            ("RHEO_TOROIDAL_PERIOD", "1.0"),
+        ]);
+        assert!(bad.validate().is_err());
+    }
+
 }
