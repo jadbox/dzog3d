@@ -877,7 +877,11 @@ contact sign, seam, memory and controls.
     --fit-poses 4 --holdout-poses 4`): matched gap 0.6953; `single_scale`
     +0.0111 PASS, `observed_only` +0.0297 PASS, but `shuffled_motors` -0.0073
     and `flat_heat` +0.0094 still fail 0.01; binding remains opt-in. Default
-    full gate re-check running.
+    full gate re-check after conditionally applying manifest `eval_env` only
+    under binding (`0de71b94`) passes (`165.81 s`): Q2 gap **0.608626**,
+    repeat_ok true delta **0.0**, controls margins `shuffled +0.0145`,
+    `flat +0.0426`, `single_scale +0.0448`, `observed_only +0.0856`, all PASS;
+    unbound default env is preserved for fixture controls.
     Sparse GI repeat determinism (2026-12-18, commits `fc76fd19` and
     `1588e58c`, Rheo assert-red edits):
     `light_count_changed` now compares `gi_last_lights.len()` to
@@ -902,7 +906,17 @@ contact sign, seam, memory and controls.
     (1168 also in y). Coherent node-0 ownership needs support-plane mixed-cell
     sub-rect tiling, carrier/plane-aware conflict counting, and observed-root
     bounds aligned to the carrier; threshold relaxation alone reproduces the
-    947-quad observed shard cloud. X6 remains open.
+    947-quad observed shard cloud. Tiling experiment (reverted, not landed):
+    4x4 nearest-atom support-plane subcell tiling for every occupied cell plus
+    plane-aware conflict counting (non-coplanar pairs only) passes the
+    projection gate with residual 384/7896 (0.049), 3736 support + 384 residual
+    quads, area 238.66 m², and makes **node 0 observed-owned** (frac .300,
+    conflict .278; only 1/64 owned; node 1 conflict .488 still fails). However
+    the observed contact carrier still renders as large overlapping dark
+    slab/block geometry at the t=3 pose (`/tmp/opencode/x6/tilefix_pose`), so it
+    is not shippable; hands off the 0.5 m transition until the observed carrier
+    surfaces are true visible-surface planes, not a hidden-surface-free slab
+    union. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
