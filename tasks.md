@@ -954,7 +954,10 @@ contact sign, seam, memory and controls.
     sparse support planes; a complete visible-surface carrier likely needs the
     dense observed mesh/depth frames rather than contact-plane synthesis (which
     remains blocked on separating source-page/observer fragments from harmonic
-    observed geometry). X6 remains open.
+    observed geometry). Bound control ablation probes (all temp, reverted):
+    uniform-constant `flat_heat` (`[0.5;4]`) gives matched 0.6953 / control
+    0.6949 margin -0.0004 (worse than zero flat heat); shuffling `shuffled`
+    motors twice gives 0.6894 margin -0.0059 (still below 0.01). X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
