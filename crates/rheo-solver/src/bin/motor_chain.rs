@@ -163,10 +163,118 @@ fn export_certified(
     let relative_rotation = |edge: &Edge| -> Mat3 {
         compose(abs[edge.j], transpose(abs[edge.i]))
     };
+    // Per-view multiplicative depth scale from edge correspondences.
+    // Monocular depth carries a per-view scale bias; on a stationary pair a
+    // 4% range drift otherwise turns into a false 0.3 m camera baseline.
+    // Centering each edge's point set removes translation, so the remaining
+    // least-squares scale beta is s_i / s_j; solve the log-scale graph with
+    // a mean-zero gauge, then apply it to baselines and back-projected points.
+    let mut depth_scales = vec![1.0f64; count];
+    {
+        let mut scale_edges: Vec<(usize, usize, f64, f64)> = Vec::new();
+        for edge in edges.iter() {
+            let (Some(da), Some(db)) = (depths[edge.i].as_ref(), depths[edge.j].as_ref()) else {
+                continue;
+            };
+            let r_ij = relative_rotation(edge);
+            let mut rva: Vec<[f64; 3]> = Vec::new();
+            let mut vb: Vec<[f64; 3]> = Vec::new();
+            for (k, inlier) in edge.mask.iter().enumerate() {
+                if !inlier || rva.len() >= 300 {
+                    continue;
+                }
+                let ua = (edge.pa[k][0] * fx + cx) / w as f64;
+                let va = (edge.pa[k][1] * fy + cy) / h as f64;
+                let ub = (edge.pb[k][0] * fx + cx) / w as f64;
+                let vb_px = (edge.pb[k][1] * fy + cy) / h as f64;
+                let (Some(depth_a), Some(depth_b)) =
+                    (sample_depth(da, ua, va), sample_depth(db, ub, vb_px))
+                else {
+                    continue;
+                };
+                if depth_a > DEPTH_CAP || depth_b > DEPTH_CAP {
+                    continue;
+                }
+                let pa3 = [
+                    depth_gauge * depth_a as f64 * edge.pa[k][0],
+                    depth_gauge * depth_a as f64 * edge.pa[k][1],
+                    depth_gauge * depth_a as f64,
+                ];
+                let pb3 = [
+                    depth_gauge * depth_b as f64 * edge.pb[k][0],
+                    depth_gauge * depth_b as f64 * edge.pb[k][1],
+                    depth_gauge * depth_b as f64,
+                ];
+                rva.push(mul_vec(r_ij, pa3));
+                vb.push(pb3);
+            }
+            if rva.len() < 8 {
+                continue;
+            }
+            let n = rva.len() as f64;
+            let mut mean_a = [0.0f64; 3];
+            let mut mean_b = [0.0f64; 3];
+            for index in 0..rva.len() {
+                for c in 0..3 {
+                    mean_a[c] += rva[index][c];
+                    mean_b[c] += vb[index][c];
+                }
+            }
+            for c in 0..3 {
+                mean_a[c] /= n;
+                mean_b[c] /= n;
+            }
+            let mut denom = 0.0f64;
+            let mut numer = 0.0f64;
+            for index in 0..rva.len() {
+                for c in 0..3 {
+                    let a = rva[index][c] - mean_a[c];
+                    let b = vb[index][c] - mean_b[c];
+                    denom += a * a;
+                    numer += a * b;
+                }
+            }
+            if denom <= 1.0e-8 || numer <= 0.0 {
+                continue;
+            }
+            let beta = numer / denom;
+            if !beta.is_finite() || !(0.25..=4.0).contains(&beta) {
+                continue;
+            }
+            let weight = (n / 64.0).clamp(0.25, 1.0) * edge.w.clamp(0.25, 1.0);
+            scale_edges.push((edge.i, edge.j, beta.ln(), weight));
+        }
+        if !scale_edges.is_empty() {
+            let mut log_scale = vec![0.0f64; count];
+            for _ in 0..240 {
+                for &(i, j, log_beta, weight) in &scale_edges {
+                    let residual = log_scale[i] - log_scale[j] - log_beta;
+                    let step = 0.1 * weight * residual;
+                    log_scale[i] -= step;
+                    log_scale[j] += step;
+                }
+                let mean = log_scale.iter().sum::<f64>() / count.max(1) as f64;
+                for value in log_scale.iter_mut() {
+                    *value -= mean;
+                }
+            }
+            depth_scales = log_scale.iter().map(|value| value.exp()).collect();
+            let lo = depth_scales.iter().copied().fold(f64::INFINITY, f64::min);
+            let hi = depth_scales.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+            println!(
+                "depth scale calibration: {} edges, scale {:.3}..{:.3}",
+                scale_edges.len(),
+                lo,
+                hi
+            );
+        }
+    }
     let baseline = |edge: &Edge| -> Option<[f64; 3]> {
         let da = depths[edge.i].as_ref()?;
         let db = depths[edge.j].as_ref()?;
         let r_ij = relative_rotation(edge);
+        let scale_a = depth_gauge * depth_scales[edge.i];
+        let scale_b = depth_gauge * depth_scales[edge.j];
         let mut ts: Vec<[f64; 3]> = Vec::new();
         for (k, inlier) in edge.mask.iter().enumerate() {
             if !inlier || ts.len() >= 300 {
@@ -183,8 +291,8 @@ fn export_certified(
             if da > DEPTH_CAP || db > DEPTH_CAP {
                 continue;
             }
-            let pa3 = [depth_gauge * da as f64 * edge.pa[k][0], depth_gauge * da as f64 * edge.pa[k][1], depth_gauge * da as f64];
-            let pb3 = [depth_gauge * db as f64 * edge.pb[k][0], depth_gauge * db as f64 * edge.pb[k][1], depth_gauge * db as f64];
+            let pa3 = [scale_a * da as f64 * edge.pa[k][0], scale_a * da as f64 * edge.pa[k][1], scale_a * da as f64];
+            let pb3 = [scale_b * db as f64 * edge.pb[k][0], scale_b * db as f64 * edge.pb[k][1], scale_b * db as f64];
             let rpa = mul_vec(r_ij, pa3);
             ts.push([pb3[0] - rpa[0], pb3[1] - rpa[1], pb3[2] - rpa[2]]);
         }
@@ -320,7 +428,7 @@ fn export_certified(
                     (vw - cy) / fy,
                     1.0,
                 ];
-                let scale = depth_gauge * d as f64;
+                let scale = depth_gauge * depth_scales[index] * d as f64;
                 let cam = [scale * ray[0], scale * ray[1], scale * ray[2]];
                 let rt = mul_vec(transpose(r), cam);
                 let xyz = [
@@ -1876,4 +1984,61 @@ mod tests {
         assert!(offset < 0.01, "stationary pair baseline drifted {offset:.3} m");
         let _ = std::fs::remove_dir_all(&root);
     }
+    #[test]
+    fn export_certified_calibrates_per_view_depth_scale_on_stationary_pair() {
+        let root = std::env::temp_dir().join(format!(
+            "rheo_motor_chain_scale_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let depth_dir = root.join("dp2_depth");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        write_constant_depth(&depth_dir.join("0001.npy"), 3.0, 4, 4);
+        write_constant_depth(&depth_dir.join("0002.npy"), 3.3, 4, 4);
+        let mut corners = Vec::new();
+        for y in [-0.12f64, 0.0, 0.12] {
+            for x in [-0.14f64, 0.0, 0.14] {
+                corners.push((x, y));
+            }
+        }
+        let pa: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x, y]).collect();
+        let pb = pa.clone();
+        let edge = Edge {
+            i: 0,
+            j: 1,
+            r: identity(),
+            w: 1.0,
+            pa,
+            pb,
+            mask: vec![true; 9],
+        };
+        let cameras = vec![
+            ("0001.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0002.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+        ];
+        let out = root.join("evidence.json");
+        export_certified(
+            out.to_str().unwrap(),
+            &[identity(), identity()],
+            &[edge],
+            &cameras,
+            [480.0, 480.0, 240.0, 135.0],
+            (480, 270),
+            1.0,
+            &depth_dir,
+            1.0,
+            true,
+        )
+        .unwrap();
+        let evidence: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let center = evidence["cameras"][1]["center"].as_array().unwrap();
+        let offset = (center[0].as_f64().unwrap().powi(2)
+            + center[1].as_f64().unwrap().powi(2)
+            + center[2].as_f64().unwrap().powi(2))
+        .sqrt();
+        assert!(offset < 0.02, "depth scale drift leaked into baseline {offset:.3} m");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
 }
