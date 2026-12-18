@@ -766,9 +766,21 @@ contact sign, seam, memory and controls.
     t=3: **critical defects present** remaining (floating dark wall patch,
     vertical seam/pillar clipping, floor perspective seams). Source-fidelity
     probe on `1352`: Q2 overall 0.590420 (level 0.458553, surface 0.652811,
-    objects 0.671476; only heldout probe-bundle binding fails). X6 remains
-    open on residual inferred-closure seams/floating patches and seed-control
-    fixture redesign.
+    objects 0.671476; only heldout probe-bundle binding fails). Wall-lamp
+    placement fix (`6bc63217`, Rheo MCP edit + test): stone-bay inferred wall
+    luminaires moved from 0.80 room fraction (inside the full-height pilaster
+    at 0.80) to clear bay center 0.50; test
+    `inferred_wall_lamps_clear_pilasters` checks lamps/pilasters in frame u/v/y
+    coordinates (old fails, new passes; Rheo witness). Bundle rebuilt
+    (`20.46 s`); embedded render `out/1356_x6_q2_x5_support_6s.mp4` pinned with
+    same deterministic SHA `9434a6aaeaf8...` and probe `0.590420`. Shadow
+    WGSL diagnosis (`RHEO_SHADER_DIR` temp only, not adopted): removing light
+    radius subtraction and routing all architectural lights through the arch
+    BVH darkened fixed-exposure t=3 from luma 44.5 -> 17.7 and calibrated clip
+    `out/1354_x6_q2_x5_support_6s.mp4` (exposure 0.815) still drew Rheo critical
+    defects; source fidelity dropped to 0.55545 and failed control margin, so
+    the embedded shader stays. X6 remains open on residual inferred-closure
+    seams/floating patches and seed-control fixture redesign.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
