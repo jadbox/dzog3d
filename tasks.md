@@ -1206,6 +1206,40 @@ contact sign, seam, memory and controls.
       needs higher sampling fps). `source_fidelity_gate.py`: `pass=True`, Q2
       `0.7368`, held-out `0.1793`; `x5_biome_place_gate.py`: `7/7 pass=True`;
       storage `4.0G`.
+    - **Feature-material interning + moving `clip_90` certified seed +
+      observed-start clip (2026-12-18, `bbef7c83`):**
+      - `observed_level.rs` routes feature materials through
+        `intern_observed_material` (albedo `±0.015`, roughness `±0.04`, never
+        merging emissive onto non-emissive) and raises
+        `FEATURE_MAX_PER_SUPPORT` `2 -> 6` (`FEATURE_TRACK_CANDIDATES_PER_FRAME`
+        `4 -> 8`). `x5_biome_place_gate.py`: **7/7 pass** (`q2_console`: 18/21
+        vs 39; `wolf3d_f6`: 12/42 vs 71; `raptor_2d_f6`: 4/10 vs 9);
+        `rheo-dzog` 559/559 pass.
+      - Certified a **real moving multi-room Q2 evidence seed** from
+        `clip_90.mp4 --start 4.0 --duration 0.8 --fps 25` (`25.2 s`,
+        `/mnt/storage/opencode/q2_clip90_certified/`): 20/20 views, 43 long
+        edges, 18 triangles (`0.87 deg` median / `1.46 deg` p90 -> CERTIFIED),
+        56,942 points, camera steps `0.107..0.784 m` (**`6.515 m` total**,
+        zero frozen frames). Unfolded bundle: `projection_path =
+        observed_contact` (2 observed / 3 inferred nodes, 53,051 regions, **4
+        observed luminaires**, target luma **`23.83`** vs `46.64` on the
+        console snippet). Moving-view held-out gate (`no_controls` probe):
+        fit SSIM `0.9862` / MAE `0.58` / gap `0.0866`; held-out SSIM `0.7524`
+        / MS-SSIM `0.7803` / MAE `8.91` / gap **`0.3013`**.
+      - Rendered **observed-start 6 s clip** (`RHEO_WALK_SPEED=0.8`, support
+        authority, no `route_fallback`): `out/1364_x6_q2_clip90_obs_start_6s.mp4`
+        + sheet `out/1365_x6_q2_clip90_obs_sheet.png` — frame 0
+        `hidden=false, moved=0.0 m`, crosses `0.50 m` binary handoff at frame
+        109 (`0.510 m`), walks `3.65 m` (`settled exposure 0.070`). Visual
+        defects: frame-0 observed-leaf cutout boundary and distant floating
+        `observed_contact` shard cluster behind cylindrical brick columns;
+        warm masonry/console/window geometry around it is clean and ghost-free.
+        Probe kept non-canonical (`q2rtx_1280.lvl` stays canonical:
+        `source_fidelity_gate` `pass=True` `0.7368`, `heldout_truth_gate`
+        `pass=True` `0.1793`).
+      - `AGENTS.md`: added hygiene note on concurrent OpenCode
+        `session.revert.stage` clobbering the shared worktree (`37afbf36`).
+      - Storage: `4.4G` under `/mnt/storage/opencode`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
