@@ -12744,13 +12744,12 @@ fn architecture_plan(
             diagnostics.inferred_extension_quads = extension.len();
             let mut observed = contact_quads;
             observed.extend(feature_quads.iter().copied());
-            // Spatial carrier ownership: when at least one node is
-            // observed-owned, observed quads render only inside observed-owned
-            // nodes; conflicted or out-of-node observed support falls back to
-            // the clean labelled inferred closure. Plans with no owned node
-            // keep the single observed carrier as-is.
+            // Spatial carrier ownership: observed quads render only inside
+            // observed-owned nodes; conflicted or out-of-node observed support
+            // -- including plans with zero observed-owned nodes -- falls back
+            // to the clean labelled inferred closure.
             if let Some(plan) = diagnostics.plan.as_ref()
-                && observed_nodes.iter().any(|owned| *owned)
+                && !observed_nodes.is_empty()
             {
                 observed.retain(|quad| {
                     let center = [
@@ -19209,6 +19208,58 @@ mod tests {
         )
         .expect("wide observed span still fits a bank");
         assert!(site.0.is_finite());
+    }
+
+    #[test]
+    fn zero_owned_observed_nodes_fall_back_entirely_to_inferred_closure() {
+        let path = std::path::Path::new("/mnt/storage/opencode/world_build/q2_x5_scan/seed.seed");
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = ImplicateSeed::decode(&bytes).unwrap();
+        let origin = [
+            seed.bounds.min[0].min(0.0) - 2.0,
+            seed.bounds.min[1] - 1.0,
+            seed.bounds.min[2] - 2.0,
+        ];
+        let options = UnfoldOptions {
+            cell: 0.125,
+            dims: [160, 96, 160],
+            max_breadth: 6,
+            motor_min_scale: 0,
+            max_regions: 320_000,
+            origin: Some(origin),
+            progression_axis: Some([0.9819256, 0.0, 0.18926744]),
+            progression_origin: Some([0.0, 0.0]),
+            ..UnfoldOptions::default()
+        };
+        let high = [
+            origin[0] + options.dims[0] as f32 * options.cell,
+            origin[1] + options.dims[1] as f32 * options.cell,
+            origin[2] + options.dims[2] as f32 * options.cell,
+        ];
+        let plan = architecture_plan(&seed, options, origin, high, 12);
+        assert_eq!(
+            plan.diagnostics.projection_path.as_deref(),
+            Some("observed_contact")
+        );
+        assert_eq!(plan.diagnostics.observed_nodes, 0);
+        assert!(plan.diagnostics.inferred_extension_quads > 0);
+        let observed = plan
+            .quads
+            .iter()
+            .filter(|quad| quad.provenance.origin == Origin::Observed)
+            .count();
+        let inferred = plan
+            .quads
+            .iter()
+            .filter(|quad| quad.provenance.origin == Origin::Inferred)
+            .count();
+        assert_eq!(
+            observed, 0,
+            "zero-owned plan must not emit observed carriers beside inferred closure"
+        );
+        assert_eq!(inferred, plan.diagnostics.inferred_extension_quads);
     }
 
 }
