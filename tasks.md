@@ -345,6 +345,32 @@ contact sign, seam, memory and controls.
       39/39 (0.58 s cached); all 11 `qa.py gates` pass (65.46 s);
       `observed_start_gate.py` pass (identity 0.000, projection 3.246,
       no-witness 0.321, closure 55.680; 82.10 s).
+  - Progress (2026-12-18, free-slot inferred fill inside observed nodes):
+    - Added `observed_free_slot_closure_fill`: observed-owned nodes now split
+      inferred closure faces into `OBSERVED_FREE_SLOT_TILE_M = 0.50 m` cells
+      beyond `OBSERVED_FREE_SLOT_CLEARANCE_M = 0.38 m` from observed contact
+      atoms; labelled `InferredClosure` cells fill unobserved slots while
+      observed atoms keep their local slots and pages. Q2 `surface_quads`
+      `12602 → 20017` (`inferred_extension_quads 9083`), observed contact
+      residual/area unchanged (`1149/23281 = 0.04935`, `719.31 m²`, coherent);
+      Wolf `surface_quads 1903 → 5980`, observed path unchanged. Test extension in
+      `q2_observed_contact_composes_inferred_closure_only_in_unobserved_nodes`
+      asserts inferred fill exists inside observed-owned nodes with
+      `Inferred/InferredClosure` provenance.
+    - Final 4-pose probe (`/tmp/opencode/x2/probe_final3.mp4`,
+      `/mnt/storage/opencode/truth_closure/observed_contact_probe/freeslot/f01..04.png`,
+      66.10 s): luma `28.8 / 32.2 / 70.0 / 43.5`; Rheo pair review: pose 1
+      voids/background holes significantly improved and closed with a coherent
+      wall/floor structure, no z-fighting between inferred fill and observed
+      surfaces; pose 4 hole filled, no regressions or z-fighting. Central
+      observed-support shard mass remains at pose 1, so **X2 remains open** on
+      observed-surface spatial coherence; next: global observed surface
+      regularization.
+    - Re-verification (profiled): `rheo-dzog` 552 tests pass 9.42 s;
+      `observed_contact_gate.py` 8/8 (145.91 s); `world_diversity_gate.py`
+      39/39 (0.57 s cached); all 11 `qa.py gates` pass (67.43 s);
+      `observed_start_gate.py` pass (identity 0.000, projection 3.053, top
+      MS-SSIM 0.9641, no-witness 0.321, closure 55.680; 83.19 s).
 - [ ] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and

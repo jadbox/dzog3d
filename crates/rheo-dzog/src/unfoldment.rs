@@ -4314,6 +4314,10 @@ pub const MIXED_SUPPORT_MIN_FRACTION: f32 = 0.05;
 /// node is owned by the observed carrier when observed contact area covers at
 /// least this fraction of its shell; inferred closure fills only the rest.
 pub const OBSERVED_NODE_MIN_SHELL_FRACTION: f32 = 0.05;
+/// Named priors for free-slot inferred fill inside observed-owned nodes:
+/// sub-tile edge (m) and clearance radius (m) from observed contact atoms.
+pub const OBSERVED_FREE_SLOT_TILE_M: f32 = 0.50;
+pub const OBSERVED_FREE_SLOT_CLEARANCE_M: f32 = 0.38;
 /// Named prior: observed support area budget relative to seed envelope area.
 pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
 /// Named priors for mixed-closure envelope consonance: observed support quads
@@ -4832,6 +4836,169 @@ fn observed_atom_microquad(
         form: surface.form,
         provenance: surface.provenance,
     })
+}
+
+/// Fill unobserved slots inside observed-owned nodes with labelled inferred
+/// closure microtiles. Observed contact surfaces own their local clearance
+/// radius; cells beyond it receive inferred fill so observed nodes do not show
+/// open voids while inferred geometry never claims observed pages.
+fn observed_free_slot_closure_fill(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    frame: &SeedFrame,
+    plan: &RegionComplexPlan,
+    observed_nodes: &[bool],
+) -> Vec<ArchQuad> {
+    use std::collections::BTreeMap;
+    let observed_positions: Vec<[f32; 3]> = seed
+        .atoms
+        .iter()
+        .filter(|atom| {
+            atom.provenance == Origin::Observed
+                && atom.scale == 0
+                && atom.observations > 0
+                && !observed_atom_is_open(atom)
+                && atom.position.iter().all(|v| v.is_finite())
+        })
+        .map(|atom| atom.position)
+        .collect();
+    if observed_positions.is_empty() {
+        return Vec::new();
+    }
+    let hash_cell = frame.pitch.max(0.25);
+    let cell_key = |point: [f32; 3]| -> [i32; 3] {
+        [
+            (point[0] / hash_cell).floor() as i32,
+            (point[1] / hash_cell).floor() as i32,
+            (point[2] / hash_cell).floor() as i32,
+        ]
+    };
+    let mut grid: BTreeMap<[i32; 3], Vec<[f32; 3]>> = BTreeMap::new();
+    for &position in &observed_positions {
+        grid.entry(cell_key(position)).or_default().push(position);
+    }
+    let clearance2 = OBSERVED_FREE_SLOT_CLEARANCE_M * OBSERVED_FREE_SLOT_CLEARANCE_M;
+    let near_observed = |point: [f32; 3]| -> bool {
+        let key = cell_key(point);
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    if let Some(list) = grid.get(&[key[0] + dx, key[1] + dy, key[2] + dz]) {
+                        for &pos in list {
+                            let d = [
+                                pos[0] - point[0],
+                                pos[1] - point[1],
+                                pos[2] - point[2],
+                            ];
+                            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] <= clearance2 {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    };
+    let in_observed_node = |point: [f32; 3]| -> bool {
+        let u = point[0] * frame.axis_u[0] + point[2] * frame.axis_u[2];
+        let v = point[0] * frame.axis_v[0] + point[2] * frame.axis_v[2];
+        plan.nodes.iter().enumerate().any(|(index, node)| {
+            observed_nodes.get(index).copied().unwrap_or(false)
+                && u >= node.u0
+                && u <= node.u1
+                && v >= node.v0
+                && v <= node.v1
+                && point[1] >= node.floor_y
+                && point[1] <= node.ceil_y
+        })
+    };
+    let full = inferred_surface_closure(seed, options, frame);
+    let split = OBSERVED_FREE_SLOT_TILE_M;
+    let mut out = Vec::new();
+    for quad in full {
+        let center = [
+            (quad.corners[0][0]
+                + quad.corners[1][0]
+                + quad.corners[2][0]
+                + quad.corners[3][0])
+                * 0.25,
+            (quad.corners[0][1]
+                + quad.corners[1][1]
+                + quad.corners[2][1]
+                + quad.corners[3][1])
+                * 0.25,
+            (quad.corners[0][2]
+                + quad.corners[1][2]
+                + quad.corners[2][2]
+                + quad.corners[3][2])
+                * 0.25,
+        ];
+        if !in_observed_node(center) {
+            continue;
+        }
+        let cu = [
+            quad.corners[1][0] - quad.corners[0][0],
+            quad.corners[1][1] - quad.corners[0][1],
+            quad.corners[1][2] - quad.corners[0][2],
+        ];
+        let cv = [
+            quad.corners[3][0] - quad.corners[0][0],
+            quad.corners[3][1] - quad.corners[0][1],
+            quad.corners[3][2] - quad.corners[0][2],
+        ];
+        let len_u = (cu[0] * cu[0] + cu[1] * cu[1] + cu[2] * cu[2]).sqrt();
+        let len_v = (cv[0] * cv[0] + cv[1] * cv[1] + cv[2] * cv[2]).sqrt();
+        if len_u <= 1.0e-3 || len_v <= 1.0e-3 {
+            continue;
+        }
+        let nu = (len_u / split).ceil().clamp(1.0, 64.0) as usize;
+        let nv = (len_v / split).ceil().clamp(1.0, 64.0) as usize;
+        let at = |s: f32, t: f32| -> [f32; 3] {
+            let a = (1.0 - s) * (1.0 - t);
+            let b = s * (1.0 - t);
+            let cc = s * t;
+            let d = (1.0 - s) * t;
+            [
+                quad.corners[0][0] * a
+                    + quad.corners[1][0] * b
+                    + quad.corners[2][0] * cc
+                    + quad.corners[3][0] * d,
+                quad.corners[0][1] * a
+                    + quad.corners[1][1] * b
+                    + quad.corners[2][1] * cc
+                    + quad.corners[3][1] * d,
+                quad.corners[0][2] * a
+                    + quad.corners[1][2] * b
+                    + quad.corners[2][2] * cc
+                    + quad.corners[3][2] * d,
+            ]
+        };
+        for iu in 0..nu {
+            let s0 = iu as f32 / nu as f32;
+            let s1 = (iu + 1) as f32 / nu as f32;
+            for iv in 0..nv {
+                let t0 = iv as f32 / nv as f32;
+                let t1 = (iv + 1) as f32 / nv as f32;
+                let p00 = at(s0, t0);
+                let p10 = at(s1, t0);
+                let p11 = at(s1, t1);
+                let p01 = at(s0, t1);
+                let sub_center = [
+                    (p00[0] + p10[0] + p11[0] + p01[0]) * 0.25,
+                    (p00[1] + p10[1] + p11[1] + p01[1]) * 0.25,
+                    (p00[2] + p10[2] + p11[2] + p01[2]) * 0.25,
+                ];
+                if near_observed(sub_center) {
+                    continue;
+                }
+                let mut sub = quad;
+                sub.corners = oriented_quad([p00, p10, p11, p01], quad.normal);
+                out.push(sub);
+            }
+        }
+    }
+    out
 }
 
 /// Consolidate overlapping near-coplanar observed supports by pruning the
@@ -12074,7 +12241,7 @@ fn architecture_plan(
                     )
                 })
                 .unwrap_or_default();
-            let extension = if observed_nodes.is_empty() {
+            let mut extension = if observed_nodes.is_empty() {
                 Vec::new()
             } else {
                 inferred_surface_closure_for_unobserved_nodes(
@@ -12086,6 +12253,17 @@ fn architecture_plan(
                 )
                 .0
             };
+            if let Some(plan) = diagnostics.plan.as_ref()
+                && observed_nodes.iter().any(|owned| *owned)
+            {
+                extension.extend(observed_free_slot_closure_fill(
+                    seed,
+                    options,
+                    &frame,
+                    plan,
+                    &observed_nodes,
+                ));
+            }
             diagnostics.observed_nodes =
                 observed_nodes.iter().filter(|owned| **owned).count();
             diagnostics.unobserved_nodes = observed_nodes.len() - diagnostics.observed_nodes;
@@ -16579,6 +16757,68 @@ mod tests {
             .count();
         assert_eq!(inferred, plan.diagnostics.inferred_extension_quads);
         assert!(observed > 0 && inferred > 0);
+        let options = UnfoldOptions::default();
+        let frame = derive_seed_frame(&seed, options, seed.bounds.min, seed.bounds.max);
+        let plan_nodes = plan
+            .diagnostics
+            .plan
+            .as_ref()
+            .expect("region-complex plan");
+        let observed_quads_for_ownership: Vec<ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|q| q.provenance.origin == Origin::Observed)
+            .copied()
+            .collect();
+        let observed_flags = observed_node_ownership(
+            &frame,
+            plan_nodes,
+            observed_quads_for_ownership.iter(),
+        );
+        assert!(observed_flags.iter().any(|owned| *owned));
+        assert!(observed_flags.iter().any(|owned| !*owned));
+        let mut inferred_in_observed_node = 0usize;
+        for quad in plan
+            .quads
+            .iter()
+            .filter(|q| q.provenance.origin == Origin::Inferred)
+        {
+            assert_eq!(quad.provenance.producer, ProducerRelation::InferredClosure);
+            let center = [
+                (quad.corners[0][0]
+                    + quad.corners[1][0]
+                    + quad.corners[2][0]
+                    + quad.corners[3][0])
+                    * 0.25,
+                (quad.corners[0][1]
+                    + quad.corners[1][1]
+                    + quad.corners[2][1]
+                    + quad.corners[3][1])
+                    * 0.25,
+                (quad.corners[0][2]
+                    + quad.corners[1][2]
+                    + quad.corners[2][2]
+                    + quad.corners[3][2])
+                    * 0.25,
+            ];
+            let u = center[0] * frame.axis_u[0] + center[2] * frame.axis_u[2];
+            let v = center[0] * frame.axis_v[0] + center[2] * frame.axis_v[2];
+            if plan_nodes.nodes.iter().enumerate().any(|(index, node)| {
+                observed_flags.get(index).copied().unwrap_or(false)
+                    && u >= node.u0
+                    && u <= node.u1
+                    && v >= node.v0
+                    && v <= node.v1
+                    && center[1] >= node.floor_y
+                    && center[1] <= node.ceil_y
+            }) {
+                inferred_in_observed_node += 1;
+            }
+        }
+        assert!(
+            inferred_in_observed_node > 0,
+            "observed-owned nodes need labelled free-slot inferred fill"
+        );
         // Parity on the observed contact subset remains intact after composition.
         let observed_quads: Vec<ArchQuad> = plan
             .quads

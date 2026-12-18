@@ -1167,7 +1167,11 @@ inferred shell, features, and portal frames, while unobserved nodes carry
 atom-plane front side; one-cell gap closing operates on the union cell set and
 never fills a cell crossed by an observed aperture atom, with fill cells
 inheriting deterministic neighbor-majority material while original observed
-cells retain material-matched coverage. Only fine (`scale = 0`) observed atoms
+cells retain material-matched coverage. Observed-owned nodes also receive
+labelled inferred free-slot closure microtiles at `OBSERVED_FREE_SLOT_TILE_M`
+beyond `OBSERVED_FREE_SLOT_CLEARANCE_M` from observed contact atoms, so
+unobserved slots close without inferred geometry claiming observed pages or
+overlapping observed-owned slots. Only fine (`scale = 0`) observed atoms
 are visible surfaces; coarse atoms belong to the motor grammar and stay out of
 the observed contact carrier. Overlapping near-coplanar supports consolidate
 onto the dominant or joint refit plane, spending only the residual-atom budget
