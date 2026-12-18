@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -119,9 +120,159 @@ def sample_names(names: list[str], count: int) -> list[str]:
     return picks
 
 
+def parse_obs_views(scene_dir: Path) -> dict:
+    """Read registered OBSV poses (bundle world frame) from the unpacked bundle."""
+    path = scene_dir / "sections" / "evidence__appearance.bin"
+    if not path.exists():
+        return {}
+    raw = path.read_bytes()
+    if len(raw) < 8 or raw[:4] != b"OBSV":
+        return {}
+    count = struct.unpack_from("<I", raw, 4)[0]
+    offset = 8
+    views = {}
+    for _ in range(count):
+        if offset + 32 > len(raw):
+            break
+        position = np.asarray(struct.unpack_from("<3f", raw, offset), float)
+        yaw, pitch, fov, roll = struct.unpack_from("<4f", raw, offset + 12)
+        name_len = struct.unpack_from("<I", raw, offset + 28)[0]
+        offset += 32
+        name = raw[offset:offset + name_len].decode("utf-8", errors="replace")
+        offset += name_len
+        if offset + 12 > len(raw):
+            break
+        _, _, length = struct.unpack_from("<3I", raw, offset)
+        offset += 12 + length
+        views[name] = {
+            "position": position,
+            "yaw": float(yaw),
+            "pitch": float(pitch),
+            "fov_deg": float(fov),
+            "roll": float(roll),
+        }
+    return views
+
+
+def _obs_basis(yaw: float, pitch: float):
+    forward = np.array([np.sin(yaw) * np.cos(pitch), np.sin(pitch),
+                        np.cos(yaw) * np.cos(pitch)], float)
+    right = np.array([np.cos(yaw), 0.0, -np.sin(yaw)], float)
+    return right, np.cross(forward, right), forward
+
+
+def _kabsch(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Proper rotation minimizing |R a - b| for paired rows."""
+    mean_a = a.mean(axis=0)
+    mean_b = b.mean(axis=0)
+    u, _, vt = np.linalg.svd((b - mean_b).T @ (a - mean_a))
+    det = float(np.sign(np.linalg.det(u @ vt))) or 1.0
+    return u @ np.diag([1.0, 1.0, det]) @ vt
+
+
+def bind_cameras_to_bundle(ev: dict, frame, scene_dir: Path,
+                           fit_names: list[str]) -> tuple[dict, dict, dict]:
+    """Bind evidence cameras to the bundle frame through fit-only OBSV anchors.
+
+    Registered OBSV views carry exact bundle-world poses. Fit cameras that have
+    an OBSV view recover one similarity transform (scale, proper rotation,
+    translation) from the evidence frame to the bundle frame; holdout cameras
+    are mapped by that transform without entering the fit. A drifted or
+    re-solved evidence record is therefore bound to the frame the bundle was
+    built in, or refused (falling back to the recorded scene frame) when the
+    anchor residual is too large.
+    """
+    cameras = M.cameras(ev, frame, "all")
+    obs = parse_obs_views(scene_dir)
+    fit_set = set(fit_names)
+    anchors = [c for c in ev["cameras"]
+               if c.get("name") in fit_set and c.get("name") in obs]
+    exact_poses = {}
+    for name, view in obs.items():
+        if name not in fit_set:
+            continue
+        exact_poses[name] = {
+            "position": view["position"].tolist(),
+            "yaw": view["yaw"],
+            "pitch": view["pitch"],
+            "roll": view["roll"],
+            "fov_deg": view["fov_deg"],
+        }
+    binding = {
+        "method": "evidence_frame",
+        "obsv_views": len(obs),
+        "fit_anchors": len(anchors),
+        "applied": False,
+        "position_rmse_m": None,
+        "axis_median_deg": None,
+        "scale": None,
+    }
+    if len(anchors) < 6:
+        return cameras, exact_poses, binding
+    centers = np.asarray([c["center"] for c in anchors], float)
+    targets = np.asarray([obs[c["name"]]["position"] for c in anchors], float)
+    dirs_ev = []
+    dirs_obs = []
+    for c in anchors:
+        view = obs[c["name"]]
+        r_obs, u_obs, f_obs = _obs_basis(view["yaw"], view["pitch"])
+        rq = M.quat_rotation(c["quaternion"])
+        for ev_axis, obs_axis in ((rq[0], r_obs), (rq[1], u_obs), (rq[2], f_obs)):
+            dirs_ev.append(ev_axis / max(np.linalg.norm(ev_axis), 1e-9))
+            dirs_obs.append(obs_axis / max(np.linalg.norm(obs_axis), 1e-9))
+    dirs_ev = np.asarray(dirs_ev, float)
+    dirs_obs = np.asarray(dirs_obs, float)
+    rotation = _kabsch(dirs_ev, dirs_obs)
+    mean_c = centers.mean(axis=0)
+    mean_t = targets.mean(axis=0)
+    rotated = (rotation @ (centers - mean_c).T).T
+    denom = float(((centers - mean_c) ** 2).sum())
+    scale = float(((targets - mean_t) * rotated).sum() / denom) if denom > 0 else 1.0
+    translation = mean_t - scale * rotation @ mean_c
+    pred = scale * (rotation @ centers.T).T + translation
+    pos_rmse = float(np.sqrt(((pred - targets) ** 2).mean()))
+    axes = (rotation @ dirs_ev.T).T
+    dots = np.clip((axes * dirs_obs).sum(axis=1), -1.0, 1.0)
+    axis_med = float(np.degrees(np.median(np.arccos(dots))))
+    binding.update({
+        "position_rmse_m": pos_rmse,
+        "axis_median_deg": axis_med,
+        "scale": scale,
+    })
+    if not (np.isfinite(pos_rmse) and np.isfinite(axis_med)
+            and pos_rmse <= 0.35 and axis_med <= 3.0 and scale > 0.0):
+        return cameras, exact_poses, binding
+    by_name = {c.get("name"): c for c in ev["cameras"]}
+    bound = {}
+    for name, cam in cameras.items():
+        if name in fit_set and name in exact_poses:
+            bound[name] = cam
+            continue
+        raw = by_name.get(name)
+        if raw is None:
+            bound[name] = cam
+            continue
+        rq = M.quat_rotation(raw["quaternion"])
+        position = scale * (rotation @ np.asarray(raw["center"], float)) + translation
+        forward = rotation @ rq[2]
+        forward = forward / max(np.linalg.norm(forward), 1e-9)
+        bound[name] = M.Camera(
+            name=name,
+            position=position,
+            forward=forward,
+            to_camera=rq @ rotation.T,
+        )
+    binding["applied"] = True
+    binding["method"] = "obsv_fit_similarity"
+    return bound, exact_poses, binding
+
+
 def pose_entry(cameras: dict, name: str, fov: float,
-               exposure: float | None = None) -> dict:
-    pose = M.pose_of(cameras[name], fov)
+               exposure: float | None = None, exact: dict | None = None) -> dict:
+    if exact is not None and name in exact:
+        pose = dict(exact[name])
+    else:
+        pose = M.pose_of(cameras[name], fov)
     pose = {key: (value.tolist() if hasattr(value, "tolist") else value)
             for key, value in pose.items()}
     if exposure is not None:
@@ -155,8 +306,9 @@ def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path) -> list[
 
 
 def render_poses(bundle: Path, frames_dir: Path, cameras: dict, names: list[str],
-                 fov: float, out_dir: Path, exposure: float | None = None) -> list[Path]:
-    poses = [pose_entry(cameras, name, fov, exposure) for name in names]
+                 fov: float, out_dir: Path, exposure: float | None = None,
+                 exact_poses: dict | None = None) -> list[Path]:
+    poses = [pose_entry(cameras, name, fov, exposure, exact_poses) for name in names]
     return render_pose_entries(bundle, poses, out_dir)
 
 
@@ -243,14 +395,18 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
         raise RuntimeError(f"{label}: fit/holdout split overlaps")
     fit_pick = sample_names(fit, fit_count)
     hold_pick = sample_names(hold, hold_count)
-    scene = M.bundle_scene(bundle, tmp / label / "scene")
+    scene_dir = tmp / label / "scene"
+    scene = M.bundle_scene(bundle, scene_dir)
     frame = M.Frame.of(scene)
     fov = float(scene["camera"]["fov_deg"])
-    cameras = M.cameras(ev, frame, "all")
+    cameras, exact_poses, binding = bind_cameras_to_bundle(
+        ev, frame, scene_dir, fit)
 
     # Calibrate exposure on fit poses only; holdout never touches calibration.
     probe_dir = tmp / label / "probe"
-    probe_renders = render_poses(bundle, frames_dir, cameras, fit_pick, fov, probe_dir)
+    probe_renders = render_poses(
+        bundle, frames_dir, cameras, fit_pick, fov, probe_dir,
+        exact_poses=exact_poses)
     ratios = []
     for name, png in zip(fit_pick, probe_renders):
         source = frames_dir / name
@@ -264,9 +420,9 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
     # the fit-only calibration probe. Pose order does not affect static pixels
     # (verified bit-identical against separate processes on Q2/Wolf/2D).
     combined_poses = (
-        [pose_entry(cameras, name, fov, exposure) for name in fit_pick]
-        + [pose_entry(cameras, name, fov, exposure) for name in hold_pick]
-        + [pose_entry(cameras, hold_pick[0], fov, exposure)]
+        [pose_entry(cameras, name, fov, exposure, exact_poses) for name in fit_pick]
+        + [pose_entry(cameras, name, fov, exposure, exact_poses) for name in hold_pick]
+        + [pose_entry(cameras, hold_pick[0], fov, exposure, exact_poses)]
     )
     all_renders = render_pose_entries(bundle, combined_poses, tmp / label / "combined")
     fit_renders = all_renders[: len(fit_pick)]
@@ -352,6 +508,7 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
         "holdout_composite": matched_comp,
         "controls": controls,
         "observer_residual": observer_residual,
+        "pose_binding": binding,
         "repeat_pose_delta": repeat_delta,
         "repeat_ok": repeat_delta <= 1.0e-6,
     }

@@ -1438,6 +1438,23 @@ only `control.spawn_light` changed, and reject the zero-intensity control,
 while canonical observed counterfactual pairs and door/cloth records are
 unavailable, so the gate stays `predicted_only`/open rather than claiming
 observed intervention fidelity.
+**Held-out pose binding to the bundle observed frame (2026-12-18).**
+Held-out rendering requires evaluation poses in the same frame the bundle was
+built in. `scripts/heldout_truth_gate.py` reads the bundle's registered OBSV
+views (`evidence/appearance`) and binds the evidence record with one similarity
+transform (scale, proper rotation, translation) fitted only on fit cameras
+present in both the evidence split and OBSV (centre least squares plus Kabsch
+on the three camera axes). Fit anchors use their exact registered OBSV poses;
+holdout cameras are mapped by the fit-only transform and never enter the fit.
+The binding refuses and falls back to the recorded scene frame when fewer than
+six fit anchors exist or the anchor residual exceeds `0.35 m` position RMSE or
+`3 deg` median axis error, recording the decision in `pose_binding`. On the
+default Q2 fixture the stale evidence frame (pitch error ~0.69 rad) binds with
+16 anchors, `0.0919 m` RMSE and `0.235 deg` median axis error, lifting fit SSIM
+`0.42 -> 0.8791` and held-out SSIM `0.4103 -> 0.5399` (composite gap
+`0.6088 -> 0.5571`). This is a measurement binding law, not a renderer change; a
+coherently regenerated bundle/work pair (`q2_x5_base` + `q2_x5_work`) binds with
+zero positional residual.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle
