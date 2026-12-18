@@ -936,7 +936,17 @@ contact sign, seam, memory and controls.
     large holes/void, and isolated floating panels (`/tmp/opencode/x6/obs_only_real`);
     the projected contact carrier needs support-plane hole closure and material
     consolidation, not just node ownership/conflict threshold changes.
-    X6 remains open.
+    Normal-aware observed support fitting (2026-12-18, commit `f33d1640`,
+    Rheo assert-red edit): `observed_planar_surface_projection_plan_with_threshold`
+    now passes each atom's measured plane normal into `plane_fit::PlaneSample`
+    instead of `None`, so RANSAC rejects candidate planes more than 60 deg from
+    measured normals. New test
+    `observed_support_fit_respects_measured_atom_normals` (old `normal: None`
+    fails, new passes); `rheo-dzog` 559 pass. On scan seed: supports 49 -> 51,
+    support quads 3437 + residual 374 (residual 0.047), contact area 243.77,
+    max quad 0.77 (was 0.91), contact coherent; observed-only render
+    (`/tmp/opencode/x6/obs_only_normals`) remains patchwork and `observed_nodes`
+    stays 0 until node ownership/coverage is coherent. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
