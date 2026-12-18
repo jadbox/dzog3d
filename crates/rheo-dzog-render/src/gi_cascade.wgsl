@@ -104,11 +104,47 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = params.room_min.xyz
         + (vec3<f32>(id) + 0.5) / dims_f * (params.room_max.xyz - params.room_min.xyz);
     let support = textureLoad(support_tex, id, 0).r;
+    let scale = max(params.scale, 1.0e-6);
     if ((support & (1u << 27)) == 0u) {
-        textureStore(output, id, vec4<f32>(0.0));
+        // A blocked boundary cell carries its incident free-side flux so a
+        // surface sample near a perpendicular wall/floor reads the field,
+        // not an artificial zero cell (G7b boundary condition).
+        var flux = vec3<f32>(0.0);
+        var flux_weight = 0.0;
+        for (var dz = -1; dz <= 1; dz = dz + 1) {
+            for (var dy = -1; dy <= 1; dy = dy + 1) {
+                for (var dx = -1; dx <= 1; dx = dx + 1) {
+                    if (dx == 0 && dy == 0 && dz == 0) {
+                        continue;
+                    }
+                    let n = vec3<i32>(id) + vec3<i32>(dx, dy, dz);
+                    if (any(n < vec3<i32>(0)) || any(n >= vec3<i32>(dims))) {
+                        continue;
+                    }
+                    let nc = vec3<u32>(n);
+                    let neighbor_support = textureLoad(support_tex, nc, 0).r;
+                    if ((neighbor_support & (1u << 27)) == 0u) {
+                        continue;
+                    }
+                    let transmission =
+                        boundary_transmission(vec3<u32>(id), dims, vec3<i32>(dx, dy, dz));
+                    if (transmission <= 0.0) {
+                        continue;
+                    }
+                    flux += textureLoad(previous, nc, 0).rgb * scale * transmission;
+                    flux_weight += 1.0;
+                }
+            }
+        }
+        let incident = flux / max(flux_weight, 1.0);
+        textureStore(
+            output,
+            id,
+            vec4<f32>(max(incident / scale, vec3<f32>(0.0)), 1.0),
+        );
+        textureStore(moment_storage, id, vec4<f32>(0.5, 0.5, 0.5, 0.0));
         return;
     }
-    let scale = max(params.scale, 1.0e-6);
     let direct_rgb = textureLoad(direct, id, 0).rgb * scale;
     let center = textureLoad(previous, id, 0).rgb * scale;
     var sum = vec3<f32>(0.0);
@@ -205,13 +241,68 @@ fn gi_cascade_sparse(
     if (slot == 0u || any(cell >= dims)) {
         return;
     }
-    if (textureLoad(support_tex, cell, 0).r == 0u) {
+    let scale = max(params.scale, 1.0e-6);
+    if ((textureLoad(support_tex, cell, 0).r & (1u << 27)) == 0u) {
         let atlas = sparse_atlas_coord(slot, local);
-        textureStore(output, atlas, vec4<f32>(0.0));
+        var flux = vec3<f32>(0.0);
+        var flux_weight = 0.0;
+        for (var dz = -1; dz <= 1; dz = dz + 1) {
+            for (var dy = -1; dy <= 1; dy = dy + 1) {
+                for (var dx = -1; dx <= 1; dx = dx + 1) {
+                    if (dx == 0 && dy == 0 && dz == 0) {
+                        continue;
+                    }
+                    let n = vec3<i32>(cell) + vec3<i32>(dx, dy, dz);
+                    if (any(n < vec3<i32>(0)) || any(n >= vec3<i32>(dims))) {
+                        continue;
+                    }
+                    let nc = vec3<u32>(n);
+                    let neighbor_support = textureLoad(support_tex, nc, 0).r;
+                    if ((neighbor_support & (1u << 27)) == 0u) {
+                        continue;
+                    }
+                    let transmission =
+                        boundary_transmission(cell, dims, vec3<i32>(dx, dy, dz));
+                    if (transmission <= 0.0) {
+                        continue;
+                    }
+                    let nb = nc / vec3<u32>(4u);
+                    let nslot = textureLoad(sparse_index, nb, 0).r;
+                    if (nslot == 0u) {
+                        let p = params.room_min.xyz
+                            + (vec3<f32>(nc) + 0.5) / params.dims.xyz
+                                * (params.room_max.xyz - params.room_min.xyz);
+                        let uv = (p - params.room_min.xyz)
+                            / max(params.room_max.xyz - params.room_min.xyz, vec3<f32>(1.0e-5));
+                        let coarse_dims = max(
+                            vec3<u32>(params.dims.xyz) / vec3<u32>(4u),
+                            vec3<u32>(1u),
+                        );
+                        let cc = clamp(
+                            vec3<u32>(uv * vec3<f32>(coarse_dims)),
+                            vec3<u32>(0u),
+                            coarse_dims - vec3<u32>(1u),
+                        );
+                        flux += textureLoad(coarse_tex, cc, 0).rgb * scale * transmission;
+                    } else {
+                        let nlocal = nc % vec3<u32>(4u);
+                        flux += textureLoad(previous, sparse_atlas_coord(nslot, nlocal), 0).rgb
+                            * scale
+                            * transmission;
+                    }
+                    flux_weight += 1.0;
+                }
+            }
+        }
+        let incident = flux / max(flux_weight, 1.0);
+        textureStore(
+            output,
+            atlas,
+            vec4<f32>(max(incident / scale, vec3<f32>(0.0)), 1.0),
+        );
         textureStore(moment_storage, atlas, vec4<f32>(0.5, 0.5, 0.5, 0.0));
         return;
     }
-    let scale = max(params.scale, 1.0e-6);
     let center = textureLoad(previous, sparse_atlas_coord(slot, local), 0).rgb * scale;
     let direct_rgb = textureLoad(direct, sparse_atlas_coord(slot, local), 0).rgb * scale;
     var sum = vec3<f32>(0.0);

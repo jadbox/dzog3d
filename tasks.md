@@ -14,11 +14,11 @@
 ## Current status (2026-12-17, final f8 pass)
 
 - **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** is active:
-  **G0/G1/G2 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3/G4/G7 `[ ]`**. The plan closes
+  **G0/G1/G2/G7 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3/G4 `[ ]`**. The plan closes
   the two measured truth gaps without adding capability: held-out inverse
   evidence and structural one-field enforcement.
-- **Truth closure current progress (2026-12-17):** **G0/G1/G2 `[x]`**;
-  **G5/G6/G8/G9 `[~]`**; **G3/G4/G7 `[ ]`**. Held-out composite gaps Q2
+- **Truth closure current progress (2026-12-17):** **G0/G1/G2/G7 `[x]`**;
+  **G5/G6/G8/G9 `[~]`**; **G3/G4 `[ ]`**. Held-out composite gaps Q2
   `0.6139` / Wolf `0.6784` / 2D `0.6543` with tile-shuffle control margins
   `0.1096`/`0.1311`/`0.0607`; `residual_fidelity_gate.py` 14/14 with
   six-channel `ResidualAcceptance` binding; cascade parity green (`0 px`,
@@ -27,9 +27,9 @@
   `5.162` / Wolf `26.322` / 2D `5.917`, repeat bit-exact, one-field
   clock/world digest and only `control.spawn_light` changed, zero control
   `0.0000`; observed counterfactuals/door/cloth unavailable); ontology sweep
-  red `166` witnesses; `demo3d` fixture pattern regression fixed (brick/
+  red `165` witnesses; `demo3d` fixture pattern regression fixed (brick/
   bullseye/wood patterns restored, baseline clean); truth ledger `open`
-  movement `53a26cb560b1…` (updated after accepted-limit removal).
+  movement `ec703e72ba40…` (updated after accepted-limit removal).
 - **Performance profile (2026-12-17):** static `--play` reuses the bundle
   `holon` pack instead of re-unfolding (`unfold_brick` was `60.49 s` of
   `65.84 s` Q2 startup): Q2 one-pose `65.84 s -> 4.84 s` with `0 px` diff;
@@ -41,8 +41,10 @@
   byte-identical. Warmup kept (0 vs 48/90 changes `147k`/`204k` px).
 - **All 11 standard gates pass**; crate tests:
   `rheo-dzog` 541, `rheo-dzog-render` 277, `dzog-play` 167, `dzog-seed` 50,
-  `rheo-bundle` 12; `demo3d --fixture` pass (p95 10.42 ms, 0 px base/stream
-  delta); `gpu_cascade_parity` pass (`mean_abs 0.000879`, `max_abs 0.015625`).
+  `rheo-bundle` 12; `demo3d --fixture` pass (p95 8.52/8.86 ms, 0 px
+  base/stream delta; G7b base refreshed); `gpu_cascade_parity` pass
+  (`mean_abs 0.000879`, `max_abs 0.015625`); `floor_wall_band_gate.py` green
+  (dense/sparse `frame_ratio 0.7445`, `base_flux_ratio 1.1325/1.1323`).
 - **Q2 generated-chamber visual closure (2026-12-17):** console dressing emits
   one bank per wall side, clears portal spans, clamps depth at column
   clearance and skips narrow sites; route walk paths add column-detour
@@ -60,6 +62,19 @@
   giant diamond wall panels gone, wall fixtures wall-aligned and compact,
   region 1 lit; residual advisory defects: hard-edged wall shadow/radiance
   patches, column-base bright tiles, brief wall close-ups.
+- **G7b floor-wall GI band (2026-12-17):** blocked GI boundary cells stored
+  zero; dense/sparse cascade now fill each blocked cell with the mean incident
+  free-neighbour flux using the shared sub-cell boundary transmission, so
+  wall-base/floor-near-wall samples at the 1.5-cell normal offset no longer
+  read zero (`gi_cascade.wgsl`). Pinned `examples/floor_wall_band` +
+  `scripts/floor_wall_band_gate.py`: baseline fails (`frame_ratio 1.1894`,
+  `base_flux_ratio 0.503`), fix passes dense/sparse
+  (`frame_ratio 0.7445` = GI-on `0.6444` / field0 `0.8655`,
+  `base_flux_ratio 1.1325/1.1323`) with thresholds `<=1.0` / `>=0.75`;
+  artifact `/mnt/storage/opencode/truth_closure/floor_wall_band.json`. The
+  floor-wall accepted-limit row is removed; ontology sweep witnesses
+  `166 -> 165` (`gi_limit 1 -> 0`); `demo3d --fixture` baseline refreshed
+  after the intended GI change (163,755 changed px, p95 8.52 ms).
 - Final f8 canonical rebuilds: Q2 unfolded `5a853ca91e3e…` / world
   `4848ead96f2c…` / clip `f0f6e955bd2e…`; Wolf `ca3539550d8b…` /
   `fcca20b65d0a…` / `9709b730b79c…`; 2D holdout `11b264ed4a67…` /
@@ -1275,7 +1290,7 @@ attested measurement.
     patterns. Fixture baseline refreshed; `--fixture` passes clean; patchwork
     gone.
 
-- [ ] **G7 — Refine the accepted GI limits away.** Implement a sub-cell GI
+- [x] **G7 — Refine the accepted GI limits away.** Implement a sub-cell GI
   aperture representation so the cell-scale aperture leak shrinks (does not
   merely move); refine the GI field at the floor-wall junction so the accepted
   13.43 max frame-diff falls to the `field0` 1.56 floor. Remove each entry from
@@ -1313,9 +1328,24 @@ attested measurement.
     upload now dirties/restarts the GI solve and scene keys track support,
     aperture and pack authority so A/B support edits cannot freeze stale GI.
     The `GI aperture leak scale` accepted-limit row is removed; ontology sweep
-    witnesses `167 -> 166` (`gi_limit 2 -> 1`). Floor-wall refinement remains
-    open. (The historical `demo3d --wall` A/B remains invalid; `run_wall`
-    zeroes `frame.field` while the pack wins support authority.)
+    witnesses `167 -> 166` (`gi_limit 2 -> 1`). **G7b replacement gate
+    (2026-12-17):** `examples/floor_wall_band` fills blocked GI boundary cells
+    in dense and sparse cascade with the incident free-neighbour flux
+    (weighted through `boundary_transmission`), removing the blocked-cell zero
+    that collapsed the wall-base/floor-near-wall GI sample at the junction.
+    `scripts/floor_wall_band_gate.py` passes: baseline pre-fix dense/sparse
+    `frame_ratio 1.1894 > 1` (GI-on `1.0294` vs field0 `0.8655`) and
+    `base_flux_ratio 0.5030 < 0.75`; fixed dense/sparse `frame_ratio 0.7445`
+    (GI-on `0.6444` / field0 `0.8655`) and `base_flux_ratio 1.1325/1.1323`;
+    `gi_mid/base` contributions restored (`23.63/27.04` vs `23.63/11.90`),
+    mean luma `173.5 -> 176.1` (+1.6%); artifact
+    `/mnt/storage/opencode/truth_closure/floor_wall_band.json`. The
+    `GI field band at the floor-wall junction` accepted-limit row is removed;
+    ontology sweep witnesses `166 -> 165` (`gi_limit 1 -> 0`). GPU cascade
+    parity remains green; `demo3d --fixture` base refreshed (163,755 changed
+    px, p95 8.52 ms) and passes clean. (The historical `demo3d --wall` A/B
+    remains invalid; `run_wall` zeroes `frame.field` while the pack wins
+    support authority.)
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1332,7 +1362,7 @@ attested measurement.
     intervention record).
   - Progress (2026-12-17): added `scripts/ontology_sweep_gate.py` with seeded
     `--self-test` (kills all 6 categories), file/line/token witnesses and
-    baseline mode; current baseline is red `166` witnesses (not yet in
+    baseline mode; current baseline is red `165` witnesses (not yet in
     `STANDARD_GATES` until G5–G7 deletions land). Remaining: wire mutant gate
     into standard suite and enforce unrepresentable provenance/carrier/style
     invariants in types/tests.
@@ -1356,7 +1386,7 @@ attested measurement.
     a semantic `movement_digest`; `--self-test` proves volatile path/timing
     stability and semantic sensitivity. Ledger now carries held-out composite
     gaps/controls, residual acceptance bindings and intervention outcomes;
-    current ledger is `open` with cascade green, ontology red `166` witnesses
+    current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
     G3/G6/G8 land.

@@ -6790,6 +6790,29 @@ authority. The `GI aperture leak scale` accepted limit is therefore removed
 (ontology witnesses `167 -> 166`). The `demo3d --wall` A/B remains masked by
 pack authority and is not a gate.
 
+**Floor-wall boundary flux and G7b gate (2026-12-17).** Blocked GI boundary
+cells stored zero; the surface field sample at `p + n * 1.5 cells` therefore
+landed in a blocked perpendicular layer at a floor-wall junction, collapsing
+the wall-base/floor-edge GI contribution into a dark band and making its
+edge flash under a smooth walk. Dense and sparse `gi_cascade.wgsl` now fill
+each blocked cell with the mean incident free-neighbour flux weighted through
+`boundary_transmission` (free cells still ignore blocked cells, so the free
+field solve is unchanged; GPU cascade parity remains `mean_abs 0.000879`,
+`max_abs 0.015625`). The pinned fixture `examples/floor_wall_band` (6x3x6
+room, blocked boundary sheets, 24-frame 0.03 m/frame slide along the wall,
+48-frame settle) and `scripts/floor_wall_band_gate.py` compare GI-on against
+the `field_gain = 0` floor: before the fix dense/sparse `frame_ratio 1.1894`
+(GI-on `1.0294` vs field0 `0.8655`) and `base_flux_ratio 0.503`; after it
+`frame_ratio 0.7445` (GI-on `0.6444` vs field0 `0.8655`) and
+`base_flux_ratio 1.1325/1.1323` (`gi_mid/base 23.63/27.04`, mean luma
+`173.5 -> 176.1`, +1.6%), thresholds `frame_ratio <= 1.0` and
+`base_flux_ratio >= 0.75`; artifact
+`/mnt/storage/opencode/truth_closure/floor_wall_band.json`. The `GI field
+band at the floor-wall junction` accepted limit is removed (ontology
+witnesses `166 -> 165`; `gi_limit 1 -> 0`). The demo3d fixture baseline is
+refreshed for the intended GI change (`163,755` changed pixels, p95
+`8.52 ms`) and passes clean.
+
 **Rust sky and occupancy (2026-12-12).** The pavilion exporter now writes the
 scene's own sky and occupancy instead of inheriting them from the Python
 template. The sky is the film-run fit carried in Rust: elevation 38°, azimuth
