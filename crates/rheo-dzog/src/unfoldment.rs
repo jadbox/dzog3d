@@ -11805,7 +11805,7 @@ fn inferred_surface_closure_on_plan(
                 let (center, normal, tangent_u, tangent_v, hu, hv) = match feature.support {
                     0 => {
                         let u = node.u_center + anchor_x * width * 0.8;
-                        let v = (f0 + anchor_v * room_len).clamp(f0, f1);
+                        let v = room_span_clamp(f0 + anchor_v * room_len, f0, f1, 0.0);
                         (
                             wp(u, v, floor_y),
                             [0.0, 1.0, 0.0],
@@ -11818,8 +11818,12 @@ fn inferred_surface_closure_on_plan(
                     1 => {
                         let positive = feature.anchor[0] >= 0.0;
                         let u = if positive { u_hi } else { u_lo };
-                        let v = (f0 + (0.5 + anchor_x * 0.85) * room_len)
-                            .clamp(f0 + 0.20, f1 - 0.20);
+                        let v = room_span_clamp(
+                            f0 + (0.5 + anchor_x * 0.85) * room_len,
+                            f0,
+                            f1,
+                            0.20,
+                        );
                         let y = floor_y + anchor_v * height;
                         let normal = if positive { neg_u } else { n_u };
                         (
@@ -11836,7 +11840,7 @@ fn inferred_surface_closure_on_plan(
                             continue;
                         }
                         let u = node.u_center + anchor_x * width * 0.8;
-                        let v = (f0 + anchor_v * room_len).clamp(f0, f1);
+                        let v = room_span_clamp(f0 + anchor_v * room_len, f0, f1, 0.0);
                         (
                             wp(u, v, cy),
                             [0.0, -1.0, 0.0],
@@ -19169,6 +19173,12 @@ mod tests {
         let f0 = -1.412554_f32;
         let f1 = f0 + 1.5;
         assert!(room_span_clamp(f0 + 0.5, f0, f1, 0.75).is_finite());
+        let reversed_f0 = -1.412554_f32;
+        let reversed_f1 = -1.4125541_f32;
+        assert_eq!(
+            room_span_clamp(-1.4, reversed_f0, reversed_f1, 0.0),
+            0.5 * (reversed_f0 + reversed_f1)
+        );
     }
 
 }
