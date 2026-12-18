@@ -923,6 +923,13 @@ contact sign, seam, memory and controls.
     binaries rebuilt. Reducing observed free-slot clearance `0.38 -> 0.08 m`
     with the same probe adds only 110 inferred fill quads and leaves the tiled
     render visually unchanged (`/tmp/opencode/x6/clear08_pose`); also reverted.
+    Post-GI bound Q2 smoke (`x6/q2_bound_after_gi.json`, `134.29 s`) confirms
+    margins unchanged: matched gap 0.6952, shuffled -0.0073, flat +0.0094,
+    single_scale +0.0111, observed_only +0.0297. `demo3d --fixture` still
+    passes after GI determinism (`p95 8.36 ms`, parity 0 px, 29.47 s). Tiled
+    observed carrier's blocky dark/mosaic regions may reflect noisy per-atom
+    material labels (61% neighbor-material disagreement), not only geometry;
+    next carrier work needs visible-surface/material-region coherence.
     X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
