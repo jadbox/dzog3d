@@ -962,7 +962,16 @@ contact sign, seam, memory and controls.
     `/tmp/opencode/x6/leaf_t3`) shows observed source/reprojected fragments on
     the left plus inferred room right; direct playback keeps source HUD/weapon
     opaque by design, so a dense carrier requires masked observer/world
-    separation before it can replace contact tiling. X6 remains open.
+    separation before it can replace contact tiling. Masked dense mesh probe:
+    rebuilding a temp bundle with `DZOG_REPLACE_MESH=1` fuses the contact field
+    with `accept_masked_depth=false` and `bake_world_pages_mask` (DMESH4
+    365463 tris, 190695 verts, 23.71 s total; `/tmp/opencode/x6/q2_dense_probe`);
+    at t=3 with observed playback + observer-face composite disabled
+    (`/tmp/opencode/x6/dense_t3_noface`), the observed wall/room reads as a
+    coherent textured surface without HUD/weapon, with inferred closure filling
+    the right extension. This is the first viable dense observed carrier path;
+    integrating it requires separating observed world visibility from observer
+    face/viewport gating in the X4 handoff law/player. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
