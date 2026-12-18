@@ -1459,7 +1459,25 @@ with it enabled, the four seed controls collapse to margins `0.0002`/`0.0004`/
 `0.0009`/`-0.0006` (below the frozen `0.01` margin) because the near-observed
 Q2 holdout poses barely expose seed-mutated geometry once correctly posed;
 the default gate therefore stays on the recorded evidence frame until the
-seed-control fixture is redesigned for correct-pose sensitivity.
+seed-control fixture is redesigned for correct-pose sensitivity. Inferred-only
+control probes (`RHEO_HOLON_START=1` + binding) restore margins for
+`shuffled_motors` (`+0.0444`) and `flat_heat` (`+0.0309`) but not
+`single_scale` (`-0.0002`) or `observed_only` (`+0.0058`); stronger
+single-scale/observed-only candidates still miss the `0.01` freeze, so this
+remains an open fixture-redesign requirement.
+**Dense observed-world contracts and ordered clamps (2026-12-18).**
+Observing the 300 scan frames of Q2 with the X5 spatial-material pass yields
+64 regions / 256 materials / 217 features (275 valid, unknown 0.0833) and a
+64-room unfolded bundle; legacy 13-room/131-material worlds fit the 767-row
+architecture form table, while this dense world needs 1216 unique rows, so
+`SURFACE_FORM_SLOTS` rises to 4096 (capacity 3839) with a pinned test. Narrow
+observed rooms exposed `f32::clamp` panics when room margins cross or round
+past each other by one ULP; all room-span/portal/bank/feature clamps now fall
+back to the span midpoint through ordered clamp guards (`room_span_clamp` and
+local guards). Probe source fidelity on the dense bundle + 6 s walk reaches
+Q2 `0.622961` (level `0.4586`, surface `0.7107`, objects `0.7124`, above the
+`0.6050` baseline), with held-out probe gap `0.5677`; the rendered clip still
+shows inferred-extension shard/dark-wall defects, so X6 stays open.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle

@@ -681,6 +681,41 @@ contact sign, seam, memory and controls.
     target. X6 remains open on inferred-extension appearance/geometry
     coherence, observed-world/mask regeneration, seed-control redesign, and the
     held-out/source-fidelity targets.
+    Observed-world scan rebuild + clamp/capacity fixes (2026-12-18): ran
+    `dzog-gen --observe-world` over the existing 300 `level_frames` scan frames
+    (`1.13 s`) -> X5 observed world **64 regions / 256 materials / 217
+    features**, 275 valid / 300 (unknown 0.0833); packed it into the coherent
+    `q2_x5_base` frame and rebuilt `/mnt/storage/opencode/world_build/q2_x5_scan/unfolded.lvl`
+    (`23.25 s`, 64 rooms / 256 materials / 216 seed features, 64 route stops,
+    closure `b45d57d37610`, route `6abfdeff7128`). Unfold panics on narrow
+    rooms (`f32::clamp` min > max by one ULP, `-1.412554` vs `-1.4125541`)
+    fixed by ordered span clamps in `inferred_surface_closure_on_plan`,
+    `portal_build`, `candidate_offsets`, `console_bank_site_with_portals`, and
+    `room_span_clamp` (+ tests, Rheo edit witnesses; commits `fb8f2687`,
+    `32d8754d`, `d4bdc29d`). Architecture surface-form bank capacity raised
+    `1024 -> 4096` (`0087682a`) for 1216 unique arch rows (old capacity 767).
+    Restored source-derived observer masks to `q2_x5_work` (observe regenerated
+    masks with `bottom_leak 0.867`; old masks `0.0`) and refreshed
+    `q2_x5_scan/observed_report.json` from the unfolded report so seed/biome
+    `source_digest` is present. Rendered/pinned
+    `out/1346_x6_q2_x5_scan_6s.mp4` (`77d2cd3b53de...`, 144 frames, 42.09 s,
+    support authority, `route_fallback` none, path 42.8 m / traversed 7.2 m,
+    moved 5.18 m, exposure 0.27185; manifest/trace in `q2_x5_scan`) + sheet
+    `out/1347_x6_q2_x5_scan_sheet.png`. Rheo frames t=1/t=3: **DEFECTS
+    PRESENT** (dark/glitch wall, fractured inferred shards). Source-fidelity
+    probe on scan bundle+clip: Q2 overall **0.622961** (level 0.458553,
+    surface 0.710737, objects 0.712366; new best vs 0.605038 baseline; only
+    held-out binding check fails because probe bundle differs from default
+    held-out artifact). Held-out probe (`--bind-observer-frame`): fit SSIM
+    0.9750 MAE 1.60, held-out SSIM 0.51805 MAE 14.04, gap **0.567749**
+    (`x6_heldout_scan_probe.json`). Seed-control redesign probe under
+    `RHEO_HOLON_START=1` + binding: matched q2_console gap 0.715729;
+    shuffled 0.760153 (+0.0444), flat 0.746611 (+0.0309), single_scale
+    0.715566 (-0.0002), observed_only 0.721490 (+0.0058); candidate
+    coarse single-scale vox05 0.723157 (+0.0074), vox10 0.705383, observed_only
+    with flat seed 0.716556 — still below the 0.01 freeze for single_scale /
+    observed_only. X6 remains open; binding stays opt-in and default gates
+    remain on the passing baseline.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
