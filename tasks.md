@@ -946,7 +946,15 @@ contact sign, seam, memory and controls.
     support quads 3437 + residual 374 (residual 0.047), contact area 243.77,
     max quad 0.77 (was 0.91), contact coherent; observed-only render
     (`/tmp/opencode/x6/obs_only_normals`) remains patchwork and `observed_nodes`
-    stays 0 until node ownership/coverage is coherent. X6 remains open.
+    stays 0 until node ownership/coverage is coherent. Follow-up probes with
+    support-majority material consolidation + bounding-box fill, or 8-neighbor
+    hole closing thresholds 4/5/6, still render fragment/patchwork or oversized
+    slabs (`/tmp/opencode/x6/obs_only_bbox`, `obs_only_close4/5/6`); reverted
+    (source/binary clean at `50522334`). The observed depth atom cloud yields
+    sparse support planes; a complete visible-surface carrier likely needs the
+    dense observed mesh/depth frames rather than contact-plane synthesis (which
+    remains blocked on separating source-page/observer fragments from harmonic
+    observed geometry). X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
