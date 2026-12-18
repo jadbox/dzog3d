@@ -1606,6 +1606,44 @@ def make_synthetic_closure(n_regions: int = 8) -> dict:
     }
 
 
+def closure_edges_from_plan(diag: dict) -> set[tuple[int, int]] | None:
+    """Read the unfolded RegionComplexPlan region graph, not the chamber list.
+
+    `closure.chambers` is an ordered per-region summary; its consecutive pairs
+    collapse a branching plan (nodes/edges) into a path. When the plan is
+    present, its `a_region`/`b_region` edges are the actual closure graph.
+    """
+    projection = diag.get("projection") if isinstance(diag, dict) else None
+    if not isinstance(projection, dict):
+        return None
+    plan = projection.get("plan")
+    if not isinstance(plan, dict):
+        return None
+    raw_edges = plan.get("edges")
+    if not isinstance(raw_edges, list) or not raw_edges:
+        return None
+    node_region: dict[int, int] = {}
+    for index, node in enumerate(plan.get("nodes") or []):
+        if not isinstance(node, dict):
+            continue
+        try:
+            node_region[int(node.get("id", index))] = int(node.get("region", -1))
+        except (TypeError, ValueError):
+            continue
+    edges: set[tuple[int, int]] = set()
+    for edge in raw_edges:
+        if not isinstance(edge, dict):
+            continue
+        try:
+            a = int(edge.get("a_region", node_region.get(int(edge.get("a", -1)), -1)))
+            b = int(edge.get("b_region", node_region.get(int(edge.get("b", -1)), -1)))
+        except (TypeError, ValueError):
+            continue
+        if a != b and a >= 0 and b >= 0:
+            edges.add((min(a, b), max(a, b)))
+    return edges or None
+
+
 def level_metrics(
     world: dict,
     diag: dict,
@@ -1632,7 +1670,9 @@ def level_metrics(
     play_pairs = [
         (visits[i]["region"], visits[i + 1]["region"]) for i in range(len(visits) - 1)
     ]
-    closure_edges = undirected_edges(closure_pairs)
+    closure_edges = closure_edges_from_plan(diag)
+    if closure_edges is None:
+        closure_edges = undirected_edges(closure_pairs)
     route_edges = undirected_edges(route_pairs)
     play_edges = undirected_edges(play_pairs)
 
