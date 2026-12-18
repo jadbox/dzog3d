@@ -9035,7 +9035,11 @@ fn candidate_offsets(
     }
     let mut offsets = Vec::new();
     for raw in raw {
-        let offset = raw.clamp(lo, hi);
+        let offset = if lo <= hi {
+            raw.clamp(lo, hi)
+        } else {
+            0.5 * (lo + hi)
+        };
         if offsets
             .iter()
             .all(|existing: &f32| (existing - offset).abs() > 1.0e-3)
@@ -9681,8 +9685,14 @@ fn portal_build(
         (0.0, door_top)
     };
     let free = (overlap_len - 2.0 * door_half).max(0.0);
-    let mid = (0.5 * (s0 + s1) + edge.portal.offset_share.clamp(-1.0, 1.0) * 0.5 * free)
-        .clamp(s0 + door_half, s1 - door_half);
+    let desired = 0.5 * (s0 + s1) + edge.portal.offset_share.clamp(-1.0, 1.0) * 0.5 * free;
+    let lower = s0 + door_half;
+    let upper = s1 - door_half;
+    let mid = if lower <= upper {
+        desired.clamp(lower, upper)
+    } else {
+        0.5 * (s0 + s1)
+    };
     let o0 = mid - door_half;
     let o1 = mid + door_half;
     Some(PortalBuild {
@@ -11001,7 +11011,13 @@ fn console_bank_site_with_portals(
             continue;
         }
         let len = bank_len.min(span);
-        let center = desired_v.clamp(lo + 0.5 * len, hi - 0.5 * len);
+        let lower = lo + 0.5 * len;
+        let upper = hi - 0.5 * len;
+        let center = if lower <= upper {
+            desired_v.clamp(lower, upper)
+        } else {
+            0.5 * (lo + hi)
+        };
         let distance = (center - desired_v).abs();
         if best.is_none_or(|(best_distance, _, _)| distance < best_distance) {
             best = Some((distance, center, len));
@@ -19179,6 +19195,20 @@ mod tests {
             room_span_clamp(-1.4, reversed_f0, reversed_f1, 0.0),
             0.5 * (reversed_f0 + reversed_f1)
         );
+    }
+
+    #[test]
+    fn console_bank_site_survives_ulp_reversed_clamp_bounds() {
+        let site = console_bank_site_with_portals(
+            -2.299_955_1,
+            -0.799_953_1,
+            0.0,
+            2.4,
+            1.0,
+            &[],
+        )
+        .expect("wide observed span still fits a bank");
+        assert!(site.0.is_finite());
     }
 
 }
