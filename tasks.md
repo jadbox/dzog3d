@@ -597,6 +597,17 @@ contact sign, seam, memory and controls.
     status 1; manual frame inspection shows dark blue tiled corridor with
     grey semi-transparent overlay/flicker blocks on background wall, still
     below showcase quality. Report `/mnt/storage/opencode/truth_closure/x6_showcase.json`.
+    Support-walk showcase re-render (`RHEO_WALK_SPEED=1.2`, 78.12 s):
+    `out/1337_x6_q2_freeroam_6s.mp4` starts at observed view (frame 0
+    handoff.hidden=false), authority=support, crosses 0.5 m handoff
+    (192 events, 134 hidden), 6.2 m moved; sheet
+    `out/1338_x6_q2_fresh2_pair_t3.png`. Source fidelity dropped to **0.590876**
+    (level .4264, surface .6378, objects .7281), so it is not better than the
+    route-fallback clip. Rheo `inspect_media` verdict remains **critical
+    defects present** (large hard-edged black wall patches/holes, aliasing).
+    Default source-fidelity baseline restored to passing (`1327` clip, Q2
+    overall 0.6050) so green gates remain intact; support-walk run log at
+    `/mnt/storage/opencode/truth_closure/x6_source_fidelity_support_walk_clip.log`.
     X6 remains open pending fidelity gains and a clean 6 s showcase clip /
     contact sheet / Rheo clean review.
 
