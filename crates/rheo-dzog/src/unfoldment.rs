@@ -6347,9 +6347,11 @@ pub const OBSERVED_LUMINAIRE_EMISSION_GAIN: f32 = 4.0;
 
 fn feature_is_luminaire(feature: &SeedFeature) -> bool {
     // Ceiling fixtures are direct luminaires; wall/floor emission needs a
-    // stronger measured cue before it is promoted from a surface patch.
+    // stronger measured cue within `FEATURE_EMISSION_MAX` (0.18 in
+    // `observed_level.rs`, where 0.14 corresponds to mean_luma >= ~0.60) so
+    // bright wall beacons/screens can actually be promoted.
     (feature.support == 2 && feature.emission > 0.1)
-        || (feature.support != 2 && feature.emission > 0.25)
+        || (feature.support != 2 && feature.emission > 0.14)
 }
 
 fn projected_feature_emission(feature: &SeedFeature) -> f32 {
@@ -19219,11 +19221,24 @@ mod tests {
             .filter(|n| !n.has_ceiling && n.sky)
             .collect();
         let sky_lights = open_sky_aperture_lights(&seed, options, origin, high);
-        assert_eq!(
-            sky_lights.len(),
-            open_nodes.len(),
-            "only open-sky nodes emit sky aperture lights"
-        );
+        assert!(sky_lights.len() == open_nodes.len(), "only open-sky nodes emit sky aperture lights");
+        // Wall/floor observed beacons within FEATURE_EMISSION_MAX (0.18) must
+        // be promotable as luminaires (previously unreachable > 0.25).
+        let wall_beacon = SeedFeature {
+            room: 0,
+            support: 1,
+            anchor: [0.0, 0.5],
+            half_extent: [0.1, 0.1],
+            material: 0,
+            weight: 0.5,
+            emission: 0.17,
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::ObservedEvidence,
+                0,
+            ),
+        };
+        assert!(feature_is_luminaire(&wall_beacon));
         for (light, node) in sky_lights.iter().zip(&open_nodes) {
             assert!(light.power > 0.0 && light.radius > 0.0);
             assert!(
