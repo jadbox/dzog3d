@@ -11809,6 +11809,9 @@ fn inferred_surface_closure_on_plan(
                 ) else {
                     continue;
                 };
+                if fitted_len < requested_half_v * 2.0 - 1.0e-4 {
+                    continue;
+                }
                 let half_v = 0.5 * fitted_len;
                 let depth = (hw * 0.22).clamp(0.32, 0.55);
                 let u0 = wall_u;
@@ -19563,7 +19566,23 @@ mod tests {
             .collect();
         assert!(!lamps.is_empty(), "scan closure should emit wall lamps");
         assert!(!pilasters.is_empty(), "stone bay should emit pilasters");
+        let floor_panels: Vec<ArchQuad> = panels
+            .iter()
+            .filter(|quad| {
+                let (lo, hi) = bounds(quad);
+                ((hi[2] - lo[2]) - 0.5).abs() < 0.05
+            })
+            .copied()
+            .collect();
         assert!(!panels.is_empty(), "stone bay should emit wall/floor panels");
+        assert!(!floor_panels.is_empty(), "stone bay should emit floor panels");
+        for panel in &floor_panels {
+            let (qlo, qhi) = bounds(panel);
+            assert!(
+                qhi[1] - qlo[1] > 0.30,
+                "floor feature panel collapsed to a sliver: {qlo:?}..{qhi:?}"
+            );
+        }
         for lamp in &lamps {
             let (llo, lhi) = bounds(lamp);
             for pilaster in &pilasters {
