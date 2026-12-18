@@ -129,11 +129,11 @@ const DEPTH_CAP: f32 = 60.0;
 /// locked to zero instead of fitting camera noise as a depth-scaled step.
 const ZERO_PARALLAX_PX: f64 = 2.0;
 
-/// Mean absolute luma difference (0..255) between two source frames below
-/// which the pair is visually static: the images cannot support a translation
-/// estimate, so the baseline is locked to zero (6 LSB separates the Q2 static
-/// span at <=3.8 from real motion at >=11.9).
-const ZERO_PARALLAX_LUMA_MAE: f32 = 6.0;
+/// Mean absolute luma difference (0..255) at 320x180 between two source frames
+/// below which the pair is visually static: the images cannot support a
+/// translation estimate, so the baseline is locked to zero (2 LSB separates
+/// the Q2 static span at <=1.3 from real motion at >=3.0).
+const ZERO_PARALLAX_LUMA_MAE: f32 = 2.0;
 
 fn component_root(parent: &mut [usize], mut x: usize) -> usize {
     while parent[x] != x {
@@ -182,7 +182,7 @@ fn export_certified(
             let bytes = std::fs::read(path).ok()?;
             let image = image::load_from_memory(&bytes)
                 .ok()?
-                .resize_exact(64, 36, image::imageops::FilterType::Triangle)
+                .resize_exact(320, 180, image::imageops::FilterType::Triangle)
                 .to_luma8();
             Some(image.into_raw().into_iter().map(|v| v as f32).collect())
         })
@@ -2399,6 +2399,62 @@ mod tests {
             + (c0[2].as_f64().unwrap() - c1[2].as_f64().unwrap()).powi(2))
         .sqrt();
         assert!(gap < 1.0e-9, "visually static cluster centres differ {gap:.3} m");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_certified_does_not_collapse_distinct_frames() {
+        let root = std::env::temp_dir().join(format!(
+            "rheo_motor_chain_distinct_frames_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let depth_dir = root.join("dp2_depth");
+        let frames_dir = root.join("frames");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        std::fs::create_dir_all(&frames_dir).unwrap();
+        for name in ["0001.npy", "0002.npy", "0003.npy"] {
+            write_constant_depth(&depth_dir.join(name), 3.0, 4, 4);
+        }
+        write_png_named_jpg(&frames_dir.join("0001.jpg"), [100, 100, 100]);
+        write_png_named_jpg(&frames_dir.join("0002.jpg"), [104, 104, 104]);
+        write_png_named_jpg(&frames_dir.join("0003.jpg"), [20, 200, 60]);
+        let corners = [(0.05, 0.05), (0.15, 0.1), (-0.1, 0.08), (0.1, -0.12)];
+        let pa: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x, y]).collect();
+        let pb_plus: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x + 0.02, y]).collect();
+        let pb_minus: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x - 0.02, y]).collect();
+        let edges = vec![
+            Edge { i: 0, j: 2, r: identity(), w: 1.0, pa: pa.clone(), pb: pb_plus, mask: vec![true; 4] },
+            Edge { i: 1, j: 2, r: identity(), w: 1.0, pa: pa.clone(), pb: pb_minus, mask: vec![true; 4] },
+        ];
+        let cameras = vec![
+            ("0001.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0002.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0003.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+        ];
+        let out = root.join("evidence.json");
+        export_certified(
+            out.to_str().unwrap(),
+            &[identity(), identity(), identity()],
+            &edges,
+            &cameras,
+            [480.0, 480.0, 240.0, 135.0],
+            (480, 270),
+            1.0,
+            &depth_dir,
+            1.0,
+            true,
+        )
+        .unwrap();
+        let evidence: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let c0 = evidence["cameras"][0]["center"].as_array().unwrap();
+        let c1 = evidence["cameras"][1]["center"].as_array().unwrap();
+        let gap = ((c0[0].as_f64().unwrap() - c1[0].as_f64().unwrap()).powi(2)
+            + (c0[1].as_f64().unwrap() - c1[1].as_f64().unwrap()).powi(2)
+            + (c0[2].as_f64().unwrap() - c1[2].as_f64().unwrap()).powi(2))
+        .sqrt();
+        assert!(gap > 0.05, "distinct frames were collapsed {gap:.3} m");
         let _ = std::fs::remove_dir_all(&root);
     }
 
