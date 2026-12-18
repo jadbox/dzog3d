@@ -467,6 +467,7 @@ pub struct LegacyConfig {
     pub overlay: Option<bool>,
     pub no_overlay: Option<bool>,
     pub no_light_calib: Option<bool>,
+    pub custom_poses_observed: Option<bool>,
 }
 
 /// Facet complex switches (`RHEO_NO_FACETS`, `RHEO_DEBUG_FACETS`,
@@ -1368,6 +1369,7 @@ fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     config.legacy.overlay = env_present(get, "RHEO_OVERLAY");
     config.legacy.no_overlay = env_present(get, "RHEO_NO_OVERLAY");
     config.legacy.no_light_calib = env_present(get, "RHEO_NO_LIGHT_CALIB");
+    config.legacy.custom_poses_observed = env_present(get, "RHEO_CUSTOM_POSES_OBSERVED");
 
     config.facets.no_facets = env_present(get, "RHEO_NO_FACETS");
     config.facets.debug = env_present(get, "RHEO_DEBUG_FACETS");

@@ -136,7 +136,13 @@ def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path) -> list[
     record = out_dir / "record"
     if record.exists():
         shutil.rmtree(record)
-    env = {**os.environ, "RHEO_WARMUP": WARMUP}
+    env = {
+        **os.environ,
+        "RHEO_WARMUP": WARMUP,
+        # Held-out source-camera evaluation frames use registered observed
+        # playback; free-roam custom poses still obey the X4 0.5 m handoff.
+        "RHEO_CUSTOM_POSES_OBSERVED": "1",
+    }
     result = subprocess.run(
         [M.PLAY, "--bundle", str(bundle), "--play",
          "--frames", str(len(poses)), "--width", str(WIDTH), "--height", str(HEIGHT),

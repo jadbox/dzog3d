@@ -12262,8 +12262,10 @@ fn record(
             && field_config.observed_start != Some(true);
         // Registered evidence playback keeps observed traffic; explicit custom
         // pose files are free-roam and obey the shared distance handoff.
-        let observed_playback = options.poses.as_deref()
+        let observed_playback = (options.poses.as_deref()
             == Some(std::path::Path::new("evidence"))
+            || config.config.legacy.custom_poses_observed == Some(true))
+            && options.poses.is_some()
             && !options.walk
             && config.config.legacy.holon_start != Some(true);
         let handoff = crate::scene_runtime::observed_handoff(
