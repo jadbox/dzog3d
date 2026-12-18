@@ -14,13 +14,13 @@
 ## Current status (2026-12-17, final f8 pass)
 
 - **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** is active:
-  **G0/G1/G2/G7 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3/G4 `[ ]`**. The plan closes
+  **G0/G1/G2/G4/G7 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3 `[ ]`**. The plan closes
   the two measured truth gaps without adding capability: held-out inverse
   evidence and structural one-field enforcement.
-- **Truth closure current progress (2026-12-17):** **G0/G1/G2/G7 `[x]`**;
-  **G5/G6/G8/G9 `[~]`**; **G3/G4 `[ ]`**. Held-out composite gaps Q2
-  `0.6139` / Wolf `0.6784` / 2D `0.6543` with tile-shuffle control margins
-  `0.1096`/`0.1311`/`0.0607`; `residual_fidelity_gate.py` 14/14 with
+- **Truth closure current progress (2026-12-17):** **G0/G1/G2/G4/G7 `[x]`**;
+  **G5/G6/G8/G9 `[~]`**; **G3 `[ ]`**. Held-out composite gaps Q2
+  `0.6088` / Wolf `0.6784` / 2D `0.6538` with tile-shuffle control margins
+  `0.1109`/`0.1311`/`0.0610`; `residual_fidelity_gate.py` 14/14 with
   six-channel `ResidualAcceptance` binding; cascade parity green (`0 px`,
   ratio `1.9999`, `17 -> 17` passes, p95 `9.17 ms`; key-ray loop deletion
   open); `intervention_gate.py` honest `predicted_only` (lamp deltas Q2
@@ -1222,7 +1222,7 @@ attested measurement.
     relations. Held-out behavior must predict observed actor response under the
     same perturbation; counterfactual branches share the exact present.
 
-- [ ] **G4 — Load-bearing inverse negative controls.** Wire shuffled motors,
+- [x] **G4 — Load-bearing inverse negative controls.** Wire shuffled motors,
   flat heat, single-scale seeds and observed-only extensions through the
   held-out/residual/intervention gates; every control must fail by the frozen
   margin, and margins must be reported beside matched scores.
@@ -1264,8 +1264,24 @@ attested measurement.
     wall thickness `.3745`; shuffled motors give closure `ee5c8da1…`, route
     `3e1d2c6a…`, 130156 regions / 3575 forms / thickness `.34`; flat heat
     gives closure `67b5bc9f…`, route `9505d79b…`, 115169 regions / 3339 plans
-    / thickness `.34`. Remaining G4: wire control bundles through
-    heldout/residual/intervention gates and report frozen margins.
+    / thickness `.34`. **G4 closure (2026-12-17):** `scripts/seed_controls.py`
+    builds raw/shuffled/flat/single-scale/observed-only seeds and control
+    bundles under `/mnt/storage/opencode/truth_closure/controls/q2_console`
+    with `seed_controls.json` (`frozen_margins`: heldout `0.01`,
+    intervention `0.5`). Held-out gate evaluates all four controls against
+    matched `q2_console` gap `0.6087`: shuffled `0.6340` (`+0.0253`), flat
+    `0.6316` (`+0.0228`), single-scale `0.6258` (`+0.0171`), observed-only
+    `0.6942` (`+0.0855`), all rejected by frozen `0.01`; `source_fidelity_gate`
+    checks all 48/48 including the seed-control check (`heldout_truth.json`).
+    Residual gate keeps frozen `CONTROL_MAX_FRACTION=0.95` with
+    `controls_frozen` (shuffled-fit fractions `0.797`/`0.941`, swap
+    `0.799`/`0.681`, observed-only/inferred guard). Intervention gate runs
+    matched `q2_console` lamp `3.889` beside controls: shuffled `5.692`
+    (`+1.8029`), flat `6.331` (`+2.4416`), single-scale `4.390` (`+0.5004`),
+    observed-only `0.304` (`+3.5852`; fails minimum response); all diverge by
+    frozen `0.5` with repeat/one-field green. `docs/gates.json` adds
+    `G4.seed_controls`; ledger movement `5b6b2f81722c` remains `open` only on
+    ontology witnesses `165` and G3 observed counterfactuals unavailable.
 
 ### G-B — Structural one-field ontology: parity, deletion, refinement
 

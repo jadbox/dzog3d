@@ -661,8 +661,22 @@ the median motor pitch by `motor_closure_coherence` (motors grouped by
 `1c47f19f…`, 128011 regions / 3515 forms / wall thickness `.3745`; shuffled
 motors change closure to `ee5c8da1…`, route `3e1d2c6a…`, 130156 regions /
 3575 forms / thickness `.34`; flat heat changes closure to `67b5bc9f…`,
-route `9505d79b…`, 115169 regions / 3339 forms / thickness `.34`. Wiring
-control bundles through held-out/residual/intervention gates stays open.
+route `9505d79b…`, 115169 regions / 3339 forms / thickness `.34`.
+**G4 control wiring (2026-12-17).** `scripts/seed_controls.py` creates the
+shuffled-motor, flat-heat, single-scale and observed-only control bundles and
+the shared manifest with frozen margins (`heldout 0.01`, `intervention 0.5`);
+the held-out gate measures matched Q2 `q2_console` gap `0.6087` against
+control gaps `0.6340` (`+0.0253`), `0.6316` (`+0.0228`), `0.6258` (`+0.0171`)
+and `0.6942` (`+0.0855`), rejecting every control by the frozen held-out
+margin; `source_fidelity_gate.py` carries the same check (48/48). The residual
+gate keeps frozen `CONTROL_MAX_FRACTION=0.95` with shuffled-fit fractions
+`0.797`/`0.941`, swap `0.799`/`0.681` and the observed-only/inferred guard.
+The intervention gate runs the same seed controls beside matched lamp response
+`3.889` (shuffled `5.692`, flat `6.331`, single-scale `4.390`, observed-only
+`0.304` failing the minimum response), all diverging by frozen `0.5` with
+repeat/one-field identity; `docs/gates.json` records `G4.seed_controls` and the
+ledger remains open only on ontology witnesses and unavailable observed
+counterfactuals.
 
 **Generalization (measured).** The same law runs on the 96-view Q2 game bundle
 with no code change: even views give **76,125 atoms / 5.9 MB**; the odd-view

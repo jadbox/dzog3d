@@ -31,6 +31,7 @@ import rheo_measure as M
 
 SCHEMA = "rheo-intervention-gate/1"
 DEFAULT_OUT = Path("/mnt/storage/opencode/truth_closure/interventions.json")
+DEFAULT_SEED_CONTROLS = Path("/mnt/storage/opencode/truth_closure/seed_controls.json")
 DEFAULT_WORLDS = {
     "q2_rtx": {
         "bundle": "/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl",
@@ -302,6 +303,11 @@ def main() -> int:
     parser.add_argument("--intensity", type=float, default=INTENSITY)
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--tmp", default="/tmp/opencode/intervention_gate")
+    parser.add_argument(
+        "--seed-controls",
+        default=str(DEFAULT_SEED_CONTROLS),
+        help="JSON manifest of seed-control bundles whose lamp response must diverge from matched by CONTROL_MARGIN",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -327,6 +333,91 @@ def main() -> int:
         row = run_world(label, bundle, work, tmp, args.light, args.intensity)
         outcomes[label] = row
         checks.extend(row["checks"])
+    seed_controls = {}
+    manifest_path = Path(args.seed_controls)
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except Exception as error:
+            manifest = None
+            checks.append({"label": "seed control manifest parses", "ok": False,
+                           "detail": f"{manifest_path}: {error}"})
+        if manifest is not None:
+            margins = manifest.get("frozen_margins") or {}
+            manifest_margin = margins.get("intervention", manifest.get("frozen_margin", CONTROL_MARGIN))
+            margin_matches = (
+                isinstance(manifest_margin, (int, float))
+                and abs(float(manifest_margin) - CONTROL_MARGIN) <= 1e-12
+            )
+            checks.append({
+                "label": "seed control manifest keeps the frozen intervention margin",
+                "ok": margin_matches,
+                "detail": f"manifest={manifest_margin} frozen={CONTROL_MARGIN}",
+            })
+            matched_cache: dict[tuple[str, str, str], dict] = {}
+            for entry in manifest.get("controls", []) if margin_matches else []:
+                name = str(entry.get("name"))
+                base_label = str(entry.get("base_label"))
+                matched_bundle = Path(entry.get("matched_bundle", ""))
+                control_bundle = Path(entry.get("bundle", ""))
+                work = Path(entry.get("work", ""))
+                if (not name or base_label not in worlds or not matched_bundle.exists()
+                        or not control_bundle.exists() or not (work / "evidence.json").exists()):
+                    checks.append({
+                        "label": f"seed control {name}: inputs present",
+                        "ok": False,
+                        "detail": f"base={base_label in worlds} matched={matched_bundle.exists()} "
+                                  f"control={control_bundle.exists()} "
+                                  f"evidence={(work / 'evidence.json').exists()}",
+                    })
+                    continue
+                key = (base_label, str(matched_bundle.resolve()), str(work.resolve()))
+                if key in matched_cache:
+                    matched_row = matched_cache[key]
+                elif Path(worlds[base_label]["bundle"]).resolve() == matched_bundle.resolve():
+                    matched_row = outcomes[base_label]
+                    matched_cache[key] = matched_row
+                else:
+                    matched_label = f"{base_label}__matched__{sha256_file(matched_bundle)[:8]}"
+                    matched_row = run_world(
+                        matched_label, matched_bundle, work, tmp, args.light, args.intensity
+                    )
+                    matched_cache[key] = matched_row
+                control_label = f"{base_label}__seed_control__{name}"
+                control_row = run_world(
+                    control_label, control_bundle, work, tmp, args.light, args.intensity
+                )
+                matched_mean = float(matched_row["predicted_delta"]["mean_abs"])
+                control_mean = float(control_row["predicted_delta"]["mean_abs"])
+                delta_margin = abs(control_mean - matched_mean)
+                ok = delta_margin >= CONTROL_MARGIN - 1e-9
+                zero = control_row["controls"]["intervention_independent_zero_intensity"]
+                seed_controls[name] = {
+                    "base_label": base_label,
+                    "matched_bundle": str(matched_bundle),
+                    "matched_bundle_sha256": sha256_file(matched_bundle),
+                    "control_bundle": str(control_bundle),
+                    "control_bundle_sha256": sha256_file(control_bundle),
+                    "matched_mean_abs": matched_mean,
+                    "control_mean_abs": control_mean,
+                    "delta_margin": delta_margin,
+                    "required_margin": CONTROL_MARGIN,
+                    "ok": ok,
+                    "matched_world_digest": matched_row["one_field"]["identity"]["unlit"]["world_digest"],
+                    "control_world_digest": control_row["one_field"]["identity"]["unlit"]["world_digest"],
+                    "control_repeat_ok": control_row["repeat_ok"],
+                    "control_zero_control": zero,
+                    "control_predicted_delta": control_row["predicted_delta"],
+                    "control_one_field": control_row["one_field"]["same_bundle_sha256"],
+                }
+                checks.append({
+                    "label": f"seed control {name} ({base_label}): lamp response differs from matched by >= {CONTROL_MARGIN:.2f}",
+                    "ok": ok,
+                    "detail": f"matched={matched_mean:.3f} control={control_mean:.3f} "
+                              f"margin={delta_margin:.4f} required={CONTROL_MARGIN:.2f} "
+                              f"control_repeat_ok={control_row['repeat_ok']} "
+                              f"bundle={sha256_file(control_bundle)[:16]}",
+                })
     checks.append({
         "label": "canonical observed counterfactual outcomes available for door/cloth/lamp",
         "ok": False,
@@ -338,6 +429,8 @@ def main() -> int:
         "verdict": "predicted_only" if outcomes else "no-inputs",
         "pass": bool(outcomes) and all(c["ok"] for c in checks),
         "outcomes": outcomes,
+        "seed_controls": seed_controls,
+        "seed_control_margin": CONTROL_MARGIN,
         "checks": checks,
         "controls_frozen": {
             "min_mean_delta": MIN_MEAN_DELTA,
@@ -353,6 +446,10 @@ def main() -> int:
               f"changed_px={row['predicted_delta']['changed_px']} "
               f"repeat_ok={row['repeat_ok']} one_field={row['one_field']['same_bundle_sha256']} "
               f"observed={row['observed_outcome']}")
+    for name, row in seed_controls.items():
+        print(f"seed control {name} ({row['base_label']}): matched={row['matched_mean_abs']:.3f} "
+              f"control={row['control_mean_abs']:.3f} margin={row['delta_margin']:.4f} "
+              f"{'PASS' if row['ok'] else 'FAIL'}")
     print(f"intervention gate: {report['verdict']} pass={report['pass']} -> {out}")
     return 0 if report["pass"] else 1
 

@@ -590,6 +590,11 @@ def main() -> int:
                 "ok": swapped_heldout["improvement"] < matched_improvement * CONTROL_MAX_FRACTION,
             }
     report["controls_summary"] = controls_summary
+    report["controls_frozen"] = {
+        "shuffled_fit_max_fraction": CONTROL_MAX_FRACTION,
+        "video_swap_max_fraction": CONTROL_MAX_FRACTION,
+        "observed_only_inferred_guard": True,
+    }
     report["checks"] = checks
     report["pass"] = all(check["ok"] for check in checks)
     out = Path(args.out)

@@ -4692,6 +4692,8 @@ def fold_heldout_truth(
         "weights": dict(HELDOUT_WEIGHTS),
         "weights_digest": canonical_digest(HELDOUT_WEIGHTS),
         "control_margin": heldout.get("control_margin"),
+        "seed_control_margin": heldout.get("seed_control_margin"),
+        "seed_controls": heldout.get("seed_controls") or {},
         "worlds": worlds,
     }
 
@@ -5079,6 +5081,29 @@ def build_heldout_checks(
             "detail": f"present={sorted(present)} required={sorted(required)}",
         }
     )
+    seed_controls = heldout.get("seed_controls") or {}
+    if seed_controls:
+        frozen = heldout.get("seed_control_margin")
+        control_ok = (
+            _finite_number(frozen)
+            and all(
+                row.get("ok") is True
+                and _finite_number(row.get("margin"))
+                and float(row.get("margin")) >= float(frozen) - 1e-9
+                for row in seed_controls.values()
+            )
+        )
+        checks.append(
+            {
+                "label": "held-out seed negative controls fail gap by the frozen margin",
+                "ok": control_ok,
+                "detail": "; ".join(
+                    f"{name}: margin={float(row.get('margin', 0.0)):+.4f} "
+                    f"frozen={frozen} bundle={str(row.get('control_bundle_sha256'))[:12]}"
+                    for name, row in sorted(seed_controls.items())
+                ),
+            }
+        )
     return checks
 
 

@@ -26,6 +26,7 @@ import rheo_measure as M
 
 SCHEMA = "rheo-heldout-truth-gate/1"
 SOURCE_FIDELITY = Path("/mnt/storage/opencode/source_fidelity/source_fidelity.json")
+DEFAULT_SEED_CONTROLS = Path("/mnt/storage/opencode/truth_closure/seed_controls.json")
 DEFAULT_WORLDS = {
     "q2_rtx": {
         "bundle": "/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl",
@@ -358,6 +359,11 @@ def main() -> int:
     parser.add_argument("--holdout-poses", type=int, default=4)
     parser.add_argument("--out", default="/mnt/storage/opencode/truth_closure/heldout_truth.json")
     parser.add_argument("--tmp", default="/tmp/opencode/heldout_truth_gate")
+    parser.add_argument(
+        "--seed-controls",
+        default=str(DEFAULT_SEED_CONTROLS),
+        help="JSON manifest of seed-control bundles; each control gap must exceed matched by CONTROL_MARGIN",
+    )
     args = parser.parse_args()
     worlds = dict(DEFAULT_WORLDS)
     if args.world:
@@ -413,11 +419,105 @@ def main() -> int:
              "ok": worst_margin >= CONTROL_MARGIN - 1e-9,
              "detail": f"matched_gap={matched_gap:.4f} " + "; ".join(control_details)},
         ])
+    seed_controls = {}
+    manifest_path = Path(args.seed_controls)
+    if manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+        except Exception as error:
+            manifest = None
+            checks.append({"label": "seed control manifest parses", "ok": False,
+                           "detail": f"{manifest_path}: {error}"})
+        if manifest is not None:
+            margins = manifest.get("frozen_margins") or {}
+            manifest_margin = margins.get("heldout", manifest.get("frozen_margin", CONTROL_MARGIN))
+            margin_matches = (
+                isinstance(manifest_margin, (int, float))
+                and abs(float(manifest_margin) - CONTROL_MARGIN) <= 1e-12
+            )
+            checks.append({
+                "label": "seed control manifest keeps the frozen held-out margin",
+                "ok": margin_matches,
+                "detail": f"manifest={manifest_margin} frozen={CONTROL_MARGIN}",
+            })
+            matched_cache: dict[tuple[str, str, str], dict] = {}
+            for entry in manifest.get("controls", []) if margin_matches else []:
+                name = str(entry.get("name"))
+                base_label = str(entry.get("base_label"))
+                matched_bundle = Path(entry.get("matched_bundle", ""))
+                control_bundle = Path(entry.get("bundle", ""))
+                work = Path(entry.get("work", ""))
+                if (not name or base_label not in worlds or not matched_bundle.exists()
+                        or not control_bundle.exists() or not (work / "evidence.json").exists()):
+                    checks.append({
+                        "label": f"seed control {name}: inputs present",
+                        "ok": False,
+                        "detail": f"base={base_label in worlds} matched={matched_bundle.exists()} "
+                                  f"control={control_bundle.exists()} "
+                                  f"evidence={(work / 'evidence.json').exists()}",
+                    })
+                    continue
+                key = (base_label, str(matched_bundle.resolve()), str(work.resolve()))
+                if key in matched_cache:
+                    matched_row = matched_cache[key]
+                elif Path(worlds[base_label]["bundle"]).resolve() == matched_bundle.resolve():
+                    matched_row = results[base_label]
+                    matched_cache[key] = matched_row
+                else:
+                    matched_label = f"{base_label}__matched__{sha256_file(matched_bundle)[:8]}"
+                    matched_row = measure_world(
+                        matched_label, matched_bundle, work, tmp,
+                        args.fit_poses, args.holdout_poses,
+                    )
+                    matched_cache[key] = matched_row
+                control_label = f"{base_label}__seed_control__{name}"
+                control_row = measure_world(
+                    control_label, control_bundle, work, tmp,
+                    args.fit_poses, args.holdout_poses,
+                )
+                matched_gap = float(matched_row["holdout_composite"]["composite_gap"])
+                control_gap = float(control_row["holdout_composite"]["composite_gap"])
+                margin = control_gap - matched_gap
+                ok = margin >= CONTROL_MARGIN - 1e-9
+                seed_controls[name] = {
+                    "base_label": base_label,
+                    "work": str(work),
+                    "matched_bundle": str(matched_bundle),
+                    "matched_bundle_sha256": sha256_file(matched_bundle),
+                    "control_bundle": str(control_bundle),
+                    "control_bundle_sha256": sha256_file(control_bundle),
+                    "seed": entry.get("seed"),
+                    "matched_gap": matched_gap,
+                    "control_gap": control_gap,
+                    "margin": margin,
+                    "required_margin": CONTROL_MARGIN,
+                    "ok": ok,
+                    "matched_composite": matched_row["holdout_composite"],
+                    "control_composite": control_row["holdout_composite"],
+                    "control_fit_composite": control_row["fit_composite"],
+                    "control_mean": control_row["holdout"]["mean"],
+                    "control_fit_mean": control_row["fit"]["mean"],
+                    "exposure_from_fit": control_row["exposure_from_fit"],
+                    "split_digest": control_row["split_digest"],
+                    "repeat_ok": control_row["repeat_ok"],
+                    "repeat_pose_delta": control_row["repeat_pose_delta"],
+                }
+                checks.append({
+                    "label": f"seed control {name} ({base_label}): held-out gap fails matched by >= {CONTROL_MARGIN:.2f}",
+                    "ok": ok,
+                    "detail": f"matched_gap={matched_gap:.4f} control_gap={control_gap:.4f} "
+                              f"margin={margin:.4f} required={CONTROL_MARGIN:.2f} "
+                              f"control_repeat_ok={control_row['repeat_ok']} "
+                              f"control_repeat_delta={control_row['repeat_pose_delta']:.3e} "
+                              f"bundle={sha256_file(control_bundle)[:16]}",
+                })
     report = {
         "schema": SCHEMA,
         "verdict": "baseline" if results else "no-inputs",
         "checks": checks,
         "worlds": results,
+        "seed_controls": seed_controls,
+        "seed_control_margin": CONTROL_MARGIN,
         "weights": HELDOUT_WEIGHTS,
         "weights_digest": canonical_digest(HELDOUT_WEIGHTS),
         "control_margin": CONTROL_MARGIN,
@@ -431,6 +531,10 @@ def main() -> int:
         print(f"{label}: fit SSIM {row['fit']['mean']['ssim']:.4f} MAE {row['fit']['mean']['mae']:.2f} | "
               f"held-out SSIM {row['holdout']['mean']['ssim']:.4f} MAE {row['holdout']['mean']['mae']:.2f} | "
               f"split {row['split_digest'][:12]}")
+    for name, row in seed_controls.items():
+        print(f"seed control {name} ({row['base_label']}): matched gap {row['matched_gap']:.4f} "
+              f"control gap {row['control_gap']:.4f} margin {row['margin']:.4f} "
+              f"{'PASS' if row['ok'] else 'FAIL'}")
     print(f"held-out truth gate: {report['verdict']} pass={report['pass']} -> {out}")
     return 0 if report["pass"] else 1
 

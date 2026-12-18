@@ -115,12 +115,28 @@ def summarize(name: str, data: dict) -> dict:
                 "observer_residual": row.get("observer_residual"),
                 "repeat_ok": row.get("repeat_ok"),
             }
+        seed_controls = {
+            name: {
+                "base_label": row.get("base_label"),
+                "matched_gap": row.get("matched_gap"),
+                "control_gap": row.get("control_gap"),
+                "margin": row.get("margin"),
+                "required_margin": row.get("required_margin"),
+                "ok": row.get("ok"),
+                "matched_bundle_sha256": row.get("matched_bundle_sha256"),
+                "control_bundle_sha256": row.get("control_bundle_sha256"),
+                "repeat_ok": row.get("repeat_ok"),
+            }
+            for name, row in (data.get("seed_controls") or {}).items()
+        }
         return {
             "schema": data.get("schema"),
             "pass": data.get("pass"),
             "fit_test_policy": data.get("fit_test_policy"),
             "weights_digest": data.get("weights_digest"),
             "control_margin": data.get("control_margin"),
+            "seed_control_margin": data.get("seed_control_margin"),
+            "seed_controls": seed_controls,
             "worlds": worlds,
         }
     if name == "ontology_sweep":
@@ -144,10 +160,24 @@ def summarize(name: str, data: dict) -> dict:
                 "key_lights", "field_emitters", "p95_ms", "gi_bounces", "field_2x_ratio")},
         }
     if name == "interventions":
+        seed_controls = {
+            name: {
+                "matched_mean_abs": row.get("matched_mean_abs"),
+                "control_mean_abs": row.get("control_mean_abs"),
+                "delta_margin": row.get("delta_margin"),
+                "required_margin": row.get("required_margin"),
+                "ok": row.get("ok"),
+                "matched_bundle_sha256": row.get("matched_bundle_sha256"),
+                "control_bundle_sha256": row.get("control_bundle_sha256"),
+            }
+            for name, row in (data.get("seed_controls") or {}).items()
+        }
         return {
             "schema": data.get("schema"),
             "pass": data.get("pass"),
             "outcomes": data.get("outcomes"),
+            "seed_controls": seed_controls,
+            "seed_control_margin": data.get("seed_control_margin"),
             "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
         }
     return {"keys": sorted(data.keys())}
@@ -182,6 +212,22 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
                            for row in h["worlds"].values()),
                        "detail": f"weights={h.get('weights_digest')} "
                                  f"worlds={sorted((h.get('worlds') or {}).keys())}"})
+        if h.get("seed_controls"):
+            checks.append({
+                "label": "seed negative controls fail held-out gap by the frozen margin",
+                "ok": all(
+                    row.get("ok") is True
+                    and isinstance(row.get("margin"), (int, float))
+                    and isinstance(row.get("required_margin"), (int, float))
+                    and row["margin"] >= row["required_margin"] - 1e-9
+                    for row in h["seed_controls"].values()
+                ),
+                "detail": ", ".join(
+                    f"{name}:{row.get('margin'):+.4f}>={row.get('required_margin'):.2f}"
+                    if isinstance(row.get("margin"), (int, float)) else f"{name}:invalid"
+                    for name, row in sorted(h["seed_controls"].items())
+                ),
+            })
     if "residual_fidelity" in summaries:
         r = summaries["residual_fidelity"]
         canonical = r.get("canonical") or {}
@@ -206,6 +252,22 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
         checks.append({"label": "intervention outcomes available and pass",
                        "ok": bool(i.get("pass")),
                        "detail": f"pass={i.get('pass')}"})
+        if i.get("seed_controls"):
+            checks.append({
+                "label": "seed negative controls diverge from matched lamp response by frozen margin",
+                "ok": all(
+                    row.get("ok") is True
+                    and isinstance(row.get("delta_margin"), (int, float))
+                    and isinstance(row.get("required_margin"), (int, float))
+                    and row["delta_margin"] >= row["required_margin"] - 1e-9
+                    for row in i["seed_controls"].values()
+                ),
+                "detail": ", ".join(
+                    f"{name}:{row.get('delta_margin'):+.4f}>={row.get('required_margin'):.2f}"
+                    if isinstance(row.get("delta_margin"), (int, float)) else f"{name}:invalid"
+                    for name, row in sorted(i["seed_controls"].items())
+                ),
+            })
     return {
         "schema": SCHEMA,
         "artifacts": provenance,
