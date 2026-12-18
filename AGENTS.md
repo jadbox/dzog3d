@@ -120,7 +120,10 @@ it stays up to date on pure system design.
 > against the source or a measured gate.
 
 > **Iteration hygiene.** Commit a green baseline before a risky refactor, so
-> one `git checkout -- <paths>` restores a known state. A shader is data: run
+> one `git checkout -- <paths>` restores a known state. Never leave old/long-lived
+> OpenCode sessions rooted in this repo while editing — `session.revert.stage`
+> writes that session's historical snapshot directly to the shared working tree
+> even without committing (commit before rewinding, or use a worktree). A shader is data: run
 > the player with `RHEO_SHADER_DIR=crates/rheo-dzog-render/src` and a WGSL edit
 > costs a restart (measured 4 s), not a rebuild. Without it the embedded source
 > is the truth and every embedding binary must be rebuilt. Builds are
