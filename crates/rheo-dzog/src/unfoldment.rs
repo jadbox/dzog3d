@@ -11697,7 +11697,16 @@ fn inferred_surface_closure_on_plan(
             let lamp_half_h = (room_h * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.14, 0.34);
             let lamp_y = floor_y + room_h * 0.58;
             let inset = 0.018;
-            let v_side = f0 + room_len * 0.80;
+            // Stone bays place full-height pilasters at 20%/80% of the room;
+            // keep inferred wall luminaires at the clear bay center so they
+            // are mounted on the wall face rather than buried inside a
+            // pilaster (where shadow rays stop before the wall and leak light).
+            let lamp_frac = if !panel_here && room_len > 2.6 {
+                0.50
+            } else {
+                0.80
+            };
+            let v_side = f0 + room_len * lamp_frac;
             if v_side >= f0 + lamp_half_w && v_side <= f1 - lamp_half_w {
                 let v0l = v_side - lamp_half_w;
                 let v1l = v_side + lamp_half_w;
@@ -19260,6 +19269,85 @@ mod tests {
             "zero-owned plan must not emit observed carriers beside inferred closure"
         );
         assert_eq!(inferred, plan.diagnostics.inferred_extension_quads);
+    }
+
+
+    #[test]
+    fn inferred_wall_lamps_clear_pilasters() {
+        let path = std::path::Path::new("/mnt/storage/opencode/world_build/q2_x5_scan/seed.seed");
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = ImplicateSeed::decode(&bytes).unwrap();
+        let origin = [
+            seed.bounds.min[0].min(0.0) - 2.0,
+            seed.bounds.min[1] - 1.0,
+            seed.bounds.min[2] - 2.0,
+        ];
+        let options = UnfoldOptions {
+            cell: 0.125,
+            dims: [160, 96, 160],
+            max_breadth: 6,
+            motor_min_scale: 0,
+            max_regions: 320_000,
+            origin: Some(origin),
+            progression_axis: Some([0.9819256, 0.0, 0.18926744]),
+            progression_origin: Some([0.0, 0.0]),
+            ..UnfoldOptions::default()
+        };
+        let high = [
+            origin[0] + options.dims[0] as f32 * options.cell,
+            origin[1] + options.dims[1] as f32 * options.cell,
+            origin[2] + options.dims[2] as f32 * options.cell,
+        ];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let plan = architecture_plan(&seed, options, origin, high, 12);
+        let bounds = |quad: &ArchQuad| -> ([f32; 3], [f32; 3]) {
+            let mut lo = [f32::INFINITY; 3];
+            let mut hi = [f32::NEG_INFINITY; 3];
+            for corner in quad.corners {
+                let p = [
+                    corner[0] * frame.axis_u[0] + corner[2] * frame.axis_u[2],
+                    corner[0] * frame.axis_v[0] + corner[2] * frame.axis_v[2],
+                    corner[1],
+                ];
+                for axis in 0..3 {
+                    lo[axis] = lo[axis].min(p[axis]);
+                    hi[axis] = hi[axis].max(p[axis]);
+                }
+            }
+            (lo, hi)
+        };
+        let lamps: Vec<ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|quad| quad.role == 8 && quad.normal[1].abs() < 0.5)
+            .copied()
+            .collect();
+        let pilasters: Vec<ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|quad| {
+                if quad.role != 10 {
+                    return false;
+                }
+                let (lo, hi) = bounds(quad);
+                (hi[2] - lo[2]) > 3.0
+                    && (hi[0] - lo[0]) < 0.8
+                    && (hi[1] - lo[1]) < 0.8
+            })
+            .copied()
+            .collect();
+        assert!(!lamps.is_empty(), "scan closure should emit wall lamps");
+        assert!(!pilasters.is_empty(), "stone bay should emit pilasters");
+        for lamp in &lamps {
+            let (llo, lhi) = bounds(lamp);
+            for pilaster in &pilasters {
+                let (plo, phi) = bounds(pilaster);
+                let overlap = (0..3).all(|axis| llo[axis] < phi[axis] - 1.0e-4 && lhi[axis] > plo[axis] + 1.0e-4);
+                assert!(!overlap, "wall lamp {llo:?}..{lhi:?} intersects pilaster {plo:?}..{phi:?}");
+            }
+        }
     }
 
 }
