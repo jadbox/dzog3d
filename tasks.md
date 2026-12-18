@@ -989,7 +989,37 @@ contact sign, seam, memory and controls.
     rescore from rendered frames: flat +0.0143 (now PASS), single_scale
     +0.0154, observed_only +0.0166, shuffled -0.0078 still FAIL. X6 target
     <=0.20 remains unmet (gap 0.4308 bound / 0.5832 default); source fidelity
-    unchanged at 0.605038. X6 remains open.
+    unchanged at 0.605038.
+    Neon root-cause review (2026-12-18, prompt/reply under
+    `../implicatemodel/docs/brainstorming/2026-12-18-x6-closure-review-neon-*.md`)
+    identified zero-parallax SfM drift: source frames 13-19 are near-static
+    (top-world MAE 0.001-0.805 LSB) while `evidence.json` moved 0.31-0.47
+    units/frame; DP2 depth scales drift ~4%/frame (medians 6.64->7.76) and
+    `motor_chain::export_certified` used raw depths plus pairwise essential
+    rotors for metric baselines. Fixed in two Rheo assert-red Rust edits:
+    (1) `2843a185` baselines use rotation-averaged `R_j R_i^T` instead of
+    pairwise `edge.r`; (2) `d1463aec` solves per-view multiplicative depth
+    scales from centered edge correspondences (log-scale graph, mean-zero
+    gauge, scale 0.606..1.131 on Q2) and applies them to baselines and
+    evidence points. Tests `export_certified_baseline_uses_rotation_average`
+    and `export_certified_calibrates_per_view_depth_scale_on_stationary_pair`
+    fail old (0.301 m drift) and pass new; `rheo-solver` 2/2 pass. Re-run
+    `motor_chain` on Q2 work: 12->13..15->16 steps drop from 0.332/0.354/
+    0.352/0.425 m to 0.046/0.089/0.050/0.030 m, 16->17 0.448 -> 0.076 m,
+    17->19 0.007/0.012 m, 19->20 0.767 m (real step), path 8.943 m.
+    Source-fidelity gate measurement fixes (Rheo assert-red edits,
+    `scripts/source_fidelity_gate.py` + `scripts/test_source_fidelity_plan_edges.py`,
+    tests fail old and pass new): (a) `dc13ade0` `closure_edges_from_plan`
+    reads RegionComplexPlan `a_region`/`b_region` edges instead of consecutive
+    chamber pairs; Q2 closure graph jaccard **0.1455 -> 0.9608** (49 plan
+    edges vs 51 source edges, 49 TP); (b) `29ff175a` compares aperture/portal
+    match against chamber `measured_openness` and measured `portal_width`
+    (with fallback only when absent); `aperture_portal_match` **0.4975 -> 1.0**
+    on Q2 and 0.4916 -> 1.0 on Wolf. Source-fidelity gate re-run (`9.21 s`,
+    pass=True): Q2 overall **0.605038 -> 0.716595** (level 0.4264 -> 0.7451,
+    surface 0.6675, objects 0.7406), Wolf overall -> 0.7149. X6 showcase gate
+    now reads q2 source fidelity 0.716595 and heldout gap 0.583235; both
+    targets remain unmet (0.85 / <=0.20). X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
