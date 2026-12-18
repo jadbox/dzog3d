@@ -104,6 +104,56 @@ def test_level_closure_graph_reads_plan_edges():
     assert metrics["plan_topology"]["edges"] == 3
 
 
+def test_level_aperture_uses_measured_openness_and_portal_width():
+    world = {
+        "regions": [
+            {
+                "id": 0,
+                "weight": 1.0,
+                "contact": [],
+                "extent": [1.0, 1.0, 1.0],
+                "aperture": 0.9,
+                "openness": 0.2,
+                "portal_width": 0.3,
+                "support": {"floor_level": 0.0},
+                "ceiling_openness": 0.0,
+            }
+        ],
+        "contacts": [],
+        "features": [],
+    }
+    diag = {
+        "projection": {
+            "closure": {
+                "chambers": [
+                    {
+                        "k": 0,
+                        "region": 0,
+                        "portal_kind": 0,
+                        "openness": 0.9,
+                        "measured_openness": 0.2,
+                        "portal_width": 0.3,
+                        "width": 1.0,
+                        "length": 1.0,
+                        "height": 1.0,
+                        "door_half": 0.1,
+                        "style": "stone",
+                        "form": 0,
+                    }
+                ]
+            }
+        },
+        "route": {"stops": [{"region": 0, "k": 0, "portal_kind": 0}], "biome_regions": 1},
+    }
+    trace = [{"event": "route_visit", "frame": 0, "region": 0, "k": 0, "stop": 0}]
+    metrics = S.level_metrics(world, diag, trace, [0, 0, 0])
+    aperture = metrics["aperture_portal"]
+    assert abs(aperture["openness_semantic_sim"] - 1.0) < 1e-9, aperture
+    assert abs(aperture["portal_width_sim"] - 1.0) < 1e-9, aperture
+    assert aperture["match"] > 0.999, aperture
+
+
 if __name__ == "__main__":
     test_level_closure_graph_reads_plan_edges()
+    test_level_aperture_uses_measured_openness_and_portal_width()
     print("test_source_fidelity_plan_edges: pass")

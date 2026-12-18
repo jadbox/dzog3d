@@ -1734,15 +1734,21 @@ def level_metrics(
         s = src_regions[rid]
         c = closure_by_region[rid]
         aperture_err.append(abs(float(c.get("openness", 0.0)) - float(s.get("aperture", 0.0))))
+        # `measured_openness` carries the region's semantic openness; `openness`
+        # on the chamber row is the aperture/opening dimension.
+        c_openness = float(c.get("measured_openness", c.get("openness", 0.0)))
         openness_dropped_err.append(
-            abs(float(c.get("openness", 0.0)) - float(s.get("openness", 0.0)))
+            abs(c_openness - float(s.get("openness", 0.0)))
         )
         if "opening" in c:
             closure_opening_err.append(
                 abs(float(c.get("opening", 0.0)) - float(s.get("aperture", 0.0)))
             )
-        c_width = max(float(c.get("width", 1e-6)), 1e-6)
-        c_portal_width = 2.0 * float(c.get("door_half", 0.0)) / c_width
+        if "portal_width" in c:
+            c_portal_width = float(c.get("portal_width", 0.0))
+        else:
+            c_width = max(float(c.get("width", 1e-6)), 1e-6)
+            c_portal_width = 2.0 * float(c.get("door_half", 0.0)) / c_width
         portal_width_err.append(abs(c_portal_width - float(s.get("portal_width", 0.0))))
         s_floor = (s.get("support") or {}).get("floor_level")
         c_floor = c.get("floor_level")
