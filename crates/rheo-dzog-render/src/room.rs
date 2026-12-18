@@ -20498,6 +20498,32 @@ mod tests {
     }
 
     #[test]
+    fn micro_terms_plate_rivets_and_streaks_are_form_statistic_driven() {
+        let shader = room_shader_source();
+        let start = shader.find("fn micro_terms(").expect("micro_terms");
+        let end = shader[start..]
+            .find("\n}\n")
+            .map(|offset| start + offset)
+            .expect("micro_terms end");
+        let body = &shader[start..end];
+        for token in [
+            "let plate =",
+            "let rivet =",
+            "let streak =",
+            "let plate_mode =",
+            "form.stats.x",
+            "form.stats.y",
+            "form.stats.z",
+        ] {
+            assert!(body.contains(token), "missing form-driven micro detail: {token}");
+        }
+        assert!(
+            !body.contains("form.form"),
+            "plate detail must not branch on material form/role"
+        );
+    }
+
+    #[test]
     fn field_chart_gpu_layout_matches_cpu() {
         let module = naga::front::wgsl::parse_str(&room_shader_source()).expect("wgsl");
         let mut found = false;

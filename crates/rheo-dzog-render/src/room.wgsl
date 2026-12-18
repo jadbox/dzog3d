@@ -4339,6 +4339,10 @@ struct MicroTerms {
     tone: f32,
     mottle: f32,
     lattice: f32,
+    plate: f32,
+    rivet: f32,
+    streak: f32,
+    plate_mode: f32,
 };
 
 fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
@@ -4385,7 +4389,32 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let mottle_keep = detail_fade(fp_cells * mottle_freq);
     let mottle = (value_noise2(s * mottle_freq + vec2<f32>(f32(form.seed.x % 997u), 3.0)) - 0.5)
         * mottle_keep;
-    return MicroTerms(wave * detail_gain, joint, tone, mottle * detail_gain, period);
+    // Form-driven plate seams, corner rivets and gravity-aligned grime. The
+    // drives are the SurfaceForm's spatial statistics (edge density, contrast,
+    // orientation anisotropy), never a material role.
+    let edge_gate = smoothstep(0.24, 0.44, edge_d);
+    let aniso = abs(clamp(form.stats.x, -1.0, 1.0));
+    let plate_mode = smoothstep(0.32, 0.45, edge_d)
+        * (1.0 - smoothstep(0.30, 0.52, aniso));
+    let ps = s * 2.0 + vec2<f32>(0.37, 0.21);
+    let pfu = fract(ps.x);
+    let pfv = fract(ps.y);
+    let pe = min(min(pfu, 1.0 - pfu), min(pfv, 1.0 - pfv));
+    let plate_aa = clamp(fp_cells * 1.5, 0.0005, 0.35);
+    let plate_half = 0.008 + 0.030 * edge_d;
+    let plate = (1.0 - smoothstep(plate_half - plate_aa, plate_half + plate_aa, pe))
+        * edge_gate * detail_fade(fp_cells * 2.0);
+    let corner = floor(s + vec2<f32>(0.5)) + vec2<f32>(f32(form.seed.x % 113u), 7.0);
+    let corner_hash = hash21(corner);
+    let dot_radius = 0.045 + 0.015 * contrast;
+    let rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(s - (floor(s + vec2<f32>(0.5))))))
+        * step(0.25, corner_hash) * edge_gate * detail_fade(fp_cells * 8.0);
+    let streak = (value_noise2(vec2<f32>(s.x * 1.6 + f32(form.seed.x % 31u), s.y * 0.22 + 3.0)) - 0.5)
+        * contrast * edge_gate * detail_fade(fp_cells * 1.6);
+    return MicroTerms(
+        wave * detail_gain, joint, tone, mottle * detail_gain, period,
+        plate, rivet, streak, plate_mode,
+    );
 }
 
 fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> f32 {
@@ -4393,9 +4422,11 @@ fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> f32 {
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
     let wave_amp = contrast * 0.34;
-    let joint_depth = (0.25 + 0.55 * edge_d) * terms.lattice;
-    let h = 0.5 + terms.wave * wave_amp + (terms.tone - 1.0) * 0.18
-        - terms.joint * joint_depth;
+    let joint_depth = (0.25 + 0.55 * edge_d) * terms.lattice * (1.0 - 0.72 * terms.plate_mode);
+    let plate_depth = (0.10 + 0.22 * terms.plate_mode) * terms.plate;
+    let h = 0.5 + terms.wave * wave_amp + (terms.tone - 1.0) * 0.18 * (1.0 - 0.60 * terms.plate_mode)
+        - terms.joint * joint_depth - plate_depth
+        - terms.rivet * (0.12 + 0.12 * terms.plate_mode);
     return clamp(h, 0.0, 1.0);
 }
 
@@ -4452,7 +4483,9 @@ fn evaluate_micro_surface(
     let detail_gain = clamp(form.uv.w, 0.0, 1.0);
     var albedo = form.albedo.rgb * terms.tone;
     albedo *= 1.0 + contrast * (0.35 * terms.wave + 0.22 * terms.mottle) * detail_gain;
-    albedo *= 1.0 - 0.22 * edge_d * terms.joint * detail_gain;
+    albedo *= 1.0 - 0.22 * edge_d * terms.joint * (1.0 - 0.70 * terms.plate_mode) * detail_gain;
+    albedo *= 1.0 - (0.12 + 0.12 * terms.plate_mode) * terms.plate + 0.14 * terms.rivet;
+    albedo *= 1.0 + 0.45 * terms.streak;
     let cell_hash = hash21(vec2<f32>(floor(s.x) + f32(form.seed.x % 97u), floor(s.y)));
     let cell_keep = terms.lattice * detail_fade(footprint / pitch);
     let warm = (cell_hash - 0.5) * contrast * 0.16 * cell_keep;

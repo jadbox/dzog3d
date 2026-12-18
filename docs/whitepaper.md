@@ -1505,6 +1505,21 @@ term before aliasing. Periodic sine bands read as stripes across large walls;
 the noise replacement removes the banding while retaining band-limited
 micro-relief. `room::tests::micro_terms_band_energy_is_irregular_noise_not_a_periodic_sine`
 pins the law; `demo3d --fixture` stays `0 px` delta (`p95 8.73 ms`).
+**Form-statistic plate micro-detail (2026-12-17).**
+The same `micro_terms` evaluator adds footprint-faded plate seams on a
+half-cell grid, corner rivets and gravity-aligned grime streaks, all gated by
+the SurfaceForm's edge density, contrast and orientation anisotropy
+(`plate_mode` softens the masonry lattice joint/tone when edge density is high
+and anisotropy low and deepens the plate seam). No material/role branch is
+read; `micro_terms_plate_rivets_and_streaks_are_form_statistic_driven` pins
+the law. Fast Q2 4-pose probe changed mean pixels by `1.3/1.3/3.7/1.8`
+(exposure unchanged `0.120`), `demo3d --fixture` stays `0 px` (`p95 8.19 ms`),
+and Rheo pair review (poses 1/3/4) judged the right-hand side more
+Quake-2-like industrial metal/stone (seams, rivets, grime) with no banding or
+artifacts beyond the intentional center split of the pair sheet. The vent
+slat variant was dropped because it repeated across wall panels; the
+`seed * 1.25` measured-albedo experiment was dropped because Rheo judged it
+muddy/washed out.
 **Tracked object p-sets and observer processes (2026-12-17, F3.1).**
 `observed_level` replaces colour-bin feature peaks with localized residual
 connected components tracked across frames by bbox IoU/centroid; each track
