@@ -608,8 +608,15 @@ contact sign, seam, memory and controls.
     Default source-fidelity baseline restored to passing (`1327` clip, Q2
     overall 0.6050) so green gates remain intact; support-walk run log at
     `/mnt/storage/opencode/truth_closure/x6_source_fidelity_support_walk_clip.log`.
-    X6 remains open pending fidelity gains and a clean 6 s showcase clip /
-    contact sheet / Rheo clean review.
+    Exposure-diagnostic clip (`RHEO_NO_LIGHT_CALIB=1 RHEO_OPT_exposure=0.3`,
+    `RHEO_WALK_SPEED=1.2`, 71.30 s): `out/1339_x6_q2_freeroam_6s.mp4` + pair
+    `out/1340_x6_q2_fresh3_pair_t3.png`; source fidelity **0.578846** (surface
+    .5926; luma .277 vs .412 at calibrated exposure .160), so fixed brighter
+    exposure is a regression — default lighting calibration was already
+    matching the source's overall luminance distribution. Default
+    source-fidelity baseline restored to passing (`1327` clip, Q2 overall
+    0.605038). X6 remains open pending real geometry/appearance fidelity gains
+    and a clean 6 s showcase clip / contact sheet / Rheo clean review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
