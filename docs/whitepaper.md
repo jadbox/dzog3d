@@ -864,6 +864,20 @@ exact architecture carriers and the shared `FieldSupport`, rebases the one
 process clock, and keeps camera/actor in world coordinates instead of shifting
 stale scene/support/pack copies.
 
+**Biome places (2026-12-18).** Whole-video biome observation no longer uses
+coarse colour histograms or k-means. `observe_world_with_observer` assigns
+frames, evidence views and lifted features to spatial places from the observer
+camera pose track; planar captures without poses use a palette-invariant 8x8
+spatial edge-orientation layout (`PLACE_STRUCTURE_TOLERANCE = 0.005`).
+`dzog-gen` feeds one unified observer stream (evidence frames with masks and
+pose/depth; scan frames only as the no-pose fallback). Spatial contacts carry
+measured camera-transit `TransitionMotor`s and level delta, metric support
+patches supply dihedral/level relations, and measured material p-sets are
+deduplicated across places by form/albedo/roughness (Q2 18 places/39 materials,
+Wolf 12/71, Raptor 2D 4/9). Gate `scripts/x5_biome_place_gate.py` passes 7/7;
+the absent film clip is recorded as a named data requirement rather than a
+silent pass.
+
 **Why this is not Perlin / WFC / L-systems / splats.** A noise field has no
 p-set, contact matrix, aperture or provenance; a heightmap is single-valued and
 cannot hold a wall + floor + thin wall in one region; WFC needs a hand-authored

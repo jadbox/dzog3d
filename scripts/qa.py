@@ -37,6 +37,7 @@ STANDARD_GATES = [
     "source_fidelity_gate.py",
     "x3_stream_gate.py",
     "x4_freeroam_gate.py",
+    "x5_biome_place_gate.py",
 ]
 
 

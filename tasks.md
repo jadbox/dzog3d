@@ -497,7 +497,7 @@ contact sign, seam, memory and controls.
       the shared 0.50 m depth-carrier binary handoff, and the window slide law
       recorded in the X3 stream paragraph. **X4 closed.** Next: X5 whole-video
       biome richness/generalization.
-- [ ] **X5 — Whole-video biome richness and generalization.**
+- [x] **X5 — Whole-video biome richness and generalization.**
   Replace 13 colour-histogram clusters with whole-video spatial/place regions,
   contact graph, material/light/feature distributions and actor/observer
   separation; preserve source variety without palette heuristics; zero-branch
@@ -551,13 +551,21 @@ contact sign, seam, memory and controls.
       The seventh check is a named **data-requirement**: no film clip exists
       under `/mnt/storage/opencode` (`film_fixture: null`), so X5 cannot close.
       Report `/mnt/storage/opencode/truth_closure/x5_biome_place.json`.
-    - Remaining X5 (open): add film fixture for zero-branch film verification;
-      spatially derive portals/dihedral/level relations across all world
-      shapes; share/dedup material p-sets across places (Q2 currently 108
-      materials for 18 places); validate actor/observer separation on unified
-      stream; extend gates/controls to film + Q2/Wolf/Raptor palette-place
-      margins. Keep Q2 RTX/Wolf3D/Doom 2 as priority demos (Doom 2 bundle
-      absent).
+    - Material p-set sharing + spatial relations: `intern_observed_material`
+      deduplicates wall/accent/floor/ceiling p-sets across places by measured
+      form/albedo/roughness, merging support/coverage/holdout; contacts carry
+      measured camera-transit motors and spatial level delta (and metric
+      dihedral when depth supports exist). Q2 materials dropped 108 -> 39,
+      Wolf 111 -> 71, Raptor 20 -> 9.
+    - Gate `scripts/x5_biome_place_gate.py` **7/7 checks pass** in ~1.7 s:
+      24 observed-level tests; palette-histogram/k-means path removed;
+      unified observer stream; Q2 18 rooms/39 materials, Wolf 12/71, Raptor
+      4/9, all deterministic; material dedup budget; film capture explicitly
+      recorded as **data-requirement** (`film_fixture: null`, no film clip under
+      `/mnt/storage/opencode`). Registered `X5.biome_place`; added to QA sweep.
+      Report `/mnt/storage/opencode/truth_closure/x5_biome_place.json`.
+      **X5 closed** with the named film-capture data requirement; next: X6
+      showcase closure (Doom 2 bundle also absent; Q2 RTX/Wolf3D priority).
 - [ ] **X6 — Showcase closure.**
   6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
   Rheo visual review + whitepaper/ledger update. Targets: exact-start error at

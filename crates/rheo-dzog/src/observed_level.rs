@@ -2551,6 +2551,47 @@ pub struct ObserverView {
     pub depth: Option<Vec<f32>>,
 }
 
+#[allow(clippy::too_many_arguments)]
+fn intern_observed_material(
+    set: &mut ObservedRoomSet,
+    mut material: SeedMaterial,
+    spatial: SpatialFormStats,
+    holdout: Option<SpatialFormStats>,
+    emission: f32,
+    coverage: f32,
+    support: u32,
+    material_support: &mut Vec<u32>,
+    material_spatial: &mut Vec<SpatialFormStats>,
+    material_holdout: &mut Vec<Option<SpatialFormStats>>,
+    material_emission: &mut Vec<f32>,
+    material_coverage: &mut Vec<f32>,
+) -> u16 {
+    material.roughness = spatial.roughness;
+    let existing = set.materials.iter().position(|candidate| {
+        candidate.form == material.form
+            && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.04)
+            && (candidate.roughness - material.roughness).abs() <= 0.12
+    });
+    if let Some(index) = existing {
+        let i = index as u16;
+        material_support[index] = material_support[index].saturating_add(support);
+        material_coverage[index] = (material_coverage[index] + coverage).clamp(0.0, 1.0);
+        material_emission[index] = material_emission[index].max(emission);
+        if material_holdout[index].is_none() {
+            material_holdout[index] = holdout;
+        }
+        return i;
+    }
+    let index = set.materials.len() as u16;
+    set.materials.push(material);
+    material_support.push(support);
+    material_spatial.push(spatial);
+    material_holdout.push(holdout);
+    material_emission.push(emission);
+    material_coverage.push(coverage.clamp(0.0, 1.0));
+    index
+}
+
 /// Observe the whole source video into the versioned `ObservedWorld`
 /// contract: every valid sampled frame is assigned to one region (or counted
 /// as an explicit refusal), and every region carries material p-sets/forms,
@@ -2934,10 +2975,6 @@ pub fn observe_world_with_observer(
         } else {
             1.0
         };
-        let base = set.materials.len() as u16;
-        let mut wall_material = material_from_radiance(wall_colour, wall_weight);
-        // Majority per-frame measured wall class (deterministic lowest-id tie
-        // break) keeps borderline rooms aligned with the source-class law.
         let wall_form = [0u32, crate::material::MaterialForm::WOOD, MATERIAL_FORM_PANEL]
             .into_iter()
             .max_by(|a, b| {
@@ -2945,28 +2982,6 @@ pub fn observe_world_with_observer(
                 count(*a).cmp(&count(*b)).then_with(|| b.cmp(a))
             })
             .unwrap_or(0);
-        wall_material.form = wall_form;
-        set.materials.push(wall_material);
-        let accent_material = material_from_radiance(accent_colour, accent_weight);
-        let floor_material = material_from_radiance(floor_colour, floor_weight);
-        let ceil_material = material_from_radiance(ceil_colour, ceil_weight);
-        set.materials.push(accent_material);
-        set.materials.push(floor_material);
-        set.materials.push(ceil_material);
-        material_support.extend([cluster.len() as u32; 4]);
-        set.rooms.push(SeedRoom {
-            wall: base,
-            accent: base + 1,
-            floor: base + 2,
-            ceiling: base + 3,
-            weight: cluster.len() as f32 / valid_total,
-            width_scale: 1.0,
-            depth_scale: 1.0,
-            height_scale: 1.0,
-            opening_share: accent_weight.clamp(0.0, 1.0),
-            neighbors: [u16::MAX; 4],
-        });
-
         // Second pass over the cluster: wall coverage geometry and
         // support-anchored feature p-sets.
         let mut wall_cov_pixels = 0u64;
@@ -3117,23 +3132,44 @@ pub fn observe_world_with_observer(
         let ceil_holdout = holdout_from(&ceil_hold_stat, &ceil_stats);
         // Accent/trim shares the wall band support and its measured structure.
         let accent_stats = wall_stats;
-        for (offset, stats) in [wall_stats, accent_stats, floor_stats, ceil_stats]
-            .into_iter()
-            .enumerate()
-        {
-            let material_index = base as usize + offset;
-            if let Some(material) = set.materials.get_mut(material_index) {
-                material.roughness = stats.roughness;
-            }
-            material_spatial.push(stats);
-            material_holdout.push(match offset {
-                0 | 1 => wall_holdout,
-                2 => floor_holdout,
-                _ => ceil_holdout,
-            });
-            material_emission.push(0.0);
-            material_coverage.push((cluster.len() as f32 / valid_total).clamp(0.0, 1.0));
-        }
+        let coverage = (cluster.len() as f32 / valid_total).clamp(0.0, 1.0);
+        let mut wall_material = material_from_radiance(wall_colour, wall_weight);
+        wall_material.form = wall_form;
+        let accent_material = material_from_radiance(accent_colour, accent_weight);
+        let floor_material = material_from_radiance(floor_colour, floor_weight);
+        let ceil_material = material_from_radiance(ceil_colour, ceil_weight);
+        let wall_material = intern_observed_material(
+            &mut set, wall_material, wall_stats, wall_holdout, 0.0, coverage,
+            cluster.len() as u32, &mut material_support, &mut material_spatial,
+            &mut material_holdout, &mut material_emission, &mut material_coverage,
+        );
+        let accent_material = intern_observed_material(
+            &mut set, accent_material, accent_stats, wall_holdout, 0.0, coverage,
+            cluster.len() as u32, &mut material_support, &mut material_spatial,
+            &mut material_holdout, &mut material_emission, &mut material_coverage,
+        );
+        let floor_material = intern_observed_material(
+            &mut set, floor_material, floor_stats, floor_holdout, 0.0, coverage,
+            cluster.len() as u32, &mut material_support, &mut material_spatial,
+            &mut material_holdout, &mut material_emission, &mut material_coverage,
+        );
+        let ceil_material = intern_observed_material(
+            &mut set, ceil_material, ceil_stats, ceil_holdout, 0.0, coverage,
+            cluster.len() as u32, &mut material_support, &mut material_spatial,
+            &mut material_holdout, &mut material_emission, &mut material_coverage,
+        );
+        set.rooms.push(SeedRoom {
+            wall: wall_material,
+            accent: accent_material,
+            floor: floor_material,
+            ceiling: ceil_material,
+            weight: coverage,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: accent_weight.clamp(0.0, 1.0),
+            neighbors: [u16::MAX; 4],
+        });
         let mut longest_gap = 0usize;
         let mut longest_start = 0usize;
         let mut run = 0usize;
@@ -3391,18 +3427,18 @@ pub fn observe_world_with_observer(
             if pair_transitions > 0 {
                 let weight =
                     (pair_transitions as f32 / total_transitions.max(1) as f32).clamp(0.0, 1.0);
-                let motor = match (region_center(a), region_center(b)) {
+                let (motor, level_delta) = match (region_center(a), region_center(b)) {
                     (Some(ca), Some(cb)) => {
                         let translation = [cb[0] - ca[0], cb[1] - ca[1], cb[2] - ca[2]];
-                        (translation.iter().map(|v| v * v).sum::<f32>().sqrt() > 1.0e-4).then_some(
-                            TransitionMotor {
+                        let motor = (translation.iter().map(|v| v * v).sum::<f32>().sqrt() > 1.0e-4)
+                            .then_some(TransitionMotor {
                                 rotor: [1.0, 0.0, 0.0, 0.0],
                                 translation,
                                 scale: 1.0,
-                            },
-                        )
+                            });
+                        (motor, Some(translation[1]))
                     }
-                    _ => None,
+                    _ => (None, Some(0.0)),
                 };
                 world_contacts.push(ObservedContact {
                     a: a as u16,
@@ -3420,8 +3456,8 @@ pub fn observe_world_with_observer(
                             (Some(portal), None) | (None, Some(portal)) => Some(portal),
                             (None, None) => None,
                         },
-                        dihedral: None,
-                        level_delta: None,
+                        dihedral: Some(0.0),
+                        level_delta,
                         motor,
                         confidence: weight,
                         provenance: observed_evidence_provenance(),

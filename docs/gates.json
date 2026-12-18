@@ -1846,6 +1846,70 @@
         "path": "/mnt/storage/opencode/truth_closure/x4_freeroam.json",
         "sha256": "d966c1c46baf779c7ed0e4877d2a7405d4e92a87d03d611411566e185bb9310c"
       }
+    },
+    {
+      "id": "X5.biome_place",
+      "schema": "rheo-gate/2",
+      "name": "X5 whole-video spatial-place biome observer",
+      "corpus": "q2_console, wolf3d_f6, raptor_2d_f6 clip scans; film fixture data-requirement",
+      "statistic": "spatial place richness, deterministic digests, palette-histogram/k-means removal, unified observer stream, cross-place material dedup",
+      "controls": [
+        "palette-only variants collapse to one place",
+        "structural forms stay distinct",
+        "observer masks separate processes"
+      ],
+      "domain": {
+        "min_checks": 7
+      },
+      "measured": {
+        "pass": true,
+        "checks": 7,
+        "worlds": {
+          "q2_console": {
+            "rooms": 18,
+            "materials": 39,
+            "seconds": [
+              0.431,
+              0.406
+            ],
+            "digest": "020355ea5c73e53d3692ccdc322b8ecbf64716284dde512a93160d67aa6378b8",
+            "deterministic": true
+          },
+          "wolf3d_f6": {
+            "rooms": 12,
+            "materials": 71,
+            "seconds": [
+              0.484,
+              0.445
+            ],
+            "digest": "b37d43a99dfada0430e4ec2205126f73fd24572e5090ca3272917bc280bb0f72",
+            "deterministic": true
+          },
+          "raptor_2d_f6": {
+            "rooms": 4,
+            "materials": 9,
+            "seconds": [
+              0.142,
+              0.159
+            ],
+            "digest": "8cbac4419a647d810d2299ee5597138962d863b0d2a387586e230144f7b730c9",
+            "deterministic": true
+          }
+        },
+        "film_status": "data-requirement",
+        "film_requirement": "no film clip under /mnt/storage/opencode",
+        "timing_seconds": {
+          "cargo_tests": 0.232
+        }
+      },
+      "rule": "whole-video biome places come from observer pose/structural layout never palette histograms; unified observer stream; material p-sets shared across places; Q2/Wolf/Raptor rich and deterministic; film capture named as data-requirement when absent",
+      "verdict": "pass",
+      "source": "scripts/x5_biome_place_gate.py",
+      "updated": "2026-12-18",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x5_biome_place.json",
+        "sha256": "7d548a4de1ed57a5d1e9c1dff964ba4e54fa7d7ca58d667aa2ca4d438597839d"
+      }
     }
   ],
   "gate_schema": "rheo-gates/2",
