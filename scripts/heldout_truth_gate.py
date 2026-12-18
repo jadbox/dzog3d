@@ -780,7 +780,11 @@ def main() -> int:
                         "detail": contract_error or "invalid control contract",
                     })
                     continue
-                eval_env = contract["eval_env"]
+                # The inferred-start eval env exists to expose seed changes
+                # when OBSV pose binding removes the observed-start reset; the
+                # unbound default gate keeps its observed-playback env.
+                declared_eval_env = contract["eval_env"]
+                eval_env = declared_eval_env if args.bind_observer_frame else {}
                 kind = contract["kind"]
                 required_margin = contract["required_margin"]
                 diagnostics_path = Path(str(contract["diagnostics"] or ""))
@@ -847,6 +851,7 @@ def main() -> int:
                     "kind": kind,
                     "ablation": contract["ablation"],
                     "eval_env": eval_env,
+                    "declared_eval_env": declared_eval_env,
                     "diagnostics": str(diagnostics_path) if contract["diagnostics"] else None,
                     "diagnostics_summary": diagnostics_summary,
                     "diagnostics_ok": diagnostics_ok,

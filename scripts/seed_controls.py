@@ -11,8 +11,9 @@ poses.
 Manifest v2 records each control's evaluation contract: `seed_ablation`
 controls must lose the held-out gap by the frozen margin, while
 `observed_only` is a scope guard checked for non-superiority and observed-only
-diagnostics. All controls evaluate under the inferred Holon start path
-(`RHEO_HOLON_START=1`) for matched and control.
+diagnostics. The declared `eval_env` uses the inferred Holon start path
+(`RHEO_HOLON_START=1`) for matched and control when OBSV pose binding is
+active; the unbound default gate keeps observed playback.
 """
 from __future__ import annotations
 
