@@ -581,10 +581,15 @@ contact sign, seam, memory and controls.
     `out/1334_x6_q2_showcase_sheet.png` + pair `out/1334_x6_q2_pair_t3.png`;
     Rheo `inspect_media` on the render frame flags **critical defects**
     (hard-edged floating grey rectangles on the background wall, column tile
-    seams), so that clip cannot be the X6 showcase. Report
-    `/mnt/storage/opencode/truth_closure/x6_showcase.json`. X6 remains open
-    pending fidelity gains and a fresh 6 s free-roam clip/contact sheet/Rheo
-    clean review.
+    seams), so that clip cannot be the X6 showcase. Restored registered-pose
+    observed playback for held-out source-camera evaluation via typed
+    `RHEO_CUSTOM_POSES_OBSERVED` (`de604486`); held-out gate re-run passes
+    (`held-out truth gate: baseline pass=True`, Q2 gap **0.6088**, all four
+    seed controls pass margins; 182.94 s). `demo3d --fixture` passes
+    (`p95 8.83/8.83 ms delta 2.71`, parity 0 px, base/stream 0 px, 29.97 s).
+    Report `/mnt/storage/opencode/truth_closure/x6_showcase.json`. X6 remains
+    open pending fidelity gains and a fresh 6 s free-roam clip/contact
+    sheet/Rheo clean review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
