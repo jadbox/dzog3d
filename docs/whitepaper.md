@@ -1141,52 +1141,32 @@ and renders a framed portrait plane (`scripts/d1_baseline_gate.py` 13/13).
 Remaining uncertainty: closed coherent observed surfaces from scattered atoms
 are still rejected, and real 2D level layout/content cleanup remains open.
 
-**Workstream 0 closure (0.1/0.3/0.5, 2026-12-17).** Observed-contact
-projection now cuts free-space/aperture p-sets (named priors
+**Observed-contact production law (2026-12-18, X1).** Observed-contact
+projection cuts free-space/aperture p-sets (named priors
 `OBSERVED_APERTURE_CUT = 0.5`, `OBSERVED_APERTURE_HEAT_CUT = 0.8`; low plane
 aperture, high aperture-heat + transmission, or zero normal) before planar
-clustering/tiling and parity gating; seed plane or aperture changes alter the
-observed quads, and observed-seed projection parity against the Holon complex
-is enforced in production. The underdetermined inference closure stays
-labelled `InferredClosure`: observed contact geometry is invariant under
-swapped seeds, inferred slots are deterministic, video/seed swaps change only
-inferred geometry, and the mixed-closure candidate is still not promoted
-(`scripts/observed_contact_gate.py` 8/8: Q2 26 supports, residual
-7712/25657 = 0.301 before uncertainty propagation, mixed 16 quads / 2.07 m²
-= 0.16% envelope after it; Wolf refused; production `InferredClosure`).
-**Observed planar support uncertainty and novelty (2026-12-18, X1).** The
-observed planar support fit uses the measured `SeedAtom.residual` as each
-`PlaneSample.sigma` rather than claiming zero uncertainty; the inlier radius
-is `max(OBSERVED_SURFACE_TOL, PLANE_SIGMA_SCALE * residual)`. `fit_planes`
-now keeps a support when it explains at least `min_inliers` previously
-unassigned samples (`novel >= min_inliers`) instead of comparing normal and
-origin offset, which falsely merged distant facets with similar normals and
-discarded their inliers; the bounded support budget is 64. The observed
-projection gate uses the same per-atom tolerance and judges normalized plane
-RMS ratio `<= 1.0`. Covering tests: `observed_planar_support_uses_measured_atom_residual_as_uncertainty`,
-`distant_facets_with_similar_normals_are_not_duplicate_planes`,
-`q2_observed_planar_support_residual_meets_gate`,
-`observed_projection_gate_uses_per_atom_residual_uncertainty`. Measured Q2
-`observed_only`: supports `64`, residual `740/25657 = 0.02884 <= 0.05`,
-quads `10346`; full `rheo-dzog` `546` tests pass. Production diagnostics now
-choose `observed_contact` on both canonical worlds: Q2 `10736` surface quads
-(`10346` contact + `390` feature), coherent area `647/1321 m²`; Wolf `3`
-supports, residual `15/421 = 0.03563`, `658` surface quads + `460` features.
-`observed_contact_gate.py` follows the residual gate and passes `8/8`; the
-closure report is populated from the same region-complex plan on the
-observed-contact path so diversity diagnostics keep one closure structure.
-**Witness honesty and observed-start probe (2026-12-18, X0).** Witness
-radiance and depth pass are declared only when witness slots exist; with
-`RHEO_NO_WITNESS_WARP=1` the observed depth pass is disabled, exposing the
-observed carrier's actual registration/pages instead of the fused-radiance
-sentinel. The observed-start gate extracts its reference RGB/alpha from the
-bundle's own OBSV view (matching the capture provenance). Q2 view `0001.jpg`:
-identity blit MAE `0.000`, witnessed projection `3.062` (top MS-SSIM `0.9640`),
-witness-off projection and observed-only carrier `0.321` (top MS-SSIM
-`0.9913`), inferred closure `55.680` (top MS-SSIM `0.3405`), gap `52.618`
-(94.5% of closure). Rheo `inspect_media` judged source vs witness-off/observed
-projection clean; the exact-start gate awaits the measured observed-depth
-noise-floor check. `scripts/holon_conformance_gate.py` replaces
+clustering/tiling and parity gating. The observed planar support fit uses the
+measured `SeedAtom.residual` as each `PlaneSample.sigma`; a support is kept
+when it explains at least `min_inliers` previously unassigned samples
+(`novel >= min_inliers`) rather than by origin-offset/normal coincidence,
+under a bounded support budget. The observed projection gate uses the same
+per-atom tolerance and judges the normalized plane RMS ratio. When the
+observed carrier passes residual/coherence/subspace/provenance gates it is the
+production carrier (`observed_contact`); otherwise underdetermined slots stay
+labelled `InferredClosure` with the same region-complex closure report
+populated from the one plan. Observed contact geometry remains invariant under
+swapped seeds; inferred slots stay deterministic; provenance and parity laws
+are unchanged.
+**Witness availability and observed projection (2026-12-18, X0).** Witness
+radiance and the observed depth pass are declared only when witness slots
+exist; disabling witness warp also disables the observed depth pass. With no
+witness slots the observed mesh/field carrier uses its own provenance, form
+and pages rather than the fused-radiance sentinel. The observed-start
+reference RGB/alpha is extracted from the bundle's own OBSV capture so
+reference, mask and projection share one provenance; observed projection and
+observed-only carrier remain separate from the inferred closure at the same
+pose, and the observed depth noise floor is measured from the bundle's dense
+depth. `scripts/holon_conformance_gate.py` replaces
 static token checks with **25 checks** (all PASS): production grammar absence,
 observed template constants absent, provenance and carrier rejection,
 renderer role/type branches absent, single-support invariants, plus actual

@@ -190,8 +190,8 @@ contact sign, seam, memory and controls.
     `0.321 <= 1.751`, luma corr `0.9647 >= 0.95`, top MS-SSIM
     `0.9913 >= 0.90`; identity `0.000 <= 0.5`; closure `55.680`; all gate
     checks pass (`exact_start_gate.status=pass`).
-- [x] **X0** exact-start and observed-only carrier gates are green; X1 closure
-  diagnostics integration and standard-gate rerun remain the active work.
+- [x] **X0** exact-start and observed-only carrier gates are green; X1
+  production observed-contact carrier and standard gates are green.
 - [x] **X1 — Recover observed-contact projection on Q2.**
   Diagnose why Q2 planar-support extraction/observed projection rejects
   (measured residual ~17.8% > 5% coherence gate, coverage tiny) and mixed
@@ -222,10 +222,15 @@ contact sign, seam, memory and controls.
     `observed_contact_gate.py` updated to follow the residual gate and passes
     **8/8** (observed-contact carrier has surface/feature quads and supersedes
     mixed; deterministic repeat `a2eb174aa974`/`7575c219dd08`).
-    `demo3d --fixture` 0 px. Standard gates: 10/11 pass; `world_diversity_gate`
-    refused because observed_contact diagnostics did not yet populate
-    `projection.closure`; closure report wired from the same region-complex
-    plan is the remaining X1 integration fix.
+    `demo3d --fixture` 0 px. Observed-contact diagnostics now populate
+    `projection.closure` from the same region-complex plan (Rheo MCP edit
+    `observed_contact_projection_reports_closure_chambers`); `world_diversity_gate`
+    passes in 28.38 s; **all 11 standard gates pass** (`qa.py gates`, 97.56 s
+    total with cache); `rheo-dzog` 547 tests pass in 12.67 s (profiled).
+    **X1 closed.** Next: X2 observed pages/material appearance on observed
+    supports (initial production observed-contact 4-pose probe shows posed
+    geometry shards/flat gray surfaces without pages; evidence in
+    `/tmp/opencode/x2/probe_oc*`, Rheo pair review critical).
 - [ ] **X2 — Observed appearance pages and materials on observed supports.**
   Project source pages through the unified field-page path
   (`project_form_page`, alpha/provenance respected) onto seed-derived observed

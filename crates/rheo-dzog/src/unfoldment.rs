@@ -11543,6 +11543,11 @@ fn architecture_plan(
             diagnostics.projection_path = Some("observed_contact".into());
             diagnostics.surface_quads = observed.len();
             diagnostics.feature_quads = feature_quads.len();
+            if let Some(plan) = diagnostics.plan.as_ref() {
+                let portal_builds = plan_portal_builds(plan, &frame);
+                diagnostics.closure =
+                    Some(closure_report_from_plan(seed, &frame, plan, &portal_builds));
+            }
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: connected contact {} patches + {} feature quads ({} total)",
@@ -15831,6 +15836,33 @@ mod tests {
             plan.observed_atoms,
             plan.supports
         );
+    }
+
+    #[test]
+    fn observed_contact_projection_reports_closure_chambers() {
+        let path = std::path::Path::new(
+            "/mnt/storage/opencode/truth_closure/controls/q2_console/raw.seed",
+        );
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = ImplicateSeed::decode(&bytes).unwrap();
+        let plan = architecture_plan(
+            &seed,
+            UnfoldOptions::default(),
+            seed.bounds.min,
+            seed.bounds.max,
+            12,
+        );
+        assert_eq!(
+            plan.diagnostics.projection_path.as_deref(),
+            Some("observed_contact")
+        );
+        let closure = plan
+            .diagnostics
+            .closure
+            .expect("observed_contact diagnostics carry the closure chamber report");
+        assert!(!closure.chambers.is_empty());
     }
 
     #[test]
