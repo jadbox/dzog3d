@@ -9958,6 +9958,60 @@ fn chamber_spec_from_plan(
     }
 }
 
+/// Physical downward-facing skylight aperture emitted for an open-sky
+/// `RegionComplexNode` (`!has_ceiling && sky`). Lives in the same active
+/// light set and exact architecture shadow BVH as corridor luminaires —
+/// no opaque sky-blocking ceiling slab, no second transport path.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OpenSkyApertureLight {
+    pub position: [f32; 3],
+    pub color: [f32; 3],
+    pub power: f32,
+    pub radius: f32,
+}
+
+/// Derive open-sky aperture lights for every plan node without a ceiling.
+pub fn open_sky_aperture_lights(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Vec<OpenSkyApertureLight> {
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let Some(plan) = region_complex_plan_for_frame(seed, &frame) else {
+        return Vec::new();
+    };
+    plan.nodes
+        .iter()
+        .filter(|node| !node.has_ceiling && node.sky)
+        .map(|node| {
+            let half_u = (node.half_width * 0.45).clamp(0.35, 1.2);
+            let half_v = (node.length * 0.40).clamp(0.35, 1.2);
+            let area = (4.0 * half_u * half_v).min(2.5);
+            let emission = INFERRED_CEILING_LUMINAIRE_EMISSION * node.sky_openness.clamp(0.5, 1.0);
+            let power = area * emission;
+            let radius = (area / std::f32::consts::PI).sqrt().max(0.1);
+            let raw = seed
+                .materials
+                .get(node.ceiling as usize)
+                .map(|m| m.albedo)
+                .unwrap_or([1.0, 1.0, 1.0]);
+            let peak = raw[0].max(raw[1]).max(raw[2]);
+            let color = if peak > 1.0e-3 {
+                [raw[0] / peak, raw[1] / peak, raw[2] / peak]
+            } else {
+                [1.0, 1.0, 1.0]
+            };
+            OpenSkyApertureLight {
+                position: closure_wp(&frame, node.u_center, node.v_mid, node.ceil_y - 0.14),
+                color,
+                power,
+                radius,
+            }
+        })
+        .collect()
+}
+
 /// Pure chamber specs projected from the region-complex plan for the current
 /// closure frame (diagnostic/tests).
 pub fn chamber_specs_for_frame(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<ChamberSpec> {
@@ -19119,6 +19173,24 @@ mod tests {
         let open_sky = plan.nodes.iter().find(|node| node.region == 4).unwrap();
         let low_node = plan.nodes.iter().find(|node| node.region == 2).unwrap();
         assert!(!open_sky.has_ceiling);
+        let open_nodes: Vec<_> = plan
+            .nodes
+            .iter()
+            .filter(|n| !n.has_ceiling && n.sky)
+            .collect();
+        let sky_lights = open_sky_aperture_lights(&seed, options, origin, high);
+        assert_eq!(
+            sky_lights.len(),
+            open_nodes.len(),
+            "only open-sky nodes emit sky aperture lights"
+        );
+        for (light, node) in sky_lights.iter().zip(&open_nodes) {
+            assert!(light.power > 0.0 && light.radius > 0.0);
+            assert!(
+                (light.position[1] - (node.ceil_y - 0.14)).abs() < 1.0e-3,
+                "aperture light must sit just below the open ceiling height"
+            );
+        }
         // Open-sky region has no ceiling quad over its footprint.
         assert!(
             !quads.iter().any(|quad| {

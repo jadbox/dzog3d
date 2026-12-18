@@ -228,8 +228,13 @@ def test_level_sky_match_compares_same_weighted_semantics():
     assert abs(sky["sky_match"] - 1.0) < 1e-9, sky
 
 
+def test_default_q2_clip_tracks_fixed_world_clip():
+    assert S.default_q2_clip().name == "1362_x6_q2_sky_noghost_6s.mp4"
+
+
 if __name__ == "__main__":
     test_level_closure_graph_reads_plan_edges()
     test_level_aperture_uses_measured_openness_and_portal_width()
     test_level_sky_match_compares_same_weighted_semantics()
+    test_default_q2_clip_tracks_fixed_world_clip()
     print("test_source_fidelity_plan_edges: pass")

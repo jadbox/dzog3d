@@ -1094,6 +1094,57 @@ contact sign, seam, memory and controls.
     `truth_closure/heldout_q2_f6w_probe.json`. X6 remains open on seed-control
     fixture redesign for fixed-evidence worlds, source fidelity 0.85, and a
     clean observed-start clip.
+    Fixed-evidence promotion + open-sky aperture lighting + plate-grid
+    de-ghosting (2026-12-18):
+    - **Canonical held-out target met (0.1794 <= 0.20):** kept the
+      self-consistent `q2_console` seed-control fixture (`79a7f795…`, 27,542
+      atoms) bound to its own `gen_1280c/control_work` evidence (`fe2b871a…`)
+      and promoted the preserved-structure fixed-evidence bundle (`6af7d0f4…`,
+      `gen_1280c/work/evidence.json` `55b71e23…`). `heldout_truth_gate.py`
+      passes (`170.87 s`, Q2 gap **0.1794**, fit gap `0.1109`, Wolf `0.5430`,
+      2D `0.6535`; `q2_console` fixture margins `+0.0253/+0.0540/+0.0550/
+      +0.1061`). Honest note: the `q2_console` fixture tests seed-ablation
+      sensitivity on the previous 27,542-atom bundle, not the 1,310-atom
+      fixed-evidence bundle.
+    - **Double-grid panel ghosting fix (`room.wgsl`, `room.rs`):** `micro_terms`
+      shifted `plate` by `s * 2.0 + (0.37, 0.21)`, stamping an offset second
+      grid across staggered `(su, s.y)` panel joints (the ghosted wall in
+      `f71_r5`). Aligned to `vec2<f32>(su, s.y) * 2.0` with regression assertions
+      in `micro_terms_plate_rivets_and_streaks_are_form_statistic_driven`.
+    - **Open-sky aperture lighting (`unfoldment.rs`, `room.rs`, `play.rs`):**
+      ceilingless open-sky plan nodes (`!has_ceiling && sky`: Q2 `r1`/`r10`,
+      8/13 rooms) emitted no sky light and `sky_flux` was globally killed when
+      `arch2.w > 0.5`, leaving `r1` (`6.6/255`) and `r10` (`11.6/255`) nearly
+      black while closed rooms (`r5`: `73.9/255`) overexposed at settled
+      exposure `0.1503`. Added `open_sky_aperture_lights` feeding shadowed
+      downward `RoomLight`s (`room: 4096 + 8`, ceiling-albedo tint, wide cone)
+      into the same `architecture_lights` set and exact arch BVH (no opaque
+      ceiling quad); asserted in
+      `region_complex_emitter_keeps_thick_boundaries_levels_sky_and_inferred_provenance`.
+      Settled exposure drops `0.1503 -> 0.086`; Q2 frame lumas `r0` `44.0->44.9`,
+      `r1` `6.6->46.9` / `7.4->49.4`, `r5` `73.9->44.3`, `r10` `11.6->57.9`;
+      `render_clip_dark` `0.0885 -> 0.0280`.
+    - **Clip & gates:** pinned `out/1362_x6_q2_sky_noghost_6s.mp4`
+      (`fe272335ef02…`, inferred-start, 144 frames). `source_fidelity_gate.py`
+      passes (`9.24 s`): Q2 overall **0.7104** (level `0.7610`, surface `0.6520`
+      with `detail 0.663->0.826`, `orientation_bc 0.948->0.976`, `chroma
+      0.236->0.263`, `continuity 0.990->0.995`, `luma 0.720->0.509`, `hf
+      0.383->0.264`; objects `0.698->0.720` with `render_density_similarity
+      0.522->0.607`), Wolf `0.7174`. `x6_showcase_gate.py`: **4/5 green**
+      (`x3_stream`, `x4_freeroam`, `x5_biome_place`, `heldout_gap_target`
+      `0.1794`), remaining: `source_fidelity_target` (`0.7104` vs `0.85`).
+      Exposure probe `0.038` (whole-video weighted light `20.4/255` vs source
+      `20.9/255`) lifted `luma 0.742`/`chroma 0.359` but crushed `detail
+      0.488`/`render_density 0.236` (`overall 0.6825`); ambient reduction
+      `0.008` gave `0.7104` (lighting dominated by direct+GI). Storage pruned
+      `16G -> 3.8G` (stale `x6_*_tmp*` and `tmp/pack_*`). Tests: `demo3d
+      --fixture` `0 px` delta `8.24 ms` p95, `rheo-dzog` 559 pass,
+      `rheo-dzog-render` 282 pass, `dzog-play` 174 pass / 1 pre-existing fail,
+      `test_source_fidelity_plan_edges` pass. Open for X6: source fidelity
+      `0.7104 -> 0.85` (surface HF/chroma/luma, object precision `0.192`,
+      chronology `0.042`, stale `portal_non_cyclic` `k%3` check on all-zero
+      kinds), dark `f93` route-fallback frame, and clean observed-start 6 s
+      clip.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

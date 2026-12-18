@@ -4396,7 +4396,9 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let aniso = abs(clamp(form.stats.x, -1.0, 1.0));
     let plate_mode = smoothstep(0.32, 0.45, edge_d)
         * (1.0 - smoothstep(0.30, 0.52, aniso));
-    let ps = s * 2.0 + vec2<f32>(0.37, 0.21);
+    // Subdivide the actual panel cell lattice instead of stamping an offset
+    // second grid across joint boundaries (which read as panel ghosting).
+    let ps = vec2<f32>(su, s.y) * 2.0;
     let pfu = fract(ps.x);
     let pfv = fract(ps.y);
     let pe = min(min(pfu, 1.0 - pfu), min(pfv, 1.0 - pfv));

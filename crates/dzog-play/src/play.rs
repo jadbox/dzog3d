@@ -12486,6 +12486,39 @@ fn record(
                     &architecture_carriers,
                 )
                 .map_err(|error| format!("architecture surface forms: {error}"))?;
+            if let Some(stream) = stream_state.as_ref() {
+                let sky_origin = stream.options.origin.unwrap_or(stream.seed.bounds.min);
+                let sky_high = [
+                    sky_origin[0] + stream.options.dims[0] as f32 * stream.options.cell,
+                    sky_origin[1] + stream.options.dims[1] as f32 * stream.options.cell,
+                    sky_origin[2] + stream.options.dims[2] as f32 * stream.options.cell,
+                ];
+                let source_gain = bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST;
+                let sky_lights = rheo_dzog::unfoldment::open_sky_aperture_lights(
+                    &stream.seed,
+                    stream.options,
+                    sky_origin,
+                    sky_high,
+                )
+                .into_iter()
+                .map(|sky| rheo_dzog_render::room::RoomLight {
+                    position: sky.position,
+                    color: sky.color,
+                    intensity: sky.power
+                        * rheo_dzog_render::room::EMISSIVE_LIGHT_GAIN
+                        * source_gain
+                        * rheo_dzog_render::room::ARCH_SKY_APERTURE_GAIN,
+                    radius: sky.radius,
+                    direction: [0.0, -1.0, 0.0],
+                    outer_cos: rheo_dzog_render::room::ARCH_SKY_OUTER_COS,
+                    inner_cos: rheo_dzog_render::room::ARCH_SKY_INNER_COS,
+                    shadows: true,
+                    caustics: false,
+                    room: 4096 + 8,
+                })
+                .collect();
+                renderer.set_architecture_sky_lights(sky_lights);
+            }
             architecture_uploaded = true;
         }
         // A sprite is an appearance; its support is what the world can take. Once

@@ -3217,6 +3217,12 @@ pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
 pub const ARCH_CEILING_SPOT_GAIN: f32 = 5.0;
 pub const ARCH_CEILING_OUTER_COS: f32 = 0.62;
 pub const ARCH_CEILING_INNER_COS: f32 = 0.86;
+/// Open-sky aperture lights illuminate unroofed regions with a wider downward
+/// cone so tall narrow courtyards light their walls without an opaque ceiling
+/// slab.
+pub const ARCH_SKY_APERTURE_GAIN: f32 = 1.8;
+pub const ARCH_SKY_OUTER_COS: f32 = 0.20;
+pub const ARCH_SKY_INNER_COS: f32 = 0.65;
 /// Display panels are local area emitters: a hemisphere lobe along the
 /// observed/constructed panel normal with modest spill, not an omni bulb.
 pub const ARCH_SCREEN_SPILL_GAIN: f32 = 1.60;
@@ -6997,6 +7003,7 @@ pub struct RoomRenderer {
     architecture_haze: [f32; 4],
     architecture_material: [f32; 4],
     architecture_lights: Vec<RoomLight>,
+    architecture_sky_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
     observed_hidden: bool,
     observed_lightmap_count: usize,
@@ -11802,6 +11809,7 @@ impl RoomRenderer {
             architecture_haze: [1.8, 0.070, 0.62, 0.42],
             architecture_material: [0.12, 0.88, 1.0, 0.38],
             architecture_lights: Vec::new(),
+            architecture_sky_lights: Vec::new(),
             observed_nodes_len: 0,
             observed_hidden: false,
             observed_lightmap_count: 0,
@@ -16337,6 +16345,21 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
 
     /// Publish the seed-derived luminaire/trim closure: lamp white mix,
     /// lamp radiance, crown trim level, crown neutral tint mix.
+    /// Replace the open-sky aperture lights derived from ceilingless plan
+    /// nodes and merge them into the same active architecture light set.
+    pub fn set_architecture_sky_lights(&mut self, lights: Vec<RoomLight>) {
+        self.architecture_lights.retain(|l| {
+            l.room != 4096 + 8
+                || l.outer_cos != ARCH_SKY_OUTER_COS
+                || l.inner_cos != ARCH_SKY_INNER_COS
+        });
+        self.architecture_sky_lights = lights;
+        self.architecture_lights
+            .extend(self.architecture_sky_lights.iter().copied());
+        self.architecture_lights
+            .sort_by(|a, b| b.intensity.total_cmp(&a.intensity));
+    }
+
     pub fn set_architecture_material(&mut self, material: [f32; 4]) {
         let fallback = [0.12, 0.88, 1.0, 0.38];
         let mut out = [0.0; 4];
@@ -16860,6 +16883,7 @@ fn build_architecture_bvh(
                 })
             })
             .collect();
+        lights.extend(self.architecture_sky_lights.iter().copied());
         lights.sort_by(|a, b| b.intensity.total_cmp(&a.intensity));
         queue.write_buffer(
             &self.holons.params,
@@ -20587,6 +20611,14 @@ mod tests {
         assert!(
             !body.contains("form.form"),
             "plate detail must not branch on material form/role"
+        );
+        assert!(
+            body.contains("vec2<f32>(su, s.y) * 2.0"),
+            "plate subdivision must align to the panel cell lattice"
+        );
+        assert!(
+            !body.contains("0.37, 0.21"),
+            "offset plate grid creates double-grid panel ghosting"
         );
     }
 

@@ -46,7 +46,12 @@ ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "target/fast" / "dzog-gen"
 DEFAULT_Q2 = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")
 DEFAULT_WOLF = Path("/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl")
-DEFAULT_Q2_CLIP = ROOT / "out" / "1327_q2_holon_free_6s.mp4"
+def default_q2_clip() -> Path:
+    """Canonical Q2 6 s clip pinned to the current fixed-evidence world."""
+    return ROOT / "out" / "1362_x6_q2_sky_noghost_6s.mp4"
+
+
+DEFAULT_Q2_CLIP = default_q2_clip()
 DEFAULT_WOLF_CLIP = ROOT / "out" / "1328_wolf3d_holon_free_6s.mp4"
 DEFAULT_OUT = Path("/mnt/storage/opencode/source_fidelity")
 DEFAULT_WORK = Path("/tmp/opencode/source_fidelity_gate")
