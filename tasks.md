@@ -642,7 +642,13 @@ contact sign, seam, memory and controls.
     (`16.03 s`, 32 MB, 50 material tiles). Rheo `inspect_media` on the rebuilt
     t=3 s still still reports **critical defects** (jagged black shard/hole
     artifacts on the tiled wall), so X6 remains open; X5 showcase bundle
-    rebuild pipeline is now runnable end-to-end.
+    rebuild pipeline is now runnable end-to-end. Isolated the remaining shard
+    artifact on the rebuilt bundle: `RHEO_HOLON_START=1` and
+    `RHEO_BASE_SCENE=1` leave the frame unchanged (luma 47.1), while
+    `RHEO_NO_OBSERVED_FIELD=1` collapses it to flat grey (179.5, std 0),
+    localizing the black shard/hole artifacts to the Holon field/material-atlas
+    appearance rather than the observed leaf or legacy base scene. Next:
+    regenerate/repair the X5 field atlas and validate at the source pose.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
