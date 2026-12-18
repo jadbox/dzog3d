@@ -35,6 +35,7 @@ STANDARD_GATES = [
     "world_diversity_gate.py",
     "level_topology_gate.py",
     "source_fidelity_gate.py",
+    "x3_stream_gate.py",
 ]
 
 
