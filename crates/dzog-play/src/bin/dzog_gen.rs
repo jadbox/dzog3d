@@ -2545,11 +2545,8 @@ fn observer_stage(
     let mut images = Vec::with_capacity(frames.len());
     let mut fields = Vec::with_capacity(frames.len());
     for path in &frames {
-        images.push(
-            image::open(path)
-                .map_err(|error| format!("{}: {error}", path.display()))?
-                .to_rgb8(),
-        );
+        let bytes = std::fs::read(path).map_err(|error| format!("{}: {}", path.display(), error))?;
+        images.push(image::load_from_memory(&bytes).map_err(|error| format!("{}: {}", path.display(), error))?.to_rgb8());
         let stem = path
             .file_stem()
             .and_then(|stem| stem.to_str())
@@ -2668,11 +2665,8 @@ fn reprojected_actor_stage(
     let mut fields = Vec::with_capacity(frames.len());
     let mut poses = Vec::with_capacity(frames.len());
     for path in &frames {
-        images.push(
-            image::open(path)
-                .map_err(|e| format!("{}: {e}", path.display()))?
-                .to_rgb8(),
-        );
+        let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+        images.push(image::load_from_memory(&bytes).map_err(|e| format!("{}: {e}", path.display()))?.to_rgb8());
         let name = path
             .file_name()
             .and_then(|n| n.to_str())

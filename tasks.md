@@ -632,6 +632,17 @@ contact sign, seam, memory and controls.
     source video is not present under `/mnt/storage/opencode`. X6 closure is
     blocked on the full Q2 source capture/work evidence for the X5 bundle
     rebuild and on fidelity targets; no clean showcase clip exists yet.
+    Unblocked work-dir path: content-based frame decode in `dzog_gen.rs`
+    tolerates PNG data named `.jpg`; copied existing work to
+    `/mnt/storage/opencode/q2_x5_work`, converted frames to real JPEG, and
+    completed `dzog-gen observe` (`52.10 s`, unified observer pass 20 evidence
+    frames) -> X5 observed world **5 regions / 28 materials / 24 features**
+    (`/tmp/opencode/x6/q2_x5_base.lvl`), then downstream rebuild
+    `/mnt/storage/opencode/world_build/q2_x5_showcase/unfolded.lvl`
+    (`16.03 s`, 32 MB, 50 material tiles). Rheo `inspect_media` on the rebuilt
+    t=3 s still still reports **critical defects** (jagged black shard/hole
+    artifacts on the tiled wall), so X6 remains open; X5 showcase bundle
+    rebuild pipeline is now runnable end-to-end.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
