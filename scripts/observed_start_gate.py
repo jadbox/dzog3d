@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import io
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import time
@@ -28,9 +30,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import rheo_measure as M
 
 PLAY = ROOT / "target/fast/dzog-play"
+TOOL = ROOT / "target/fast/dzog-tool"
 SCHEMA = "rheo-observed-start-gate/1"
 DEFAULT_BUNDLE = Path("/mnt/storage/opencode/world_build/q2_console/unfolded.lvl")
-DEFAULT_WORK = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/work")
 DEFAULT_OUT = Path("/mnt/storage/opencode/truth_closure/observed_start.json")
 DEFAULT_FRAME = "0001.jpg"
 DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 720
@@ -153,6 +155,70 @@ def render_mode(
     }
 
 
+def extract_reference_from_bundle(bundle: Path, view_name: str, tmp: Path, out_dir: Path) -> tuple[Path, Path, dict]:
+    """Extract the pinned OBSV view from the bundle itself so reference/mask/test
+    come from one capture provenance (work-dir frames may be another run)."""
+    unpack = tmp / "bundle_unpack"
+    if unpack.exists():
+        shutil.rmtree(unpack)
+    unpack.mkdir(parents=True)
+    tool = TOOL if TOOL.exists() else ROOT / "target/fast/dzog-tool"
+    proc = subprocess.run(
+        [str(tool), "bundle", "unpack", str(bundle), str(unpack)],
+        capture_output=True, text=True,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"bundle unpack failed: {(proc.stderr or proc.stdout)[-400:]}")
+    raw = (unpack / "sections" / "evidence__appearance.bin").read_bytes()
+    if len(raw) < 8 or raw[:4] != b"OBSV":
+        raise RuntimeError("bundle has no OBSV evidence/appearance section")
+    count = struct.unpack_from("<I", raw, 4)[0]
+    off = 8
+    chosen = None
+    for _ in range(count):
+        pos = struct.unpack_from("<3f", raw, off)
+        yaw, pitch, fov, roll = struct.unpack_from("<4f", raw, off + 12)
+        nlen = struct.unpack_from("<I", raw, off + 28)[0]
+        name = raw[off + 32:off + 32 + nlen].decode()
+        off += 32 + nlen
+        w, h, length = struct.unpack_from("<3I", raw, off)
+        off += 12
+        png = raw[off:off + length]
+        off += length
+        if name == view_name or chosen is None:
+            if chosen is None or name == view_name:
+                chosen = (name, w, h, png, pos, yaw, pitch, fov, roll)
+            if name == view_name:
+                break
+    if chosen is None:
+        raise RuntimeError("bundle OBSV has no views")
+    name, w, h, png, pos, yaw, pitch, fov, roll = chosen
+    image = Image.open(io.BytesIO(png)).convert("RGBA")
+    if image.size != (w, h):
+        image = image.resize((w, h))
+    rgb = image.convert("RGB")
+    alpha = np.asarray(image.getchannel("A"))
+    world_mask = alpha >= 128
+    out_dir.mkdir(parents=True, exist_ok=True)
+    ref_path = out_dir / "reference.png"
+    mask_path = out_dir / "reference_mask.png"
+    rgb.save(ref_path)
+    Image.fromarray(np.where(world_mask, 255, 0).astype(np.uint8), mode="L").save(mask_path)
+    meta = {
+        "view": name,
+        "width": w,
+        "height": h,
+        "position": list(pos),
+        "yaw": yaw,
+        "pitch": pitch,
+        "fov_deg": fov,
+        "roll": roll,
+        "world_fraction": float(world_mask.mean()),
+        "origin": "bundle OBSV evidence/appearance",
+    }
+    return ref_path, mask_path, meta
+
+
 def save_pair(source: Path, render: Path, out: Path) -> None:
     a = Image.open(source).convert("RGB").resize((640, 360))
     b = Image.open(render).convert("RGB").resize((640, 360))
@@ -190,8 +256,9 @@ def selftest() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bundle", default=str(DEFAULT_BUNDLE))
-    parser.add_argument("--work", default=str(DEFAULT_WORK))
-    parser.add_argument("--frame", default=DEFAULT_FRAME)
+    parser.add_argument("--frame", default=DEFAULT_FRAME, help="OBSV view name pinned as reference")
+    parser.add_argument("--reference", default="", help="optional reference RGB PNG override")
+    parser.add_argument("--mask", default="", help="optional world-mask PNG override (white=world)")
     parser.add_argument("--out", default=str(DEFAULT_OUT))
     parser.add_argument("--tmp", default="/tmp/opencode/observed_start_gate")
     parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
@@ -203,26 +270,31 @@ def main() -> int:
         return selftest()
 
     bundle = Path(args.bundle)
-    work = Path(args.work)
-    source_path = work / "frames" / args.frame
-    mask_path = work / "observer_masks" / f"{args.frame}.png"
     out_path = Path(args.out)
     tmp = Path(args.tmp)
     out_dir = out_path.parent / f"{out_path.stem}_frames"
     checks = []
-    for label, path in (
-        ("bundle", bundle),
-        ("source start frame", source_path),
-        ("observer mask", mask_path),
-        ("player", PLAY),
-    ):
+    if not bundle.exists() or not PLAY.exists():
+        print(f"observed start gate: missing bundle or player: {bundle} {PLAY}", file=sys.stderr)
+        return 2
+    try:
+        ref_path, ref_mask_path, ref_meta = extract_reference_from_bundle(
+            bundle, args.frame, tmp, out_dir
+        )
+    except Exception as error:
+        print(f"observed start gate: {error}", file=sys.stderr)
+        return 2
+    source_path = Path(args.reference) if args.reference else ref_path
+    mask_path = Path(args.mask) if args.mask else ref_mask_path
+    for label, path in (("source start frame", source_path), ("observer mask", mask_path)):
         if not path.exists():
             print(f"observed start gate: missing {label}: {path}", file=sys.stderr)
             return 2
     checks.append({
-        "label": "inputs present",
-        "ok": True,
-        "detail": f"bundle={bundle.exists()} source={source_path.exists()} mask={mask_path.exists()}",
+        "label": "reference and mask come from the same bundle OBSV capture",
+        "ok": bool(ref_meta.get("view")) and source_path.exists() and mask_path.exists(),
+        "detail": f"view={ref_meta['view']} {ref_meta['width']}x{ref_meta['height']} "
+                  f"origin={ref_meta['origin']} source={source_path} mask={mask_path}",
     })
 
     source_rgb = np.asarray(Image.open(source_path).convert("RGB"), dtype=np.float32)
@@ -253,6 +325,12 @@ def main() -> int:
         "detail": f"projection={projected['masked_rgb_mae']:.3f} closure={closure['masked_rgb_mae']:.3f} gap={gap:.3f}",
     })
     checks.append({
+        "label": "observed identity blit equals the pinned OBSV reference on world pixels",
+        "ok": identity["masked_rgb_mae"] <= 0.5,
+        "detail": f"identity_mae={identity['masked_rgb_mae']:.3f} "
+                  f"corr={identity['masked_luma_correlation']:.4f}",
+    })
+    checks.append({
         "label": "probe modes rendered deterministically and distinguished",
         "ok": all(m["sha256"] for m in modes.values()),
         "detail": f"identity={identity['masked_rgb_mae']:.3f} projection={projected['masked_rgb_mae']:.3f} "
@@ -274,6 +352,20 @@ def main() -> int:
         "source_sha256": sha256_file(source_path),
         "mask": str(mask_path),
         "mask_sha256": sha256_file(mask_path),
+        "reference": {
+            "view": ref_meta["view"],
+            "origin": ref_meta["origin"],
+            "width": ref_meta["width"],
+            "height": ref_meta["height"],
+            "position": ref_meta["position"],
+            "yaw": ref_meta["yaw"],
+            "pitch": ref_meta["pitch"],
+            "fov_deg": ref_meta["fov_deg"],
+            "roll": ref_meta["roll"],
+            "world_fraction": ref_meta["world_fraction"],
+            "reference_sha256": sha256_file(ref_path),
+            "mask_sha256": sha256_file(ref_mask_path),
+        },
         "world_fraction": float(world_mask.mean()),
         "width": args.width,
         "height": args.height,
