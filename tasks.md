@@ -395,7 +395,7 @@ contact sign, seam, memory and controls.
       `observed_start_gate.py` pass (identity 0.000, projection 3.062, top
       MS-SSIM 0.9640, no-witness 0.321, closure 55.680; 80.22 s).
       **X2 closed.** Next: X3 infinite continuation/seam.
-- [ ] **X3 — Seed-derived infinite continuation and seam.**
+- [x] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and
   `∂W`; constant memory, deterministic rerun, zero overlap mismatches, seam
@@ -403,6 +403,54 @@ contact sign, seam, memory and controls.
   **Falsifier:** a seam/tear at the observed→inferred frontier, stale carriers
   after a slide, non-constant memory, or continuation that ignores shuffled
   motors/flat heat/single-scale/observed-only controls.
+  - Completed (2026-12-18, world-fixed toroidal stream):
+    - Core law (`3949d4c1`): `StreamWindow::advance` is world-fixed (`seed_shift`
+      cleared), retains/rebases the overlap frontier and records a full
+      `SeamReport`; `toroidal_period_m` tiles the finite region-complex plan at
+      48 m along the progression axis, with gap-splice galleries cloned from the
+      high-boundary room's contact invariants and joined through physical portal
+      edges; only tile 0 keeps observed-node ownership and observed atoms stay
+      at the true world position. Window-bound feature clamping was replaced by
+      the fixed room envelope, plane dedup compares canonical planes at the
+      shared cell centre (1 mm), observed support iteration uses `BTreeSet`, and
+      decoration parity uses stable `node.k`. `dzog-tool unfold advance` accepts
+      dims triples, progression axis/origin, toroidal period, observed-only and
+      JSON per-slide evidence; env overrides (`RHEO_UNFOLD_CELL/DIMS`,
+      `RHEO_TOROIDAL_PERIOD`) drive the 48 m probe bundle (`22b3393a`).
+    - Gate `scripts/x3_stream_gate.py` **21/21 checks pass** in **156.49 s**
+      wall (script timing: matched 33.53 s, repeat 33.12 s, audit 3.58 s,
+      controls 26.04 / 24.97 / 30.43 / 4.70 s; report
+      `/mnt/storage/opencode/truth_closure/x3_stream.json`, log
+      `/mnt/storage/opencode/truth_closure/x3_stream_gate.log`):
+      48 m window (192×0.25 m), 6×8 m slides = 48 m;
+      `179,924` overlap cells, `0` mismatches; worst world-plane offset
+      `0.000007629 m` ≤ `sigma_z 0.005791 m`, max angle `0.000598 rad` ≤
+      `0.01 rad`, seam `0.000951 px / 0.001537 LSB` ≤ `F_accept 1.7505 LSB`;
+      leading/evicted positive every slide (e.g. +6364/−9092, +2749/−4112);
+      observed `11730 → 0`, inferred last `27398`; regions
+      `[49760,47032,41093,32707,30331,28761,27398]`; RSS `95696 KB` constant
+      after warm-up (initial `70656 KB`, late ratio `1.0000`); repeat digests
+      and forms byte-identical; seed contact-sign `0.998772` ≥ `0.95`,
+      envelope `0.990029` ≥ `0.99`, plane RMS `0.121955 m` ≤ `0.5 m`.
+      Controls: shuffled motors `0.0359`, flat heat `0.0597`, single-scale
+      `0.0312` response divergence above frozen `0.01` margin (all populated,
+      zero mismatches); observed-only `0` inferred cells across all windows and
+      `0.8311` divergence; four distinct control signatures.
+    - Tests (profiled): `rheo-dzog` **553 passed 11.09 s**, including
+      `q2_toroidal_48m_window_is_world_fixed_deterministic_and_control_aware`
+      (world-fixed seam, leading/evicted, observed stays at true position,
+      observed-only control, deterministic digest); `dzog-play`
+      `env_override_tests` pass.
+    - Visual probe (profiled build 6.96 s + dzog-gen 23.07 s + play 21.46 s):
+      48 m toroidal bundle, slide #1 recentered to origin `{22.5,-1.4,-24.0}`
+      with `77,927` inferred regions (0 observed); frames
+      `/mnt/storage/opencode/truth_closure/x3_probe/frame_0000..0003.png`
+      (luma `66.29 / 86.07 / 67.95 / 69.45`). Rheo pair review: x=5/15 m clean
+      (no seams, tears, holes, smearing or z-fighting); x=25/35 m usable with
+      only material/wall-junction notes; full-res x=45 m adjudicated a normal
+      doorway/wall-corner transition between two inferred rooms — no hole,
+      missing wall/floor or z-fighting. **X3 closed.** Next: X4 free-roam
+      support/clock parity.
 - [ ] **X4 — Free-roam support/clock parity across the envelope.**
   Arbitrary look/walk/collision/GI/shadow/streaming read the same Holon support
   and exact carriers; observed→inferred handoff has no double exposure, page

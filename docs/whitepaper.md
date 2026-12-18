@@ -815,6 +815,43 @@ bricks agree on the shared face because both evaluate the same face law from the
 same world key. $U$ is a pure function of $(\mathcal{S}, b)$ with a
 counter-based hash, so the infinite world is deterministic and reproducible.
 
+**Infinite continuation and seam (2026-12-18).** The X3 stream window is a pure,
+world-fixed projection $U(\mathcal{S}, \text{window})$ of 48 m ($192\times0.25$
+m), slid in cell-aligned 8 m steps. `StreamWindow::advance` keeps the overlap
+frontier $\partial W$ from the previous brick rebased into the new window and
+measures it with `SeamReport` (sign-normalized, all planes per cell in world
+coordinates, worst offset and normal angle), never by local plane offsets or
+hash iteration. A slide never translates observed atoms (`seed_shift` is
+cleared): observed evidence lives only at its true world position and never
+upgrades to an inferred copy. Continuation comes from tiling the finite
+region-complex plan with `toroidal_period_m`: every translated tile carries the
+same seed contact/motor/aperture grammar, and the gap between tiles is bridged
+by splice galleries cloned from the high-boundary room's materials, height,
+aperture, floor and edge relation, joined by physical portal edges. Only tile 0
+retains observed-node ownership; translated tiles and splices are labelled
+`InferredClosure` and carry no observed pages. Neighbor tiles remain in the plan
+graph for portal and interior-bounds consistency while emission outside the
+window is skipped, so an active node's wall openings and details depend only on
+its world key.
+Plane deduplication compares canonical planes at the shared cell centre with a
+1 mm tolerance (origin-invariant); feature carrier bounds use the fixed room
+envelope $v_{\text{anchor}}\pm\text{pitch}$ rather than moving window bounds;
+`BTreeSet` ordering removes nondeterministic `HashSet` iteration from observed
+support planning; and decoration phase follows the stable `node.k` rather than
+the tiled-id index. Measured on the Q2 bound seed: 7 windows (6 x 8 m slides =
+48 m), 179,924 overlap cells, 0 mismatches, worst plane offset 7.6 um and
+0.000598 rad, seam 0.000951 px / 0.001537 LSB against the pinned observed-depth
+floor $\sigma_z=5.79$ mm and $F_{\text{accept}}=1.75$ LSB; leading and evicted
+cells are positive on every slide; resident RSS is 95,696 KB constant after the
+initial window (70,656 KB); window digests and FormSpec counts are identical on
+repeat; seed contact-sign 0.998772, envelope 0.990029, plane RMS 0.121955 m.
+Controls remain load-bearing: shuffled motors, flat heat and single-scale seeds
+stay populated with zero mismatches and diverge from matched continuation by
+3.59%, 5.97% and 3.12% in window-region response (frozen margin 1%);
+observed-only emits 0 inferred cells and 0 inferred continuation. Gate:
+`scripts/x3_stream_gate.py` (21/21 checks, report
+`/mnt/storage/opencode/truth_closure/x3_stream.json`).
+
 **Why this is not Perlin / WFC / L-systems / splats.** A noise field has no
 p-set, contact matrix, aperture or provenance; a heightmap is single-valued and
 cannot hold a wall + floor + thin wall in one region; WFC needs a hand-authored
