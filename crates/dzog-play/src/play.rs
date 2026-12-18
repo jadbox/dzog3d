@@ -9544,6 +9544,45 @@ fn sample_polyline(points: &[[f32; 2]], cumulative: &[f32], s: f32) -> [f32; 2] 
     ]
 }
 
+/// True when the straight camera chord crosses only physically free support
+/// cells (not the eroded body mask, not blocked/void cells). Used to cap the
+/// look-ahead at the farthest path point in line of sight.
+fn walk_los_clear(
+    support: &crate::nav::FieldSupport,
+    from: [f32; 2],
+    to: [f32; 2],
+) -> bool {
+    let dx = to[0] - from[0];
+    let dz = to[1] - from[1];
+    let distance = dx.hypot(dz);
+    if distance <= 1.0e-4 {
+        return true;
+    }
+    let cell = support.cell.max(1.0e-4);
+    let steps = ((distance / (cell * 0.5)).ceil() as usize).max(1);
+    for step in 1..=steps {
+        let t = step as f32 / steps as f32;
+        let x = from[0] + dx * t;
+        let z = from[1] + dz * t;
+        let ix = ((x - support.min_x) / cell).floor();
+        let iz = ((z - support.min_z) / cell).floor();
+        if !ix.is_finite()
+            || !iz.is_finite()
+            || ix < 0.0
+            || iz < 0.0
+            || ix >= support.width as f32
+            || iz >= support.height as f32
+        {
+            return false;
+        }
+        let index = iz as usize * support.width + ix as usize;
+        if support.blocked[index] || support.ground[index].is_none() {
+            return false;
+        }
+    }
+    true
+}
+
 fn cinematic_walk_poses(
     raw_path: &[[f32; 3]],
     support: &crate::nav::FieldSupport,
@@ -9655,12 +9694,27 @@ fn cinematic_walk_poses(
     }
     // 3) Heading target: look-ahead tangent (leads into a turn instead of
     // snapping at the corner), then a critically damped rate-limited tracker.
-    let lookahead = (speed * WALK_YAW_LOOKAHEAD_S).clamp(1.2, 3.2);
+    // Look ahead far enough to lead room openings; line-of-sight caps the
+    // target before a blocking wall or corner.
+    let lookahead = (speed * WALK_YAW_LOOKAHEAD_S).clamp(2.0, 3.2);
     let mut targets = Vec::with_capacity(sample_count);
     for i in 0..sample_count {
         let s = arcs[i];
-        let ahead = (s + lookahead).min(smooth_total);
+        let max_ahead = (s + lookahead).min(smooth_total);
         let pa = positions[i];
+        let mut ahead = s;
+        let steps = ((max_ahead - s) / WALK_CAMERA_SAMPLE_M).ceil().max(1.0) as usize;
+        for k in 1..=steps {
+            let cursor = if k == steps {
+                max_ahead
+            } else {
+                (s + k as f32 * WALK_CAMERA_SAMPLE_M).min(max_ahead)
+            };
+            let candidate = sample_polyline(&smooth, &smooth_cum, cursor);
+            if walk_los_clear(support, pa, candidate) && cursor > ahead {
+                ahead = cursor;
+            }
+        }
         let pb = sample_polyline(&smooth, &smooth_cum, ahead);
         let (mut dx, mut dz) = (pb[0] - pa[0], pb[1] - pa[1]);
         if dx.hypot(dz) < 0.02 {
@@ -15598,6 +15652,59 @@ mod walk_camera_tests {
             assert!(support.walkable_at(pose.position[0], pose.position[2]));
             assert!((pose.position[1] - 1.6).abs() < 0.02);
             assert!(pose.pitch.abs() < 1.0e-5);
+        }
+    }
+
+    #[test]
+    fn cinematic_walk_lookahead_stays_in_line_of_sight_around_corner() {
+        let (width, height, cell) = (60usize, 60usize, 0.25f32);
+        let mut support = crate::nav::FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell,
+            width,
+            height,
+            ground: vec![Some(0.0); width * height],
+            walkable: vec![false; width * height],
+            blocked: vec![true; width * height],
+            floor_y: 0.0,
+            down_y: -1.0,
+            spawn: [0.0; 3],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        };
+        for iz in 0..height {
+            for ix in 0..width {
+                let x = (ix as f32 + 0.5) * cell;
+                let z = (iz as f32 + 0.5) * cell;
+                let free = (z >= 1.5 && z <= 2.5 && x >= 0.5 && x <= 8.5)
+                    || (x >= 7.5 && x <= 8.5 && z >= 1.5 && z <= 8.5);
+                let index = iz * width + ix;
+                support.walkable[index] = free;
+                support.blocked[index] = !free;
+            }
+        }
+        let mut raw = Vec::new();
+        for k in 0..=28 {
+            raw.push([1.0 + k as f32 * 0.25, 0.0, 2.125]);
+        }
+        for k in 1..=24 {
+            raw.push([8.125, 0.0, 2.125 + k as f32 * 0.25]);
+        }
+        let poses = cinematic_walk_poses(&raw, &support, 1.6, 6.5, 80.0, 0.0, None);
+        let near_corner: Vec<_> = poses
+            .iter()
+            .filter(|pose| pose.position[0] >= 6.75 && pose.position[0] <= 7.6 && pose.position[2] <= 2.6)
+            .collect();
+        assert!(!near_corner.is_empty(), "poses should traverse the corner approach");
+        for pose in &near_corner {
+            let yaw = wrap_angle(pose.yaw);
+            assert!(
+                (yaw - std::f32::consts::FRAC_PI_2).abs() < 0.22,
+                "lookahead aimed through the blocked corner: yaw {yaw:.3} at {:?}",
+                pose.position
+            );
+            assert!(support.walkable_at(pose.position[0], pose.position[2]));
         }
     }
 
