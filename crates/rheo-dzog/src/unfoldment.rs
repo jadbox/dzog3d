@@ -16098,7 +16098,7 @@ mod tests {
         }
     }
     #[test]
-    fn observed_projection_ab_path_uses_gated_observed_quads() {
+    fn observed_projection_ab_path_culls_unowned_observed_quads() {
         let (seed, _) = observed_projection_seed();
         let mut options = default_options();
         options.dims = [16, 16, 16];
@@ -16111,27 +16111,31 @@ mod tests {
         let high = [origin[0] + 4.0, origin[1] + 4.0, origin[2] + 4.0];
         let plan = architecture_plan(&seed, options, origin, high, 1);
         let expected = observed_contact_projection_plan(&seed).unwrap();
+        assert_eq!(expected.len(), 1);
+        assert_eq!(expected[0].provenance.origin, Origin::Observed);
+        assert_eq!(expected[0].provenance.producer, ProducerRelation::SeedContact);
+        assert_eq!(plan.diagnostics.projection_path.as_deref(), Some("observed_contact"));
+        assert_eq!(plan.diagnostics.observed_nodes, 0);
         let observed: Vec<ArchQuad> = plan
             .quads
             .iter()
             .copied()
             .filter(|quad| quad.provenance.origin == Origin::Observed)
             .collect();
-        assert_eq!(observed, expected);
-        assert!(!observed.is_empty());
-        assert_eq!(observed[0].provenance.origin, Origin::Observed);
-        assert_eq!(observed[0].provenance.producer, ProducerRelation::SeedContact);
+        assert!(
+            observed.is_empty(),
+            "zero-owned nodes must fall back to inferred closure without observed shards"
+        );
         assert!(plan.quads.iter().all(|quad| {
             quad.provenance.validate().is_ok()
-                && (quad.provenance.origin == Origin::Observed
-                    || (quad.provenance.origin == Origin::Inferred
-                        && quad.provenance.producer == ProducerRelation::InferredClosure))
+                && quad.provenance.origin == Origin::Inferred
+                && quad.provenance.producer == ProducerRelation::InferredClosure
         }));
         let brick = unfold_brick(&seed, BrickKey::new(0, 0, 0), options).unwrap();
-        assert!(brick.complex.len() > 0, "observed quads must stamp Holon support");
+        assert!(brick.complex.len() > 0, "closure quads must stamp Holon support");
         let (checked, mismatches) = plan_vs_complex_mismatches(&seed, options);
-        assert!(checked > 0, "observed A/B projection must hit complex cells");
-        assert_eq!(mismatches, 0, "observed projection must agree with complex planes");
+        assert!(checked > 0, "inferred fallback projection must hit complex cells");
+        assert_eq!(mismatches, 0, "closure projection must agree with complex planes");
     }
     fn feature_closure_seed() -> ImplicateSeed {
         let (mut seed, material) = observed_projection_seed();
@@ -17037,7 +17041,14 @@ mod tests {
 
     #[test]
     fn observed_default_path_keeps_feature_closure_and_no_template_grammar() {
-        let seed = feature_closure_seed();
+        let mut seed = feature_closure_seed();
+        // Non-luminaire feature fixture: keep inferred wall lamp closure active
+        // instead of suppressing it for a measured ceiling luminaire.
+        for feature in &mut seed.features {
+            if feature.support == 2 {
+                feature.emission = 0.0;
+            }
+        }
         let mut options = default_options();
         options.dims = [16, 16, 16];
         options.cell = 0.25;
