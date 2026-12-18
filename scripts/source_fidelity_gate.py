@@ -1781,8 +1781,31 @@ def level_metrics(
         float(c.get("ceiling_openness", c.get("sky_openness", 0.0)))
         for c in chambers
     ]
-    closure_sky_mass = float(np.mean(closure_sky_values)) if closure_sky_values else 0.0
-    if not any(("ceiling_openness" in c or "sky_openness" in c) for c in chambers):
+    closure_has_sky_field = any(
+        ("ceiling_openness" in c or "sky_openness" in c) for c in chambers
+    )
+    # Match the source definition: weighted fraction of regions whose
+    # measured openness classifies them as sky (>= 0.5), not a mean openness.
+    if closure_has_sky_field:
+        closure_weight = 0.0
+        closure_sky_weight = 0.0
+        for c in chambers:
+            rid = int(c.get("region", -1))
+            weight = max(float((src_regions.get(rid) or {}).get("weight", 0.0)), 0.0)
+            closure_weight += weight
+            value = float(c.get("ceiling_openness", c.get("sky_openness", 0.0)))
+            if value >= 0.5:
+                closure_sky_weight += weight
+        if closure_weight > 0.0:
+            closure_sky_mass = closure_sky_weight / closure_weight
+        else:
+            closure_sky_mass = (
+                sum(1 for value in closure_sky_values if value >= 0.5)
+                / max(len(closure_sky_values), 1)
+            )
+    else:
+        closure_sky_mass = 0.0
+    if not closure_has_sky_field:
         closure_sky_recall = 0.0
     else:
         matched_sky = [
@@ -1917,9 +1940,7 @@ def level_metrics(
             "closure_sky_mass_fraction": closure_sky_mass,
             "closure_sky_recall": closure_sky_recall,
             "sky_match": sky_match,
-            "closure_has_sky_field": any(
-                ("ceiling_openness" in c or "sky_openness" in c) for c in chambers
-            ),
+            "closure_has_sky_field": closure_has_sky_field,
         },
         "extent": {
             "extent_normalized_w1": extent_w1,

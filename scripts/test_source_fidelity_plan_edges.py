@@ -153,7 +153,83 @@ def test_level_aperture_uses_measured_openness_and_portal_width():
     assert aperture["match"] > 0.999, aperture
 
 
+def test_level_sky_match_compares_same_weighted_semantics():
+    world = {
+        "regions": [
+            {
+                "id": 0,
+                "weight": 0.2,
+                "contact": [],
+                "extent": [1.0, 1.0, 1.0],
+                "aperture": 0.1,
+                "openness": 0.2,
+                "portal_width": 0.0,
+                "support": {"floor_level": 0.0},
+                "ceiling_openness": 0.9,
+            },
+            {
+                "id": 1,
+                "weight": 0.8,
+                "contact": [],
+                "extent": [1.0, 1.0, 1.0],
+                "aperture": 0.1,
+                "openness": 0.2,
+                "portal_width": 0.0,
+                "support": {"floor_level": 0.0},
+                "ceiling_openness": 0.1,
+            },
+        ],
+        "contacts": [],
+        "features": [],
+    }
+    diag = {
+        "projection": {
+            "closure": {
+                "chambers": [
+                    {
+                        "k": 0,
+                        "region": 0,
+                        "portal_kind": 0,
+                        "openness": 0.1,
+                        "measured_openness": 0.2,
+                        "portal_width": 0.0,
+                        "width": 1.0,
+                        "length": 1.0,
+                        "height": 1.0,
+                        "door_half": 0.0,
+                        "ceiling_openness": 0.8,
+                        "style": "stone",
+                        "form": 0,
+                    },
+                    {
+                        "k": 1,
+                        "region": 1,
+                        "portal_kind": 0,
+                        "openness": 0.1,
+                        "measured_openness": 0.2,
+                        "portal_width": 0.0,
+                        "width": 1.0,
+                        "length": 1.0,
+                        "height": 1.0,
+                        "door_half": 0.0,
+                        "ceiling_openness": 0.05,
+                        "style": "stone",
+                        "form": 0,
+                    },
+                ]
+            }
+        },
+        "route": {"stops": [{"region": 0}, {"region": 1}], "biome_regions": 2},
+    }
+    trace = [{"event": "route_visit", "frame": 0, "region": 0, "k": 0, "stop": 0}]
+    metrics = S.level_metrics(world, diag, trace, [0, 1, 0, 1])
+    sky = metrics["sky"]
+    assert abs(sky["closure_sky_mass_fraction"] - 0.2) < 1e-9, sky
+    assert abs(sky["sky_match"] - 1.0) < 1e-9, sky
+
+
 if __name__ == "__main__":
     test_level_closure_graph_reads_plan_edges()
     test_level_aperture_uses_measured_openness_and_portal_width()
+    test_level_sky_match_compares_same_weighted_semantics()
     print("test_source_fidelity_plan_edges: pass")
