@@ -782,8 +782,14 @@ contact sign, seam, memory and controls.
     the embedded shader stays. Radius-only shadow reach removal (temp shader,
     calibrated exposure 0.308) gave t=3 luma 53.0 / MAE 19.72 vs 1352 and still
     drew Rheo critical defects (pillar seam/floating sliver), so it also was not
-    adopted. X6 remains open on residual inferred-closure seams/floating
-    patches and seed-control fixture redesign.
+    adopted. T=3 isolation: `NO_FACETS`/`NO_FIELD_TEXTURE`/`NO_OVERLAY` are
+    pixel-identical to baseline, `NO_MESH` MAE 2.6, `NO_DENSITY` 4.3,
+    `NO_STREAM` 38.45, `OPT_structural_shadows=0` raises luma 44.5 -> 75.2 but
+    Rheo still critical; slower support clip (`RHEO_WALK_SPEED=0.4`, 2.4 m
+    traversed, 37.92 s) `out/1358_x6_q2_x5_support_6s.mp4` + sheet
+    `out/1359_x6_q2_x5_support_sheet.png` also Rheo critical at t=3/t=5 (dark
+    panel wall/shadows, seams, floating patches). X6 remains open on residual
+    inferred-closure seams/floating patches and seed-control fixture redesign.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
