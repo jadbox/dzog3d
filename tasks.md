@@ -615,8 +615,14 @@ contact sign, seam, memory and controls.
     exposure is a regression — default lighting calibration was already
     matching the source's overall luminance distribution. Default
     source-fidelity baseline restored to passing (`1327` clip, Q2 overall
-    0.605038). X6 remains open pending real geometry/appearance fidelity gains
-    and a clean 6 s showcase clip / contact sheet / Rheo clean review.
+    0.605038). Downstream bundle rebuild probe
+    (`/mnt/storage/opencode/world_build/q2_x5_probe/unfolded.lvl`, 57.27 s)
+    reused the bound q2 seed (13 regions/49 contacts/192 motors, 7580 surface
+    + 6811 inferred quads) and still calibrated exposure 0.173; no X5 spatial
+    biome gain because `--bundle` skips video observation. X6 remains open
+    pending a full video work-dir rebuild with X5 spatial materials, real
+    geometry/appearance fidelity gains, pinned showcase bundle/clip, and a
+    clean 6 s showcase clip / contact sheet / Rheo clean review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
