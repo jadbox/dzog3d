@@ -18781,7 +18781,7 @@ fn build_architecture_bvh(
         let table_len = self.gi_brick_table.len();
         // A moving emitter is scoped to its influence radius below. Only a
         // changed light count is a structural GI change that dirties all bricks.
-        let light_count_changed = self.gi_last_lights.len() != scene.lights.len();
+        let light_count_changed = self.gi_last_lights.len() != active_lights.len();
         // A holon upload reprojects the coarse support; every brick reads the
         // one relation, so this is a single dirty generation, not a second
         // shadow/GI/aperture sync.
@@ -18838,37 +18838,48 @@ fn build_architecture_bvh(
                 }
             } else {
                 // Only bricks whose reachable direct energy changed can move
-                // the field. A static emitter set leaves the GI untouched.
-                // A moved emitter dirties bricks where its direct irradiance
-                // can still exceed 5% of its emitted intensity. Bricks below
-                // that floor cannot move the encoded field.
+                // the field. Match emitters as a multiset by position and
+                // intensity: a camera-ranked light order change is the same
+                // static set, not movement. Unmatched entries on either side
+                // are genuinely added/moved/removed sources.
                 let floor = 0.05;
-                for (light_index, light) in active_lights.iter().enumerate() {
-                    let (previous, previous_intensity) = self
-                        .gi_last_lights
-                        .get(light_index)
-                        .copied()
-                        .unwrap_or((light.position, light.intensity));
-                    let moved = previous_intensity != light.intensity
-                        || (0..3)
-                            .any(|axis| (previous[axis] - light.position[axis]).abs() > 1.0e-3);
-                    if !moved {
-                        continue;
+                let mut matched = vec![false; self.gi_last_lights.len()];
+                let mut changed_sources: Vec<([f32; 3], f32)> = Vec::new();
+                for light in &active_lights {
+                    let previous_index = self.gi_last_lights.iter().enumerate().find_map(
+                        |(index, (position, intensity))| {
+                            (!matched[index]
+                                && *intensity == light.intensity
+                                && (0..3).all(|axis| {
+                                    (position[axis] - light.position[axis]).abs() <= 1.0e-3
+                                }))
+                            .then_some(index)
+                        },
+                    );
+                    if let Some(index) = previous_index {
+                        matched[index] = true;
+                    } else {
+                        changed_sources.push((light.position, light.intensity));
                     }
-                    let radius = (light.intensity.max(0.0) / floor - 0.6).max(0.0).sqrt();
+                }
+                for (index, (position, intensity)) in self.gi_last_lights.iter().enumerate() {
+                    if !matched[index] {
+                        changed_sources.push((*position, *intensity));
+                    }
+                }
+                for (position, intensity) in changed_sources {
+                    let radius = (intensity.max(0.0) / floor - 0.6).max(0.0).sqrt();
                     if radius <= 0.0 {
                         continue;
                     }
                     for (index, brick) in self.gi_brick_table.iter().enumerate() {
                         let center =
                             gi_brick_center(*brick, self.gi_dims, scene.room_min, scene.room_max);
-                        let reached = [light.position, previous].iter().any(|source| {
-                            ((center[0] - source[0]).powi(2)
-                                + (center[1] - source[1]).powi(2)
-                                + (center[2] - source[2]).powi(2))
-                            .sqrt()
-                                <= radius
-                        });
+                        let reached = ((center[0] - position[0]).powi(2)
+                            + (center[1] - position[1]).powi(2)
+                            + (center[2] - position[2]).powi(2))
+                        .sqrt()
+                            <= radius;
                         if reached {
                             dirty[index] = 1;
                         }
@@ -25275,6 +25286,118 @@ mod presentation_transport_tests {
         assert_eq!(
             metadata_table.rows().len(),
             MAX_CAPSULES + MAX_SPHERES + MAX_PANELS
+        );
+    }
+}
+
+
+#[cfg(test)]
+mod gi_light_order_tests {
+    use super::*;
+
+    fn headless_device() -> (wgpu::Device, wgpu::Queue) {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("adapter");
+        let features = if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+            wgpu::Features::PIPELINE_CACHE
+        } else {
+            wgpu::Features::empty()
+        };
+        let limits = adapter.limits();
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("dzog gi light order test"),
+            required_features: features,
+            required_limits: limits,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device")
+    }
+
+    #[test]
+    fn reordered_static_lights_do_not_dirty_gi() {
+        let (device, queue) = headless_device();
+        let mut renderer = RoomRenderer::new_sparse(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            [8, 8, 8],
+            [4, 4, 4],
+            [4, 4, 4],
+            [4, 4, 4],
+        )
+        .expect("renderer");
+        let light = |x: f32, z: f32, intensity: f32| RoomLight {
+            position: [x, 6.0, z],
+            color: [1.0; 3],
+            intensity,
+            radius: 0.2,
+            direction: [0.0; 3],
+            outer_cos: -1.0,
+            inner_cos: -1.0,
+            shadows: true,
+            caustics: false,
+            room: 0,
+        };
+        let mut scene = RoomScene {
+            residual: None,
+            observed: None,
+            camera: RoomCamera {
+                position: [8.0, 6.0, 12.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 50.0,
+            },
+            room_min: [0.0, 0.0, 0.0],
+            room_max: [16.0, 12.0, 24.0],
+            lights: vec![light(8.0, 12.0, 20.0), light(8.0, 13.0, 18.0)],
+            panels: Vec::new(),
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: RoomOptions::default(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![([0.0, 0.0, 0.0], [16.0, 12.0, 24.0])],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog gi light order target"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        renderer.update(&queue, &scene).expect("first update");
+        renderer.render(&device, &queue, &view, 64, 64, &scene).expect("first render");
+        assert!(!renderer.gi_brick_table.is_empty(), "sparse GI bricks exist");
+        scene.lights.reverse();
+        renderer.update(&queue, &scene).expect("second update");
+        renderer.render(&device, &queue, &view, 64, 64, &scene).expect("second render");
+        assert!(
+            !renderer.field_any_dirty,
+            "reordered static lights must not dirty the GI field"
         );
     }
 }
