@@ -517,12 +517,26 @@ contact sign, seam, memory and controls.
       `observed_level` tests pass; `dzog-gen --observe-rooms` on Raptor 2D
       now yields **2 room themes / 10 materials** (0.15 s) instead of the
       previous single-region/zero-contact refusal.
+    - Spatial place observer slice: `observe_world_with_observer` now assigns
+      valid frames and evidence views/features to whole-video spatial places
+      from the observer camera pose track (`spatial_place_assignment`), never
+      colour centroids; `attach_observer_support` and
+      `lift_observed_feature_details` consume that spatial view assignment;
+      spatial contacts carry measured camera-transit `TransitionMotor`s and
+      `SeedBiome::from_observed_world` emits measured contact motors (fallback
+      to seed motors only when none are measured). Planar captures with no
+      pose retain the appearance fallback. New
+      `spatial_places_are_pose_driven_not_palette_driven` test proves
+      same-palette/far-place -> 2 regions + measured motor and
+      different-palette/same-place -> 1 region. Observed-level tests 24 pass;
+      `rheo-dzog` 554 tests pass (10.07 s).
     - Remaining X5 (open): feed one observer pose/depth/mask stream across the
-      whole video, replace palette clustering/assignment/feature lifting with
-      spatial place segmentation, derive spatial contacts/portals/dihedral/
-      level/measured motors, dedup material p-sets across places, keep
-      actor/observer separation outside biome geometry, and gate Q2+Wolf+Raptor
-      2D+film with palette-place controls by frozen margins.
+      whole video (replace disjoint scan/evidence frame inputs), remove the
+      no-pose appearance fallback for planar/film captures, derive spatial
+      portals/dihedral/level relations and material p-set sharing, gate
+      Q2+Wolf+Raptor 2D+film with palette-place controls by frozen margins,
+      and keep Q2 RTX/Wolf3D/Doom 2 as the priority demo set (no Doom 2 bundle
+      is present under /mnt/storage/opencode yet).
 - [ ] **X6 — Showcase closure.**
   6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
   Rheo visual review + whitepaper/ledger update. Targets: exact-start error at

@@ -9,10 +9,11 @@
 //!
 //! The observation is generic and video-only: no game name and no palette role
 //! heuristic. The screen border/overlay band comes from the frame edges; a
-//! frame whose world window is mostly that screen color is a UI/menu card and
-//! is not a world observation. Surviving frames are clustered in temporal
-//! order by the total-variation distance of their spatial wall-band material
-//! p-sets (coarse 4-level RGB quantizer). Each class yields an observed room:
+//! frame whose world window is flat/card/wash is a UI/menu card and is not a
+//! world observation. Surviving frames are assigned to whole-video spatial
+//! places by the observer camera pose track (nearest spatial place, never
+//! colour); planar captures without poses keep the appearance fallback. Each
+//! place yields an observed room:
 //! its modal wall p-set (excluding the global ceiling/floor support p-sets),
 //! a secondary accent p-set, and the floor/ceiling p-sets of its support
 //! bands. Lit colour is normalised to reflectance with the same law the
@@ -30,7 +31,8 @@ use crate::observed_world::{
     MAX_TRACK_SAMPLES, OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact,
     ObservedFeature, ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry,
     ProcessTrack, RegionSupport, SpatialFormStats, SupportSpace, SurfacePatch, TemporalMode,
-    TrackEvent, TrackEventKind, TrackSample, TrackTrajectory, observed_evidence_provenance,
+    TrackEvent, TrackEventKind, TrackSample, TrackTrajectory, TransitionMotor,
+    observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
 use crate::residual_refine::{
@@ -705,6 +707,121 @@ fn kmeans_room_clusters(features: &[Vec<f32>]) -> Vec<Vec<usize>> {
     }
     members.sort_by_key(|m| m.first().copied().unwrap_or(usize::MAX));
     members
+}
+
+/// Whole-video spatial place assignment from observer camera poses. Valid scan
+/// frames map onto the chronological pose track and inherit the place of the
+/// nearest posed view; views themselves are assigned to places by spatial
+/// proximity of their observer centers (never colour). Falls back to planar
+/// appearance clustering only when no observer pose exists.
+fn spatial_place_assignment(
+    valid: &[ValidFrame],
+    views: &[ObserverView],
+) -> Option<(Vec<Vec<usize>>, Vec<usize>)> {
+    if valid.is_empty() || views.is_empty() {
+        return None;
+    }
+    let mut positions: Vec<Option<[f32; 3]>> = vec![None; views.len()];
+    let mut posed = 0usize;
+    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for (index, view) in views.iter().enumerate() {
+        let Some(pose) = view.pose.as_ref() else {
+            continue;
+        };
+        let center = pose.center;
+        if center.iter().all(|v| v.is_finite()) {
+            positions[index] = Some(center);
+            posed += 1;
+            for axis in 0..3 {
+                lo[axis] = lo[axis].min(center[axis]);
+                hi[axis] = hi[axis].max(center[axis]);
+            }
+        }
+    }
+    if posed == 0 {
+        return None;
+    }
+    let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
+        .sqrt();
+    let radius = (diag * 0.12).clamp(0.85, 4.0);
+    let mut centers: Vec<[f32; 3]> = Vec::new();
+    let mut view_place = vec![usize::MAX; views.len()];
+    for (index, position) in positions.iter().enumerate() {
+        let Some(position) = position else {
+            continue;
+        };
+        let mut best = None;
+        let mut best_d2 = f32::INFINITY;
+        for (ci, center) in centers.iter().enumerate() {
+            let d2 = (0..3)
+                .map(|a| (position[a] - center[a]).powi(2))
+                .sum::<f32>();
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best = Some(ci);
+            }
+        }
+        if let Some(ci) = best
+            && best_d2.sqrt() <= radius
+        {
+            view_place[index] = ci;
+        } else {
+            view_place[index] = centers.len();
+            centers.push(*position);
+        }
+    }
+    if centers.is_empty() {
+        return None;
+    }
+    // Fill unposed views from the nearest posed temporal neighbor.
+    for index in 0..views.len() {
+        if view_place[index] != usize::MAX {
+            continue;
+        }
+        let mut best = None;
+        for delta in 1..views.len() {
+            for candidate in [index.checked_sub(delta), Some(index + delta)].into_iter().flatten() {
+                if candidate < views.len() && view_place[candidate] != usize::MAX {
+                    best = Some(view_place[candidate]);
+                    break;
+                }
+            }
+            if best.is_some() {
+                break;
+            }
+        }
+        view_place[index] = best.unwrap_or(0);
+    }
+    let mut groups: Vec<Vec<usize>> = vec![Vec::new(); centers.len()];
+    let last = valid.len().saturating_sub(1);
+    for slot in 0..valid.len() {
+        let view_index = if last == 0 || views.len() <= 1 {
+            0
+        } else {
+            ((slot * (views.len() - 1) + last / 2) / last).min(views.len() - 1)
+        };
+        let place = view_place[view_index];
+        if place < groups.len() {
+            groups[place].push(slot);
+        }
+    }
+    // Drop empty places and reindex view assignment to the retained order.
+    let mut remap = vec![usize::MAX; centers.len()];
+    let mut kept = Vec::new();
+    for (old, group) in groups.into_iter().enumerate() {
+        if group.is_empty() {
+            continue;
+        }
+        remap[old] = kept.len();
+        kept.push(group);
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    for place in &mut view_place {
+        *place = remap.get(*place).copied().filter(|p| *p != usize::MAX).unwrap_or(0);
+    }
+    Some((kept, view_place))
 }
 
 fn add_band(
@@ -2717,11 +2834,63 @@ pub fn observe_world_with_observer(
         .map(|i| global_ceil[*i].mean())
         .unwrap_or([55.0; 3]);
 
-    // Whole-video visual theme clustering over the four-band lifted p-sets.
+    // Whole-video spatial places from the observer pose track; planar-only
+    // captures without poses retain the appearance fallback.
     let feature_list: Vec<Vec<f32>> = valid.iter().map(|item| item.feature.clone()).collect();
-    let mut kept = kmeans_room_clusters(&feature_list);
+    let (mut kept, mut view_regions) = match spatial_place_assignment(&valid, views) {
+        Some((groups, assignment)) => (groups, assignment),
+        None => {
+            let mut groups = kmeans_room_clusters(&feature_list);
+            if groups.len() > MAX_OBSERVED_ROOMS {
+                groups.truncate(MAX_OBSERVED_ROOMS);
+            }
+            let centroids: Vec<Vec<f32>> = groups
+                .iter()
+                .map(|group| {
+                    let mut centroid = vec![0.0f32; feature_list.first().map_or(0, Vec::len)];
+                    for &slot in group {
+                        for (a, v) in centroid.iter_mut().zip(&feature_list[slot]) {
+                            *a += *v;
+                        }
+                    }
+                    let inv = 1.0 / group.len().max(1) as f32;
+                    centroid.iter_mut().for_each(|v| *v *= inv);
+                    centroid
+                })
+                .collect();
+            let assignment: Vec<usize> = views
+                .iter()
+                .map(|view| {
+                    let Some((x0, x1, y0, y1)) = world_bounds(&view.frame) else {
+                        return 0;
+                    };
+                    let feature = coarse_feature(
+                        &view.frame,
+                        x0,
+                        x1,
+                        y0,
+                        y1,
+                        view.mask.as_deref(),
+                    );
+                    centroids
+                        .iter()
+                        .enumerate()
+                        .map(|(i, c)| (i, cluster_distance(&feature, c)))
+                        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+                        .map(|(i, _)| i)
+                        .unwrap_or(0)
+                })
+                .collect();
+            (groups, assignment)
+        }
+    };
     if kept.len() > MAX_OBSERVED_ROOMS {
         kept.truncate(MAX_OBSERVED_ROOMS);
+        for region in &mut view_regions {
+            if *region >= kept.len() {
+                *region = 0;
+            }
+        }
     }
 
     if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
@@ -3361,6 +3530,34 @@ pub fn observe_world_with_observer(
             chronology[valid[slot].index] = room as u16;
         }
     }
+    // Mean observer camera center per spatial region for measured transit
+    // motors along observed contacts.
+    let mut region_cameras: Vec<Vec<[f32; 3]>> = vec![Vec::new(); n_rooms];
+    for (view_index, view) in views.iter().enumerate() {
+        let Some(pose) = view.pose.as_ref() else {
+            continue;
+        };
+        let Some(region) = view_regions.get(view_index).copied() else {
+            continue;
+        };
+        if region < region_cameras.len() && pose.center.iter().all(|v| v.is_finite()) {
+            region_cameras[region].push(pose.center);
+        }
+    }
+    let region_center = |region: usize| -> Option<[f32; 3]> {
+        let cameras = region_cameras.get(region)?;
+        if cameras.is_empty() {
+            return None;
+        }
+        let inv = 1.0 / cameras.len() as f32;
+        let mut center = [0.0f32; 3];
+        for camera in cameras {
+            for axis in 0..3 {
+                center[axis] += camera[axis] * inv;
+            }
+        }
+        Some(center)
+    };
     // Undirected temporal contacts with normalised transition weights.
     let total_transitions: u32 = transitions.iter().flatten().sum();
     let mut world_contacts: Vec<ObservedContact> = Vec::new();
@@ -3370,6 +3567,19 @@ pub fn observe_world_with_observer(
             if pair_transitions > 0 {
                 let weight =
                     (pair_transitions as f32 / total_transitions.max(1) as f32).clamp(0.0, 1.0);
+                let motor = match (region_center(a), region_center(b)) {
+                    (Some(ca), Some(cb)) => {
+                        let translation = [cb[0] - ca[0], cb[1] - ca[1], cb[2] - ca[2]];
+                        (translation.iter().map(|v| v * v).sum::<f32>().sqrt() > 1.0e-4).then_some(
+                            TransitionMotor {
+                                rotor: [1.0, 0.0, 0.0, 0.0],
+                                translation,
+                                scale: 1.0,
+                            },
+                        )
+                    }
+                    _ => None,
+                };
                 world_contacts.push(ObservedContact {
                     a: a as u16,
                     b: b as u16,
@@ -3388,7 +3598,7 @@ pub fn observe_world_with_observer(
                         },
                         dihedral: None,
                         level_delta: None,
-                        motor: None,
+                        motor,
                         confidence: weight,
                         provenance: observed_evidence_provenance(),
                     }),
@@ -3581,7 +3791,7 @@ pub fn observe_world_with_observer(
         provenance: Origin::Observed,
         residual: None,
     };
-    attach_observer_support(&mut world, &room_centroids, views);
+    attach_observer_support(&mut world, &view_regions, views);
     let holdout_targets = if material_holdout.len() == world.materials.len() {
         Some(material_holdout.as_slice())
     } else {
@@ -3597,17 +3807,17 @@ pub fn observe_world_with_observer(
             ..ResidualConfig::default()
         },
     )?;
-    lift_observed_feature_details(&mut world, &feature_meta, &room_centroids, views);
+    lift_observed_feature_details(&mut world, &feature_meta, &view_regions, views);
     world.validate()?;
     Ok(world)
 }
 
 fn attach_observer_support(
     world: &mut ObservedWorld,
-    room_centroids: &[Vec<f32>],
+    view_regions: &[usize],
     views: &[ObserverView],
 ) {
-    if views.is_empty() || world.regions.is_empty() || room_centroids.len() != world.regions.len() {
+    if views.is_empty() || world.regions.is_empty() || view_regions.len() != views.len() {
         return;
     }
     let region_count = world.regions.len();
@@ -3615,7 +3825,7 @@ fn attach_observer_support(
         .map(|_| [Vec::new(), Vec::new(), Vec::new()])
         .collect();
     let mut camera_centers: Vec<Vec<[f64; 3]>> = vec![Vec::new(); region_count];
-    for view in views {
+    for (view_index, view) in views.iter().enumerate() {
         let (Some(pose), Some(depth)) = (view.pose, view.depth.as_ref()) else {
             continue;
         };
@@ -3655,15 +3865,12 @@ fn attach_observer_support(
             continue;
         };
         let mask = view.mask.as_deref();
-        let feature = coarse_feature(&view.frame, x0, x1, y0, y1, mask);
-        let Some((region_index, _)) = room_centroids
-            .iter()
-            .enumerate()
-            .map(|(index, centroid)| (index, cluster_distance(&feature, centroid)))
-            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
-        else {
+        let Some(&region_index) = view_regions.get(view_index) else {
             continue;
         };
+        if region_index >= region_count {
+            continue;
+        }
         let h = y1 - y0;
         let ceil_max = y0 + (h * 10) / 100;
         let wall_y0 = y0 + (h * 30) / 100;
@@ -3965,18 +4172,18 @@ fn symmetric_eigen_3x3(mut a: [[f64; 3]; 3]) -> ([f64; 3], [[f64; 3]; 3]) {
 fn lift_observed_feature_details(
     world: &mut ObservedWorld,
     drafts: &[FeatureDraft],
-    room_centroids: &[Vec<f32>],
+    view_regions: &[usize],
     views: &[ObserverView],
 ) {
     if views.is_empty()
         || drafts.len() != world.features.len()
         || world.regions.is_empty()
-        || room_centroids.len() != world.regions.len()
+        || view_regions.len() != views.len()
     {
         return;
     }
     let mut samples: Vec<Vec<([f32; 3], f32)>> = vec![Vec::new(); world.features.len()];
-    for view in views {
+    for (view_index, view) in views.iter().enumerate() {
         let (Some(pose), Some(depth)) = (view.pose, view.depth.as_ref()) else {
             continue;
         };
@@ -4014,15 +4221,12 @@ fn lift_observed_feature_details(
             continue;
         };
         let mask = view.mask.as_deref();
-        let feature = coarse_feature(&view.frame, x0, x1, y0, y1, mask);
-        let Some((region_index, _)) = room_centroids
-            .iter()
-            .enumerate()
-            .map(|(index, centroid)| (index, cluster_distance(&feature, centroid)))
-            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
-        else {
+        let Some(&region_index) = view_regions.get(view_index) else {
             continue;
         };
+        if region_index >= world.regions.len() {
+            continue;
+        }
         let is_metric = world
             .regions
             .get(region_index)
@@ -5861,4 +6065,68 @@ mod tests {
             fusion_world.features
         );
     }
+    #[test]
+    fn spatial_places_are_pose_driven_not_palette_driven() {
+        let blue = synthetic_room([40, 70, 170], [110, 110, 110], [45, 45, 45]);
+        let red = synthetic_room([170, 40, 30], [110, 110, 110], [45, 45, 45]);
+        let pose_at = |center: [f32; 3]| ObserverViewPose {
+            center,
+            world_to_camera: [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            fx: 200.0,
+            fy: 200.0,
+            cx: 160.0,
+            cy: 100.0,
+        };
+        let far_views = vec![
+            ObserverView {
+                frame: blue.clone(),
+                mask: None,
+                pose: Some(pose_at([0.0, 0.0, 0.0])),
+                depth: None,
+            },
+            ObserverView {
+                frame: blue.clone(),
+                mask: None,
+                pose: Some(pose_at([8.0, 0.0, 0.0])),
+                depth: None,
+            },
+        ];
+        let far_world = observe_world_with_observer(
+            &[blue.clone(), blue.clone()],
+            &[None, None],
+            &far_views,
+        )
+        .expect("far spatial world");
+        assert_eq!(far_world.regions.len(), 2, "same palette in two places stays two places");
+        assert_eq!(far_world.contacts.len(), 1);
+        assert!(
+            far_world.contacts[0]
+                .relation
+                .and_then(|relation| relation.motor)
+                .is_some(),
+            "spatial contact carries a measured camera transit motor"
+        );
+        let same_pose_views = vec![
+            ObserverView {
+                frame: blue.clone(),
+                mask: None,
+                pose: Some(pose_at([0.0, 0.0, 0.0])),
+                depth: None,
+            },
+            ObserverView {
+                frame: red.clone(),
+                mask: None,
+                pose: Some(pose_at([0.0, 0.0, 0.0])),
+                depth: None,
+            },
+        ];
+        let same_world = observe_world_with_observer(
+            &[blue, red],
+            &[None, None],
+            &same_pose_views,
+        )
+        .expect("same-place world");
+        assert_eq!(same_world.regions.len(), 1, "palette change in one place stays one place");
+    }
+
 }

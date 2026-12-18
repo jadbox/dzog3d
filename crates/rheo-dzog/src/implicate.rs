@@ -1168,17 +1168,36 @@ impl SeedBiome {
         let motors = if regions.is_empty() {
             Vec::new()
         } else {
-            seed.motors
+            let measured: Vec<BiomeMotor> = world
+                .contacts
                 .iter()
-                .map(|motor| BiomeMotor {
-                    region: 0,
-                    rotor: motor.rotor,
-                    translation: motor.translation,
-                    weight: motor.weight,
-                    scale: motor.scale,
-                    provenance: Origin::Observed,
+                .filter_map(|contact| {
+                    let motor = contact.relation?.motor?;
+                    Some(BiomeMotor {
+                        region: contact.a,
+                        rotor: motor.rotor,
+                        translation: motor.translation,
+                        weight: contact.weight.max(1.0e-4),
+                        scale: 1,
+                        provenance: Origin::Observed,
+                    })
                 })
-                .collect()
+                .collect();
+            if measured.is_empty() {
+                seed.motors
+                    .iter()
+                    .map(|motor| BiomeMotor {
+                        region: 0,
+                        rotor: motor.rotor,
+                        translation: motor.translation,
+                        weight: motor.weight,
+                        scale: motor.scale,
+                        provenance: Origin::Observed,
+                    })
+                    .collect()
+            } else {
+                measured
+            }
         };
         let objects = world
             .features
