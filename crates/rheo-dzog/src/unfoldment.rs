@@ -9373,7 +9373,15 @@ pub fn region_complex_plan_for_frame(
         }
     }
     for list in &mut children {
-        list.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+        // Follow the strongest observed contact relation first (C_ij weight),
+        // tie-broken deterministically by edge index and region id.
+        list.sort_by(|a, b| {
+            drafts[b.0]
+                .weight
+                .total_cmp(&drafts[a.0].weight)
+                .then_with(|| a.0.cmp(&b.0))
+                .then_with(|| a.1.cmp(&b.1))
+        });
     }
     roots.sort_by_key(|region| if *region == 0 { (0usize, 0usize) } else { (1usize, *region) });
     let mut preorder: Vec<usize> = Vec::with_capacity(n);
@@ -12254,10 +12262,16 @@ fn route_path_steps(
         }
     }
     for list in &mut children {
+        // Match the plan's preorder law: traverse strongest observed contact
+        // relation (C_ij weight) first, tie-broken by edge id and node id.
         list.sort_by(|a, b| {
             let edge_a = plan.nodes[*a].parent_edge.unwrap_or(usize::MAX);
             let edge_b = plan.nodes[*b].parent_edge.unwrap_or(usize::MAX);
-            edge_a.cmp(&edge_b).then_with(|| a.cmp(b))
+            let w_a = plan.edges.get(edge_a).map_or(0.0, |e| e.weight);
+            let w_b = plan.edges.get(edge_b).map_or(0.0, |e| e.weight);
+            w_b.total_cmp(&w_a)
+                .then_with(|| edge_a.cmp(&edge_b))
+                .then_with(|| a.cmp(b))
         });
     }
     roots.sort_by_key(|id| if *id == plan.root { (0usize, *id) } else { (1usize, *id) });
@@ -19097,6 +19111,32 @@ mod tests {
                 }),
                 "tree edge must be an observed contact: {pair:?}"
             );
+        }
+        let path = route_path_steps(&plan, &frame);
+        assert!(path.len() >= 2, "route path must include at least root and child");
+        // Verify route and preorder both traverse stronger C_ij contacts first
+        // (checking first visit to each child, ignoring backtrack returns).
+        for parent_id in 0..plan.nodes.len() {
+            let mut seen = std::collections::HashSet::new();
+            let child_weights: Vec<f32> = path
+                .iter()
+                .filter(|step| {
+                    plan.nodes
+                        .get(step.node)
+                        .and_then(|node| node.parent)
+                        == Some(parent_id)
+                        && seen.insert(step.node)
+                })
+                .filter_map(|step| step.via_edge)
+                .filter_map(|edge_id| plan.edges.get(edge_id))
+                .map(|edge| edge.weight)
+                .collect();
+            for pair in child_weights.windows(2) {
+                assert!(
+                    pair[0] + 1.0e-6 >= pair[1],
+                    "node {parent_id} children must follow descending contact weight: {child_weights:?}"
+                );
+            }
         }
         let walk = route_walk_path(&seed, options, origin, high);
         assert!(walk.len() >= 5);

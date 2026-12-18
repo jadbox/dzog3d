@@ -48,7 +48,7 @@ DEFAULT_Q2 = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")
 DEFAULT_WOLF = Path("/mnt/storage/opencode/wolf_1280c/wolf3d_1280.lvl")
 def default_q2_clip() -> Path:
     """Canonical Q2 6 s clip pinned to the current fixed-evidence world."""
-    return ROOT / "out" / "1362_x6_q2_sky_noghost_6s.mp4"
+    return ROOT / "out" / "1363_x6_q2_contact_order_6s.mp4"
 
 
 DEFAULT_Q2_CLIP = default_q2_clip()

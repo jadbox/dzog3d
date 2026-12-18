@@ -1145,6 +1145,44 @@ contact sign, seam, memory and controls.
       chronology `0.042`, stale `portal_non_cyclic` `k%3` check on all-zero
       kinds), dark `f93` route-fallback frame, and clean observed-start 6 s
       clip.
+    - **Source-video audit + contact-weight preorder/route fix (2026-12-18):**
+      Direct inspection of `q2_source_sheet.png` and `q2_evidence_sheet.png`
+      showed: (1) all 20 SfM evidence frames are a 4 s snippet with 14/20
+      frames static at the console (`0006..0019`), whereas the full source
+      `sources/quake2_rtx_no_commentary.mp4` is 1,213 s 1280×720 60 fps;
+      (2) `level_frames` / `observed_world` still includes UI/menu screens
+      (`r0` `f170` `LOAD GAME`, `f299` `QUAKE 2` pause menu); (3) `plan.
+      lamp_material` picks `seed.materials[0]` (grey console material); and
+      (4) `region_complex_plan_for_frame` and `route_path_steps` sorted tree
+      children by `(edge_index, region_id)`, sending the 6 s route into weak
+      blue-grey side rooms (`r0->r1 (w=0.111)->r6->r5->r10`, 23.7% of video)
+      while burying the dominant warm amber/brass/rust-orange rooms
+      (`r2` 33.5%, `r4` 12.6%, `r3` 10.7%, `r8` 8.4% = 65.1% of video) at
+      `k=7..10`. Sorting both by descending `C_ij` edge weight (`drafts[edge].
+      weight`, deterministic tie-break) routes `r0->r2->r4->r8` (plus unit
+      assertion in
+      `region_complex_route_covers_branches_levels_and_walk_without_teleport`).
+      Rebuilt `world_build/q2_x6_f6w_probe` + canonical `q2rtx_1280.lvl`
+      (`90585948030e…`), pinned `out/1363_x6_q2_contact_order_6s.mp4`
+      (`d6b107154305…`). `heldout_truth_gate.py`: `pass=True`, Q2
+      **0.1793** (`<= 0.20`), Wolf `0.5430`, 2D `0.6463`, `q2_console`
+      fixture margins `+0.0217/+0.0545/+0.0556/+0.1031`.
+      `source_fidelity_gate.py`: `pass=True` (`9.58 s`), Q2 overall
+      **0.7104 -> 0.7368** (all-time high; `+0.2442` vs F0.2 `0.4926`):
+      `surface 0.6520->0.7132` (`chroma 0.263->0.551`, `hf 0.264->0.404`,
+      `luma 0.509->0.526`, `detail 0.821`, `orientation_bc 0.970`),
+      `objects 0.720->0.736` (`render_density_similarity 0.607->0.673`),
+      `level 0.7610`, Wolf `0.7174`. `render_clip_dark` dropped
+      `0.0280 -> 0.0098` (from `0.0885` in `1361`). `x6_showcase_gate.py`:
+      **4/5 green**; remaining `source_fidelity_target` (`0.7368` vs `0.85`).
+      Note: `out/1363` is still `RHEO_HOLON_START=1` (`route_fallback`,
+      inferred start). Next high-leverage work for the one-project-field
+      infinite world: (a) filter black-background menu/pause frames in
+      `observed_level.rs`; (b) build SfM evidence over a moving multi-room
+      window of `sources/quake2_rtx_no_commentary.mp4` rather than the static
+      console snippet; (c) derive `lamp_material` from measured emissive/
+      high-contrast accent features; (d) close remaining `source_fidelity`
+      gaps and produce an observed-start 6 s clip with clean Rheo review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
