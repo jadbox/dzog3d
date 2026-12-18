@@ -861,6 +861,48 @@ contact sign, seam, memory and controls.
     polish, observed→inferred scene continuity (node 0 observed-owned needs
     datum/frame alignment; `observed_nodes=0`), wall-closeup framing, seed
     control fixture redesign, and held-out/source-fidelity target gaps.
+    Seed-control fixture v2 (2026-12-18, commit `8ebc6b0c`, scripts only):
+    manifest schema `rheo-seed-controls/2` carries per-control `kind`,
+    `ablation`, `eval_env`, `diagnostics`, `check_policy`; all controls evaluate
+    matched/control under `RHEO_HOLON_START=1`; `single_scale` uses the honest
+    combined `--levels 1 --flat-heat` ablation; `observed_only` is a
+    `scope_guard` checked for zero inferred regions, `projection_path ==
+    observed_only`, `seed.observed_only == true`, and non-superiority margin
+    `>= 0`; seed ablations keep frozen `0.01` margin. `heldout_truth_gate.py`
+    validates v2 contracts, keys caches by eval env, and records per-row
+    required margins; `source_fidelity_gate.py` and `truth_closure_gate.py`
+    honor them. Regenerated only `single_scale.*` under
+    `/mnt/storage/opencode/truth_closure/controls/q2_console/`; v1 backup at
+    `backup_x6_seed_controls_v1/`. Q2 bound smoke (`--bind-observer-frame
+    --fit-poses 4 --holdout-poses 4`): matched gap 0.6953; `single_scale`
+    +0.0111 PASS, `observed_only` +0.0297 PASS, but `shuffled_motors` -0.0073
+    and `flat_heat` +0.0094 still fail 0.01; binding remains opt-in. Default
+    full gate re-check running.
+    Sparse GI repeat determinism (2026-12-18, commits `fc76fd19` and
+    `1588e58c`, Rheo assert-red edits):
+    `light_count_changed` now compares `gi_last_lights.len()` to
+    `active_lights.len()`, dirty light comparison matches emitters as a
+    position/intensity multiset (camera-ranked order change is not movement),
+    and sparse GI clears the previous field and runs full `gi_bounces` on
+    `any_dirty` (coarse and fine cascades) so pose history cannot leave a
+    1-LSB residue. GPU witnesses `reordered_static_lights_do_not_dirty_gi`
+    (old fails, new passes) and `changed_light_history_repeats_bit_exact`
+    (old fails, new passes). `rheo-dzog-render` 282 pass; binaries rebuilt.
+    Bound Q2 single-world verify (`x6/repeat_verify3.json`): gap **0.5575408**,
+    `repeat_ok=True`, `repeat_pose_delta=0.0`, all checks pass (22.42 s).
+    Runtime observed-ownership diagnosis: runtime walk floor is `-0.711`
+    (aligned with depth/support); stale bundle diagnostics used default floor
+    `0.079`. At runtime `owned 0/64` (node 0 frac .310 conflict .425; node 1
+    .065/.508; node 13 .037/.307; node 14 .037/.624). Observed carrier is
+    intrinsically fragmented: 283 mixed-material cells emit raw-plane microquads
+    (755 quads), 3819 contact patches form 2656 tiny support rectangles
+    (avg 0.29 m side), 32% of support atoms have fitted normals >60 deg from
+    measured normals, and 1080 feature quads are camera-envelope placed rather
+    than observed anchored; only 1369/4899 quads lie in any node uv rect
+    (1168 also in y). Coherent node-0 ownership needs support-plane mixed-cell
+    sub-rect tiling, carrier/plane-aware conflict counting, and observed-root
+    bounds aligned to the carrier; threshold relaxation alone reproduces the
+    947-quad observed shard cloud. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
