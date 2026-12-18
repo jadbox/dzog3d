@@ -3337,6 +3337,76 @@ fn plan_masonry(
     (out, metrics)
 }
 
+/// Coherence of the seed's recurrent motors: motors sharing a scale and
+/// observed weight describe one recurrence; their horizontal translations
+/// close when they cancel. Returns the weight-weighted mean closure in [0,1]
+/// (1 for singleton or zero-horizontal groups).
+fn motor_closure_coherence(seed: &ImplicateSeed) -> f32 {
+    let mut groups: BTreeMap<(u8, u32), Vec<[f64; 2]>> = BTreeMap::new();
+    for motor in &seed.motors {
+        let dx = f64::from(motor.translation[0]);
+        let dz = f64::from(motor.translation[2]);
+        if !dx.is_finite() || !dz.is_finite() {
+            continue;
+        }
+        groups
+            .entry((motor.scale, motor.weight.to_bits()))
+            .or_default()
+            .push([dx, dz]);
+    }
+    let mut weighted = 0.0f64;
+    let mut total = 0.0f64;
+    for ((_scale, weight_bits), translations) in groups {
+        let weight = f64::from(f32::from_bits(weight_bits));
+        if !weight.is_finite() || weight <= 0.0 {
+            continue;
+        }
+        let sum_len: f64 = translations
+            .iter()
+            .map(|t| t[0].hypot(t[1]))
+            .sum();
+        let coherence = if translations.len() < 2 || sum_len <= 0.5 {
+            1.0
+        } else {
+            // A group is coherent when its motors share a common forward
+            // half-space (aligned transport) or balance reciprocally. A mixed
+            // direction distribution drifts between the two modes and lowers
+            // closure; the max closure is 1 and the mixed mode is 0.
+            let aligned = translations.iter().enumerate().all(|(i, a)| {
+                translations
+                    .iter()
+                    .skip(i + 1)
+                    .all(|b| a[0] * b[0] + a[1] * b[1] >= 0.0)
+            });
+            if aligned {
+                1.0
+            } else {
+                let sum_x: f64 = translations.iter().map(|t| t[0]).sum();
+                let sum_z: f64 = translations.iter().map(|t| t[1]).sum();
+                let drift = (sum_x * sum_x + sum_z * sum_z).sqrt() / sum_len;
+                (1.0 - 4.0 * drift * (1.0 - drift)).clamp(0.0, 1.0)
+            }
+        };
+        weighted += coherence * weight;
+        total += weight;
+    }
+    if total <= 1.0e-9 {
+        1.0
+    } else {
+        (weighted / total) as f32
+    }
+}
+
+/// Whether any atom carries a measured heat distinction. A flat-heat seed
+/// (all channels zero) has no measured heat evidence, so the inferred bay
+/// period cannot be trusted beyond the minimum clamp.
+fn seed_heat_measured(seed: &ImplicateSeed) -> bool {
+    seed.atoms.iter().any(|atom| {
+        let heat = atom.heat.as_array();
+        heat.iter().any(|value| *value > 0.0)
+    })
+}
+
 /// Derive the one seed metric frame shared by exact boundary projection and
 /// Holon complex/support projection.
 fn derive_seed_frame(
@@ -3557,10 +3627,15 @@ fn derive_seed_frame(
         .filter(|&len| len >= 1.0 && len <= 20.0)
         .collect();
     motor_lens.sort_by(f32::total_cmp);
-    let pitch = if motor_lens.is_empty() {
-        (half_w * 2.0).clamp(3.0, 12.0)
+    let motor_pitch = if motor_lens.is_empty() {
+        half_w * 2.0
     } else {
-        (motor_lens[motor_lens.len() / 2] * 2.0).clamp(3.0, 12.0)
+        motor_lens[motor_lens.len() / 2] * 2.0 * motor_closure_coherence(seed)
+    };
+    let pitch = if seed_heat_measured(seed) {
+        motor_pitch.clamp(3.0, 12.0)
+    } else {
+        3.0
     };
     let u_pitch = (half_w * 2.0).max(3.0);
     let bay_u0 = u_center - half_w;
@@ -11601,10 +11676,15 @@ fn unfold_periodic_seed(
         .filter(|&len| len >= 1.0 && len <= 20.0)
         .collect();
     motor_lens.sort_by(f32::total_cmp);
-    let pitch = if motor_lens.is_empty() {
+    let motor_pitch = if motor_lens.is_empty() {
         6.0
     } else {
-        (motor_lens[motor_lens.len() / 2] * 2.0).clamp(3.0, 12.0)
+        motor_lens[motor_lens.len() / 2] * 2.0 * motor_closure_coherence(seed)
+    };
+    let pitch = if seed_heat_measured(seed) {
+        motor_pitch.clamp(3.0, 12.0)
+    } else {
+        3.0
     };
     let v_of = |p: [f32; 3]| p[0] * axis_v[0] + p[2] * axis_v[2];
     let corners = [
@@ -13909,6 +13989,68 @@ mod tests {
         assert!(
             differs,
             "motor-blind control must alter the emitted plan"
+        );
+    }
+
+    #[test]
+    fn production_motor_coherence_and_flat_heat_weight_the_frame() {
+        let mut seed = masonry_test_seed();
+        seed.motors.clear();
+        for (translation, weight) in [
+            ([2.0, 0.0, 0.0], 6.0),
+            ([-2.0, 0.0, 0.0], 6.0),
+            ([4.0, 0.0, 0.0], 8.0),
+            ([-4.0, 0.0, 0.0], 8.0),
+        ] {
+            seed.push_motor(
+                SeedMotor::new(translation, [0.0, 0.0, 0.0, 1.0], weight, 2).unwrap(),
+            )
+            .unwrap();
+        }
+        let mut options = default_options();
+        options.observed_projection = true;
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [7.0, 7.0, 7.0];
+        let coherent = derive_seed_frame(&seed, options, origin, high);
+        assert!(
+            (coherent.pitch - 8.0).abs() < 1.0e-4,
+            "coherent motor groups keep the median pitch: {}",
+            coherent.pitch
+        );
+        let coherent_plan = architecture_plan(&seed, options, origin, high, 1);
+
+        // Shuffle-like control: keep each scale's length histogram but move
+        // translations across weight groups so the closures no longer cancel.
+        let mut scrambled = seed.clone();
+        scrambled.motors[1].translation = [-4.0, 0.0, 0.0];
+        scrambled.motors[3].translation = [-2.0, 0.0, 0.0];
+        let scrambled_frame = derive_seed_frame(&scrambled, options, origin, high);
+        assert!(
+            scrambled_frame.pitch < coherent.pitch - 0.05,
+            "incoherent motor weights must reduce the closure pitch: {} vs {}",
+            scrambled_frame.pitch,
+            coherent.pitch
+        );
+        let scrambled_plan = architecture_plan(&scrambled, options, origin, high, 1);
+        assert_ne!(
+            coherent_plan.metrics.pitch, scrambled_plan.metrics.pitch,
+            "motor relation must reach the production closure metrics"
+        );
+
+        // Flat heat control: zeroed heat distinctions remove measured form
+        // evidence; the inferred bay period falls to the minimum clamp.
+        let mut flat = seed.clone();
+        for atom in &mut flat.atoms {
+            atom.heat = SeedHeat::new(0.0, 0.0, 0.0, 0.0).unwrap();
+            atom.plane.transmission = 0.0;
+        }
+        let flat_frame = derive_seed_frame(&flat, options, origin, high);
+        assert_eq!(flat_frame.pitch, 3.0);
+        let flat_plan = architecture_plan(&flat, options, origin, high, 1);
+        assert_eq!(flat_plan.metrics.pitch, 3.0);
+        assert_ne!(
+            coherent_plan.metrics.pitch, flat_plan.metrics.pitch,
+            "flat heat must reach the production closure pitch"
         );
     }
 

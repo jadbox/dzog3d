@@ -40,7 +40,7 @@
   `466.2 s -> 180.74 s` cold-mixed run; wolf cache hit `15.43 s -> 0.014 s`
   byte-identical. Warmup kept (0 vs 48/90 changes `147k`/`204k` px).
 - **All 11 standard gates pass**; crate tests:
-  `rheo-dzog` 541, `rheo-dzog-render` 277, `dzog-play` 167, `dzog-seed` 50,
+  `rheo-dzog` 542, `rheo-dzog-render` 277, `dzog-play` 167, `dzog-seed` 50,
   `rheo-bundle` 12; `demo3d --fixture` pass (p95 8.52/8.86 ms, 0 px
   base/stream delta; G7b base refreshed); `gpu_cascade_parity` pass
   (`mean_abs 0.000879`, `max_abs 0.015625`); `floor_wall_band_gate.py` green
@@ -74,7 +74,11 @@
   artifact `/mnt/storage/opencode/truth_closure/floor_wall_band.json`. The
   floor-wall accepted-limit row is removed; ontology sweep witnesses
   `166 -> 165` (`gi_limit 1 -> 0`); `demo3d --fixture` baseline refreshed
-  after the intended GI change (163,755 changed px, p95 8.52 ms).
+  after the intended GI change (163,755 changed px, p95 8.52 ms). Clip
+  `out/1331_q2_holon_free_6s.mp4` (`da974ca698be…`, 144 frames, AV1/AAC
+  1280x720 24 fps, luma 23.91–68.14 mean 44.34, delta mean 10.58 / p95 17.26
+  / max 20.74, clip 0%); Rheo before/after review reports the wall-base/junction
+  dark bands reduced with no new halos.
 - Final f8 canonical rebuilds: Q2 unfolded `5a853ca91e3e…` / world
   `4848ead96f2c…` / clip `f0f6e955bd2e…`; Wolf `ca3539550d8b…` /
   `fcca20b65d0a…` / `9709b730b79c…`; 2D holdout `11b264ed4a67…` /
@@ -1228,9 +1232,19 @@ attested measurement.
     `0.3006 -> 0.2824`) while inferred closure stays identical (2979/62
     quads, 3515 forms). Measured weight-group motor closure coherence is
     `1.000 / 1.000 / 0.937` matched vs `0.512 / 0.420 / 0.576` shuffled across
-    scales 1–3; next slice is to make closure coherence and measured heat
-    presence weight production frame pitch/closure, then add control bundles
-    to heldout/intervention gates.
+    scales 1–3; **load-bearing closure landed:** `derive_seed_frame` (and
+    periodic continuation) now multiply median motor pitch by
+    `motor_closure_coherence` (aligned/reciprocal weight groups close at 1;
+    mixed direction groups use `1 - 4d(1-d)`) and require measured heat
+    presence (`seed_heat_measured`, else pitch clamps to `3.0`); unit test
+    `production_motor_coherence_and_flat_heat_weight_the_frame` passes.
+    Production Q2 controls measured: base raw seed reproduces canonical
+    closure `f83ff806…`, route `1c47f19f…`, 128011 regions / 3515 forms /
+    wall thickness `.3745`; shuffled motors give closure `ee5c8da1…`, route
+    `3e1d2c6a…`, 130156 regions / 3575 forms / thickness `.34`; flat heat
+    gives closure `67b5bc9f…`, route `9505d79b…`, 115169 regions / 3339 plans
+    / thickness `.34`. Remaining G4: wire control bundles through
+    heldout/residual/intervention gates and report frozen margins.
 
 ### G-B — Structural one-field ontology: parity, deletion, refinement
 

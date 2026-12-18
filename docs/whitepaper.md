@@ -651,8 +651,18 @@ unbound seed's `source_digest` against the observation evidence and accepts
 `--observed-only` (observed carriers only, config-persisted for player
 reconstruction); `seed audit --json` reports signed matched-vs-control margins
 beside the frozen detail gate. Shuffled motors and flat heat are retained as
-named controls, not pass criteria, until the production observed-projection
-path consumes motor relation and heat values load-bearingly.
+named controls; the production frame now consumes them load-bearingly
+(2026-12-17 G4 progress): `derive_seed_frame` and periodic continuation scale
+the median motor pitch by `motor_closure_coherence` (motors grouped by
+`(scale, weight)`: aligned half-space or balanced reciprocal groups close at
+1; mixed direction groups use `1 - 4 d (1 - d)`), and
+`seed_heat_measured` requires a non-zero heat channel or the pitch clamps to
+`3.0`. On Q2 the raw matched seed keeps canonical closure `f83ff806…`, route
+`1c47f19f…`, 128011 regions / 3515 forms / wall thickness `.3745`; shuffled
+motors change closure to `ee5c8da1…`, route `3e1d2c6a…`, 130156 regions /
+3575 forms / thickness `.34`; flat heat changes closure to `67b5bc9f…`,
+route `9505d79b…`, 115169 regions / 3339 forms / thickness `.34`. Wiring
+control bundles through held-out/residual/intervention gates stays open.
 
 **Generalization (measured).** The same law runs on the 96-view Q2 game bundle
 with no code change: even views give **76,125 atoms / 5.9 MB**; the odd-view
