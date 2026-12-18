@@ -503,6 +503,24 @@ contact sign, seam, memory and controls.
   separation; preserve source variety without palette heuristics; zero-branch
   run on film and 2D; controls reject by frozen margins. **Falsifier:** any
   per-game branch, frame-local palette posing as biome, or controls passing.
+  - Progress (2026-12-18, X5 scouting + 2D border coverage):
+    - Scouting mapped the current palette path in `observed_level.rs`
+      (`ROOM_CLUSTER_BANDS`, `coarse_feature`, `kmeans_room_clusters` also
+      drive region assignment and feature lifting) and the v2 spatial records
+      already available (`RegionSupport`/`SurfacePatch`/`ContactRelation`/
+      `TransitionMotor`/`ObjectDetail`). Q2 is 13 colour clusters / 49 temporal
+      contacts; Wolf 16 / 54; Raptor 2D refused 46/48 frames as border cards,
+      yielding 1 region / 0 contacts.
+    - Removed the border-fraction frame rejection in `observed_level.rs`:
+      persistent screen borders are valid 2D/bounded world content; flat,
+      card/band and colour-wash refusals remain the UI-card guards. All 23
+      `observed_level` tests pass.
+    - Remaining X5 (open): feed one observer pose/depth/mask stream across the
+      whole video, replace palette clustering/assignment/feature lifting with
+      spatial place segmentation, derive spatial contacts/portals/dihedral/
+      level/measured motors, dedup material p-sets across places, keep
+      actor/observer separation outside biome geometry, and gate Q2+Wolf+Raptor
+      2D+film with palette-place controls by frozen margins.
 - [ ] **X6 — Showcase closure.**
   6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
   Rheo visual review + whitepaper/ledger update. Targets: exact-start error at

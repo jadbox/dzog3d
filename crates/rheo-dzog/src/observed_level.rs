@@ -2579,12 +2579,11 @@ pub fn observe_world_with_observer(
             dropped_flat += 1;
             continue;
         }
-        if border.iter().copied().max().unwrap_or(0) >= BORDER_MIN_LUMA
-            && border_fraction(frame, border, x0, x1, y0, y1) > BORDER_FRACTION_LIMIT
-        {
-            dropped_border += 1;
-            continue;
-        }
+        // Persistent screen borders are valid world content for 2D / bounded
+        // views (a framed platformer background is not a UI card). Flat and
+        // card/overlay screens are already refused by the flat, card and wash
+        // laws below; keep the border metric for diagnostics only.
+        let _ = (border, border_fraction(frame, border, x0, x1, y0, y1));
         let metrics = frame_metrics[index].unwrap_or(WorldFrameMetrics {
             modal_share: 0.0,
             modal_luma: 0.0,
