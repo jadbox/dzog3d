@@ -20482,6 +20482,22 @@ mod tests {
     }
 
     #[test]
+    fn micro_terms_band_energy_is_irregular_noise_not_a_periodic_sine() {
+        let shader = room_shader_source();
+        let start = shader.find("fn micro_terms(").expect("micro_terms");
+        let end = shader[start..]
+            .find("\n}\n")
+            .map(|offset| start + offset)
+            .expect("micro_terms end");
+        let body = &shader[start..end];
+        assert!(body.contains("value_noise2("), "band energy must be irregular noise");
+        assert!(
+            !body.contains("sin(dot(s, dir)"),
+            "periodic sine bands read as stripes on large walls"
+        );
+    }
+
+    #[test]
     fn field_chart_gpu_layout_matches_cpu() {
         let module = naga::front::wgsl::parse_str(&room_shader_source()).expect("wgsl");
         let mut found = false;

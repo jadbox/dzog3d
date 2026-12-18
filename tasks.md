@@ -62,6 +62,13 @@
   giant diamond wall panels gone, wall fixtures wall-aligned and compact,
   region 1 lit; residual advisory defects: hard-edged wall shadow/radiance
   patches, column-base bright tiles, brief wall close-ups.
+- **Wall band micro-relief (2026-12-17):** `room.wgsl` `micro_terms` replaces
+  periodic sinusoidal band waves with offset two-octave `value_noise2` terms;
+  footprint fade, band weights and relief normal law are unchanged. Test
+  `micro_terms_band_energy_is_irregular_noise_not_a_periodic_sine` pins it;
+  `demo3d --fixture` `0 px` delta, p95 `8.73 ms`. Rheo before/after pair review
+  confirmed the four sinusoidal wall bands are gone with material detail
+  retained and no new artifacts.
 - **G7b floor-wall GI band (2026-12-17):** blocked GI boundary cells stored
   zero; dense/sparse cascade now fill each blocked cell with the mean incident
   free-neighbour flux using the shared sub-cell boundary transmission, so

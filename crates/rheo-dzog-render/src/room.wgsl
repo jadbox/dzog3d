@@ -4355,11 +4355,17 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
         let w = form.bands[i] / energy_sum;
         let freq = 0.5 * exp2(f32(i));
         let keep = detail_fade(freq * fp_cells);
-        let angle = hash21(vec2<f32>(seed_base + f32(i) * 37.0, 11.0)) * 6.2831853
-            + clamp(form.stats.x, -1.0, 1.0) * 0.75;
-        let dir = vec2<f32>(cos(angle), sin(angle));
-        let phase = hash21(vec2<f32>(seed_base + f32(i) * 53.0, 29.0)) * 6.2831853;
-        wave += w * sin(dot(s, dir) * freq * 6.2831853 + phase) * keep;
+        // Multi-scale irregular noise, not sine bands: periodic stripes cut
+        // across the tile/panel grid and read as banding on large walls.
+        // Two offset octaves carry the measured band energy without a
+        // repeated direction or phase.
+        let offset = vec2<f32>(
+            hash21(vec2<f32>(seed_base + f32(i) * 37.0, 11.0)) * 37.0,
+            hash21(vec2<f32>(seed_base + f32(i) * 53.0, 29.0)) * 41.0,
+        );
+        let coarse = value_noise2(s * freq + offset);
+        let fine = value_noise2(s * freq * 1.93 + offset * 1.7 + vec2<f32>(5.3, 2.1));
+        wave += w * ((coarse * 0.68 + fine * 0.32) * 2.0 - 1.0) * keep;
     }
     let row = floor(s.y);
     let stagger = 0.5 * clamp(form.stats.x, -1.0, 1.0);

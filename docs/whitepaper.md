@@ -1497,6 +1497,14 @@ with a distinct measured frame/inset/bevel profile. Host/play builders still
 translate legacy role/pattern hints into rows; direct play row emission is
 the residual. This is the current material law and supersedes the earlier
 role/Q2 material law descriptions in the historical progression above.
+**Irregular band micro-relief (2026-12-17).**
+`micro_terms` carries the measured four-band energies with offset two-octave
+value noise (`value_noise2`, one scale/offset per band and seed) instead of
+phase-locked sinusoidal waves, and the footprint aperture still fades each
+term before aliasing. Periodic sine bands read as stripes across large walls;
+the noise replacement removes the banding while retaining band-limited
+micro-relief. `room::tests::micro_terms_band_energy_is_irregular_noise_not_a_periodic_sine`
+pins the law; `demo3d --fixture` stays `0 px` delta (`p95 8.73 ms`).
 **Tracked object p-sets and observer processes (2026-12-17, F3.1).**
 `observed_level` replaces colour-bin feature peaks with localized residual
 connected components tracked across frames by bbox IoU/centroid; each track
