@@ -1486,7 +1486,12 @@ plan. A corrected support-walk clip restores the clean observed start at frame
 0 (`out/1350_x6_q2_x5_support_6s.mp4`, speed 0.8 m/s, support authority), but
 its inferred extension leaves the plan coverage (camera at x `-1.44` while the
 scan seed starts at x `1.83`), producing a grey/black void and hard seams at
-t=3 s; X6 stays open on plan/envelope coverage and support-path alignment.
+t=3 s. Support now derives the pack floor datum from the modal lowest solid
+cell per column (fixing the 0.079 m seed-floor vs -0.711 m measured-floor
+mismatch) and marks ground only on actual floor footprint cells; the
+re-rendered support walk stays inside the plan with a clean observed start,
+but Rheo still flags residual floating dark patches/seams at t=3 s, so X6
+stays open.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle

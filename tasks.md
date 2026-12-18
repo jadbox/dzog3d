@@ -751,6 +751,24 @@ contact sign, seam, memory and controls.
     sit in the progression envelope. Source-fidelity probe on `1350`: Q2
     overall 0.540614 (level 0.458553, surface 0.576534, objects 0.594444;
     only heldout probe-bundle binding fails).
+    Support floor/ground-footprint fix (2026-12-18, Rheo MCP edit + test,
+    commit `79e4a8cd`): `apply_holon_support` now derives the pack floor
+    datum from the modal lowest solid cell per column (headroom band relative
+    to the pack floor, fixing the 0.079 vs -0.711 m seed/depth floor
+    mismatch) and marks `ground` only on cells whose column has actual floor
+    cells, eliminating fake ground in the unplanned gap. Regression test
+    `holon_support_uses_pack_floor_and_keeps_gap_unwalkable` fails old and
+    passes new; Rheo `apply_holon_support` review exact. Re-rendered support
+    clip (`RHEO_WALK_SPEED=0.8`, 38.24 s, support authority, path 11.25 m,
+    4.8 m traversed, moved 4.38 m, exposure 0.16423):
+    `out/1352_x6_q2_x5_support_6s.mp4` (`9434a6aaeaf8...`) + sheet
+    `out/1353_x6_q2_x5_support_sheet.png`. Rheo t=0: **clean** observed start;
+    t=3: **critical defects present** remaining (floating dark wall patch,
+    vertical seam/pillar clipping, floor perspective seams). Source-fidelity
+    probe on `1352`: Q2 overall 0.590420 (level 0.458553, surface 0.652811,
+    objects 0.671476; only heldout probe-bundle binding fails). X6 remains
+    open on residual inferred-closure seams/floating patches and seed-control
+    fixture redesign.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
