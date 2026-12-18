@@ -920,7 +920,10 @@ contact sign, seam, memory and controls.
     quads; 689 observed contact quads kept, node 0 still owned) renders the same
     dark slab/blocks (`/tmp/opencode/x6/nofeat_tile_pose`), proving the slabs
     are contact tiling itself, not unanchored feature boxes; fully reverted and
-    binaries rebuilt. X6 remains open.
+    binaries rebuilt. Reducing observed free-slot clearance `0.38 -> 0.08 m`
+    with the same probe adds only 110 inferred fill quads and leaves the tiled
+    render visually unchanged (`/tmp/opencode/x6/clear08_pose`); also reverted.
+    X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
