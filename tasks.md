@@ -572,13 +572,19 @@ contact sign, seam, memory and controls.
   observed-depth floor, held-out composite gap Q2 `≤0.20` (from `0.6088`),
   source fidelity `≥0.85` (from `0.6050`), seam/contact/memory green. No
   fidelity claim from screenshots alone.
-  - Progress (2026-12-18, showcase gate scaffold): `scripts/x6_showcase_gate.py`
-    aggregates X3/X4/X5 artifacts and measures the remaining X6 target gaps:
-    Q2 held-out composite gap **0.60875** (target `≤0.20`) and source fidelity
-    overall **0.605038** (target `≥0.85`) are the blocking targets; X3/X4/X5
-    gates are green, and a 6 s showcase clip/sheet/Rheo review still needs to
-    be built after the fidelity gains. Report
-    `/mnt/storage/opencode/truth_closure/x6_showcase.json`. X6 remains open.
+  - Progress (2026-12-18, showcase gate scaffold + current-clip review):
+    `scripts/x6_showcase_gate.py` aggregates X3/X4/X5 artifacts and measures
+    the blocking X6 target gaps: Q2 held-out composite gap **0.60875** (target
+    `≤0.20`) and source fidelity overall **0.605038** (target `≥0.85`). X3/X4/X5
+    gates are green. A source/render contact sheet from the latest existing
+    6 s clip (`out/1332_q2_holon_free_6s.mp4`, pre-X5) was produced at
+    `out/1334_x6_q2_showcase_sheet.png` + pair `out/1334_x6_q2_pair_t3.png`;
+    Rheo `inspect_media` on the render frame flags **critical defects**
+    (hard-edged floating grey rectangles on the background wall, column tile
+    seams), so that clip cannot be the X6 showcase. Report
+    `/mnt/storage/opencode/truth_closure/x6_showcase.json`. X6 remains open
+    pending fidelity gains and a fresh 6 s free-roam clip/contact sheet/Rheo
+    clean review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
