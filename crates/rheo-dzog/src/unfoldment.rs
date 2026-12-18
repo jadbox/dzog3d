@@ -4747,6 +4747,93 @@ fn support_aperture_cells(
     cells
 }
 
+/// One atom-local observed microquad on the atom's measured plane. Used for
+/// residual atoms and for mixed-material support cells that cannot share one
+/// coincident quads-per-material row without z-fighting.
+fn observed_atom_microquad(
+    seed: &ImplicateSeed,
+    atom_index: usize,
+    half: f32,
+) -> Option<ArchQuad> {
+    let atom = seed.atoms.get(atom_index)?;
+    let material_record = seed.materials.get(atom.material as usize)?;
+    let n = atom.plane.normal;
+    let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+    if nlen <= 1.0e-6 || !nlen.is_finite() {
+        return None;
+    }
+    let normal = [n[0] / nlen, n[1] / nlen, n[2] / nlen];
+    let helper = if normal[1].abs() < 0.8 {
+        [0.0, 1.0, 0.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let mut u = [
+        normal[1] * helper[2] - normal[2] * helper[1],
+        normal[2] * helper[0] - normal[0] * helper[2],
+        normal[0] * helper[1] - normal[1] * helper[0],
+    ];
+    let ulen = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
+    if ulen <= 1.0e-6 {
+        return None;
+    }
+    u = [u[0] / ulen, u[1] / ulen, u[2] / ulen];
+    let v = [
+        normal[1] * u[2] - normal[2] * u[1],
+        normal[2] * u[0] - normal[0] * u[2],
+        normal[0] * u[1] - normal[1] * u[0],
+    ];
+    let corner = |cu: f32, cv: f32| -> [f32; 3] {
+        [
+            atom.position[0] + u[0] * cu + v[0] * cv,
+            atom.position[1] + u[1] * cu + v[1] * cv,
+            atom.position[2] + u[2] * cu + v[2] * cv,
+        ]
+    };
+    let corners = oriented_quad(
+        [
+            corner(-half, -half),
+            corner(half, -half),
+            corner(half, half),
+            corner(-half, half),
+        ],
+        normal,
+    );
+    let role = if normal[1] > 0.65 {
+        1
+    } else if normal[1] < -0.65 {
+        3
+    } else {
+        10
+    };
+    let provenance = ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
+    let surface = arch_surface_form(
+        atom.material,
+        role,
+        material_record.form,
+        None,
+        material_record.albedo,
+        material_record.roughness,
+        0.0,
+        0.0,
+        0.0,
+        provenance,
+    );
+    Some(ArchQuad {
+        corners,
+        normal,
+        color: surface.albedo,
+        emission: surface.emission,
+        role,
+        material: atom.material,
+        roughness: surface.roughness,
+        metallic: surface.metallic,
+        form_scale: surface.form_scale,
+        form: surface.form,
+        provenance: surface.provenance,
+    })
+}
+
 /// Consolidate overlapping near-coplanar observed supports by pruning the
 /// smaller neighbour onto the dominant plane (or a joint refit when cheaper),
 /// spending only residual atoms allowed by the observed residual budget. The
@@ -5068,6 +5155,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
     };
     let mut covered = HashSet::new();
     let mut out: Vec<ArchQuad> = Vec::new();
+    let mut mixed_cell_atoms: Vec<usize> = Vec::new();
     for support in &supports {
         // Count unclaimed atoms for this support before tiling; mixed closure
         // keeps only supports with substantial observed-atom backing.
@@ -5210,7 +5298,8 @@ fn observed_planar_surface_projection_plan_with_threshold(
             }
         } else {
             let mut union_cells: BTreeSet<(i32, i32)> = BTreeSet::new();
-            let mut cell_materials: BTreeMap<(i32, i32), Vec<u16>> = BTreeMap::new();
+            let mut cell_materials: BTreeMap<(i32, i32), BTreeSet<u16>> = BTreeMap::new();
+            let mut cell_atoms: BTreeMap<(i32, i32), Vec<usize>> = BTreeMap::new();
             let mut material_counts: BTreeMap<u16, usize> = BTreeMap::new();
             for atom_index in proposed {
                 if !covered.insert(atom_index) {
@@ -5233,7 +5322,31 @@ fn observed_planar_surface_projection_plan_with_threshold(
                     .or_default()
                     .insert(ci);
                 union_cells.insert((ci, cj));
-                cell_materials.entry((ci, cj)).or_default().push(atom.material);
+                cell_materials.entry((ci, cj)).or_default().insert(atom.material);
+                cell_atoms.entry((ci, cj)).or_default().push(atom_index);
+            }
+            // A cell carrying multiple materials cannot emit one coincident
+            // quad per material row (exact coplanar z-fighting). Keep the cell
+            // occupied for gap closing, remove it from material tiling, and
+            // emit atom-local microquads on each atom's measured plane.
+            let mixed_cells: BTreeSet<(i32, i32)> = cell_materials
+                .iter()
+                .filter(|(_, materials)| materials.len() > 1)
+                .map(|(cell, _)| *cell)
+                .collect();
+            if !mixed_cells.is_empty() {
+                for cell in &mixed_cells {
+                    if let Some(atoms) = cell_atoms.get(cell) {
+                        mixed_cell_atoms.extend(atoms.iter().copied());
+                    }
+                }
+                for rowmap in rows.values_mut() {
+                    for (cj, cols) in rowmap.iter_mut() {
+                        cols.retain(|ci| !mixed_cells.contains(&(*ci, *cj)));
+                    }
+                    rowmap.retain(|_, cols| !cols.is_empty());
+                }
+                rows.retain(|_, rowmap| !rowmap.is_empty());
             }
             if OBSERVED_SURFACE_CLOSE_1_CELL_GAPS {
                 let aperture_cells = support_aperture_cells(
@@ -5407,95 +5520,24 @@ fn observed_planar_surface_projection_plan_with_threshold(
         .copied()
         .filter(|index| !covered.contains(index))
         .collect();
-    let support_quads = out.len();
     let half = (scale * OBSERVED_RESIDUAL_QUAD_HALF_SCALE).max(1.0e-3);
+    let mut support_microquads = 0usize;
+    let mixed_unique: BTreeSet<usize> = mixed_cell_atoms.into_iter().collect();
+    for &atom_index in &mixed_unique {
+        if let Some(quad) = observed_atom_microquad(seed, atom_index, half) {
+            out.push(quad);
+            support_microquads += 1;
+        }
+    }
+    let support_quads = out.len();
     let mut residual_quads = 0usize;
     for &atom_index in &residual {
-        let atom = &seed.atoms[atom_index];
-        let Some(material_record) = seed.materials.get(atom.material as usize) else {
-            continue;
-        };
-        let n = atom.plane.normal;
-        let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if nlen <= 1.0e-6 || !nlen.is_finite() {
-            continue;
+        if let Some(quad) = observed_atom_microquad(seed, atom_index, half) {
+            out.push(quad);
+            residual_quads += 1;
         }
-        let normal = [n[0] / nlen, n[1] / nlen, n[2] / nlen];
-        let helper = if normal[1].abs() < 0.8 {
-            [0.0, 1.0, 0.0]
-        } else {
-            [1.0, 0.0, 0.0]
-        };
-        let mut u = [
-            normal[1] * helper[2] - normal[2] * helper[1],
-            normal[2] * helper[0] - normal[0] * helper[2],
-            normal[0] * helper[1] - normal[1] * helper[0],
-        ];
-        let ulen = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
-        if ulen <= 1.0e-6 {
-            continue;
-        }
-        u = [u[0] / ulen, u[1] / ulen, u[2] / ulen];
-        let v = [
-            normal[1] * u[2] - normal[2] * u[1],
-            normal[2] * u[0] - normal[0] * u[2],
-            normal[0] * u[1] - normal[1] * u[0],
-        ];
-        let corner = |cu: f32, cv: f32| -> [f32; 3] {
-            [
-                atom.position[0] + u[0] * cu + v[0] * cv,
-                atom.position[1] + u[1] * cu + v[1] * cv,
-                atom.position[2] + u[2] * cu + v[2] * cv,
-            ]
-        };
-        let corners = oriented_quad(
-            [
-                corner(-half, -half),
-                corner(half, -half),
-                corner(half, half),
-                corner(-half, half),
-            ],
-            normal,
-        );
-        let role = if normal[1] > 0.65 {
-            1
-        } else if normal[1] < -0.65 {
-            3
-        } else {
-            10
-        };
-        let provenance = ProvenanceRecord::new(
-            Origin::Observed,
-            ProducerRelation::SeedContact,
-            1,
-        );
-        let surface = arch_surface_form(
-            atom.material,
-            role,
-            material_record.form,
-            None,
-            material_record.albedo,
-            material_record.roughness,
-            0.0,
-            0.0,
-            0.0,
-            provenance,
-        );
-        out.push(ArchQuad {
-            corners,
-            normal,
-            color: surface.albedo,
-            emission: surface.emission,
-            role,
-            material: atom.material,
-            roughness: surface.roughness,
-            metallic: surface.metallic,
-            form_scale: surface.form_scale,
-            form: surface.form,
-            provenance: surface.provenance,
-        });
-        residual_quads += 1;
     }
+    let _ = support_microquads;
     let observed_atoms = atom_indices.len();
     if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
         eprintln!(
@@ -16603,6 +16645,73 @@ mod tests {
         let parity = observed_projection_gate(&seed, &plan.quads).unwrap();
         assert_eq!(parity.observed_atoms, fine);
         assert_eq!(parity.covered_atoms, fine);
+    }
+
+    #[test]
+    fn observed_mixed_material_cell_does_not_emit_coincident_duplicate_quads() {
+        let bounds = SeedBounds::new([-1.0; 3], [2.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [14u8; 32]).unwrap();
+        let mut materials = Vec::new();
+        for index in 0..2 {
+            materials.push(
+                seed.push_material(SeedMaterial {
+                    albedo: if index == 0 {
+                        [0.5, 0.5, 0.5]
+                    } else {
+                        [0.6, 0.3, 0.2]
+                    },
+                    roughness: 0.7,
+                    form: 1,
+                    weight: 1.0,
+                })
+                .unwrap(),
+            );
+        }
+        // Ten atoms inside one 0.1875 m support cell on one plane, alternating
+        // materials: old tiling emitted two coincident full-cell quads.
+        for index in 0..10 {
+            let x = 0.05 + 0.004 * index as f32;
+            let z = 0.05 + 0.004 * ((index * 3) % 10) as f32;
+            seed.push_atom(SeedAtom {
+                position: [x, 0.001, z],
+                plane: SeedPlane::new([0.0, 1.0, 0.0], -0.001, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material: materials[index % 2],
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.01,
+            })
+            .unwrap();
+        }
+        let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert_eq!(plan.residual_atoms, 0);
+        let parity = observed_projection_gate(&seed, &plan.quads).unwrap();
+        assert_eq!(parity.observed_atoms, 10);
+        assert_eq!(parity.covered_atoms, 10);
+        let mut coincident_cross_material = 0usize;
+        for (i, a) in plan.quads.iter().enumerate() {
+            for b in &plan.quads[i + 1..] {
+                if a.material == b.material {
+                    continue;
+                }
+                if a.normal == b.normal
+                    && a.corners
+                        .iter()
+                        .zip(b.corners.iter())
+                        .all(|(pa, pb)| {
+                            (0..3).all(|axis| (pa[axis] - pb[axis]).abs() <= 1.0e-4)
+                        })
+                {
+                    coincident_cross_material += 1;
+                }
+            }
+        }
+        assert_eq!(
+            coincident_cross_material, 0,
+            "mixed-material cell emitted coincident quads on one plane"
+        );
     }
 
     #[test]

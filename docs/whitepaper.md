@@ -1171,7 +1171,10 @@ cells retain material-matched coverage. Only fine (`scale = 0`) observed atoms
 are visible surfaces; coarse atoms belong to the motor grammar and stay out of
 the observed contact carrier. Overlapping near-coplanar supports consolidate
 onto the dominant or joint refit plane, spending only the residual-atom budget
-allowed by `OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION`. Observed material identity is carried
+allowed by `OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION`. A support cell carrying
+more than one material never emits coincident per-material quads: it remains
+occupied for gap closing, leaves material-row tiling, and its atoms emit
+atom-local observed microquads on their measured planes. Observed material identity is carried
 through triangulation and resolves the field atlas tile by seed material
 index; observed carriers compile measured material p-sets (albedo, spatial
 form, optics, coverage, confidence) directly rather than through descriptor

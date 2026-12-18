@@ -317,6 +317,34 @@ contact sign, seam, memory and controls.
       39/39 (0.58 s cached); all 11 `qa.py gates` pass (64.99 s);
       `observed_start_gate.py` pass (identity 0.000, projection 3.246,
       no-witness 0.321, closure 55.680; 81.70 s).
+  - Progress (2026-12-18, exact mixed-material duplicate-quad fix):
+    - Root cause found: support cells containing >1 material were inserted
+      into every material row and emitted **877 exact coincident full-cell
+      quads** (same plane, same corners, different material) — 7.9% of covered
+      pose-0 pixels. Fixed by keeping mixed cells occupied for gap closing but
+      removing them from material-row tiling and emitting atom-local
+      microquads on each atom's measured plane (`observed_atom_microquad`).
+      Q2: residual unchanged `1149/23281 = 0.04935` (within 5%); contact
+      patches `8791 → 10544`; `surface_quads 12602`; support area
+      `719.31/1321.94 m²`; max quad `2.04`; coherent true. Wolf unchanged
+      (`surface_quads 1903`). Test
+      `observed_mixed_material_cell_does_not_emit_coincident_duplicate_quads`.
+    - Final 4-pose probe (`/tmp/opencode/x2/probe_final2.mp4`,
+      `/mnt/storage/opencode/truth_closure/observed_contact_probe/mixedcell/f01..04.png`,
+      49.97 s): luma `17.8 / 35.5 / 71.9 / 46.3`; Rheo pair review: z-fighting
+      on blue pose-1 surfaces eliminated, no new holes or artifacts; verdict
+      `usable with defects` (remaining observed-support shard mosaic, not
+      z-fighting). Local spatial-patch prototypes (subagents) reduced pose-0
+      near-depth overlap 75% (53.9%→16.9% covered) but increased holes
+      (covered pixels 203k→164k) and Rheo still rated critical; spatial cell
+      ownership experiment also worsened pose-1 holes/flicker, so both were
+      not integrated. **X2 remains open** on observed-surface spatial
+      coherence/shards.
+    - Re-verification (profiled): `rheo-dzog` 552 tests pass 9.63 s;
+      `observed_contact_gate.py` 8/8 (89.47 s); `world_diversity_gate.py`
+      39/39 (0.58 s cached); all 11 `qa.py gates` pass (65.46 s);
+      `observed_start_gate.py` pass (identity 0.000, projection 3.246,
+      no-witness 0.321, closure 55.680; 82.10 s).
 - [ ] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and
