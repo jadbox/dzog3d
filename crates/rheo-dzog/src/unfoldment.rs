@@ -6255,6 +6255,7 @@ pub fn observed_projection_gate_with_subspace(
         }
     }
     let mut squared_sum = 0.0f64;
+    let mut normalized_squared_sum = 0.0f64;
     let mut covered = 0usize;
     let mut observed = 0usize;
     for atom in &seed.atoms {
@@ -6322,6 +6323,8 @@ pub fn observed_projection_gate_with_subspace(
         if hit {
             covered += 1;
             squared_sum += (best_distance as f64) * (best_distance as f64);
+            let ratio = (best_distance as f64) / (atom_tol as f64).max(1.0e-9);
+            normalized_squared_sum += ratio * ratio;
         }
     }
     parity.observed_atoms = observed;
@@ -6363,10 +6366,17 @@ pub fn observed_projection_gate_with_subspace(
             parity.covered_atoms, parity.observed_atoms
         ));
     }
-    if parity.plane_rms > plane_tol {
+    let plane_rms_ratio = if covered > 0 {
+        (normalized_squared_sum / covered as f64).sqrt() as f32
+    } else if observed == 0 {
+        0.0
+    } else {
+        f32::INFINITY
+    };
+    if plane_rms_ratio > 1.0 {
         return Err(format!(
-            "observed projection plane rms {:.4} m exceeds {:.4} m",
-            parity.plane_rms, plane_tol
+            "observed projection normalized plane rms {:.4} exceeds 1.0 (plane rms {:.4} m, base tol {:.4} m)",
+            plane_rms_ratio, parity.plane_rms, plane_tol
         ));
     }
     Ok(parity)
@@ -15750,9 +15760,9 @@ mod tests {
             .unwrap();
         };
         for i in 0..10 {
-            push([i as f32 * 0.1, 0.0, 1.0], -1.0);
+            push([i as f32 * 0.1, 0.0, 1.04], -1.04);
         }
-        push([0.0, 0.5, 1.04], -1.04);
+        push([0.0, 0.5, 1.0], -1.0);
         let role = 10;
         let quad = ArchQuad {
             corners: [
