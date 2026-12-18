@@ -11145,6 +11145,20 @@ fn observed_node_ownership<'a>(
         .collect()
 }
 
+/// Clamp within a room span `[f0 + margin, f1 - margin]`, falling back to
+/// the span midpoint when the margins meet, cross, or round past each other.
+/// `f32::clamp` panics on reversed bounds, which a narrow observed room can
+/// hit by one ULP at the margin boundary.
+fn room_span_clamp(value: f32, f0: f32, f1: f32, margin: f32) -> f32 {
+    let lo = f0 + margin;
+    let hi = f1 - margin;
+    if lo <= hi {
+        value.clamp(lo, hi)
+    } else {
+        0.5 * (f0 + f1)
+    }
+}
+
 fn inferred_surface_closure_impl(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -11364,12 +11378,12 @@ fn inferred_surface_closure_on_plan(
         };
         let bank_v_for = |feature: &SeedFeature, bank_len: f32| -> f32 {
             let margin = bank_len * 0.5 + 0.25;
-            let (lo, hi) = if f1 - f0 > 2.0 * margin {
-                (f0 + margin, f1 - margin)
-            } else {
-                (v_mid, v_mid)
-            };
-            (f0 + feature.anchor[1].clamp(0.18, 0.82) * room_len).clamp(lo, hi)
+            room_span_clamp(
+                f0 + feature.anchor[1].clamp(0.18, 0.82) * room_len,
+                f0,
+                f1,
+                margin,
+            )
         };
         if panel_here {
             let bank_sites: Vec<(f32, f32, f32, u16, i32)> = if floor_features.is_empty() {
@@ -11546,9 +11560,12 @@ fn inferred_surface_closure_on_plan(
                     .iter()
                     .map(|f| {
                         let side = if f.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
-                        let v = (f0
-                            + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len)
-                            .clamp(f0 + 0.75, f1 - 0.75);
+                        let v = room_span_clamp(
+                            f0 + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len,
+                            f0,
+                            f1,
+                            0.75,
+                        );
                         let material = if (f.material as usize) < seed.materials.len() {
                             f.material
                         } else {
@@ -11621,8 +11638,12 @@ fn inferred_surface_closure_on_plan(
                 };
                 let wall_u = if side > 0.0 { u_hi } else { u_lo };
                 let inward = -side;
-                let pv = (f0 + f.anchor[1].clamp(0.22, 0.78) * room_len)
-                    .clamp(f0 + 0.55, f1 - 0.55);
+                let pv = room_span_clamp(
+                    f0 + f.anchor[1].clamp(0.22, 0.78) * room_len,
+                    f0,
+                    f1,
+                    0.55,
+                );
                 let depth = (hw * 0.22).clamp(0.32, 0.55);
                 let u0 = wall_u;
                 let u1 = wall_u + inward * depth;
@@ -19136,6 +19157,18 @@ mod tests {
             assert_eq!(form.observed_page_slot(), None);
             assert!(form.form_scale > 0.0);
         }
+    }
+
+    #[test]
+    fn room_span_clamp_handles_narrow_or_reversed_span() {
+        assert_eq!(room_span_clamp(5.0, 0.0, 10.0, 2.0), 5.0);
+        assert_eq!(room_span_clamp(-1.0, 0.0, 10.0, 2.0), 2.0);
+        assert_eq!(room_span_clamp(20.0, 0.0, 10.0, 2.0), 8.0);
+        assert_eq!(room_span_clamp(0.9, 0.0, 1.0, 0.75), 0.5);
+        assert_eq!(room_span_clamp(-3.0, 0.0, 0.4, 0.55), 0.2);
+        let f0 = -1.412554_f32;
+        let f1 = f0 + 1.5;
+        assert!(room_span_clamp(f0 + 0.5, f0, f1, 0.75).is_finite());
     }
 
 }
