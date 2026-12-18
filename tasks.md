@@ -714,8 +714,11 @@ contact sign, seam, memory and controls.
     0.715566 (-0.0002), observed_only 0.721490 (+0.0058); candidate
     coarse single-scale vox05 0.723157 (+0.0074), vox10 0.705383, observed_only
     with flat seed 0.716556 — still below the 0.01 freeze for single_scale /
-    observed_only. X6 remains open; binding stays opt-in and default gates
-    remain on the passing baseline.
+    observed_only. Stronger combined single-scale seed (`--levels 1
+    --flat-heat`) gives 0.748761 (+0.0330, passes); observed_only candidates
+    with shuffled/single-flat seeds remain 0.720541/0.721388 (+0.0048/+0.0057)
+    and mismatch the 0.01 freeze. X6 remains open; binding stays opt-in and
+    default gates remain on the passing baseline.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

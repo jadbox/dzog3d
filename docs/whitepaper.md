@@ -1462,9 +1462,10 @@ the default gate therefore stays on the recorded evidence frame until the
 seed-control fixture is redesigned for correct-pose sensitivity. Inferred-only
 control probes (`RHEO_HOLON_START=1` + binding) restore margins for
 `shuffled_motors` (`+0.0444`) and `flat_heat` (`+0.0309`) but not
-`single_scale` (`-0.0002`) or `observed_only` (`+0.0058`); stronger
-single-scale/observed-only candidates still miss the `0.01` freeze, so this
-remains an open fixture-redesign requirement.
+`single_scale` (`-0.0002`) or `observed_only` (`+0.0058`); a combined
+single-scale+flat-heat control reaches `+0.0330`, while observed-only seed
+variants remain at `+0.0048`/`+0.0057`, below the `0.01` freeze, so this remains
+an open fixture-redesign requirement.
 **Dense observed-world contracts and ordered clamps (2026-12-18).**
 Observing the 300 scan frames of Q2 with the X5 spatial-material pass yields
 64 regions / 256 materials / 217 features (275 valid, unknown 0.0833) and a
