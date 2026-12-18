@@ -156,10 +156,17 @@ fn export_certified(
         })
         .collect();
 
-    // Metric baseline for an edge in its stored i->j direction.
+    // Metric baseline for an edge in its stored i->j direction. The pair's
+    // essential-matrix rotation is noisy on zero-parallax frames; use the
+    // rotation-averaged world-to-camera rotors (R_j R_i^T) so a few degrees
+    // of pair rotation error cannot become a depth-scaled false translation.
+    let relative_rotation = |edge: &Edge| -> Mat3 {
+        compose(abs[edge.j], transpose(abs[edge.i]))
+    };
     let baseline = |edge: &Edge| -> Option<[f64; 3]> {
         let da = depths[edge.i].as_ref()?;
         let db = depths[edge.j].as_ref()?;
+        let r_ij = relative_rotation(edge);
         let mut ts: Vec<[f64; 3]> = Vec::new();
         for (k, inlier) in edge.mask.iter().enumerate() {
             if !inlier || ts.len() >= 300 {
@@ -178,7 +185,7 @@ fn export_certified(
             }
             let pa3 = [depth_gauge * da as f64 * edge.pa[k][0], depth_gauge * da as f64 * edge.pa[k][1], depth_gauge * da as f64];
             let pb3 = [depth_gauge * db as f64 * edge.pb[k][0], depth_gauge * db as f64 * edge.pb[k][1], depth_gauge * db as f64];
-            let rpa = mul_vec(edge.r, pa3);
+            let rpa = mul_vec(r_ij, pa3);
             ts.push([pb3[0] - rpa[0], pb3[1] - rpa[1], pb3[2] - rpa[2]]);
         }
         if ts.is_empty() {
@@ -234,7 +241,7 @@ fn export_certified(
         let t_fv = if forward {
             t_ij
         } else {
-            let rt = mul_vec(transpose(edge.r), t_ij);
+            let rt = mul_vec(transpose(relative_rotation(edge)), t_ij);
             [-rt[0], -rt[1], -rt[2]]
         };
         let rv = mul_vec(transpose(abs[v]), t_fv);
@@ -1783,4 +1790,90 @@ fn main() -> Result<(), String> {
         println!("position: RMS {rms:.2}, final {last:.2} (bundle units)");
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn write_constant_depth(path: &Path, value: f32, width: usize, height: usize) {
+        let header = format!(
+            "{{'descr': '<f2', 'fortran_order': False, 'shape': ({height}, {width}), }}"
+        );
+        let mut header_bytes = header.into_bytes();
+        let pad = (64 - (10 + header_bytes.len() + 1) % 64) % 64;
+        header_bytes.extend(std::iter::repeat_n(b' ', pad));
+        header_bytes.push(b'\n');
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x93NUMPY");
+        bytes.push(1);
+        bytes.push(0);
+        bytes.extend_from_slice(&(header_bytes.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&header_bytes);
+        let half = half_from_f32(value);
+        for _ in 0..width * height {
+            bytes.extend_from_slice(&half.to_le_bytes());
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    fn half_from_f32(value: f32) -> u16 {
+        let bits = value.to_bits();
+        let sign = ((bits >> 16) & 0x8000) as u16;
+        let exp = (((bits >> 23) & 0xff) as i32) - 127 + 15;
+        let mant = ((bits >> 13) & 0x3ff) as u16;
+        sign | ((exp as u16) << 10) | mant
+    }
+
+    #[test]
+    fn export_certified_baseline_uses_rotation_average() {
+        let root = std::env::temp_dir().join(format!(
+            "rheo_motor_chain_baseline_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let depth_dir = root.join("dp2_depth");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        write_constant_depth(&depth_dir.join("0001.npy"), 3.0, 4, 4);
+        write_constant_depth(&depth_dir.join("0002.npy"), 3.0, 4, 4);
+        let corners = [(0.05, 0.05), (0.15, 0.1), (-0.1, 0.08), (0.1, -0.12)];
+        let pa: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x, y]).collect();
+        let pb = pa.clone();
+        let edge = Edge {
+            i: 0,
+            j: 1,
+            r: rotation_exp([0.0, 0.05, 0.0]),
+            w: 1.0,
+            pa,
+            pb,
+            mask: vec![true; 4],
+        };
+        let cameras = vec![
+            ("0001.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0002.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+        ];
+        let out = root.join("evidence.json");
+        export_certified(
+            out.to_str().unwrap(),
+            &[identity(), identity()],
+            &[edge],
+            &cameras,
+            [480.0, 480.0, 240.0, 135.0],
+            (480, 270),
+            1.0,
+            &depth_dir,
+            1.0,
+            true,
+        )
+        .unwrap();
+        let evidence: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let center = evidence["cameras"][1]["center"].as_array().unwrap();
+        let offset = (center[0].as_f64().unwrap().powi(2)
+            + center[1].as_f64().unwrap().powi(2)
+            + center[2].as_f64().unwrap().powi(2))
+        .sqrt();
+        assert!(offset < 0.01, "stationary pair baseline drifted {offset:.3} m");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
