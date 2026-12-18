@@ -842,8 +842,8 @@ the tiled-id index. Measured on the Q2 bound seed: 7 windows (6 x 8 m slides =
 48 m), 179,924 overlap cells, 0 mismatches, worst plane offset 7.6 um and
 0.000598 rad, seam 0.000951 px / 0.001537 LSB against the pinned observed-depth
 floor $\sigma_z=5.79$ mm and $F_{\text{accept}}=1.75$ LSB; leading and evicted
-cells are positive on every slide; resident RSS is 95,696 KB constant after the
-initial window (70,656 KB); window digests and FormSpec counts are identical on
+cells are positive on every slide; resident RSS is 83,024 KB constant after the
+initial window (70,608 KB); window digests and FormSpec counts are identical on
 repeat; seed contact-sign 0.998772, envelope 0.990029, plane RMS 0.121955 m.
 Controls remain load-bearing: shuffled motors, flat heat and single-scale seeds
 stay populated with zero mismatches and diverge from matched continuation by

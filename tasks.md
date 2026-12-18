@@ -417,9 +417,10 @@ contact sign, seam, memory and controls.
       dims triples, progression axis/origin, toroidal period, observed-only and
       JSON per-slide evidence; env overrides (`RHEO_UNFOLD_CELL/DIMS`,
       `RHEO_TOROIDAL_PERIOD`) drive the 48 m probe bundle (`22b3393a`).
-    - Gate `scripts/x3_stream_gate.py` **21/21 checks pass** in **156.49 s**
-      wall (script timing: matched 33.53 s, repeat 33.12 s, audit 3.58 s,
-      controls 26.04 / 24.97 / 30.43 / 4.70 s; report
+    - Gate `scripts/x3_stream_gate.py` **21/21 checks pass** in **193.23 s**
+      wall in the 12-gate QA sweep (standalone 156.49 s; final script timing:
+      matched 32.39 s, repeat 36.42 s, audit 3.39 s, controls 27.91 / 32.54 /
+      54.68 / 5.77 s; report
       `/mnt/storage/opencode/truth_closure/x3_stream.json`, log
       `/mnt/storage/opencode/truth_closure/x3_stream_gate.log`):
       48 m window (192×0.25 m), 6×8 m slides = 48 m;
@@ -428,8 +429,8 @@ contact sign, seam, memory and controls.
       `0.01 rad`, seam `0.000951 px / 0.001537 LSB` ≤ `F_accept 1.7505 LSB`;
       leading/evicted positive every slide (e.g. +6364/−9092, +2749/−4112);
       observed `11730 → 0`, inferred last `27398`; regions
-      `[49760,47032,41093,32707,30331,28761,27398]`; RSS `95696 KB` constant
-      after warm-up (initial `70656 KB`, late ratio `1.0000`); repeat digests
+      `[49760,47032,41093,32707,30331,28761,27398]`; RSS `83024 KB` constant
+      after warm-up (initial `70608 KB`, late ratio `1.0000`); repeat digests
       and forms byte-identical; seed contact-sign `0.998772` ≥ `0.95`,
       envelope `0.990029` ≥ `0.99`, plane RMS `0.121955 m` ≤ `0.5 m`.
       Controls: shuffled motors `0.0359`, flat heat `0.0597`, single-scale

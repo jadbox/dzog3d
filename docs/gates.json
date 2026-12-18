@@ -1656,6 +1656,107 @@
         "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
         "sha256": "19e48d55811004c08815554614ff5b11e6b47de658f13da938c7d1e7f4383f22"
       }
+    },
+    {
+      "id": "X3.stream_continuation",
+      "schema": "rheo-gate/2",
+      "name": "X3 seed-derived infinite continuation and seam",
+      "corpus": "q2_console 48 m toroidal window + shuffled/flat/single-scale/observed-only seed controls",
+      "statistic": "zero overlap mismatch over independent windows; world-plane seam vs pinned observed-depth noise floor; positive leading/evicted slabs; bounded RSS; deterministic digests/forms; seed contact sign; control response divergence",
+      "controls": [
+        "shuffled motors",
+        "flat heat",
+        "single-scale seed",
+        "observed-only extension"
+      ],
+      "domain": {
+        "min_checks": 21
+      },
+      "measured": {
+        "pass": true,
+        "checks": 21,
+        "window_size_m": [
+          48.0,
+          24.0,
+          48.0
+        ],
+        "steps": 6,
+        "step_m": 8.0,
+        "period_m": 48.0,
+        "overlap_cells": 179924,
+        "mismatch_cells": 0,
+        "max_offset_error_m": 7.62939453125e-06,
+        "max_normal_angle_rad": 0.0005980199784971774,
+        "seam_px": 0.0009512936772071545,
+        "seam_lsb": 0.0015373883024313777,
+        "f_accept_lsb": 1.750526897037896,
+        "sigma_z_m": 0.00579140625,
+        "rss_kb": [
+          70608,
+          83024,
+          83024,
+          83024,
+          83024,
+          83024,
+          83024
+        ],
+        "regions": [
+          49760,
+          47032,
+          41093,
+          32707,
+          30331,
+          28761,
+          27398
+        ],
+        "leading_cells": [
+          49760,
+          6364,
+          6518,
+          5204,
+          4078,
+          2485,
+          2749
+        ],
+        "evicted_cells": [
+          0,
+          9092,
+          12457,
+          13590,
+          6454,
+          4055,
+          4112
+        ],
+        "deterministic": true,
+        "seed_contact_sign": 0.9987715482711792,
+        "seed_envelope_coverage": 0.9900289177894592,
+        "seed_plane_rms_m": 0.12195459753274918,
+        "control_response_divergence": {
+          "shuffled_motors": 0.03588679422247233,
+          "flat_heat": 0.0597097167510786,
+          "single_scale": 0.031191380604014256,
+          "observed_only": 0.8311468298630651
+        },
+        "timing_seconds": {
+          "matched": 32.387,
+          "repeat": 36.419,
+          "seed_audit": 3.395,
+          "controls": {
+            "shuffled_motors": 27.905,
+            "flat_heat": 32.542,
+            "single_scale": 54.681,
+            "observed_only": 5.768
+          }
+        }
+      },
+      "rule": "48 m toroidal window slides in cell-aligned 8 m steps with world-fixed seed, zero overlap mismatches, seam below observed-depth noise floor, bounded resident memory, deterministic rerun, contact sign above seed gate, and distinct control responses; observed stays at true position and never upgrades",
+      "verdict": "pass",
+      "source": "scripts/x3_stream_gate.py",
+      "updated": "2026-12-18",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x3_stream.json",
+        "sha256": "4f51afe9d7623a9a1188e0437066e3372773f741d7c2f631fcccf15f2f0f8a1c"
+      }
     }
   ],
   "gate_schema": "rheo-gates/2",
