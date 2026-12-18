@@ -957,7 +957,12 @@ contact sign, seam, memory and controls.
     observed geometry). Bound control ablation probes (all temp, reverted):
     uniform-constant `flat_heat` (`[0.5;4]`) gives matched 0.6953 / control
     0.6949 margin -0.0004 (worse than zero flat heat); shuffling `shuffled`
-    motors twice gives 0.6894 margin -0.0059 (still below 0.01). X6 remains open.
+    motors twice gives 0.6894 margin -0.0059 (still below 0.01). Dense observed
+    leaf carrier probe (`RHEO_CUSTOM_POSES_OBSERVED=1`, t=3 pose,
+    `/tmp/opencode/x6/leaf_t3`) shows observed source/reprojected fragments on
+    the left plus inferred room right; direct playback keeps source HUD/weapon
+    opaque by design, so a dense carrier requires masked observer/world
+    separation before it can replace contact tiling. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
