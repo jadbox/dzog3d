@@ -1482,8 +1482,11 @@ carrier leak is now closed: `architecture_plan` culls observed contact/feature
 quads whenever node ownership was computed, even when no node qualifies
 (observed `surface_quads` 18454 -> 13555, feature quads 1080 -> 0, inferred
 extension unchanged), with a regression test that fails the old mixed carrier
-plan. The rendered clip still shows inferred-closure void/seam/floating-patch
-geometry and route-fallback framing, so X6 stays open.
+plan. A corrected support-walk clip restores the clean observed start at frame
+0 (`out/1350_x6_q2_x5_support_6s.mp4`, speed 0.8 m/s, support authority), but
+its inferred extension leaves the plan coverage (camera at x `-1.44` while the
+scan seed starts at x `1.83`), producing a grey/black void and hard seams at
+t=3 s; X6 stays open on plan/envelope coverage and support-path alignment.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle

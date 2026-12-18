@@ -740,6 +740,17 @@ contact sign, seam, memory and controls.
     0.458553, surface 0.65906, objects 0.667505; only heldout binding check
     fails). X6 remains open on inferred-closure void/seam/floating-patch
     geometry, support/route fallback, and seed-control fixture redesign.
+    Support-walk re-render after cull (`RHEO_WALK_SPEED=0.8`, 144 frames,
+    35.17 s, 7.75 m support path, 4.5 m traversed, support authority,
+    `route_fallback` none, exposure 0.11632):
+    `out/1350_x6_q2_x5_support_6s.mp4` (`07e51edf03c6...`) + sheet
+    `out/1351_x6_q2_x5_support_sheet.png`. Rheo t=0: **clean** (observed
+    console start restored). Rheo t=3: **critical defects present** (large
+    grey/black gradient void with hard seams); trace camera moves to
+    `[-1.44, 0.96, 2.66]` while seed bounds start at x `1.83` and plan nodes
+    sit in the progression envelope. Source-fidelity probe on `1350`: Q2
+    overall 0.540614 (level 0.458553, surface 0.576534, objects 0.594444;
+    only heldout probe-bundle binding fails).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
