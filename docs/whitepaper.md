@@ -1519,7 +1519,11 @@ Quake-2-like industrial metal/stone (seams, rivets, grime) with no banding or
 artifacts beyond the intentional center split of the pair sheet. The vent
 slat variant was dropped because it repeated across wall panels; the
 `seed * 1.25` measured-albedo experiment was dropped because Rheo judged it
-muddy/washed out.
+muddy/washed out. Clip `out/1332_q2_holon_free_6s.mp4` (`27d9d2b15341…`)
+carries both shader laws (luma `23.74–68.9` mean `44.32`, delta mean
+`10.33` / p95 `17.24` / max `20.16`, clip `0%`); Rheo stills review found
+industrial panel read with no new holes/clipping, residual advisory shading
+patches on one panel wall and the unchanged dark doorway/console mass.
 **Tracked object p-sets and observer processes (2026-12-17, F3.1).**
 `observed_level` replaces colour-bin feature peaks with localized residual
 connected components tracked across frames by bbox IoU/centroid; each track

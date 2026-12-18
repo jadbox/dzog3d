@@ -78,6 +78,11 @@
   `demo3d --fixture` `0 px` delta; Rheo pair review: grittier Quake-2
   industrial panels, no banding/artifacts. Vent-slat and `seed * 1.25` albedo
   variants were rejected by Rheo as repetitive-grid and muddy/washed out.
+  Clip `out/1332_q2_holon_free_6s.mp4` (`27d9d2b15341…`, AV1 Main/AAC-LC
+  1280×720 24 fps, luma 23.74–68.9 mean 44.32, delta mean 10.33 / p95 17.24 /
+  max 20.16, clip 0%); Rheo clip review: panels/seams/rivets read industrial,
+  no black holes or clipping; residuals: frame 24 dark doorway/console mass
+  unchanged from `1331`, frame 72 advisory "shading patches" on the panel wall.
 - **G7b floor-wall GI band (2026-12-17):** blocked GI boundary cells stored
   zero; dense/sparse cascade now fill each blocked cell with the mean incident
   free-neighbour flux using the shared sub-cell boundary transmission, so
