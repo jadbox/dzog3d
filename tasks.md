@@ -622,7 +622,16 @@ contact sign, seam, memory and controls.
     biome gain because `--bundle` skips video observation. X6 remains open
     pending a full video work-dir rebuild with X5 spatial materials, real
     geometry/appearance fidelity gains, pinned showcase bundle/clip, and a
-    clean 6 s showcase clip / contact sheet / Rheo clean review.
+    clean 6 s showcase clip / contact sheet / Rheo clean review. Full video
+    rebuild attempt (`q2_x5_full` from `q2_console/clip_6s.mp4`, 23.12 s)
+    produced X5 observed world (18 regions / 36 features / 19 contacts) but
+    native SfM refused the 6 s clip (“no certified evidence … fragmented or
+    rotation-only”), so no new bundle was written; reusing
+    `/mnt/storage/opencode/q2_rtx/gen_1280c/work` fails because its
+    `frames/0001.jpg` is PNG data (decode error), and the original full Q2
+    source video is not present under `/mnt/storage/opencode`. X6 closure is
+    blocked on the full Q2 source capture/work evidence for the X5 bundle
+    rebuild and on fidelity targets; no clean showcase clip exists yet.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
