@@ -8485,16 +8485,6 @@ fn clone_mesh_geometry(
     }
 }
 
-/// Make the uploaded Holon pack the walk's floor/obstacle authority.
-///
-pub(crate) fn shift_pack(pack: &rheo_dzog::holon::HolonPack, offset: [f32; 3]) -> rheo_dzog::holon::HolonPack {
-    let mut shifted = pack.clone();
-    for axis in 0..3 {
-        shifted.support_origin[axis] += offset[axis];
-    }
-    shifted
-}
-
 /// True when a world x/z point lies on an observed-support obstacle. Cells
 /// outside the observed support footprint are left to the seed's pack.
 fn observed_support_obstacle(
