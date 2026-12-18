@@ -3,10 +3,11 @@
 
 Runs the production unfold and the opt-in mixed closure candidate over Q2 RTX
 and Wolf3D seeds, reads the structured `--diagnostics` JSON emitted by
-`dzog-gen`, records observed support coverage/residuals, proves the production
-fallback stays labelled InferredClosure, and checks deterministic
-byte-identical unfoldment. No stderr/log regex parsing is used. No promotion
-is made when observed coverage is below the measured budget.
+`dzog-gen`, records observed support coverage/residuals, checks that
+production follows the observed residual gate (observed-contact carrier when
+the measured residual is within budget, labelled InferredClosure otherwise),
+and checks deterministic byte-identical unfoldment. No stderr/log regex
+parsing is used.
 """
 from __future__ import annotations
 
@@ -175,38 +176,62 @@ def main() -> int:
         mixed_candidate = m.get("mixed") or {}
         residual = d.get("support_residual_fraction")
         supports = d.get("support_supports")
-        stays_inferred = (d.get("production") or {}).get("path") == "inferred surface closure"
+        path = (d.get("production") or {}).get("path")
+        stays_inferred = path == "inferred surface closure"
+        observed_contact = path == "observed contact"
         # When no observed planar support survives (flat/2D capture), there is
         # no contact candidate to promote; production is still InferredClosure
         # and the mixed-closure refusal check below records the reason.
         no_supports = supports in (None, 0)
+        residual_ok = residual is not None and residual <= RESIDUAL_LIMIT
+        expected_path = observed_contact if (residual_ok and not no_supports) else stays_inferred
         check(
-            f"{label}: production default stays inferred closure (observed residual > {RESIDUAL_LIMIT} or no planar supports)",
-            stays_inferred
-            and (no_supports or (residual is not None and residual > RESIDUAL_LIMIT)),
-            f"residual={residual} supports={supports} "
-            f"path={(d.get('production') or {}).get('path')} coherent={d.get('coherent')}",
+            f"{label}: production default follows observed residual gate (observed contact when residual <= {RESIDUAL_LIMIT}, else inferred closure)",
+            expected_path
+            and (observed_contact == (residual_ok and not no_supports))
+            and (no_supports or residual is not None),
+            f"residual={residual} supports={supports} path={path} "
+            f"coherent={d.get('coherent')} expected="
+            f"{'observed contact' if residual_ok and not no_supports else 'inferred surface closure'}",
         )
-        mixed_range_ok = (
-            0.0 < mixed_candidate.get("observed_area_fraction", 1.0) < MIXED_AREA_FRACTION_LIMIT
-            or (
-                mixed_candidate.get("refused") is not None
-                and mixed_candidate.get("observed_area_fraction", 1.0) == 0.0
+        if observed_contact:
+            production = d.get("production") or {}
+            check(
+                f"{label}: observed-contact production carrier has surface and feature quads",
+                int(production.get("surface_quads", 0)) > 0
+                and bool(d.get("coherent"))
+                and row["exit"]["default"] == 0,
+                f"surface_quads={production.get('surface_quads')} "
+                f"feature_quads={production.get('feature_quads')} coherent={d.get('coherent')}",
             )
-        )
-        check(
-            f"{label}: mixed-closure candidate observed area stays below {MIXED_AREA_FRACTION_LIMIT:.0%} envelope or is refused",
-            mixed_range_ok,
-            f"observed {mixed_candidate.get('observed_quads')} quads / area "
-            f"{mixed_candidate.get('observed_area', 0.0):.2f} of {mixed_candidate.get('envelope_area', 0.0):.2f} "
-            f"({100.0 * mixed_candidate.get('observed_area_fraction', 0.0):.2f}%)"
-            + (f"; refused: {mixed_candidate['refused']}" if mixed_candidate.get("refused") else ""),
-        )
-        check(
-            f"{label}: mixed candidate refuses promotion and default output recorded",
-            row["exit"]["default"] == 0 and row["exit"]["mixed"] == 0 and row["default_sha256_12"] is not None,
-            f"default_sha={row['default_sha256_12']}",
-        )
+            check(
+                f"{label}: observed-contact production supersedes the mixed-closure candidate",
+                (m.get("production") or {}).get("path") == "observed contact"
+                and row["exit"]["mixed"] == 0
+                and row["default_sha256_12"] is not None,
+                f"default_sha={row['default_sha256_12']} mixed_path={(m.get('production') or {}).get('path')}",
+            )
+        else:
+            mixed_range_ok = (
+                0.0 < mixed_candidate.get("observed_area_fraction", 1.0) < MIXED_AREA_FRACTION_LIMIT
+                or (
+                    mixed_candidate.get("refused") is not None
+                    and mixed_candidate.get("observed_area_fraction", 1.0) == 0.0
+                )
+            )
+            check(
+                f"{label}: mixed-closure candidate observed area stays below {MIXED_AREA_FRACTION_LIMIT:.0%} envelope or is refused",
+                mixed_range_ok,
+                f"observed {mixed_candidate.get('observed_quads')} quads / area "
+                f"{mixed_candidate.get('observed_area', 0.0):.2f} of {mixed_candidate.get('envelope_area', 0.0):.2f} "
+                f"({100.0 * mixed_candidate.get('observed_area_fraction', 0.0):.2f}%)"
+                + (f"; refused: {mixed_candidate['refused']}" if mixed_candidate.get("refused") else ""),
+            )
+            check(
+                f"{label}: mixed candidate refuses promotion and default output recorded",
+                row["exit"]["default"] == 0 and row["exit"]["mixed"] == 0 and row["default_sha256_12"] is not None,
+                f"default_sha={row['default_sha256_12']}",
+            )
     check(
         "unfoldment is deterministic byte-identical on repeat",
         rows[1]["default_sha256_12"] == repeat_sha and rc_repeat == 0,
@@ -220,10 +245,16 @@ def main() -> int:
             (rows[0]['default'].get('regions') or {}).get('total')} vs Wolf="
         f"{rows[1]['default'].get('biome')},{(rows[1]['default'].get('regions') or {}).get('total')}",
     )
-    decision = "PROMOTE mixed closure" if any(
-        (r["mixed"].get("mixed") or {}).get("observed_area_fraction", 0.0) >= MIXED_AREA_FRACTION_LIMIT
+    promoted_observed = [
+        r["label"]
         for r in rows
-    ) else "NOT PROMOTED: production remains labelled InferredClosure"
+        if (r["default"].get("production") or {}).get("path") == "observed contact"
+    ]
+    decision = (
+        "PROMOTE observed contact closure: " + ", ".join(promoted_observed)
+        if promoted_observed
+        else "NOT PROMOTED: production remains labelled InferredClosure"
+    )
     report = {
         "schema": "observed-contact-gate/1",
         "harness": "scripts/observed_contact_gate.py",

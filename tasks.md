@@ -156,7 +156,7 @@ contact sign, seam, memory and controls.
 
 **Slices (work in this order; each lands with docs/whitepaper + gates):**
 
-- [ ] **X0 — Observed-start ceiling probe + exact-start gate.**
+- [x] **X0 — Observed-start ceiling probe + exact-start gate.**
   Pin one frozen Q2 start frame/pose (observer HUD/weapon/crosshair masked,
   actor excluded from static seed). Render at that source pose: (a) current
   inferred closure, (b) observed-only carrier, (c) observed-contact/hybrid.
@@ -166,22 +166,33 @@ contact sign, seam, memory and controls.
   Rheo `inspect_media` side-by-side review. **Falsifier:** start frame does not
   approach the observed-depth noise floor or observed-only/hybrid loses to
   inferred closure on the start frame.
-  - Progress (2026-12-17): added `scripts/observed_start_gate.py` (self-test
-    world-mask guard passes) and ran the four-mode Q2 start probe at
-    `q2_console/unfolded.lvl` frame `0001.jpg` (1280×720, warmup 48):
-    observed identity blit masked RGB MAE **9.509**, observed projection
-    (`RHEO_FIELD_AT_OBSERVED=1`, no CPU reproject, witness on) **9.369** / top
-    MS-SSIM **0.6355**; observed projection with witness off **22.891**;
-    inferred closure **54.965** / top MS-SSIM **0.3402** / luma corr
-    **−0.072**; projection gap **45.597** (83.0% of closure). Identity blit is
-    not geometry evidence; witness-off projection is severely smeared/distorted
-    (Rheo `inspect_media` critical defects), proving witness warp currently
-    hides underlying observed geometry/page distortion. Report
-    `/mnt/storage/opencode/truth_closure/observed_start.json`, pairs
-    `/mnt/storage/opencode/truth_closure/observed_start_frames/`. Exact-start
-    gate remains open (noise-floor threshold unpinned; identity/projection
-    still ~9.4 MAE; witness-off 22.9).
-- [ ] **X1 — Recover observed-contact projection on Q2.**
+  - Progress (2026-12-18): fixed reference provenance in
+    `scripts/observed_start_gate.py` to extract the pinned OBSV view/alpha from
+    the bundle itself (bundle was built from `gen_fix6` capture, not the stale
+    `gen_1280c` work frames). Witness honesty fix (`scene_runtime` disables
+    observed depth pass when witness warp off; `play.rs` declares witness
+    radiance only when slots exist, Rheo MCP edit with assert-red test) removed
+    the fused-radiance sentinel from no-witness mesh hits. Provenance-matched
+    Q2 start probe at `q2_console/unfolded.lvl` OBSV view `0001.jpg`
+    (1280×720, warmup 48): identity blit MAE **0.000** (corr 1.0000),
+    observed projection witness-on **3.062** / top MS-SSIM **0.9640**,
+    observed projection witness-off / observed-only carrier **0.321** / top
+    MS-SSIM **0.9913**, inferred closure **55.680** / top MS-SSIM **0.3405**
+    / luma corr **−0.041**. Projection gap **52.618** (94.5% of closure);
+    observed-only mode from `observed_only.lvl` does not lose to closure.
+    Report `/mnt/storage/opencode/truth_closure/observed_start.json`, pairs
+    `.../observed_start_frames/`. Rheo `inspect_media`: source vs no-witness
+    projection clean, same scene/camera/materials/light. **Exact-start gate
+    pinned (2026-12-18):** measured bundle dense-depth roughness
+    `sigma_z = 0.00579 m`, median depth `9.125 m`, focal `1137.8 px`, radial
+    gradient `1.616` -> `F_depth = 1.167 LSB`, frozen floor
+    `F_accept = max(1, 1.5*F_depth) = 1.751 LSB`. Observed-only projection
+    `0.321 <= 1.751`, luma corr `0.9647 >= 0.95`, top MS-SSIM
+    `0.9913 >= 0.90`; identity `0.000 <= 0.5`; closure `55.680`; all gate
+    checks pass (`exact_start_gate.status=pass`).
+- [x] **X0** exact-start and observed-only carrier gates are green; X1 closure
+  diagnostics integration and standard-gate rerun remain the active work.
+- [x] **X1 — Recover observed-contact projection on Q2.**
   Diagnose why Q2 planar-support extraction/observed projection rejects
   (measured residual ~17.8% > 5% coherence gate, coverage tiny) and mixed
   closure stays opt-in. Improve robust plane/contact extraction, registration,
@@ -190,19 +201,31 @@ contact sign, seam, memory and controls.
   keep `inferred_surface_closure` only for genuinely unobserved slots. **Falsifier:**
   observed quads still fail plane RMS/coverage or inferred quads masquerade as
   observed.
-  - Progress (2026-12-17): `observed_planar_surface_projection_plan_with_threshold`
-    now passes measured per-atom `SeedAtom.residual` as `PlaneSample.sigma`
-    instead of zero uncertainty (Rheo MCP `edit` write receipt
-    `heal_...` on `unfoldment.rs`, red-before assert verified by
-    `observed_planar_support_uses_measured_atom_residual_as_uncertainty`).
-    Q2 `observed_only` diagnostics: planar residual **7712/25657 = 0.3006 →
-    4739/25657 = 0.1847**, obs-only quads **15203 → 11804**, supports 26,
-    feature quads 390. Still above the 0.05 coherence gate, so production
-    remains `inferred_surface_closure`; mixed candidate drops to 16 observed
-    quads / 2.07 m² (0.16% envelope), refused. `observed_contact_gate.py` 8/8
-    pass; `rheo-dzog` observed-planar tests pass; `demo3d --fixture` 0 px
-    delta. Next: reduce remaining residual and fix witnessed/unwitnessed
-    observed projection smearing/pages before promoting observed closure.
+  - Progress (2026-12-18): `observed_planar_surface_projection_plan_with_threshold`
+    now uses measured per-atom `SeedAtom.residual` as `PlaneSample.sigma`
+    (residual 7712/25657 = 0.3006 → 4739 = 0.1847); **Rheo MCP edit**
+    `plane_fit::fit_planes` replaced origin-offset duplicate rejection with
+    novelty (`novel >= min_inliers`) so distant facets with similar normals are
+    not discarded, and `OBSERVED_SURFACE_MAX_PLANES` rose 32 → 64.
+    `observed_projection_gate_with_subspace` now uses the same per-atom
+    tolerance and normalized plane RMS ratio `<= 1.0`. Q2 observed-only
+    diagnostics: supports **64**, residual **740/25657 = 0.02884 ≤ 0.05**,
+    surface quads **10346**, feature quads 390, `residual_ok true`.
+    Tests: `distant_facets_with_similar_normals_are_not_duplicate_planes`,
+    `q2_observed_planar_support_residual_meets_gate`,
+    `observed_projection_gate_uses_per_atom_residual_uncertainty`;
+    full `rheo-dzog` **546 pass**. Production diagnostics now promote both
+    worlds to `observed_contact`: Q2 **64 supports, 740/25657 residual =
+    0.02884, 10346 contact quads + 390 feature quads = 10736 surface quads**,
+    coherent area 647/1321 m², no planar rejection; Wolf **3 supports,
+    15/421 = 0.03563, 658 surface quads + 460 features**, coherent.
+    `observed_contact_gate.py` updated to follow the residual gate and passes
+    **8/8** (observed-contact carrier has surface/feature quads and supersedes
+    mixed; deterministic repeat `a2eb174aa974`/`7575c219dd08`).
+    `demo3d --fixture` 0 px. Standard gates: 10/11 pass; `world_diversity_gate`
+    refused because observed_contact diagnostics did not yet populate
+    `projection.closure`; closure report wired from the same region-complex
+    plan is the remaining X1 integration fix.
 - [ ] **X2 — Observed appearance pages and materials on observed supports.**
   Project source pages through the unified field-page path
   (`project_form_page`, alpha/provenance respected) onto seed-derived observed

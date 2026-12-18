@@ -1154,17 +1154,39 @@ inferred geometry, and the mixed-closure candidate is still not promoted
 (`scripts/observed_contact_gate.py` 8/8: Q2 26 supports, residual
 7712/25657 = 0.301 before uncertainty propagation, mixed 16 quads / 2.07 m²
 = 0.16% envelope after it; Wolf refused; production `InferredClosure`).
-**Observed planar support uncertainty (2026-12-17, X1).** The observed planar
-support fit now uses the measured `SeedAtom.residual` as each
+**Observed planar support uncertainty and novelty (2026-12-18, X1).** The
+observed planar support fit uses the measured `SeedAtom.residual` as each
 `PlaneSample.sigma` rather than claiming zero uncertainty; the inlier radius
-is `max(OBSERVED_SURFACE_TOL, PLANE_SIGMA_SCALE * residual)`. The covering test
-`observed_planar_support_uses_measured_atom_residual_as_uncertainty` fails
-assert-red on the old zero-sigma body and passes on the new one. Measured Q2
-`observed_only` residual atoms drop `7712 -> 4739` (`0.3006 -> 0.1847`) and
-support quads `15203 -> 11804`; the 0.05 coherence prior still rejects the
-observed carrier in favor of inferred closure, and the witnessed/unwitnessed
-start probe shows the remaining observed-projection distortion is not yet
-solved. `scripts/holon_conformance_gate.py` replaces
+is `max(OBSERVED_SURFACE_TOL, PLANE_SIGMA_SCALE * residual)`. `fit_planes`
+now keeps a support when it explains at least `min_inliers` previously
+unassigned samples (`novel >= min_inliers`) instead of comparing normal and
+origin offset, which falsely merged distant facets with similar normals and
+discarded their inliers; the bounded support budget is 64. The observed
+projection gate uses the same per-atom tolerance and judges normalized plane
+RMS ratio `<= 1.0`. Covering tests: `observed_planar_support_uses_measured_atom_residual_as_uncertainty`,
+`distant_facets_with_similar_normals_are_not_duplicate_planes`,
+`q2_observed_planar_support_residual_meets_gate`,
+`observed_projection_gate_uses_per_atom_residual_uncertainty`. Measured Q2
+`observed_only`: supports `64`, residual `740/25657 = 0.02884 <= 0.05`,
+quads `10346`; full `rheo-dzog` `546` tests pass. Production diagnostics now
+choose `observed_contact` on both canonical worlds: Q2 `10736` surface quads
+(`10346` contact + `390` feature), coherent area `647/1321 m²`; Wolf `3`
+supports, residual `15/421 = 0.03563`, `658` surface quads + `460` features.
+`observed_contact_gate.py` follows the residual gate and passes `8/8`; the
+closure report is populated from the same region-complex plan on the
+observed-contact path so diversity diagnostics keep one closure structure.
+**Witness honesty and observed-start probe (2026-12-18, X0).** Witness
+radiance and depth pass are declared only when witness slots exist; with
+`RHEO_NO_WITNESS_WARP=1` the observed depth pass is disabled, exposing the
+observed carrier's actual registration/pages instead of the fused-radiance
+sentinel. The observed-start gate extracts its reference RGB/alpha from the
+bundle's own OBSV view (matching the capture provenance). Q2 view `0001.jpg`:
+identity blit MAE `0.000`, witnessed projection `3.062` (top MS-SSIM `0.9640`),
+witness-off projection and observed-only carrier `0.321` (top MS-SSIM
+`0.9913`), inferred closure `55.680` (top MS-SSIM `0.3405`), gap `52.618`
+(94.5% of closure). Rheo `inspect_media` judged source vs witness-off/observed
+projection clean; the exact-start gate awaits the measured observed-depth
+noise-floor check. `scripts/holon_conformance_gate.py` replaces
 static token checks with **25 checks** (all PASS): production grammar absence,
 observed template constants absent, provenance and carrier rejection,
 renderer role/type branches absent, single-support invariants, plus actual

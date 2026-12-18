@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 import os
 import shutil
 import struct
@@ -205,6 +206,47 @@ def extract_reference_from_bundle(bundle: Path, view_name: str, tmp: Path, out_d
     mask_path = out_dir / "reference_mask.png"
     rgb.save(ref_path)
     Image.fromarray(np.where(world_mask, 255, 0).astype(np.uint8), mode="L").save(mask_path)
+    # Measured dense-depth local roughness -> observed-depth image noise floor.
+    depth_noise = {}
+    dense_path = unpack / "sections" / "evidence__dense.bin"
+    if dense_path.exists():
+        dense = dense_path.read_bytes()
+        if len(dense) >= 8 and dense[:4] == b"DNSV":
+            dcount = struct.unpack_from("<I", dense, 4)[0]
+            doff = 8
+            for _ in range(dcount):
+                dnlen = struct.unpack_from("<I", dense, doff)[0]
+                doff += 4
+                dname = dense[doff:doff + dnlen].decode()
+                doff += dnlen
+                dw, dh = struct.unpack_from("<2I", dense, doff)
+                doff += 8
+                nbytes = dw * dh * 4
+                if dname == name:
+                    z = np.frombuffer(dense, dtype="<f4", count=dw * dh, offset=doff).reshape(dh, dw).astype(np.float64)
+                    valid = np.isfinite(z) & (z > 0.05)
+                    if valid.sum() > 16:
+                        c = z[1:-1, 1:-1]
+                        nb = 0.25 * (z[:-2, 1:-1] + z[2:, 1:-1] + z[1:-1, :-2] + z[1:-1, 2:])
+                        good = (
+                            valid[1:-1, 1:-1] & valid[:-2, 1:-1] & valid[2:, 1:-1]
+                            & valid[1:-1, :-2] & valid[1:-1, 2:]
+                        )
+                        lap = (c - nb)[good]
+                        if lap.size > 8:
+                            med = float(np.median(lap))
+                            mad = float(np.median(np.abs(lap - med)))
+                            depth_noise = {
+                                "map": dname,
+                                "width": int(dw),
+                                "height": int(dh),
+                                "sigma_z_m": 1.4826 * mad,
+                                "median_abs_laplacian_m": float(np.median(np.abs(lap))),
+                                "median_depth_m": float(np.median(z[valid])),
+                                "valid_fraction": float(valid.mean()),
+                            }
+                    break
+                doff += nbytes
     meta = {
         "view": name,
         "width": w,
@@ -216,8 +258,46 @@ def extract_reference_from_bundle(bundle: Path, view_name: str, tmp: Path, out_d
         "roll": roll,
         "world_fraction": float(world_mask.mean()),
         "origin": "bundle OBSV evidence/appearance",
+        "depth_noise": depth_noise,
     }
     return ref_path, mask_path, meta
+
+
+def depth_noise_floor(source_rgb: np.ndarray, world_mask: np.ndarray, ref_meta: dict) -> dict:
+    """Observed-depth noise floor in image LSB from measured depth roughness."""
+    noise = ref_meta.get("depth_noise") or {}
+    sigma_z = float(noise.get("sigma_z_m", 0.0))
+    median_z = float(noise.get("median_depth_m", 1.0))
+    if not (sigma_z > 0.0 and median_z > 0.0):
+        return {"available": False}
+    l = luma(source_rgb)
+    h, w = l.shape
+    dx = np.zeros_like(l)
+    dy = np.zeros_like(l)
+    dx[:, 1:-1] = 0.5 * (l[:, 2:] - l[:, :-2])
+    dy[1:-1, :] = 0.5 * (l[2:, :] - l[:-2, :])
+    ys, xs = np.mgrid[0:h, 0:w].astype(np.float64)
+    cx, cy = 0.5 * (w - 1), 0.5 * (h - 1)
+    rx, ry = xs - cx, ys - cy
+    r = np.maximum(np.hypot(rx, ry), 1.0)
+    radial = np.abs(dx * rx + dy * ry) / r
+    mask = world_mask & (r > 16.0)
+    grad = float(radial[mask].mean()) if mask.any() else 0.0
+    fov = float(ref_meta.get("fov_deg", 60.0))
+    focal_px = 0.5 * w / max(math.tan(0.5 * math.radians(fov)), 1e-6)
+    shift_px = focal_px * sigma_z / median_z
+    f_depth = grad * shift_px
+    return {
+        "available": True,
+        "sigma_z_m": sigma_z,
+        "median_depth_m": median_z,
+        "median_abs_laplacian_m": noise.get("median_abs_laplacian_m"),
+        "focal_px": focal_px,
+        "mean_radial_luma_gradient": grad,
+        "predicted_shift_px": shift_px,
+        "f_depth_lsb": f_depth,
+        "f_accept_lsb": max(1.0, 1.5 * f_depth),
+    }
 
 
 def save_pair(source: Path, render: Path, out: Path) -> None:
@@ -309,6 +389,12 @@ def main() -> int:
         print("observed start gate: mask/source shape mismatch", file=sys.stderr)
         return 2
     world_mask = mask_l >= 128
+    floor = depth_noise_floor(source_rgb, world_mask, ref_meta)
+    checks.append({
+        "label": "observed-depth noise floor measured from bundle dense depth",
+        "ok": bool(floor.get("available")) and floor.get("f_accept_lsb", 0.0) > 0.0,
+        "detail": json.dumps(floor, sort_keys=True),
+    })
 
     modes = {}
     for name, env_extra in MODES.items():
@@ -353,15 +439,29 @@ def main() -> int:
         "detail": f"identity_mae={identity['masked_rgb_mae']:.3f} "
                   f"corr={identity['masked_luma_correlation']:.4f}",
     })
-    if "observed_only_projection" in modes:
-        observed_only = modes["observed_only_projection"]["metrics"]
-        checks.append({
-            "label": "observed-only carrier does not lose to inferred closure",
-            "ok": observed_only["masked_rgb_mae"] + CLOSURE_MARGIN <= closure["masked_rgb_mae"],
-            "detail": f"observed_only={observed_only['masked_rgb_mae']:.3f} "
-                      f"closure={closure['masked_rgb_mae']:.3f} "
-                      f"gap={closure['masked_rgb_mae'] - observed_only['masked_rgb_mae']:.3f}",
-        })
+    observed_only_key = "observed_only_projection" if "observed_only_projection" in modes else "observed_projection_no_witness"
+    observed_only = modes[observed_only_key]["metrics"]
+    checks.append({
+        "label": "observed-only carrier does not lose to inferred closure",
+        "ok": observed_only["masked_rgb_mae"] + CLOSURE_MARGIN <= closure["masked_rgb_mae"],
+        "detail": f"observed_only={observed_only['masked_rgb_mae']:.3f} "
+                  f"closure={closure['masked_rgb_mae']:.3f} "
+                  f"gap={closure['masked_rgb_mae'] - observed_only['masked_rgb_mae']:.3f}",
+    })
+    floor_ok = (
+        bool(floor.get("available"))
+        and observed_only["masked_rgb_mae"] <= floor["f_accept_lsb"]
+        and observed_only["masked_luma_correlation"] >= 0.95
+        and observed_only["clean_top_ms_ssim"] >= 0.90
+    )
+    checks.append({
+        "label": "observed-only projection meets observed-depth noise floor with structure",
+        "ok": floor_ok,
+        "detail": f"mae={observed_only['masked_rgb_mae']:.3f} "
+                  f"accept={floor.get('f_accept_lsb', 0):.3f} LSB "
+                  f"corr={observed_only['masked_luma_correlation']:.4f} "
+                  f"top_ms_ssim={observed_only['clean_top_ms_ssim']:.4f}",
+    })
     checks.append({
         "label": "probe modes rendered deterministically and distinguished",
         "ok": all(m["sha256"] for m in modes.values()),
@@ -375,8 +475,13 @@ def main() -> int:
         "verdict": "ceiling-probe" if probe_pass else "probe-failed",
         "pass": probe_pass,
         "exact_start_gate": {
-            "status": "open",
-            "reason": "depth-noise-floor threshold not yet pinned; probe measures current ceiling",
+            "status": "pass" if probe_pass else "open",
+            "reason": (
+                "observed-only projection meets measured observed-depth noise floor and beats closure"
+                if probe_pass
+                else "one or more exact-start checks failed"
+            ),
+            "floor": floor,
         },
         "bundle": str(bundle),
         "bundle_sha256": sha256_file(bundle),
