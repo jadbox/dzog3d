@@ -788,8 +788,46 @@ contact sign, seam, memory and controls.
     Rheo still critical; slower support clip (`RHEO_WALK_SPEED=0.4`, 2.4 m
     traversed, 37.92 s) `out/1358_x6_q2_x5_support_6s.mp4` + sheet
     `out/1359_x6_q2_x5_support_sheet.png` also Rheo critical at t=3/t=5 (dark
-    panel wall/shadows, seams, floating patches). X6 remains open on residual
-    inferred-closure seams/floating patches and seed-control fixture redesign.
+    panel wall/shadows, seams, floating patches).
+    1358 scene-change diagnosis: the complete change at ~1 s is the X4
+    observed-leaf handoff (trace first hidden frame 78, moved 0.503 m at
+    0.4 m/s = 1.25 s); observed leaf hides and inferred closure beneath is
+    still layout/appearance-mismatched (source fidelity 0.59), so handoff reads
+    as a scene swap. No lawful alpha crossfade; fixing requires closure/source
+    alignment or explicit inferred start, not hiding the handoff.
+    Emitter-role fix (2026-12-18, commit `cb7ca0a2`, Rheo MCP edit with
+    headless-RoomRenderer assert-red witness test
+    `architecture_light_roles_survive_surface_form_triangle_encoding`):
+    `set_architecture_triangles_with_surface_forms` was overwriting
+    `normal.w` with the interned SurfaceForm row before cloning
+    `light_triangles`, so `upload_architecture_prepared` decoded form rows
+    (257+) instead of roles 8/13; wall lamps/screens became omnidirectional
+    unshadowed lights. Preserving original role-encoded `light_triangles`
+    (198 architecture lights from 54220 tris; fixed-exposure t=3 luma
+    44.5 -> 31.4 at 640x360) restores wall-lamp cones and screen suppression;
+    `rheo-dzog-render` 280 tests pass. Stale-binary trap: both `dzog-gen` and
+    `dzog-play` must be rebuilt after unfold/renderer edits.
+    Geometry fix (2026-12-18, commit `f3f64398`, Rheo MCP edit assert-red on
+    existing `inferred_wall_lamps_clear_pilasters`): stone-bay wall banners and
+    floor feature boxes now use `wall_clear_site` against pilaster/portal spans;
+    floor feature decal is flush on the box front (no 2 cm floating gap);
+    attached pilasters/floor boxes use `closure_box_masked` to omit embedded
+    wall/bottom/top faces; open-sky crown trim now gated by
+    `node_has_ceiling_for_walls`. Both `dzog-gen`/`dzog-play` rebuilt; bundle
+    `q2_x5_scan/unfolded.lvl` rebuilt (`19.10 s`, observed_nodes 0,
+    surface_quads 13155? -> 13118, feature_quads 0). Fixed t=3 pose Rheo review:
+    dark wall patch and pillar seam **resolved**; only one floating dark block
+    at central pillar base remains. Fresh temp clip
+    `/tmp/opencode/x6/clip_rolegeom.mp4` (support authority, path 11.25 m,
+    traversed 4.8 m, exposure 0.371) has coherent t=3 scene but wall close-ups
+    at t=0.8/1.0/5 and still leaves the observed→inferred handoff scene swap;
+    source-fidelity probe 0.588716 (level .458553, surface .672783,
+    objects .642496). `rheo-dzog` 556 pass / 2 pre-existing failures
+    (`observed_default_path_keeps_feature_closure_and_no_template_grammar`,
+    `observed_projection_ab_path_uses_gated_observed_quads`, confirmed failing
+    at `de242877` too). X6 remains open on residual floating geometry,
+    observed→inferred scene continuity, wall-closeup camera path, seed-control
+    fixture redesign, and target gaps.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
