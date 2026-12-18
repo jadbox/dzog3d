@@ -1375,7 +1375,10 @@ pub fn nearest_matching_view(
         .iter()
         .enumerate()
         .filter_map(|(index, view)| view.match_distance(camera).map(|distance| (distance, index)))
-        .min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))
+        // Ties are views recorded at the same near-static pose: prefer the
+        // latest observation so a stationary capture does not borrow its
+        // oldest frame's observer face.
+        .min_by(|a, b| a.0.total_cmp(&b.0).then(b.1.cmp(&a.1)))
         .map(|(_, index)| index)
 }
 
@@ -15129,6 +15132,38 @@ mod overlay_tests {
         assert_eq!(
             crate::play::nearest_matching_view(&views, &third),
             Some(2)
+        );
+    }
+
+    #[test]
+    fn nearest_observed_view_tie_prefers_latest_shared_pose() {
+        let view = |name: &str| crate::play::ObservedView {
+            name: name.to_string(),
+            position: [0.0, 1.6, 0.0],
+            yaw: 1.5,
+            pitch: 0.0,
+            fov_deg: 90.0,
+            roll: 0.0,
+            width: 1,
+            height: 1,
+            rgba: vec![0, 0, 0, 255],
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
+        };
+        let views = vec![view("early"), view("late")];
+        let camera = rheo_dzog_render::room::RoomCamera {
+            position: [0.0, 1.6, 0.0],
+            yaw: 1.5,
+            pitch: 0.0,
+            fov_deg: 90.0,
+        };
+        assert_eq!(
+            crate::play::nearest_matching_view(&views, &camera),
+            Some(1)
         );
     }
 
