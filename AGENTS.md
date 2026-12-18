@@ -208,7 +208,11 @@ Rheo MCP can also write code (Rust, WGSL, etc.) and analyze images. Use it to
 work smarter: `rheo_ask` to explain or review code, `rheo_inspect_img` for
 stills, and `rheo_inspect_video` for motion, glitches, and temporal questions
 (slower, so spend it where it earns its cost). See `../rheo-lde/readme.md` for
-the MCP tool; put feedback in `../rheo-lde/feedback.md`.
+the MCP tool.
+
+Use rheo mcp to help you write rust and python code and also review screenshots.
+Log any rheo feedback, issues, or requests in `../rheo-mcp/feedback.md`.
+
 
 
 ## Visual Insection for debugging
