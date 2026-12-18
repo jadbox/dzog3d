@@ -122,6 +122,108 @@
 - `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`) and
   `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `2.9G`.
 
+## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-17, active)
+
+**Why now.** Clip `out/1332_q2_holon_free_6s.mp4` is honest material/band polish
+on a representation that is still only ~15% Quake-2-like: the walk path is
+dominated by `inferred_surface_closure` boxes and fixed descriptor profiles
+while the source's observed geometry/pages/light are not the visible world.
+The direction is fixed by
+[`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](docs/brainstorming/2026-12-14-q2-infinite-video-world.md):
+**exact observed start first, then the same seed contact/motor/aperture grammar
+unfolded to infinity.** No new game branch, no template kit, no splat/depth-warp
+world, no observed page on inferred geometry.
+
+**North-star statement.** Enfold the whole source video into one observed
+Holomovement seed (p-sets, contacts, motors, apertures, material p-sets,
+FormSpecs, harmonic appearance, lights, object/actor tracks). Render the exact
+observed start from seed-derived observed projection and observed pages; extend
+outside the observed envelope only by deterministic maximum-entropy closure
+over those invariants in the one Holon support, judged by held-out source order,
+contact sign, seam, memory and controls.
+
+**Slices (work in this order; each lands with docs/whitepaper + gates):**
+
+- [ ] **X0 — Observed-start ceiling probe + exact-start gate.**
+  Pin one frozen Q2 start frame/pose (observer HUD/weapon/crosshair masked,
+  actor excluded from static seed). Render at that source pose: (a) current
+  inferred closure, (b) observed-only carrier, (c) observed-contact/hybrid.
+  Measure masked-frame MAE/SSIM, observed/inferred surface coverage and
+  held-out gap; do not accept witness-warp/CPU projector repaint as geometry
+  proof. Write a structured report `/mnt/storage/opencode/truth_closure/observed_start.json`;
+  Rheo `inspect_media` side-by-side review. **Falsifier:** start frame does not
+  approach the observed-depth noise floor or observed-only/hybrid loses to
+  inferred closure on the start frame.
+  - Progress (2026-12-17): added `scripts/observed_start_gate.py` (self-test
+    world-mask guard passes) and ran the four-mode Q2 start probe at
+    `q2_console/unfolded.lvl` frame `0001.jpg` (1280×720, warmup 48):
+    observed playback masked RGB MAE **9.509**, top MS-SSIM **0.6195**, luma
+    correlation **0.803**; inferred closure masked MAE **54.965**, top MS-SSIM
+    **0.3402**, correlation **−0.072**; gap **45.456** (82.7% of closure).
+    Observed playback/surface/hybrid are currently byte-identical on this
+    start pose; report `/mnt/storage/opencode/truth_closure/observed_start.json`,
+    pairs `/mnt/storage/opencode/truth_closure/observed_start_frames/`.
+    Rheo `inspect_media`: source vs observed playback judged same scene/camera/
+    material/light and clean; source vs closure judged severely corrupted/missing
+    geometry. Exact-start gate remains open (noise-floor threshold not pinned;
+    observed start still has ~9.5 MAE / resolution-loss residual).
+- [ ] **X1 — Recover observed-contact projection on Q2.**
+  Diagnose why Q2 planar-support extraction/observed projection rejects
+  (measured residual ~17.8% > 5% coherence gate, coverage tiny) and mixed
+  closure stays opt-in. Improve robust plane/contact extraction, registration,
+  coplanar clustering and aperture handling so observed-support quads cover the
+  observed envelope and pass `observed_projection_gate` on real Q2/Wolf/2D;
+  keep `inferred_surface_closure` only for genuinely unobserved slots. **Falsifier:**
+  observed quads still fail plane RMS/coverage or inferred quads masquerade as
+  observed.
+- [ ] **X2 — Observed appearance pages and materials on observed supports.**
+  Project source pages through the unified field-page path
+  (`project_form_page`, alpha/provenance respected) onto seed-derived observed
+  quads; map measured material p-sets/FormSpec scales/harmonic appearance so
+  observed walls/floors/ceilings/doors keep Q2 panels, ribs, trims, grilles,
+  lights and wear. Material shaders may only synthesize where inferred or
+  where the seed explicitly delegates. **Falsifier:** observed page sampled on
+  inferred provenance, fixed descriptor profile overrides measured observed
+  appearance, or page mapping smears/tears.
+- [ ] **X3 — Seed-derived infinite continuation and seam.**
+  Carry the same contact/motor/aperture grammar through the 48 m toroidal
+  window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and
+  `∂W`; constant memory, deterministic rerun, zero overlap mismatches, seam
+  below noise, contact sign above seed gate. No generic room/box generator.
+  **Falsifier:** a seam/tear at the observed→inferred frontier, stale carriers
+  after a slide, non-constant memory, or continuation that ignores shuffled
+  motors/flat heat/single-scale/observed-only controls.
+- [ ] **X4 — Free-roam support/clock parity across the envelope.**
+  Arbitrary look/walk/collision/GI/shadow/streaming read the same Holon support
+  and exact carriers; observed→inferred handoff has no double exposure, page
+  leak or support disagreement; ±45° free-look and 10 m walk cross the boundary
+  tear-free. **Falsifier:** render/walk/collision divergence or a second
+  support/clock path.
+- [ ] **X5 — Whole-video biome richness and generalization.**
+  Replace 13 colour-histogram clusters with whole-video spatial/place regions,
+  contact graph, material/light/feature distributions and actor/observer
+  separation; preserve source variety without palette heuristics; zero-branch
+  run on film and 2D; controls reject by frozen margins. **Falsifier:** any
+  per-game branch, frame-local palette posing as biome, or controls passing.
+- [ ] **X6 — Showcase closure.**
+  6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
+  Rheo visual review + whitepaper/ledger update. Targets: exact-start error at
+  observed-depth floor, held-out composite gap Q2 `≤0.20` (from `0.6088`),
+  source fidelity `≥0.85` (from `0.6050`), seam/contact/memory green. No
+  fidelity claim from screenshots alone.
+
+**Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
+warp/view-dependent fragments as the world; observed pages/radiance on
+inferred geometry; hand-authored/template room grammar or Minecraft grid;
+fixed Q2/style constants or palette-hue roles; second support/transport path;
+skipping the observed start gate to chase a pretty infinite clip.
+
+**Efficiency/reuse.** X0 starts from existing `scripts/heldout_truth_gate.py`,
+`source_fidelity_gate.py`, `observed_projection_gate`, `observed_contact_gate`
+and the canonical Q2 bundle/work dirs. Keep heavy artifacts under
+`/mnt/storage/opencode`, probes under `/tmp/opencode`; warm tests and review
+media with Rheo.
+
 ## Mission
 
 Close the measured source-fidelity gap in **surface details, materials, objects

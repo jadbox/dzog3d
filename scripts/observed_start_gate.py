@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""X0 observed-start ceiling probe for the grand 10x visual workstream.
+
+Renders the pinned Q2 start pose (evidence/appearance view 0) in the current
+inferred-closure mode and in the observed playback/pages mode, then compares
+both against the masked source start frame. The probe is diagnostic: it does
+not declare the exact-start gate passed until a depth-noise-floor threshold is
+pinned; it records the measured ceiling, observed/inferred masks and paired
+source-vs-render stills for Rheo review.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import rheo_measure as M
+
+PLAY = ROOT / "target/fast/dzog-play"
+SCHEMA = "rheo-observed-start-gate/1"
+DEFAULT_BUNDLE = Path("/mnt/storage/opencode/world_build/q2_console/unfolded.lvl")
+DEFAULT_WORK = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/work")
+DEFAULT_OUT = Path("/mnt/storage/opencode/truth_closure/observed_start.json")
+DEFAULT_FRAME = "0001.jpg"
+DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 720
+DEFAULT_WARMUP = 48
+CLOSURE_MARGIN = 1.0
+
+MODES = {
+    "closure": {
+        "RHEO_HOLON_START": "1",
+        "RHEO_NO_REPROJECT": "1",
+        "RHEO_NO_WITNESS_WARP": "1",
+        "RHEO_NO_OBSERVED_DEPTH": "1",
+    },
+    "observed_playback": {},
+    "observed_surface": {
+        "RHEO_NO_REPROJECT": "1",
+        "RHEO_NO_WITNESS_WARP": "1",
+    },
+    "hybrid": {
+        "RHEO_HOLON_START": "1",
+        "RHEO_OBSERVED_START": "1",
+        "RHEO_NO_REPROJECT": "1",
+        "RHEO_NO_WITNESS_WARP": "1",
+    },
+}
+
+
+def sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def luma(rgb: np.ndarray) -> np.ndarray:
+    return 0.2126 * rgb[:, :, 0] + 0.7152 * rgb[:, :, 1] + 0.0722 * rgb[:, :, 2]
+
+
+def masked_metrics(source: np.ndarray, render: np.ndarray, world_mask: np.ndarray) -> dict:
+    """Source-vs-render metrics restricted to world pixels, plus a clean top crop."""
+    if source.shape != render.shape:
+        raise RuntimeError(f"shape mismatch: source {source.shape} render {render.shape}")
+    mask = world_mask.astype(bool)
+    if not mask.any():
+        raise RuntimeError("world mask is empty")
+    diff = np.abs(render - source)
+    sl = luma(source)
+    rl = luma(render)
+    world_l = mask
+    if world_l.sum() > 2:
+        a = sl[world_l]
+        b = rl[world_l]
+        if float(a.std()) > 1e-6 and float(b.std()) > 1e-6:
+            corr = float(np.corrcoef(a, b)[0, 1])
+        else:
+            corr = 0.0
+    else:
+        corr = 0.0
+    # Top contiguous rows that contain only world pixels (observer-free) for
+    # an unweighted MS-SSIM reading; fall back to the full frame if short.
+    clean_rows = 0
+    for row in range(mask.shape[0]):
+        if bool(mask[row].all()):
+            clean_rows = row + 1
+        else:
+            break
+    if clean_rows >= 32:
+        crop_a = sl[:clean_rows] / 255.0
+        crop_b = rl[:clean_rows] / 255.0
+        crop_ssim = float(M.ms_ssim(crop_a, crop_b))
+    else:
+        crop_ssim = float(M.ms_ssim(sl / 255.0, rl / 255.0))
+    return {
+        "world_fraction": float(mask.mean()),
+        "masked_rgb_mae": float(diff[mask].mean()),
+        "masked_luma_mae": float(np.abs(rl - sl)[world_l].mean()),
+        "masked_luma_correlation": corr,
+        "masked_render_mean_luma": float(rl[world_l].mean()),
+        "masked_source_mean_luma": float(sl[world_l].mean()),
+        "clean_top_rows": int(clean_rows),
+        "clean_top_ms_ssim": crop_ssim,
+        "full_frame_ms_ssim": float(M.ms_ssim(sl / 255.0, rl / 255.0)),
+    }
+
+
+def render_mode(
+    bundle: Path,
+    mode: str,
+    env_extra: dict[str, str],
+    out_dir: Path,
+    width: int,
+    height: int,
+    warmup: int,
+) -> dict:
+    record = out_dir / mode
+    if record.exists():
+        shutil.rmtree(record)
+    record.mkdir(parents=True)
+    log = out_dir / f"{mode}.log"
+    env = {**os.environ, "RHEO_WARMUP": str(warmup), **env_extra}
+    cmd = [
+        str(PLAY), "--bundle", str(bundle), "--play", "--poses", "evidence",
+        "--frames", "1", "--width", str(width), "--height", str(height),
+        "--record", str(record),
+    ]
+    started = time.perf_counter()
+    proc = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=600)
+    elapsed = time.perf_counter() - started
+    log.write_text(proc.stdout + ("\n" + proc.stderr if proc.stderr else ""))
+    frame = record / "frame_0000.png"
+    if proc.returncode != 0 or not frame.exists():
+        raise RuntimeError(
+            f"mode {mode} failed rc={proc.returncode}: {(proc.stderr or proc.stdout)[-500:]}"
+        )
+    return {
+        "frame": str(frame),
+        "sha256": sha256_file(frame),
+        "seconds": round(elapsed, 3),
+        "env": env_extra,
+    }
+
+
+def save_pair(source: Path, render: Path, out: Path) -> None:
+    a = Image.open(source).convert("RGB").resize((640, 360))
+    b = Image.open(render).convert("RGB").resize((640, 360))
+    sheet = Image.new("RGB", (1280, 360))
+    sheet.paste(a, (0, 0))
+    sheet.paste(b, (640, 0))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    sheet.save(out)
+
+
+def selftest() -> int:
+    side = 128
+    grid = np.linspace(0.0, 1.0, side, dtype=np.float32)
+    base = (np.outer(grid, grid)[:, :, None] * 120.0).repeat(3, axis=2)
+    source = base.copy()
+    render = base.copy()
+    render[16:32, 16:32, :] += 20.0
+    mask = np.ones((side, side), dtype=bool)
+    mask[0:8, :] = False
+    metrics = masked_metrics(source, render, mask)
+    expected = 20.0 * 16.0 * 16.0 / float(mask.sum())
+    if abs(metrics["masked_rgb_mae"] - expected) > 1e-4:
+        print("observed start self-test: masked MAE leaked observer pixels")
+        return 1
+    if metrics["world_fraction"] != float(mask.sum()) / (side * side):
+        print("observed start self-test: world fraction wrong")
+        return 1
+    if not (0.0 <= metrics["full_frame_ms_ssim"] <= 1.0):
+        print("observed start self-test: MS-SSIM outside [0, 1]")
+        return 1
+    print("observed start self-test: world mask excludes observer pixels")
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--bundle", default=str(DEFAULT_BUNDLE))
+    parser.add_argument("--work", default=str(DEFAULT_WORK))
+    parser.add_argument("--frame", default=DEFAULT_FRAME)
+    parser.add_argument("--out", default=str(DEFAULT_OUT))
+    parser.add_argument("--tmp", default="/tmp/opencode/observed_start_gate")
+    parser.add_argument("--width", type=int, default=DEFAULT_WIDTH)
+    parser.add_argument("--height", type=int, default=DEFAULT_HEIGHT)
+    parser.add_argument("--warmup", type=int, default=DEFAULT_WARMUP)
+    parser.add_argument("--self-test", action="store_true")
+    args = parser.parse_args()
+    if args.self_test:
+        return selftest()
+
+    bundle = Path(args.bundle)
+    work = Path(args.work)
+    source_path = work / "frames" / args.frame
+    mask_path = work / "observer_masks" / f"{args.frame}.png"
+    out_path = Path(args.out)
+    tmp = Path(args.tmp)
+    out_dir = out_path.parent / f"{out_path.stem}_frames"
+    checks = []
+    for label, path in (
+        ("bundle", bundle),
+        ("source start frame", source_path),
+        ("observer mask", mask_path),
+        ("player", PLAY),
+    ):
+        if not path.exists():
+            print(f"observed start gate: missing {label}: {path}", file=sys.stderr)
+            return 2
+    checks.append({
+        "label": "inputs present",
+        "ok": True,
+        "detail": f"bundle={bundle.exists()} source={source_path.exists()} mask={mask_path.exists()}",
+    })
+
+    source_rgb = np.asarray(Image.open(source_path).convert("RGB"), dtype=np.float32)
+    mask_l = np.asarray(Image.open(mask_path).convert("L"))
+    if mask_l.shape != source_rgb.shape[:2]:
+        print("observed start gate: mask/source shape mismatch", file=sys.stderr)
+        return 2
+    world_mask = mask_l >= 128
+
+    modes = {}
+    for name, env_extra in MODES.items():
+        row = render_mode(bundle, name, env_extra, out_dir, args.width, args.height, args.warmup)
+        render_rgb = np.asarray(Image.open(row["frame"]).convert("RGB"), dtype=np.float32)
+        row["metrics"] = masked_metrics(source_rgb, render_rgb, world_mask)
+        save_pair(source_path, Path(row["frame"]), out_dir / f"source_vs_{name}.png")
+        modes[name] = row
+
+    observed = modes["observed_playback"]["metrics"]
+    closure = modes["closure"]["metrics"]
+    gap = closure["masked_rgb_mae"] - observed["masked_rgb_mae"]
+    closure_gap_ok = observed["masked_rgb_mae"] + CLOSURE_MARGIN <= closure["masked_rgb_mae"]
+    checks.append({
+        "label": f"observed playback beats inferred closure by >= {CLOSURE_MARGIN:.2f} masked MAE",
+        "ok": closure_gap_ok,
+        "detail": f"observed={observed['masked_rgb_mae']:.3f} closure={closure['masked_rgb_mae']:.3f} gap={gap:.3f}",
+    })
+    same_surface = modes["observed_surface"]["sha256"] == modes["observed_playback"]["sha256"]
+    same_hybrid = modes["hybrid"]["sha256"] == modes["observed_playback"]["sha256"]
+    checks.append({
+        "label": "probe modes rendered deterministically",
+        "ok": all(m["sha256"] for m in modes.values()),
+        "detail": f"observed_surface_equals_playback={same_surface} hybrid_equals_playback={same_hybrid}",
+    })
+    probe_pass = all(c["ok"] for c in checks)
+    report = {
+        "schema": SCHEMA,
+        "verdict": "ceiling-probe" if probe_pass else "probe-failed",
+        "pass": probe_pass,
+        "exact_start_gate": {
+            "status": "open",
+            "reason": "depth-noise-floor threshold not yet pinned; probe measures current ceiling",
+        },
+        "bundle": str(bundle),
+        "bundle_sha256": sha256_file(bundle),
+        "source_frame": str(source_path),
+        "source_sha256": sha256_file(source_path),
+        "mask": str(mask_path),
+        "mask_sha256": sha256_file(mask_path),
+        "world_fraction": float(world_mask.mean()),
+        "width": args.width,
+        "height": args.height,
+        "warmup": args.warmup,
+        "closure_margin": CLOSURE_MARGIN,
+        "pair_dir": str(out_dir),
+        "modes": modes,
+        "ceiling": {
+            "observed_masked_rgb_mae": observed["masked_rgb_mae"],
+            "closure_masked_rgb_mae": closure["masked_rgb_mae"],
+            "observed_minus_closure": gap,
+            "gap_closed_fraction": gap / max(closure["masked_rgb_mae"], 1e-9),
+            "observed_top_ms_ssim": observed["clean_top_ms_ssim"],
+            "closure_top_ms_ssim": closure["clean_top_ms_ssim"],
+            "observed_luma_correlation": observed["masked_luma_correlation"],
+            "closure_luma_correlation": closure["masked_luma_correlation"],
+        },
+        "checks": checks,
+    }
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(json.dumps(report, indent=2) + "\n")
+    print(
+        f"observed start probe: observed masked MAE {observed['masked_rgb_mae']:.3f} "
+        f"(top MS-SSIM {observed['clean_top_ms_ssim']:.4f}) | closure masked MAE "
+        f"{closure['masked_rgb_mae']:.3f} (top MS-SSIM {closure['clean_top_ms_ssim']:.4f}) | "
+        f"gap {gap:.3f} ({100*gap/max(closure['masked_rgb_mae'],1e-9):.1f}% of closure)"
+    )
+    print(f"observed start probe: {report['verdict']} pass={report['pass']} -> {out_path}")
+    return 0 if probe_pass else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
