@@ -1,22 +1,29 @@
 # Tasks — one observed world: source-faithful surfaces, objects and level order
 
-> Active plan started 2026-12-17. Completed work lives in
+> Active plan started 2026-12-17; updated 2026-12-18. Completed work lives in
 > [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md)
 > (W1–W8/foundation, integration I0–I4, camera/wall polish C1–C3,
 > and the F0–F6 fidelity closure session). Remaining unchecked items below
 > are the honest residual integration slices.
+> **TOP PRIORITY (2026-12-18): the Grand 10x visual improvement X0–X6 below.
+> Work proceeds X0 → X1 → X2 → X3 → X4 → X5 → X6 in order.** Remaining truth
+> closure tasks (G3/G5/G6/G8/G9; G4 closed) are secondary and run only when
+> they do not displace X0–X6. Do not spend primary time on shader/material
+> polish while X0/X1 are open.
 > Design truth: [`docs/whitepaper.md`](docs/whitepaper.md). Spirit and law:
 > [`docs/brainstorming/2026-12-14-q2-infinite-video-world.md`](docs/brainstorming/2026-12-14-q2-infinite-video-world.md),
 > [`../The_Undivided_universe.md`](../The_Undivided_universe.md) (ch. 15).
 > Read `AGENTS.md`, the book, the whitepaper and the spirit document before a
 > slice. Every landed law updates the whitepaper in the same work.
 
-## Current status (2026-12-17, final f8 pass)
+## Current status (2026-12-18, 10x plan top priority)
 
-- **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** is active:
-  **G0/G1/G2/G4/G7 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3 `[ ]`**. The plan closes
-  the two measured truth gaps without adding capability: held-out inverse
-  evidence and structural one-field enforcement.
+- **Priority lock (2026-12-18):** Grand 10x visual workstream **X0–X6 is the
+  single top-priority plan**; X0/X1 are active. G0–G9 truth closure is
+  secondary: **G0/G1/G2/G4/G7 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3 `[ ]`**.
+- **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** remains open
+  only as secondary truth-closure follow-up (no new capability; held-out
+  inverse evidence and structural one-field enforcement).
 - **Truth closure current progress (2026-12-17):** **G0/G1/G2/G4/G7 `[x]`**;
   **G5/G6/G8/G9 `[~]`**; **G3 `[ ]`**. Held-out composite gaps Q2
   `0.6088` / Wolf `0.6784` / 2D `0.6538` with tile-shuffle control margins
@@ -122,7 +129,12 @@
 - `docs/gates.json` (`rheo-gates/2`, 33 gates + `f6_closure`) and
   `docs/tasks-archive-2026-12-17.md` hold the full evidence; storage `2.9G`.
 
-## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-17, active)
+## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
+
+**Priority lock.** This workstream outranks all other open items. Order:
+**X0 → X1 → X2 → X3 → X4 → X5 → X6**. Secondary truth-closure work (G3/G5/G6/
+G8/G9) does not displace X0–X6; G4 is closed. No new shader/material polish
+lands as a substitute for X0/X1/X2 observed start/projection/pages progress.
 
 **Why now.** Clip `out/1332_q2_holon_free_6s.mp4` is honest material/band polish
 on a representation that is still only ~15% Quake-2-like: the walk path is
@@ -1196,7 +1208,7 @@ attested measurement.
   through final f7; F0–F6 closure archived in
   `docs/tasks-archive-2026-12-17.md`; storage pruned under 10 GB.
 
-## Truth closure plan G0–G9 (2026-12-17, new active plan)
+## Truth closure plan G0–G9 (secondary follow-up behind the Grand 10x X0–X6 plan)
 
 > Two dual faces of one circuit: **observed → seed → complex → frame →
 > observed**. G-A makes the field truthful to observation (epistemic truth:
