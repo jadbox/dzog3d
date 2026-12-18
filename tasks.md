@@ -292,6 +292,31 @@ contact sign, seam, memory and controls.
       39/39 (0.58 s cached); all 11 `qa.py gates` pass (61.98 s);
       `observed_start_gate.py` pass (identity 0.000, projection 3.247,
       no-witness 0.321, closure 55.680; 82.15 s).
+  - Progress (2026-12-18, support consolidation + coarse-scale exclusion):
+    - Observed contact now uses fine `scale = 0` atoms only; coarse atoms are
+      motor grammar, not visible surfaces (Q2 observed atoms `25657 → 23281`;
+      Wolf `421 → 322`). Near-coplanar overlapping supports are greedily
+      consolidated onto dominant/joint refit planes within
+      `OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION = 0.05`: Q2 supports `64 → 53`,
+      residual `1149 / 23281 = 0.04935` (within budget), contact patches
+      `8791`, support area `744.60 / 1321.94 m²`, max quad `2.18`, support +
+      residual coherent; production `surface_quads 10849` (390 features +
+      1668 inferred extension), observed nodes `4`, unobserved `9`; Wolf
+      supports `4`, residual `5 / 322 = 0.01553`, surface quads `1903`.
+      Tests `observed_planar_projection_ignores_coarse_motor_scale_atoms`,
+      `q2_observed_supports_consolidate_scale_zero_atoms_within_residual_budget`.
+    - Final 4-pose probe (`/tmp/opencode/x2/probe_final.mp4`,
+      `/mnt/storage/opencode/truth_closure/observed_contact_probe/consolidated/f01..04.png`,
+      49.07 s): luma `18.6 / 35.1 / 71.3 / 46.0`; Rheo pair review: pose 1
+      shards/z-fighting/holes *improved* (less z-fighting on blue surfaces,
+      fewer upper-left holes) but still a critical observed-support shard
+      residual; pose 4 clean, no shards/voids/z-fighting. **X2 remains open**
+      pending observed-support spatial coherence on pose 1.
+    - Re-verification (profiled): `rheo-dzog` 551 tests pass 9.38 s;
+      `observed_contact_gate.py` 8/8 (86.93 s); `world_diversity_gate.py`
+      39/39 (0.58 s cached); all 11 `qa.py gates` pass (64.99 s);
+      `observed_start_gate.py` pass (identity 0.000, projection 3.246,
+      no-witness 0.321, closure 55.680; 81.70 s).
 - [ ] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and

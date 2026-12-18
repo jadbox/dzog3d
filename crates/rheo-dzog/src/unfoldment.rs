@@ -4326,6 +4326,13 @@ pub const MIXED_ENVELOPE_EXTENT_PAD_CELLS: f32 = 0.5;
 /// occupied cells on the same plane so coherent observed surfaces stay
 /// rectangular instead of speckled fragments.
 pub const OBSERVED_SURFACE_CLOSE_1_CELL_GAPS: bool = true;
+/// Named priors for consolidating overlapping near-coplanar observed supports:
+/// minimum normal cosine, shared coarse-cell footprint overlap, and centroid
+/// plane gap in support cells. Consolidation may spend only the measured
+/// residual-atom budget (`OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION`).
+pub const OBSERVED_SUPPORT_CONSOLIDATE_COSINE: f32 = 0.99;
+pub const OBSERVED_SUPPORT_CONSOLIDATE_COARSE_CELLS: f32 = 2.0;
+pub const OBSERVED_SUPPORT_CONSOLIDATE_GAP_CELLS: f32 = 2.0;
 /// Named priors for inferred side-wall luminaires in the underdetermined
 /// no-room/no-feature closure (geometry/emission labelled InferredClosure).
 pub const INFERRED_LUMINAIRE_WIDTH_FRAC: f32 = 0.07;
@@ -4357,6 +4364,7 @@ fn observed_contact_projection_plan_filtered(
     let mut planes = Vec::new();
     for (atom_index, atom) in seed.atoms.iter().enumerate() {
         if atom.provenance != Origin::Observed
+            || atom.scale != 0
             || atom.observations == 0
             || observed_atom_is_open(atom)
         {
@@ -4739,6 +4747,246 @@ fn support_aperture_cells(
     cells
 }
 
+/// Consolidate overlapping near-coplanar observed supports by pruning the
+/// smaller neighbour onto the dominant plane (or a joint refit when cheaper),
+/// spending only residual atoms allowed by the observed residual budget. The
+/// returned supports have disjoint, deterministic sample ownership.
+fn consolidate_observed_supports(
+    supports: Vec<crate::plane_fit::PlaneFit>,
+    samples: &[crate::plane_fit::PlaneSample],
+    atom_indices: &[usize],
+    seed: &ImplicateSeed,
+    plane_tol: f32,
+) -> Vec<crate::plane_fit::PlaneFit> {
+    use std::collections::BTreeSet;
+    if supports.is_empty() || samples.is_empty() {
+        return supports;
+    }
+    let scale = seed.support_cell.max(1.0e-4);
+    let coarse = (scale * OBSERVED_SUPPORT_CONSOLIDATE_COARSE_CELLS).max(1.0e-3);
+    let gap_limit = scale * OBSERVED_SUPPORT_CONSOLIDATE_GAP_CELLS;
+    let cell_of = |p: [f32; 3]| -> [i32; 3] {
+        [
+            (p[0] / coarse).floor() as i32,
+            (p[1] / coarse).floor() as i32,
+            (p[2] / coarse).floor() as i32,
+        ]
+    };
+    let tol_for = |sample_index: usize| -> f32 {
+        let atom = &seed.atoms[atom_indices[sample_index]];
+        plane_tol.max(crate::plane_fit::PLANE_SIGMA_SCALE * atom.residual.max(0.0))
+    };
+    let cells_for = |indices: &[usize]| -> BTreeSet<[i32; 3]> {
+        indices.iter().map(|&index| cell_of(samples[index].xyz)).collect()
+    };
+    let centroid_for = |indices: &[usize]| -> [f32; 3] {
+        if indices.is_empty() {
+            return [0.0; 3];
+        }
+        let mut sum = [0.0f64; 3];
+        for &index in indices {
+            for axis in 0..3 {
+                sum[axis] += samples[index].xyz[axis] as f64;
+            }
+        }
+        let inv = 1.0 / indices.len() as f64;
+        [
+            (sum[0] * inv) as f32,
+            (sum[1] * inv) as f32,
+            (sum[2] * inv) as f32,
+        ]
+    };
+    let mut claimed = vec![false; samples.len()];
+    let mut owned: Vec<Vec<usize>> = Vec::with_capacity(supports.len());
+    for support in &supports {
+        let mut members = Vec::new();
+        for &index in &support.inliers {
+            if index < samples.len() && !claimed[index] {
+                claimed[index] = true;
+                members.push(index);
+            }
+        }
+        owned.push(members);
+    }
+    let supported_baseline = claimed.iter().filter(|value| **value).count();
+    let max_residual =
+        (samples.len() as f32 * OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION).floor() as usize;
+    let baseline_residual = samples.len().saturating_sub(supported_baseline);
+    let mut budget = max_residual.saturating_sub(baseline_residual);
+    struct Cluster {
+        inliers: Vec<usize>,
+        normal: [f32; 3],
+        offset: f32,
+        centroid: [f32; 3],
+        cells: BTreeSet<[i32; 3]>,
+        template: usize,
+    }
+    let mut clusters: Vec<Cluster> = Vec::new();
+    for (index, support) in supports.iter().enumerate() {
+        let inliers: Vec<usize> = owned[index]
+            .iter()
+            .copied()
+            .filter(|&sample_index| {
+                let p = samples[sample_index].xyz;
+                (support.normal[0] * p[0]
+                    + support.normal[1] * p[1]
+                    + support.normal[2] * p[2]
+                    + support.offset)
+                    .abs()
+                    <= tol_for(sample_index)
+            })
+            .collect();
+        if inliers.is_empty() {
+            continue;
+        }
+        clusters.push(Cluster {
+            cells: cells_for(&inliers),
+            centroid: centroid_for(&inliers),
+            inliers,
+            normal: support.normal,
+            offset: support.offset,
+            template: index,
+        });
+    }
+    struct Candidate {
+        i: usize,
+        j: usize,
+        cost: usize,
+        normal: [f32; 3],
+        offset: f32,
+        centroid: [f32; 3],
+        accepted: Vec<usize>,
+        shared: usize,
+        combined: usize,
+    }
+    while budget > 0 && clusters.len() > 1 {
+        let mut best: Option<Candidate> = None;
+        for i in 0..clusters.len() {
+            if clusters[i].inliers.is_empty() {
+                continue;
+            }
+            for j in (i + 1)..clusters.len() {
+                if clusters[j].inliers.is_empty() {
+                    continue;
+                }
+                let ci = &clusters[i];
+                let cj = &clusters[j];
+                let dot = (ci.normal[0] * cj.normal[0]
+                    + ci.normal[1] * cj.normal[1]
+                    + ci.normal[2] * cj.normal[2])
+                    .abs();
+                if dot < OBSERVED_SUPPORT_CONSOLIDATE_COSINE {
+                    continue;
+                }
+                let shared = ci.cells.iter().filter(|cell| cj.cells.contains(*cell)).count();
+                if shared == 0 {
+                    continue;
+                }
+                let gap_i = (ci.normal[0] * cj.centroid[0]
+                    + ci.normal[1] * cj.centroid[1]
+                    + ci.normal[2] * cj.centroid[2]
+                    + ci.offset)
+                    .abs();
+                let gap_j = (cj.normal[0] * ci.centroid[0]
+                    + cj.normal[1] * ci.centroid[1]
+                    + cj.normal[2] * ci.centroid[2]
+                    + cj.offset)
+                    .abs();
+                if gap_i.min(gap_j) > gap_limit {
+                    continue;
+                }
+                let combined: Vec<usize> = ci
+                    .inliers
+                    .iter()
+                    .chain(cj.inliers.iter())
+                    .copied()
+                    .collect();
+                let evaluate = |normal: [f32; 3], offset: f32| -> (usize, Vec<usize>) {
+                    let accepted: Vec<usize> = combined
+                        .iter()
+                        .copied()
+                        .filter(|&index| {
+                            let p = samples[index].xyz;
+                            (normal[0] * p[0]
+                                + normal[1] * p[1]
+                                + normal[2] * p[2]
+                                + offset)
+                                .abs()
+                                <= tol_for(index)
+                        })
+                        .collect();
+                    (combined.len() - accepted.len(), accepted)
+                };
+                let points: Vec<[f32; 3]> =
+                    combined.iter().map(|&index| samples[index].xyz).collect();
+                let mut choices = vec![
+                    (ci.normal, ci.offset, evaluate(ci.normal, ci.offset)),
+                    (cj.normal, cj.offset, evaluate(cj.normal, cj.offset)),
+                ];
+                if let Some((normal, offset, _)) =
+                    crate::plane_fit::fit_plane_positions(&points, Some(ci.normal))
+                {
+                    choices.push((normal, offset, evaluate(normal, offset)));
+                }
+                let Some((normal, offset, (cost, accepted))) = choices
+                    .into_iter()
+                    .min_by_key(|(_, _, (cost, accepted))| (*cost, usize::MAX - accepted.len()))
+                else {
+                    continue;
+                };
+                if cost > budget || accepted.len() < OBSERVED_SURFACE_MIN_INLIERS {
+                    continue;
+                }
+                let candidate = Candidate {
+                    i,
+                    j,
+                    cost,
+                    normal,
+                    offset,
+                    centroid: centroid_for(&accepted),
+                    accepted,
+                    shared,
+                    combined: combined.len(),
+                };
+                let better = match &best {
+                    None => true,
+                    Some(current) => {
+                        (candidate.cost, usize::MAX - candidate.shared, usize::MAX - candidate.combined)
+                            < (current.cost, usize::MAX - current.shared, usize::MAX - current.combined)
+                    }
+                };
+                if better {
+                    best = Some(candidate);
+                }
+            }
+        }
+        let Some(candidate) = best else {
+            break;
+        };
+        clusters[candidate.i].inliers = candidate.accepted;
+        clusters[candidate.i].normal = candidate.normal;
+        clusters[candidate.i].offset = candidate.offset;
+        clusters[candidate.i].centroid = candidate.centroid;
+        clusters[candidate.i].cells = cells_for(&clusters[candidate.i].inliers);
+        clusters[candidate.j].inliers.clear();
+        clusters[candidate.j].cells.clear();
+        budget = budget.saturating_sub(candidate.cost);
+    }
+    let mut out = Vec::with_capacity(clusters.len());
+    for cluster in clusters {
+        if cluster.inliers.is_empty() {
+            continue;
+        }
+        let mut support = supports[cluster.template].clone();
+        support.normal = cluster.normal;
+        support.offset = cluster.offset;
+        support.centroid = cluster.centroid;
+        support.inliers = cluster.inliers;
+        out.push(support);
+    }
+    out
+}
+
 pub fn observed_planar_surface_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<ObservedSurfacePlan, String> {
@@ -4759,6 +5007,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
     let mut samples = Vec::new();
     for (index, atom) in seed.atoms.iter().enumerate() {
         if atom.provenance != Origin::Observed
+            || atom.scale != 0
             || atom.observations == 0
             || observed_atom_is_open(atom)
         {
@@ -4779,6 +5028,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
         .iter()
         .filter(|atom| {
             atom.provenance == Origin::Observed
+                && atom.scale == 0
                 && atom.observations > 0
                 && observed_atom_is_open(atom)
                 && atom.position.iter().all(|v| v.is_finite())
@@ -4804,7 +5054,13 @@ fn observed_planar_surface_projection_plan_with_threshold(
         trials: OBSERVED_SURFACE_RANSAC_TRIALS,
         seed: OBSERVED_SURFACE_RANSAC_SEED,
     };
-    let supports = crate::plane_fit::fit_planes(&samples, &options)?;
+    let supports = consolidate_observed_supports(
+        crate::plane_fit::fit_planes(&samples, &options)?,
+        &samples,
+        &atom_indices,
+        seed,
+        plane_tol,
+    );
     let min_support_count = if min_support_fraction > 0.0 {
         ((samples.len() as f32 * min_support_fraction).ceil() as usize).max(1)
     } else {
@@ -6404,6 +6660,7 @@ pub fn observed_projection_gate_with_subspace(
     let mut observed = 0usize;
     for atom in &seed.atoms {
         if atom.provenance != Origin::Observed
+            || atom.scale != 0
             || atom.observations == 0
             || observed_atom_is_open(atom)
         {
@@ -16291,6 +16548,102 @@ mod tests {
             .copied()
             .collect();
         observed_projection_gate(&seed, &observed_quads).unwrap();
+    }
+
+    #[test]
+    fn observed_planar_projection_ignores_coarse_motor_scale_atoms() {
+        let bounds = SeedBounds::new([-1.0; 3], [4.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 2, [13u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        let mut fine = 0usize;
+        for ix in 0..12 {
+            for iz in 0..12 {
+                seed.push_atom(SeedAtom {
+                    position: [ix as f32 * 0.1, 0.001, iz as f32 * 0.1],
+                    plane: SeedPlane::new([0.0, 1.0, 0.0], -0.001, 1.0, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+                fine += 1;
+            }
+        }
+        // Coarse atoms are the motor grammar, not visible surfaces; even a
+        // coherent coarse sheet must stay out of the observed contact carrier.
+        for ix in 0..12 {
+            for iz in 0..12 {
+                seed.push_atom(SeedAtom {
+                    position: [ix as f32 * 0.1, 0.5, iz as f32 * 0.1],
+                    plane: SeedPlane::new([0.0, 1.0, 0.0], -0.5, 1.0, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 1,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+            }
+        }
+        let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert_eq!(plan.observed_atoms, fine);
+        let parity = observed_projection_gate(&seed, &plan.quads).unwrap();
+        assert_eq!(parity.observed_atoms, fine);
+        assert_eq!(parity.covered_atoms, fine);
+    }
+
+    #[test]
+    fn q2_observed_supports_consolidate_scale_zero_atoms_within_residual_budget() {
+        let path = std::path::Path::new(
+            "/mnt/storage/opencode/tmp/pack_q2_rtx/sections/implicate.bin",
+        );
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = ImplicateSeed::decode(&bytes).unwrap();
+        let expected = seed
+            .atoms
+            .iter()
+            .filter(|atom| {
+                atom.provenance == Origin::Observed
+                    && atom.scale == 0
+                    && atom.observations > 0
+                    && !observed_atom_is_open(atom)
+                    && atom.position.iter().all(|v| v.is_finite())
+            })
+            .count();
+        let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert_eq!(plan.observed_atoms, expected);
+        assert!(
+            plan.supports < OBSERVED_SURFACE_MAX_PLANES,
+            "near-coplanar overlap consolidation must prune supports: {}",
+            plan.supports
+        );
+        assert!(
+            plan.residual_fraction() <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION,
+            "consolidation exceeded residual budget: {} ({} / {})",
+            plan.residual_fraction(),
+            plan.residual_atoms,
+            plan.observed_atoms
+        );
+        let parity = observed_projection_gate(&seed, &plan.quads).unwrap();
+        assert_eq!(parity.observed_atoms, expected);
+        assert_eq!(parity.covered_atoms, expected);
+        let (coherent, _, _, _) = observed_contact_coherence(&seed, &plan.quads);
+        assert!(coherent);
     }
 
     #[test]
