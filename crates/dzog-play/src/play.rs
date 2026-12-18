@@ -12188,8 +12188,9 @@ fn record(
             };
         }
         if witness_warp || mesh_geometry.is_some() {
-            // The carrier is always radiance; the warp only adds per-pixel
-            // witness selection on top (RHEO_NO_WITNESS_WARP empties slots).
+            // Witness radiance is declared only when witness slots actually
+            // exist; with no slots the observed mesh must use its own carrier
+            // form/pages rather than the fused-radiance sentinel.
             let slots = if witness_warp {
                 witness_slots(&observed_field.views, scene.camera.position)
             } else {
@@ -12201,13 +12202,14 @@ fn record(
             let gauge = field_config
                 .observed_gauge
                 .unwrap_or_else(|| bundle_frame_scale(&options.bundle).unwrap_or(1.0));
+            let has_witness = !slots.is_empty();
             renderer.set_witness_slots(
                 &queue,
                 &slots,
                 gauge,
-                true,
+                has_witness,
                 support_slack,
-                observed_depth_pass && !observed_hidden,
+                observed_depth_pass && has_witness && !observed_hidden,
             );
         }
         scene.field_charts = complex.field_charts.clone();

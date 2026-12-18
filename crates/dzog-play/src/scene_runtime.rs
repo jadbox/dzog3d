@@ -898,7 +898,7 @@ pub fn observed_carrier(observed: &ObservedField, config: &CarrierConfig) -> Obs
         && !flat_depth
         && config.witness_warp.unwrap_or(true);
     let observed_depth_pass =
-        has_depth_views && config.observed_depth.unwrap_or(true);
+        witness_warp && has_depth_views && config.observed_depth.unwrap_or(true);
     ObservedCarrier {
         has_depth_views,
         flat_depth,
@@ -2813,6 +2813,22 @@ pub(crate) mod tests {
             eye,
         );
         assert!(camera.position.iter().all(|v| v.is_finite()));
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
+    fn witness_warp_disabled_disables_observed_depth_pass() {
+        let bytes = test_bundle();
+        let path = temp_bundle(&bytes);
+        let runtime = load_headless_runtime(&path).unwrap();
+        let config = CarrierConfig {
+            witness_warp: Some(false),
+            ..Default::default()
+        };
+        let carrier = observed_carrier(&runtime.observed, &config);
+        assert!(carrier.has_depth_views && !carrier.flat_depth);
+        assert!(!carrier.witness_warp);
+        assert!(!carrier.observed_depth_pass);
         let _ = std::fs::remove_file(path);
     }
 
