@@ -831,9 +831,36 @@ contact sign, seam, memory and controls.
     inferred-start probe (`RHEO_HOLON_START=1`, speed 0.8, support authority)
     `/tmp/opencode/x6/clip_inferred_start.mp4` has no observed→inferred swap
     (handoff hidden from frame 0) but still starts on wall close-ups and shows
-    the residual floating block at t=3; not a clean showcase clip. X6 remains
-    open on residual floating geometry, observed→inferred scene continuity,
-    wall-closeup framing, seed-control fixture redesign, and target gaps.
+    the residual floating block at t=3; not a clean showcase clip.
+    Residual floating-block root cause + fix (2026-12-18, commit `03f42acc`,
+    Rheo assert-red edit): region-0 floor feature index 2 was being squeezed by
+    `wall_clear_site` into a 0.156 m sliver between portal span
+    `[1.477,3.529]` and pilaster `[3.805,4.205]`; only the floor-feature branch
+    accepted a collapsed span, emitting a 0.55 m deep box/decal dark fin at
+    pillar base. Guard now skips floor features when `fitted_len <
+    requested*2` (matching luminaire rule); bundle rebuilt (`observed_nodes 0`,
+    `surface_quads 13033`, `feature_quads 0`). Fixed t=3 640x360 Rheo review:
+    dark floating block is gone; residual advisory flags floor smearing/light
+    streaks near pillar base and still returns **critical defects present**
+    (1280x720 clip t=3 flags dark panel wall/background floor tile perspective).
+    Camera framing fix (2026-12-18, commit `77692d23`, Rheo assert-red edit):
+    `cinematic_walk_poses` now caps look-ahead with `walk_los_clear` (physical
+    free-support cells, not eroded walkable mask) and raises look-ahead floor
+    to `2.0 m` (`clamp(2.0,3.2)`); new test
+    `cinematic_walk_lookahead_stays_in_line_of_sight_around_corner` fails old
+    (yaw 1.288 through corner) and passes new (1.390; limit 0.22 rad around
+    +x tangent); all 3 `walk_camera_tests` pass. New temp clip
+    `/tmp/opencode/x6/clip_los.mp4` (`support cell 0.12`, path 11.25 m,
+    traversed 4.8 m, exposure 0.360, support authority) shows the arch doorway
+    at t=0.8/1.0 (previously pure wall) but t=5 still ends on a wall close-up
+    and the observed→inferred handoff swap remains; `dzog-play --lib` 173
+    pass / 1 pre-existing failure
+    (`feature_object_carriers_enter_support_and_walk_geometry`, confirmed
+    failing at `de242877`). Seed-control fixture redesign still open; OBSV
+    binding remains opt-in. X6 remains open on residual lighting/geometry
+    polish, observed→inferred scene continuity (node 0 observed-owned needs
+    datum/frame alignment; `observed_nodes=0`), wall-closeup framing, seed
+    control fixture redesign, and held-out/source-fidelity target gaps.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
