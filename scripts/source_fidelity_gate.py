@@ -5089,17 +5089,26 @@ def build_heldout_checks(
             and all(
                 row.get("ok") is True
                 and _finite_number(row.get("margin"))
-                and float(row.get("margin")) >= float(frozen) - 1e-9
+                and _finite_number(row.get("required_margin"))
+                and float(row.get("margin")) >= float(row.get("required_margin")) - 1e-9
+                and (
+                    (row.get("kind") == "scope_guard"
+                     and float(row.get("required_margin")) >= 0.0)
+                    or (row.get("kind") != "scope_guard"
+                        and float(row.get("required_margin")) >= float(frozen) - 1e-9)
+                )
                 for row in seed_controls.values()
             )
         )
         checks.append(
             {
-                "label": "held-out seed negative controls fail gap by the frozen margin",
+                "label": "held-out seed controls satisfy per-control frozen margins",
                 "ok": control_ok,
                 "detail": "; ".join(
-                    f"{name}: margin={float(row.get('margin', 0.0)):+.4f} "
-                    f"frozen={frozen} bundle={str(row.get('control_bundle_sha256'))[:12]}"
+                    f"{name}[{row.get('kind') or 'seed_ablation'}]: "
+                    f"margin={float(row.get('margin', 0.0)):+.4f} "
+                    f"required={row.get('required_margin')} frozen={frozen} "
+                    f"bundle={str(row.get('control_bundle_sha256'))[:12]}"
                     for name, row in sorted(seed_controls.items())
                 ),
             }

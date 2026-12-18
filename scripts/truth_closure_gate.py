@@ -118,6 +118,8 @@ def summarize(name: str, data: dict) -> dict:
         seed_controls = {
             name: {
                 "base_label": row.get("base_label"),
+                "kind": row.get("kind"),
+                "eval_env": row.get("eval_env"),
                 "matched_gap": row.get("matched_gap"),
                 "control_gap": row.get("control_gap"),
                 "margin": row.get("margin"),
@@ -214,16 +216,18 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
                                  f"worlds={sorted((h.get('worlds') or {}).keys())}"})
         if h.get("seed_controls"):
             checks.append({
-                "label": "seed negative controls fail held-out gap by the frozen margin",
+                "label": "seed controls satisfy per-control held-out gap policy",
                 "ok": all(
                     row.get("ok") is True
                     and isinstance(row.get("margin"), (int, float))
                     and isinstance(row.get("required_margin"), (int, float))
                     and row["margin"] >= row["required_margin"] - 1e-9
+                    and (row.get("kind") != "scope_guard" or row["required_margin"] >= 0.0)
                     for row in h["seed_controls"].values()
                 ),
                 "detail": ", ".join(
-                    f"{name}:{row.get('margin'):+.4f}>={row.get('required_margin'):.2f}"
+                    f"{name}[{row.get('kind') or 'seed_ablation'}]:"
+                    f"{row.get('margin'):+.4f}>={row.get('required_margin'):.2f}"
                     if isinstance(row.get("margin"), (int, float)) else f"{name}:invalid"
                     for name, row in sorted(h["seed_controls"].items())
                 ),

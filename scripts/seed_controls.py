@@ -2,10 +2,17 @@
 """Build deterministic inverse negative controls for G4.
 
 From one matched unfolded bundle, emits the four seed/unfold controls
-(shuffled motors, flat heat, single-scale seed, observed-only extension),
-their seeds/diagnostics under `<out-dir>`, and the manifest consumed by the
-held-out and intervention gates. Each control uses the same observed-world
-evidence work dir; no control bundle is fitted to held-out poses.
+(shuffled motors, flat heat, single-scale flat-heat seed, observed-only
+extension), their seeds/diagnostics under `<out-dir>`, and the manifest
+consumed by the held-out and intervention gates. Each control uses the same
+observed-world evidence work dir; no control bundle is fitted to held-out
+poses.
+
+Manifest v2 records each control's evaluation contract: `seed_ablation`
+controls must lose the held-out gap by the frozen margin, while
+`observed_only` is a scope guard checked for non-superiority and observed-only
+diagnostics. All controls evaluate under the inferred Holon start path
+(`RHEO_HOLON_START=1`) for matched and control.
 """
 from __future__ import annotations
 
@@ -17,7 +24,37 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 GEN = ROOT / "target/fast/dzog-gen"
-SCHEMA = "rheo-seed-controls/1"
+SCHEMA = "rheo-seed-controls/2"
+HELDOUT_MARGIN = 0.01
+INTERVENTION_MARGIN = 0.5
+EVAL_ENV = {"RHEO_HOLON_START": "1"}
+SINGLE_SCALE_FLAGS = ("--levels", "1", "--flat-heat")
+SEED_ABLATION_POLICY = {"mode": "superiority", "required_margin": HELDOUT_MARGIN}
+SCOPE_GUARD_POLICY = {
+    "mode": "non_superiority",
+    "required_margin": 0.0,
+    "diagnostics": {
+        "regions.inferred": 0,
+        "projection.projection_path": "observed_only",
+        "seed.observed_only": True,
+    },
+}
+CONTROL_STEMS = {
+    "shuffled_motors": "shuffled",
+    "flat_heat": "flat",
+    "single_scale": "single_scale",
+    "observed_only": "observed_only",
+}
+CONTROL_SPECS = (
+    ("shuffled_motors", "shuffled", "seed_ablation", "shuffled_motors",
+     SEED_ABLATION_POLICY, ()),
+    ("flat_heat", "flat", "seed_ablation", "flat_heat",
+     SEED_ABLATION_POLICY, ()),
+    ("single_scale", "single_scale", "seed_ablation", "single_scale_flat_heat",
+     SEED_ABLATION_POLICY, ()),
+    ("observed_only", None, "scope_guard", "observed_only",
+     SCOPE_GUARD_POLICY, ("--observed-only",)),
+)
 
 
 def run(cmd: list[str], log: Path) -> None:
@@ -76,31 +113,39 @@ def main() -> int:
     single_seed = out / "single_scale.seed"
     if needed(single_seed):
         run(
-            [str(GEN), "seed", "enfold", str(bundle), str(single_seed), "--levels", "1"],
+            [str(GEN), "seed", "enfold", str(bundle), str(single_seed), *SINGLE_SCALE_FLAGS],
             out / "single_scale_seed.log",
         )
 
+    seeds = {
+        "shuffled": shuffled_seed,
+        "flat": flat_seed,
+        "single_scale": single_seed,
+    }
     controls = []
-    for name, seed, extra in (
-        ("shuffled_motors", shuffled_seed, []),
-        ("flat_heat", flat_seed, []),
-        ("single_scale", single_seed, []),
-        ("observed_only", None, ["--observed-only"]),
-    ):
-        control_bundle = out / f"{name}.lvl"
-        if needed(control_bundle):
+    for name, seed_key, kind, ablation, check_policy, extra in CONTROL_SPECS:
+        seed = seeds.get(seed_key) if seed_key is not None else None
+        stem = CONTROL_STEMS[name]
+        control_bundle = out / f"{stem}.lvl"
+        diag_path = out / f"{stem}_diag.json"
+        if needed(control_bundle) or needed(diag_path):
             cmd = [str(GEN), "--unfold-scene", str(bundle), str(control_bundle)]
             if seed is not None:
                 cmd.extend(["--seed", str(seed)])
             cmd.extend(extra)
-            cmd.extend(["--diagnostics", str(out / f"{name}_diag.json")])
-            run(cmd, out / f"{name}_unfold.log")
+            cmd.extend(["--diagnostics", str(diag_path)])
+            run(cmd, out / f"{stem}_unfold.log")
         entry = {
             "name": name,
+            "kind": kind,
+            "ablation": ablation,
             "base_label": args.label,
             "matched_bundle": str(bundle),
             "bundle": str(control_bundle.resolve()),
             "work": str(work),
+            "eval_env": dict(EVAL_ENV),
+            "diagnostics": str(diag_path.resolve()),
+            "check_policy": check_policy,
         }
         if seed is not None:
             entry["seed"] = str(seed.resolve())
@@ -108,8 +153,8 @@ def main() -> int:
 
     manifest = {
         "schema": SCHEMA,
-        "frozen_margin": 0.01,
-        "frozen_margins": {"heldout": 0.01, "intervention": 0.5},
+        "frozen_margin": HELDOUT_MARGIN,
+        "frozen_margins": {"heldout": HELDOUT_MARGIN, "intervention": INTERVENTION_MARGIN},
         "source_bundle": str(bundle),
         "controls": controls,
     }

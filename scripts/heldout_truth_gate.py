@@ -280,13 +280,29 @@ def pose_entry(cameras: dict, name: str, fov: float,
     return pose
 
 
-def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path) -> list[Path]:
-    out_dir.mkdir(parents=True, exist_ok=True)
-    pose_path = out_dir / "poses.json"
-    pose_path.write_text(json.dumps(poses))
-    record = out_dir / "record"
-    if record.exists():
-        shutil.rmtree(record)
+def normalize_eval_env(raw) -> dict[str, str]:
+    """Validate a per-control eval_env fragment before merging player env."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError("eval_env must be an object")
+    env: dict[str, str] = {}
+    for key, value in raw.items():
+        key = str(key)
+        if not key:
+            raise ValueError("eval_env key must be non-empty")
+        if key == "RHEO_CUSTOM_POSES_OBSERVED":
+            raise ValueError("eval_env must not override RHEO_CUSTOM_POSES_OBSERVED")
+        if key == "RHEO_OBSERVED_START":
+            raise ValueError(
+                "eval_env must not set RHEO_OBSERVED_START "
+                "(conflicts with held-out observed playback)")
+        env[key] = str(value)
+    return env
+
+
+def player_env(eval_env: dict[str, str] | None = None) -> dict[str, str]:
+    """Base held-out playback env with per-control eval_env merged after it."""
     env = {
         **os.environ,
         "RHEO_WARMUP": WARMUP,
@@ -294,6 +310,21 @@ def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path) -> list[
         # playback; free-roam custom poses still obey the X4 0.5 m handoff.
         "RHEO_CUSTOM_POSES_OBSERVED": "1",
     }
+    # Never let a stray start-carrier env conflict with held-out playback.
+    env.pop("RHEO_OBSERVED_START", None)
+    env.update(normalize_eval_env(eval_env))
+    return env
+
+
+def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path,
+                        eval_env: dict[str, str] | None = None) -> list[Path]:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    pose_path = out_dir / "poses.json"
+    pose_path.write_text(json.dumps(poses))
+    record = out_dir / "record"
+    if record.exists():
+        shutil.rmtree(record)
+    env = player_env(eval_env)
     result = subprocess.run(
         [M.PLAY, "--bundle", str(bundle), "--play",
          "--frames", str(len(poses)), "--width", str(WIDTH), "--height", str(HEIGHT),
@@ -307,9 +338,10 @@ def render_pose_entries(bundle: Path, poses: list[dict], out_dir: Path) -> list[
 
 def render_poses(bundle: Path, frames_dir: Path, cameras: dict, names: list[str],
                  fov: float, out_dir: Path, exposure: float | None = None,
-                 exact_poses: dict | None = None) -> list[Path]:
+                 exact_poses: dict | None = None,
+                 eval_env: dict[str, str] | None = None) -> list[Path]:
     poses = [pose_entry(cameras, name, fov, exposure, exact_poses) for name in names]
-    return render_pose_entries(bundle, poses, out_dir)
+    return render_pose_entries(bundle, poses, out_dir, eval_env=eval_env)
 
 
 def source_png(frames_dir: Path, name: str, cache: Path) -> Path | None:
@@ -383,9 +415,104 @@ def tile_shuffle_source(source: Path, out: Path) -> Path:
     return out
 
 
+def summarize_diagnostics(diag: dict) -> dict:
+    regions = diag.get("regions") if isinstance(diag.get("regions"), dict) else {}
+    projection = diag.get("projection") if isinstance(diag.get("projection"), dict) else {}
+    seed = diag.get("seed") if isinstance(diag.get("seed"), dict) else {}
+    return {
+        "regions_inferred": regions.get("inferred"),
+        "regions_observed": regions.get("observed"),
+        "regions_total": regions.get("total"),
+        "projection_path": projection.get("projection_path"),
+        "seed_observed_only": seed.get("observed_only"),
+        "seed_levels": seed.get("levels"),
+        "seed_override": seed.get("override"),
+        "seed_sha256": seed.get("sha256"),
+    }
+
+
+def observed_only_diagnostics_ok(summary: dict) -> bool:
+    inferred = summary.get("regions_inferred")
+    return (
+        isinstance(inferred, (int, float))
+        and not isinstance(inferred, bool)
+        and float(inferred) == 0.0
+        and summary.get("projection_path") == "observed_only"
+        and summary.get("seed_observed_only") is True
+    )
+
+
+def load_diagnostics(path: Path) -> tuple[dict | None, str | None]:
+    if not str(path) or not path.is_file():
+        return None, f"missing diagnostics: {path}"
+    try:
+        data = json.loads(path.read_text())
+    except Exception as error:
+        return None, f"invalid diagnostics {path}: {error}"
+    if not isinstance(data, dict):
+        return None, f"diagnostics root is not an object: {path}"
+    return data, None
+
+
+def parse_control_contract(entry: dict, schema_v2: bool) -> tuple[dict | None, str | None]:
+    """Validate manifest v2 control metadata and return its evaluated contract."""
+    name = str(entry.get("name") or "")
+    if schema_v2:
+        missing = [key for key in (
+            "kind", "ablation", "eval_env", "diagnostics", "check_policy"
+        ) if key not in entry]
+        if missing:
+            return None, f"control {name}: manifest v2 missing {missing}"
+    kind = str(entry.get("kind") or "seed_ablation")
+    if kind not in ("seed_ablation", "scope_guard"):
+        return None, f"control {name}: unknown kind {kind!r}"
+    try:
+        eval_env = normalize_eval_env(entry.get("eval_env"))
+    except ValueError as error:
+        return None, f"control {name}: {error}"
+    policy = entry.get("check_policy")
+    if not isinstance(policy, dict):
+        policy = {
+            "mode": "superiority" if kind == "seed_ablation" else "non_superiority",
+            "required_margin": CONTROL_MARGIN if kind == "seed_ablation" else 0.0,
+        }
+    mode = str(policy.get("mode") or (
+        "superiority" if kind == "seed_ablation" else "non_superiority"))
+    margin_raw = policy.get(
+        "required_margin", CONTROL_MARGIN if kind == "seed_ablation" else 0.0)
+    if (not isinstance(margin_raw, (int, float)) or isinstance(margin_raw, bool)
+            or not np.isfinite(margin_raw)):
+        return None, f"control {name}: invalid required_margin {margin_raw!r}"
+    required_margin = float(margin_raw)
+    if kind == "seed_ablation":
+        if mode != "superiority" or abs(required_margin - CONTROL_MARGIN) > 1e-12:
+            return None, (
+                f"control {name}: seed_ablation must keep frozen margin "
+                f"{CONTROL_MARGIN} (mode={mode}, margin={required_margin})")
+    else:
+        if mode != "non_superiority" or required_margin < 0.0:
+            return None, (
+                f"control {name}: scope_guard must use non_superiority "
+                f"margin >= 0 (mode={mode}, margin={required_margin})")
+    diagnostics = entry.get("diagnostics")
+    if schema_v2 and not (isinstance(diagnostics, str) and diagnostics):
+        return None, f"control {name}: missing diagnostics path"
+    return {
+        "kind": kind,
+        "ablation": entry.get("ablation"),
+        "eval_env": eval_env,
+        "policy": policy,
+        "mode": mode,
+        "required_margin": required_margin,
+        "diagnostics": diagnostics,
+    }, None
+
+
 def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
                   fit_count: int, hold_count: int,
-                  bind_frame: bool = False) -> dict:
+                  bind_frame: bool = False,
+                  eval_env: dict[str, str] | None = None) -> dict:
+    eval_env = normalize_eval_env(eval_env)
     evidence_path = work / "evidence.json"
     frames_dir = work / "frames"
     ev = json.loads(evidence_path.read_text())
@@ -420,7 +547,7 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
     probe_dir = tmp / label / "probe"
     probe_renders = render_poses(
         bundle, frames_dir, cameras, fit_pick, fov, probe_dir,
-        exact_poses=exact_poses)
+        exact_poses=exact_poses, eval_env=eval_env)
     ratios = []
     for name, png in zip(fit_pick, probe_renders):
         source = frames_dir / name
@@ -438,7 +565,8 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
         + [pose_entry(cameras, name, fov, exposure, exact_poses) for name in hold_pick]
         + [pose_entry(cameras, hold_pick[0], fov, exposure, exact_poses)]
     )
-    all_renders = render_pose_entries(bundle, combined_poses, tmp / label / "combined")
+    all_renders = render_pose_entries(
+        bundle, combined_poses, tmp / label / "combined", eval_env=eval_env)
     fit_renders = all_renders[: len(fit_pick)]
     hold_renders = all_renders[len(fit_pick): len(fit_pick) + len(hold_pick)]
     repeat_renders = [all_renders[-1]]
@@ -503,6 +631,7 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
         "bundle_sha256": sha256_file(bundle),
         "evidence": str(evidence_path),
         "evidence_sha256": sha256_file(evidence_path),
+        "eval_env": eval_env,
         "split_digest": digest,
         "fit_cameras": fit,
         "holdout_cameras": hold,
@@ -546,7 +675,8 @@ def main() -> int:
     parser.add_argument(
         "--seed-controls",
         default=str(DEFAULT_SEED_CONTROLS),
-        help="JSON manifest of seed-control bundles; each control gap must exceed matched by CONTROL_MARGIN",
+        help="JSON manifest of seed-control bundles; v2 carries per-control kind, "
+             "eval_env, diagnostics and check_policy",
     )
     args = parser.parse_args()
     worlds = dict(DEFAULT_WORLDS)
@@ -606,6 +736,7 @@ def main() -> int:
              "detail": f"matched_gap={matched_gap:.4f} " + "; ".join(control_details)},
         ])
     seed_controls = {}
+    seed_controls_schema = None
     manifest_path = Path(args.seed_controls)
     if manifest_path.exists():
         try:
@@ -615,6 +746,14 @@ def main() -> int:
             checks.append({"label": "seed control manifest parses", "ok": False,
                            "detail": f"{manifest_path}: {error}"})
         if manifest is not None:
+            seed_controls_schema = manifest.get("schema")
+            schema_v2 = seed_controls_schema == "rheo-seed-controls/2"
+            if seed_controls_schema is not None:
+                checks.append({
+                    "label": "seed control manifest schema supported",
+                    "ok": seed_controls_schema in ("rheo-seed-controls/1", "rheo-seed-controls/2"),
+                    "detail": f"schema={seed_controls_schema}",
+                })
             margins = manifest.get("frozen_margins") or {}
             manifest_margin = margins.get("heldout", manifest.get("frozen_margin", CONTROL_MARGIN))
             margin_matches = (
@@ -626,59 +765,104 @@ def main() -> int:
                 "ok": margin_matches,
                 "detail": f"manifest={manifest_margin} frozen={CONTROL_MARGIN}",
             })
-            matched_cache: dict[tuple[str, str, str], dict] = {}
+            matched_cache: dict[tuple[str, str, str, str], dict] = {}
             for entry in manifest.get("controls", []) if margin_matches else []:
                 name = str(entry.get("name"))
                 base_label = str(entry.get("base_label"))
                 matched_bundle = Path(entry.get("matched_bundle", ""))
                 control_bundle = Path(entry.get("bundle", ""))
                 work = Path(entry.get("work", ""))
+                contract, contract_error = parse_control_contract(entry, schema_v2)
+                if contract is None:
+                    checks.append({
+                        "label": f"seed control {name}: manifest v2 contract valid",
+                        "ok": False,
+                        "detail": contract_error or "invalid control contract",
+                    })
+                    continue
+                eval_env = contract["eval_env"]
+                kind = contract["kind"]
+                required_margin = contract["required_margin"]
+                diagnostics_path = Path(str(contract["diagnostics"] or ""))
+                diagnostics_present = (
+                    bool(contract["diagnostics"]) and diagnostics_path.is_file())
                 if (not name or base_label not in worlds or not matched_bundle.exists()
-                        or not control_bundle.exists() or not (work / "evidence.json").exists()):
+                        or not control_bundle.exists() or not (work / "evidence.json").exists()
+                        or (schema_v2 and not diagnostics_present)):
                     checks.append({
                         "label": f"seed control {name}: inputs present",
                         "ok": False,
                         "detail": f"base={base_label in worlds} matched={matched_bundle.exists()} "
                                   f"control={control_bundle.exists()} "
-                                  f"evidence={(work / 'evidence.json').exists()}",
+                                  f"evidence={(work / 'evidence.json').exists()} "
+                                  f"diagnostics={diagnostics_present}",
                     })
                     continue
-                key = (base_label, str(matched_bundle.resolve()), str(work.resolve()))
+                env_key = canonical_digest(eval_env)
+                key = (base_label, str(matched_bundle.resolve()), str(work.resolve()), env_key)
                 if key in matched_cache:
                     matched_row = matched_cache[key]
-                elif Path(worlds[base_label]["bundle"]).resolve() == matched_bundle.resolve():
+                elif (Path(worlds[base_label]["bundle"]).resolve() == matched_bundle.resolve()
+                      and not eval_env):
                     matched_row = results[base_label]
                     matched_cache[key] = matched_row
                 else:
                     matched_label = f"{base_label}__matched__{sha256_file(matched_bundle)[:8]}"
+                    if eval_env:
+                        matched_label += f"__{env_key[:8]}"
                     matched_row = measure_world(
                         matched_label, matched_bundle, work, tmp,
                         args.fit_poses, args.holdout_poses,
                         bind_frame=args.bind_observer_frame,
+                        eval_env=eval_env,
                     )
                     matched_cache[key] = matched_row
                 control_label = f"{base_label}__seed_control__{name}"
+                if eval_env:
+                    control_label += f"__{env_key[:8]}"
                 control_row = measure_world(
                     control_label, control_bundle, work, tmp,
                     args.fit_poses, args.holdout_poses,
                     bind_frame=args.bind_observer_frame,
+                    eval_env=eval_env,
                 )
                 matched_gap = float(matched_row["holdout_composite"]["composite_gap"])
                 control_gap = float(control_row["holdout_composite"]["composite_gap"])
                 margin = control_gap - matched_gap
-                ok = margin >= CONTROL_MARGIN - 1e-9
+                diagnostics, diagnostics_error = load_diagnostics(diagnostics_path)
+                diagnostics_summary = (
+                    summarize_diagnostics(diagnostics)
+                    if diagnostics is not None
+                    else {"error": diagnostics_error}
+                )
+                diagnostics_ok = (
+                    (diagnostics is not None) if schema_v2 else True)
+                if kind == "scope_guard":
+                    diagnostics_ok = diagnostics_ok and observed_only_diagnostics_ok(
+                        diagnostics_summary)
+                margin_ok = margin >= required_margin - 1e-9
+                ok = margin_ok and diagnostics_ok
                 seed_controls[name] = {
                     "base_label": base_label,
+                    "kind": kind,
+                    "ablation": contract["ablation"],
+                    "eval_env": eval_env,
+                    "diagnostics": str(diagnostics_path) if contract["diagnostics"] else None,
+                    "diagnostics_summary": diagnostics_summary,
+                    "diagnostics_ok": diagnostics_ok,
+                    "check_policy": contract["policy"],
+                    "check_mode": contract["mode"],
                     "work": str(work),
                     "matched_bundle": str(matched_bundle),
                     "matched_bundle_sha256": sha256_file(matched_bundle),
+                    "matched_eval_env": matched_row.get("eval_env", {}),
                     "control_bundle": str(control_bundle),
                     "control_bundle_sha256": sha256_file(control_bundle),
                     "seed": entry.get("seed"),
                     "matched_gap": matched_gap,
                     "control_gap": control_gap,
                     "margin": margin,
-                    "required_margin": CONTROL_MARGIN,
+                    "required_margin": required_margin,
                     "ok": ok,
                     "matched_composite": matched_row["holdout_composite"],
                     "control_composite": control_row["holdout_composite"],
@@ -690,11 +874,32 @@ def main() -> int:
                     "repeat_ok": control_row["repeat_ok"],
                     "repeat_pose_delta": control_row["repeat_pose_delta"],
                 }
+                if kind == "scope_guard":
+                    checks.append({
+                        "label": f"seed scope guard {name} ({base_label}): diagnostics observed-only",
+                        "ok": diagnostics_ok,
+                        "detail": f"diagnostics={diagnostics_path} "
+                                  f"inferred={diagnostics_summary.get('regions_inferred')} "
+                                  f"projection_path={diagnostics_summary.get('projection_path')} "
+                                  f"seed_observed_only={diagnostics_summary.get('seed_observed_only')} "
+                                  f"error={diagnostics_summary.get('error')}",
+                    })
+                    label = (f"seed scope guard {name} ({base_label}): held-out gap "
+                             f"non-superior margin >= {required_margin:.2f}")
+                else:
+                    label = (f"seed ablation {name} ({base_label}): held-out gap "
+                             f"fails matched by >= {required_margin:.2f}")
                 checks.append({
-                    "label": f"seed control {name} ({base_label}): held-out gap fails matched by >= {CONTROL_MARGIN:.2f}",
+                    "label": label,
                     "ok": ok,
-                    "detail": f"matched_gap={matched_gap:.4f} control_gap={control_gap:.4f} "
-                              f"margin={margin:.4f} required={CONTROL_MARGIN:.2f} "
+                    "detail": f"kind={kind} ablation={contract['ablation']} "
+                              f"eval_env={eval_env} matched_gap={matched_gap:.4f} "
+                              f"control_gap={control_gap:.4f} margin={margin:.4f} "
+                              f"required={required_margin:.2f} "
+                              f"diagnostics_ok={diagnostics_ok} "
+                              f"diag_inferred={diagnostics_summary.get('regions_inferred')} "
+                              f"diag_path={diagnostics_summary.get('projection_path')} "
+                              f"diag_observed_only={diagnostics_summary.get('seed_observed_only')} "
                               f"control_repeat_ok={control_row['repeat_ok']} "
                               f"control_repeat_delta={control_row['repeat_pose_delta']:.3e} "
                               f"bundle={sha256_file(control_bundle)[:16]}",
@@ -705,6 +910,7 @@ def main() -> int:
         "checks": checks,
         "worlds": results,
         "seed_controls": seed_controls,
+        "seed_controls_schema": seed_controls_schema,
         "seed_control_margin": CONTROL_MARGIN,
         "weights": HELDOUT_WEIGHTS,
         "weights_digest": canonical_digest(HELDOUT_WEIGHTS),
