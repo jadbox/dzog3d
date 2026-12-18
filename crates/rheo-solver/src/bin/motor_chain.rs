@@ -124,6 +124,11 @@ struct Edge {
 /// (sky, far background), not geometry the camera stands on.
 const DEPTH_CAP: f32 = 60.0;
 
+/// Median rotation-compensated correspondence parallax (working pixels)
+/// below which a view pair carries no observable translation: the baseline is
+/// locked to zero instead of fitting camera noise as a depth-scaled step.
+const ZERO_PARALLAX_PX: f64 = 2.0;
+
 /// Native evidence from a certified view graph.
 ///
 /// The streaming chain breaks wherever one consecutive pair is refused; the
@@ -276,9 +281,19 @@ fn export_certified(
         let scale_a = depth_gauge * depth_scales[edge.i];
         let scale_b = depth_gauge * depth_scales[edge.j];
         let mut ts: Vec<[f64; 3]> = Vec::new();
+        let mut parallax_px: Vec<f64> = Vec::new();
         for (k, inlier) in edge.mask.iter().enumerate() {
             if !inlier || ts.len() >= 300 {
                 continue;
+            }
+            let ray_a = [edge.pa[k][0], edge.pa[k][1], 1.0];
+            let predicted = mul_vec(r_ij, ray_a);
+            if predicted[2] > 1.0e-6 {
+                let px = predicted[0] / predicted[2];
+                let py = predicted[1] / predicted[2];
+                let dx = (edge.pb[k][0] - px) * fx;
+                let dy = (edge.pb[k][1] - py) * fy;
+                parallax_px.push(dx.hypot(dy));
             }
             let (ua, va) = (edge.pa[k][0] * fx + cx, edge.pa[k][1] * fy + cy);
             let (ub, vb) = (edge.pb[k][0] * fx + cx, edge.pb[k][1] * fy + cy);
@@ -298,6 +313,12 @@ fn export_certified(
         }
         if ts.is_empty() {
             return None;
+        }
+        if parallax_px.len() >= 4 {
+            parallax_px.sort_by(f64::total_cmp);
+            if parallax_px[parallax_px.len() / 2] <= ZERO_PARALLAX_PX {
+                return Some([0.0; 3]);
+            }
         }
         let mut each = [Vec::new(), Vec::new(), Vec::new()];
         for t in &ts {
@@ -2049,6 +2070,94 @@ mod tests {
             + center[2].as_f64().unwrap().powi(2))
         .sqrt();
         assert!(offset < 0.02, "depth scale drift leaked into baseline {offset:.3} m");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn write_depth_map(
+        path: &Path,
+        width: usize,
+        height: usize,
+        depth: impl Fn(usize, usize) -> f32,
+    ) {
+        let header = format!(
+            "{{'descr': '<f2', 'fortran_order': False, 'shape': ({height}, {width}), }}"
+        );
+        let mut header_bytes = header.into_bytes();
+        let pad = (64 - (10 + header_bytes.len() + 1) % 64) % 64;
+        header_bytes.extend(std::iter::repeat_n(b' ', pad));
+        header_bytes.push(b'\n');
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(b"\x93NUMPY");
+        bytes.push(1);
+        bytes.push(0);
+        bytes.extend_from_slice(&(header_bytes.len() as u16).to_le_bytes());
+        bytes.extend_from_slice(&header_bytes);
+        for y in 0..height {
+            for x in 0..width {
+                bytes.extend_from_slice(&half_from_f32(depth(x, y)).to_le_bytes());
+            }
+        }
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn export_certified_locks_zero_parallax_baseline_to_zero() {
+        let root = std::env::temp_dir().join(format!(
+            "rheo_motor_chain_zero_parallax_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let depth_dir = root.join("dp2_depth");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        write_depth_map(&depth_dir.join("0001.npy"), 8, 8, |_, _| 3.0);
+        write_depth_map(&depth_dir.join("0002.npy"), 8, 8, |x, y| {
+            let u = (x as f32 + 0.5) / 8.0 - 0.5;
+            let v = (y as f32 + 0.5) / 8.0 - 0.5;
+            3.0 + 6.0 * (u * u + v * v)
+        });
+        let mut corners = Vec::new();
+        for y in [-0.12f64, 0.0, 0.12] {
+            for x in [0.05f64, 0.15, 0.25] {
+                corners.push((x, y));
+            }
+        }
+        let pa: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x, y]).collect();
+        let pb = pa.clone();
+        let edge = Edge {
+            i: 0,
+            j: 1,
+            r: identity(),
+            w: 1.0,
+            pa,
+            pb,
+            mask: vec![true; 9],
+        };
+        let cameras = vec![
+            ("0001.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0002.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+        ];
+        let out = root.join("evidence.json");
+        export_certified(
+            out.to_str().unwrap(),
+            &[identity(), identity()],
+            &[edge],
+            &cameras,
+            [480.0, 480.0, 240.0, 135.0],
+            (480, 270),
+            1.0,
+            &depth_dir,
+            1.0,
+            true,
+        )
+        .unwrap();
+        let evidence: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let center = evidence["cameras"][1]["center"].as_array().unwrap();
+        let offset = (center[0].as_f64().unwrap().powi(2)
+            + center[1].as_f64().unwrap().powi(2)
+            + center[2].as_f64().unwrap().powi(2))
+        .sqrt();
+        assert!(offset < 1.0e-9, "zero-parallax pair drifted {offset:.3} m");
         let _ = std::fs::remove_dir_all(&root);
     }
 
