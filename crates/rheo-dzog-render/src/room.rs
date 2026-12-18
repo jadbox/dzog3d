@@ -3844,6 +3844,41 @@ fn triangle_carrier_frame(triangle: &ObservedTriangle) -> ([f32; 3], [f32; 3]) {
     (point, normal)
 }
 
+/// Architecture carrier role preserved before normal.w stores a form row.
+fn architecture_triangle_role(triangle: &ObservedTriangle) -> u32 {
+    if triangle.normal[3] <= -4100.0 {
+        (-triangle.normal[3] - 4100.0).round().max(0.0) as u32
+    } else {
+        0
+    }
+}
+
+/// Point validated carrier triangles at their compiled form rows while
+/// retaining the original role-encoded triangles for emitter classification.
+fn encode_architecture_carrier_triangles(
+    table: &mut SurfaceFormTable,
+    prepared: Vec<PreparedSurfaceCarrier>,
+) -> Result<(Vec<ObservedTriangle>, Vec<ObservedTriangle>), String> {
+    let mut light_triangles = Vec::with_capacity(prepared.len());
+    let mut gpu_triangles = Vec::with_capacity(prepared.len());
+    for carrier in prepared {
+        light_triangles.push(carrier.triangle);
+        let gpu = carrier.gpu;
+        let row = table
+            .intern_arch_compiled(gpu)
+            .unwrap_or(SURFACE_FORM_ARCH_BASE as u32);
+        let mut triangle = carrier.triangle;
+        triangle.normal[3] = -(4100.0 + row as f32);
+        // The compiled form albedo is the carrier colour; emission stays in
+        // the carrier's own albedo.w record.
+        triangle.albedo[0] = gpu.albedo[0];
+        triangle.albedo[1] = gpu.albedo[1];
+        triangle.albedo[2] = gpu.albedo[2];
+        gpu_triangles.push(triangle);
+    }
+    Ok((light_triangles, gpu_triangles))
+}
+
 /// Validate and compile direct CPU `SurfaceForm` rows plus per-carrier
 /// triangle provenance/field tile without touching GPU state. All carriers and
 /// rows are checked before any mutation (atomic refusal) through the unified
@@ -16552,24 +16587,14 @@ fn build_architecture_bvh(
             enabled,
         )?;
         self.surface_form_table.reset_arch();
-        let mut gpu_triangles = Vec::with_capacity(prepared.len());
-        for carrier in prepared {
-            let gpu = carrier.gpu;
-            let row = self.surface_form_table.intern_arch_compiled(gpu)?;
-            let mut triangle = carrier.triangle;
-            triangle.normal[3] = -(4100.0 + row as f32);
-            // The compiled form albedo is the carrier colour; emission stays in
-            // the carrier's own albedo.w record.
-            triangle.albedo[0] = gpu.albedo[0];
-            triangle.albedo[1] = gpu.albedo[1];
-            triangle.albedo[2] = gpu.albedo[2];
-            gpu_triangles.push(triangle);
-        }
+        let (light_triangles, gpu_triangles) = encode_architecture_carrier_triangles(
+            &mut self.surface_form_table,
+            prepared,
+        )?;
         let uploaded = gpu_triangles.len();
         if let Some(row) = carrier_row {
             self.surface_carrier_table.set_row(row)?;
         }
-        let light_triangles = gpu_triangles.clone();
         self.upload_architecture_prepared(queue, &light_triangles, gpu_triangles);
         self.upload_surface_carriers(queue);
         Ok(uploaded)
@@ -16627,11 +16652,7 @@ fn build_architecture_bvh(
             if area <= 1.0e-9 {
                 continue;
             }
-            let role = if tri.normal[3] <= -4100.0 {
-                (-tri.normal[3] - 4100.0).round().max(0.0) as u32
-            } else {
-                0
-            };
+            let role = architecture_triangle_role(tri);
             samples.push(Sample {
                 center: [
                     (tri.p0[0] + tri.p1[0] + tri.p2[0]) / 3.0,
@@ -23925,6 +23946,123 @@ mod surface_form_tests {
         )
         .unwrap_err();
         assert!(error.contains("out of bounds"), "{error}");
+    }
+
+    #[test]
+    fn architecture_light_roles_survive_surface_form_triangle_encoding() {
+        use rheo_dzog::observed_world::AppearanceFace;
+        use rheo_dzog::provenance::{
+            Origin as DzOrigin, ProducerRelation, ProvenanceRecord,
+        };
+        let observed = ProvenanceRecord::new(
+            DzOrigin::Observed,
+            ProducerRelation::ObservedEvidence,
+            2,
+        );
+        let wall_form = direct_cpu_form(
+            10,
+            observed,
+            AppearanceFace::Reflectance,
+            11,
+            0.4,
+            0.5,
+            [0.8, 0.7, 0.5],
+        );
+        let screen_form = direct_cpu_form(
+            12,
+            observed,
+            AppearanceFace::Reflectance,
+            12,
+            0.4,
+            0.5,
+            [0.3, 0.6, 0.8],
+        );
+        let carrier = |form_row: u32, role: u32| {
+            let x = if role == 8 { 0.0 } else { 3.0 };
+            let mut triangle = ObservedTriangle {
+                p0: [x, 1.5, 0.0, 0.0],
+                p1: [x + 1.0, 1.5, 0.0, 0.0],
+                p2: [x, 2.5, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0, -(4100.0 + role as f32)],
+                albedo: [0.8, 0.7, 0.5, 0.8],
+                ..ObservedTriangle::default()
+            };
+            triangle.p2[3] = encode_architecture_provenance(DzOrigin::Observed);
+            SurfaceFormCarrierTriangle {
+                triangle,
+                form_row,
+                provenance: observed,
+                field_tile: None,
+            }
+        };
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        }))
+        .expect("adapter");
+        let features = if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+            wgpu::Features::PIPELINE_CACHE
+        } else {
+            wgpu::Features::empty()
+        };
+        let limits = adapter.limits();
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            label: Some("dzog architecture role test"),
+            required_features: features,
+            required_limits: limits,
+            experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            memory_hints: wgpu::MemoryHints::Performance,
+            trace: wgpu::Trace::Off,
+        }))
+        .expect("device");
+        let mut renderer = RoomRenderer::new_reference(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            [4, 4, 4],
+            [4, 4, 4],
+            [4, 4, 4],
+            [4, 4, 4],
+        )
+        .expect("renderer");
+        renderer
+            .set_architecture_triangles_with_surface_forms(
+                &queue,
+                &[wall_form, screen_form],
+                &[carrier(0, 8), carrier(1, 13)],
+            )
+            .expect("upload");
+        let wall = renderer
+            .architecture_lights
+            .iter()
+            .find(|light| light.room == 4096 + 8)
+            .expect("role-8 wall lamp light");
+        assert!((wall.outer_cos - ARCH_WALL_LAMP_OUTER_COS).abs() < 1.0e-6);
+        assert!((wall.inner_cos - ARCH_WALL_LAMP_INNER_COS).abs() < 1.0e-6);
+        assert!(wall.direction[2] > 0.99, "wall lamp points along fixture normal");
+        if let Some(screen) = renderer
+            .architecture_lights
+            .iter()
+            .find(|light| light.room == 4096 + 13)
+        {
+            assert!((screen.outer_cos - ARCH_SCREEN_OUTER_COS).abs() < 1.0e-6);
+            assert!(screen.direction[2] > 0.99, "screen spills along face normal");
+        }
+        assert!(
+            renderer
+                .architecture_lights
+                .iter()
+                .all(|light| light.room < 4096 + 256),
+            "emitters carry media roles, not interned form rows: {:?}",
+            renderer
+                .architecture_lights
+                .iter()
+                .map(|light| light.room)
+                .collect::<Vec<_>>()
+        );
     }
 
     #[test]
