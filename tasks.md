@@ -1203,12 +1203,19 @@ attested measurement.
     matched-vs-control margins beside the frozen detail differential.
     Single-scale audit margins: Wolf envelope `0.0888` / raw `0.0883`, 2D
     `0.6304` / `0.1122`. `scripts/unfold_cache.py` keys seed hash and
-    observed-only flags. **Remaining G4 blocker:** shuffled motors and flat
-    heat are inert in the current production observed-projection path
-    (`seed shuffle` preserves the median motor length used for `pitch`;
-    contact-field `flat_heat` zeroes heats after atomization), so they cannot
-    be made to fail heldout/intervention margins without making motor relation
-    and heat load-bearing in production closure.
+    observed-only flags. **Remaining G4 blocker (measured 2026-12-17):**
+    production Q2 unfold controls are inert: raw `seed shuffle` diagnostics
+    match canonical except seed override/sha (closure `f83ff806…`, route
+    `1c47f19f…`, 2979 surface/62 feature quads identical) because `seed
+    shuffle` moves each `(translation, rotor)` pair together and preserves
+    median horizontal length; `flat_heat` changes only ignored contact
+    metadata (`contact_patches 15203 -> 16190`, residual fraction
+    `0.3006 -> 0.2824`) while inferred closure stays identical (2979/62
+    quads, 3515 forms). Measured weight-group motor closure coherence is
+    `1.000 / 1.000 / 0.937` matched vs `0.512 / 0.420 / 0.576` shuffled across
+    scales 1–3; next slice is to make closure coherence and measured heat
+    presence weight production frame pitch/closure, then add control bundles
+    to heldout/intervention gates.
 
 ### G-B — Structural one-field ontology: parity, deletion, refinement
 
