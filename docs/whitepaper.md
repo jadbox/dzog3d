@@ -1167,7 +1167,12 @@ inferred shell, features, and portal frames, while unobserved nodes carry
 atom-plane front side; one-cell gap closing operates on the union cell set and
 never fills a cell crossed by an observed aperture atom, with fill cells
 inheriting deterministic neighbor-majority material while original observed
-cells retain material-matched coverage. Observed-owned nodes also receive
+cells retain material-matched coverage. A node is observed-owned only when its observed contact shell coverage meets
+`OBSERVED_NODE_MIN_SHELL_FRACTION` and overlapping observed support quads stay
+within `OBSERVED_NODE_MAX_SUPPORT_CONFLICT` sampled on
+`OBSERVED_NODE_CONFLICT_VOXEL_CELLS` voxels; conflicted nodes fall back to
+clean labelled inferred closure. Observed quads render only inside
+observed-owned nodes; observed-owned nodes also receive
 labelled inferred free-slot closure microtiles at `OBSERVED_FREE_SLOT_TILE_M`
 beyond `OBSERVED_FREE_SLOT_CLEARANCE_M` from observed contact atoms, so
 unobserved slots close without inferred geometry claiming observed pages or

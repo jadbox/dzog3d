@@ -4318,6 +4318,12 @@ pub const OBSERVED_NODE_MIN_SHELL_FRACTION: f32 = 0.05;
 /// sub-tile edge (m) and clearance radius (m) from observed contact atoms.
 pub const OBSERVED_FREE_SLOT_TILE_M: f32 = 0.50;
 pub const OBSERVED_FREE_SLOT_CLEARANCE_M: f32 = 0.38;
+/// Named prior: a node is observed-owned only while overlapping observed
+/// support quads occupy at most this fraction of its sampled spatial voxels;
+/// more conflicted observed carriers fall back to clean labelled inferred
+/// closure.
+pub const OBSERVED_NODE_MAX_SUPPORT_CONFLICT: f32 = 0.38;
+pub const OBSERVED_NODE_CONFLICT_VOXEL_CELLS: f32 = 0.6;
 /// Named prior: observed support area budget relative to seed envelope area.
 pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
 /// Named priors for mixed-closure envelope consonance: observed support quads
@@ -10711,7 +10717,9 @@ fn observed_node_ownership<'a>(
     frame: &SeedFrame,
     plan: &RegionComplexPlan,
     observed: impl Iterator<Item = &'a ArchQuad>,
+    voxel: f32,
 ) -> Vec<bool> {
+    use std::collections::{BTreeMap, BTreeSet};
     let quad_area = |q: &ArchQuad| -> f32 {
         let c = q.corners;
         let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
@@ -10723,25 +10731,54 @@ fn observed_node_ownership<'a>(
         ];
         (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt()
     };
+    let quads: Vec<&ArchQuad> = observed.collect();
     let mut areas = vec![0.0f32; plan.nodes.len()];
-    for quad in observed {
-        let center = [
-            quad.corners.iter().map(|p| p[0]).sum::<f32>() * 0.25,
-            quad.corners.iter().map(|p| p[1]).sum::<f32>() * 0.25,
-            quad.corners.iter().map(|p| p[2]).sum::<f32>() * 0.25,
-        ];
+    let mut voxels: Vec<BTreeMap<[i32; 3], BTreeSet<usize>>> =
+        (0..plan.nodes.len()).map(|_| BTreeMap::new()).collect();
+    let voxel = voxel.max(1.0e-3);
+    let node_of = |center: [f32; 3]| -> Option<usize> {
         let u = center[0] * frame.axis_u[0] + center[2] * frame.axis_u[2];
         let v = center[0] * frame.axis_v[0] + center[2] * frame.axis_v[2];
-        for (index, node) in plan.nodes.iter().enumerate() {
-            if u >= node.u0
+        plan.nodes.iter().position(|node| {
+            u >= node.u0
                 && u <= node.u1
                 && v >= node.v0
                 && v <= node.v1
                 && center[1] >= node.floor_y
                 && center[1] <= node.ceil_y
-            {
-                areas[index] += quad_area(quad);
-                break;
+        })
+    };
+    for (quad_index, quad) in quads.iter().enumerate() {
+        let center = [
+            quad.corners.iter().map(|p| p[0]).sum::<f32>() * 0.25,
+            quad.corners.iter().map(|p| p[1]).sum::<f32>() * 0.25,
+            quad.corners.iter().map(|p| p[2]).sum::<f32>() * 0.25,
+        ];
+        let Some(node_index) = node_of(center) else {
+            continue;
+        };
+        areas[node_index] += quad_area(quad);
+        let c = quad.corners;
+        for su in [0.1f32, 0.5, 0.9] {
+            for sv in [0.1f32, 0.5, 0.9] {
+                let a = (1.0 - su) * (1.0 - sv);
+                let b = su * (1.0 - sv);
+                let cc = su * sv;
+                let d = (1.0 - su) * sv;
+                let point = [
+                    c[0][0] * a + c[1][0] * b + c[2][0] * cc + c[3][0] * d,
+                    c[0][1] * a + c[1][1] * b + c[2][1] * cc + c[3][1] * d,
+                    c[0][2] * a + c[1][2] * b + c[2][2] * cc + c[3][2] * d,
+                ];
+                let key = [
+                    (point[0] / voxel).floor() as i32,
+                    (point[1] / voxel).floor() as i32,
+                    (point[2] / voxel).floor() as i32,
+                ];
+                voxels[node_index]
+                    .entry(key)
+                    .or_default()
+                    .insert(quad_index);
             }
         }
     }
@@ -10753,7 +10790,19 @@ fn observed_node_ownership<'a>(
                 * (node.width * node.length
                     + node.width * node.height
                     + node.length * node.height);
-            shell > 0.0 && areas[index] >= shell * OBSERVED_NODE_MIN_SHELL_FRACTION
+            let occupied = voxels[index].len();
+            let conflict = voxels[index]
+                .values()
+                .filter(|owners| owners.len() > 1)
+                .count();
+            let conflict_fraction = if occupied > 0 {
+                conflict as f32 / occupied as f32
+            } else {
+                0.0
+            };
+            shell > 0.0
+                && areas[index] >= shell * OBSERVED_NODE_MIN_SHELL_FRACTION
+                && conflict_fraction <= OBSERVED_NODE_MAX_SUPPORT_CONFLICT
         })
         .collect()
 }
@@ -12238,6 +12287,8 @@ fn architecture_plan(
                         &frame,
                         plan,
                         contact_quads.iter().chain(feature_quads.iter()),
+                        seed.support_cell.max(1.0e-4)
+                            * OBSERVED_NODE_CONFLICT_VOXEL_CELLS,
                     )
                 })
                 .unwrap_or_default();
@@ -12270,9 +12321,44 @@ fn architecture_plan(
             diagnostics.inferred_extension_quads = extension.len();
             let mut observed = contact_quads;
             observed.extend(feature_quads.iter().copied());
+            // Spatial carrier ownership: when at least one node is
+            // observed-owned, observed quads render only inside observed-owned
+            // nodes; conflicted or out-of-node observed support falls back to
+            // the clean labelled inferred closure. Plans with no owned node
+            // keep the single observed carrier as-is.
+            if let Some(plan) = diagnostics.plan.as_ref()
+                && observed_nodes.iter().any(|owned| *owned)
+            {
+                observed.retain(|quad| {
+                    let center = [
+                        quad.corners.iter().map(|p| p[0]).sum::<f32>() * 0.25,
+                        quad.corners.iter().map(|p| p[1]).sum::<f32>() * 0.25,
+                        quad.corners.iter().map(|p| p[2]).sum::<f32>() * 0.25,
+                    ];
+                    let u = center[0] * frame.axis_u[0] + center[2] * frame.axis_u[2];
+                    let v = center[0] * frame.axis_v[0] + center[2] * frame.axis_v[2];
+                    plan.nodes.iter().enumerate().any(|(index, node)| {
+                        observed_nodes.get(index).copied().unwrap_or(false)
+                            && u >= node.u0
+                            && u <= node.u1
+                            && v >= node.v0
+                            && v <= node.v1
+                            && center[1] >= node.floor_y
+                            && center[1] <= node.ceil_y
+                    })
+                });
+            }
             diagnostics.projection_path = Some("observed_contact".into());
             diagnostics.surface_quads = observed.len() + extension.len();
-            diagnostics.feature_quads = feature_quads.len();
+            diagnostics.feature_quads = observed
+                .iter()
+                .filter(|quad| {
+                    quad.provenance.origin == Origin::Observed
+                        && quad.provenance.producer != ProducerRelation::SeedContact
+                })
+                .count();
+            let observed_kept = observed.len();
+            let extension_count = extension.len();
             observed.extend(extension);
             if let Some(plan) = diagnostics.plan.as_ref() {
                 let portal_builds = plan_portal_builds(plan, &frame);
@@ -12281,9 +12367,11 @@ fn architecture_plan(
             }
             if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
-                    "observed projection: connected contact {} patches + {} feature quads ({} total)",
-                    observed.len() - feature_quads.len(),
+                    "observed projection: connected contact {} patches + {} feature quads ({} observed kept + {} inferred extension, {} total)",
+                    diagnostics.contact_patches,
                     feature_quads.len(),
+                    observed_kept,
+                    extension_count,
                     observed.len()
                 );
             }
@@ -16774,6 +16862,7 @@ mod tests {
             &frame,
             plan_nodes,
             observed_quads_for_ownership.iter(),
+            seed.support_cell.max(1.0e-4) * OBSERVED_NODE_CONFLICT_VOXEL_CELLS,
         );
         assert!(observed_flags.iter().any(|owned| *owned));
         assert!(observed_flags.iter().any(|owned| !*owned));
@@ -16819,7 +16908,10 @@ mod tests {
             inferred_in_observed_node > 0,
             "observed-owned nodes need labelled free-slot inferred fill"
         );
-        // Parity on the observed contact subset remains intact after composition.
+        // Conflicted observed nodes fall back cleanly: final observed quads
+        // live only inside observed-owned nodes and keep SeedContact
+        // provenance; the full observed contact subset was already parity-gated
+        // by the production carrier plan before node composition.
         let observed_quads: Vec<ArchQuad> = plan
             .quads
             .iter()
@@ -16829,7 +16921,25 @@ mod tests {
             })
             .copied()
             .collect();
-        observed_projection_gate(&seed, &observed_quads).unwrap();
+        assert!(!observed_quads.is_empty());
+        for quad in &observed_quads {
+            let center = [
+                quad.corners.iter().map(|p| p[0]).sum::<f32>() * 0.25,
+                quad.corners.iter().map(|p| p[1]).sum::<f32>() * 0.25,
+                quad.corners.iter().map(|p| p[2]).sum::<f32>() * 0.25,
+            ];
+            let u = center[0] * frame.axis_u[0] + center[2] * frame.axis_u[2];
+            let v = center[0] * frame.axis_v[0] + center[2] * frame.axis_v[2];
+            assert!(plan_nodes.nodes.iter().enumerate().any(|(index, node)| {
+                observed_flags.get(index).copied().unwrap_or(false)
+                    && u >= node.u0
+                    && u <= node.u1
+                    && v >= node.v0
+                    && v <= node.v1
+                    && center[1] >= node.floor_y
+                    && center[1] <= node.ceil_y
+            }));
+        }
     }
 
     #[test]

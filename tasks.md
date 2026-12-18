@@ -231,7 +231,7 @@ contact sign, seam, memory and controls.
     supports (initial production observed-contact 4-pose probe shows posed
     geometry shards/flat gray surfaces without pages; evidence in
     `/tmp/opencode/x2/probe_oc*`, Rheo pair review critical).
-- [ ] **X2 — Observed appearance pages and materials on observed supports.**
+- [x] **X2 — Observed appearance pages and materials on observed supports.**
   Project source pages through the unified field-page path
   (`project_form_page`, alpha/provenance respected) onto seed-derived observed
   quads; map measured material p-sets/FormSpec scales/harmonic appearance so
@@ -371,6 +371,30 @@ contact sign, seam, memory and controls.
       39/39 (0.57 s cached); all 11 `qa.py gates` pass (67.43 s);
       `observed_start_gate.py` pass (identity 0.000, projection 3.053, top
       MS-SSIM 0.9641, no-witness 0.321, closure 55.680; 83.19 s).
+  - Completed (2026-12-18, observed-node coherence fallback):
+    - `observed_node_ownership` now also measures spatial support conflict on
+      sampled voxels (`OBSERVED_NODE_MAX_SUPPORT_CONFLICT = 0.38`,
+      `OBSERVED_NODE_CONFLICT_VOXEL_CELLS = 0.6`); conflicted observed nodes
+      fall back to clean labelled inferred closure, final observed quads render
+      only inside observed-owned nodes, and observed-owned nodes keep free-slot
+      inferred fill. Q2: `observed_nodes 2`, `unobserved_nodes 11`,
+      `surface_quads 7580` (`inferred_extension_quads 6811`), full observed
+      contact plan still parity-gated pre-composition (`53` supports,
+      `1149/23281 = 0.04935` residual, `10544` contact patches, `719.31 m²`
+      coherent true). Wolf `surface_quads 3965`, coherent.
+    - Final 4-pose probe (`/tmp/opencode/x2/probe_final4.mp4`,
+      `/mnt/storage/opencode/truth_closure/observed_contact_probe/node_fallback/f01..04.png`,
+      profiled): luma `46.7 / 29.9 / 65.2 / 41.9`; Rheo pair review: pose 1
+      shards/z-fighting/holes resolved into a stable continuous tiled room with
+      only minor edge aliasing; pose 4 clean, no regression. Exact observed
+      start playback/gate unchanged; observed page/material tests pin
+      provenance and measured appearance.
+    - Re-verification (profiled): `rheo-dzog` 552 tests pass 9.06 s;
+      `observed_contact_gate.py` 8/8 (136.73 s); `world_diversity_gate.py`
+      39/39 (0.55 s cached); all 11 `qa.py gates` pass (67.90 s);
+      `observed_start_gate.py` pass (identity 0.000, projection 3.062, top
+      MS-SSIM 0.9640, no-witness 0.321, closure 55.680; 80.22 s).
+      **X2 closed.** Next: X3 infinite continuation/seam.
 - [ ] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and
