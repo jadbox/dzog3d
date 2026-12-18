@@ -6768,10 +6768,16 @@ samples through the sub-cell grid, averaged; mirrored on CPU by
 `0.5` coarse aperture into `1` through the opening and `0` through the solid
 side, and demo3d's pack projection moves `949 blocked` to `925 blocked + 24
 sub-cell apertures`; the fixture base was refreshed (`39,733` changed pixels
-localized bottom-right, max delta `24`, p95 `8.99 ms`). The cell-scale aperture
-limit stays recorded in `accepted-limits.md` until a valid pinned wall A/B gate
-replaces the historical `--wall` measurement (that A/B was masked by pack
-support authority).
+localized bottom-right, max delta `24`, p95 `8.99 ms`). The replacement leak gate is
+`scripts/aperture_leak_gate.py` / `examples/aperture_leak`: a pinned 4x2x4
+room with one 0.125 m wall hole gives CPU directional transmissions
+`free->hole=0.25`, `hole->free=1.0`, `solid->hole=0.0` (sub-cell product
+`0.25` vs scalar `0.586`), and far-side GI excess over a closed wall
+`scalar=47.079` vs `subcell=0.137` (ratio `0.0029`); support uploads
+dirty/restart the GI solve and scene keys key on support, aperture and pack
+authority. The `GI aperture leak scale` accepted limit is therefore removed
+(ontology witnesses `167 -> 166`). The `demo3d --wall` A/B remains masked by
+pack authority and is not a gate.
 
 **Rust sky and occupancy (2026-12-12).** The pavilion exporter now writes the
 scene's own sky and occupancy instead of inheriting them from the Python

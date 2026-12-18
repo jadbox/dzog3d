@@ -27,7 +27,7 @@
   `5.162` / Wolf `26.322` / 2D `5.917`, repeat bit-exact, one-field
   clock/world digest and only `control.spawn_light` changed, zero control
   `0.0000`; observed counterfactuals/door/cloth unavailable); ontology sweep
-  red `167` witnesses; `demo3d` fixture pattern regression fixed (brick/
+  red `166` witnesses; `demo3d` fixture pattern regression fixed (brick/
   bullseye/wood patterns restored, baseline clean); truth ledger `open`
   movement `780b99434a37…`.
 - **Performance profile (2026-12-17):** static `--play` reuses the bundle
@@ -1277,11 +1277,20 @@ attested measurement.
     coarse cell. Demo3d pack projection changes `6251 free / 0 aperture /
     949 blocked` -> `6251 / 24 / 925`; fixture base refreshed (39,733 changed
     pixels localized to bottom-right, max delta 24, p95 8.99 ms within 3.00 ms
-    noise). **Still open:** valid aperture A/B gate on a pinned fixture (the
-    historical `demo3d --wall` A/B remains invalid because `run_wall` zeroes
-    `frame.field` while the pack wins support authority; current `0.013` mean
-    `|d|` / `2 > 3` is not a replacement measurement). Floor-wall refinement
-    and accepted-limit deletion remain open.
+    noise). **G7a replacement gate (2026-12-17):**
+    `scripts/aperture_leak_gate.py` (`target/fast/examples/aperture_leak`)
+    passes: CPU directional transmissions `free->hole=0.25`,
+    `hole->free=1.0`, `solid->hole=0.0`; coarse scalar product `0.586`; GPU
+    far-side excess over closed wall `scalar=47.078982`, `subcell=0.137201`,
+    ratio `0.002914 <= 0.5`, support counts open `[224,1,31]` / closed
+    `[224,0,32]`; artifact
+    `/mnt/storage/opencode/truth_closure/aperture_leak.json`. Renderer support
+    upload now dirties/restarts the GI solve and scene keys track support,
+    aperture and pack authority so A/B support edits cannot freeze stale GI.
+    The `GI aperture leak scale` accepted-limit row is removed; ontology sweep
+    witnesses `167 -> 166` (`gi_limit 2 -> 1`). Floor-wall refinement remains
+    open. (The historical `demo3d --wall` A/B remains invalid; `run_wall`
+    zeroes `frame.field` while the pack wins support authority.)
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1298,7 +1307,7 @@ attested measurement.
     intervention record).
   - Progress (2026-12-17): added `scripts/ontology_sweep_gate.py` with seeded
     `--self-test` (kills all 6 categories), file/line/token witnesses and
-    baseline mode; current baseline is red `167` witnesses (not yet in
+    baseline mode; current baseline is red `166` witnesses (not yet in
     `STANDARD_GATES` until G5–G7 deletions land). Remaining: wire mutant gate
     into standard suite and enforce unrepresentable provenance/carrier/style
     invariants in types/tests.
@@ -1322,7 +1331,7 @@ attested measurement.
     a semantic `movement_digest`; `--self-test` proves volatile path/timing
     stability and semantic sensitivity. Ledger now carries held-out composite
     gaps/controls, residual acceptance bindings and intervention outcomes;
-    current ledger is `open` with cascade green, ontology red `167` witnesses
+    current ledger is `open` with cascade green, ontology red `166` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
     G3/G6/G8 land.

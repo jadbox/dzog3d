@@ -7074,6 +7074,9 @@ pub struct RoomRenderer {
     materials_evicted: u64,
     dynamic_stability: SectionStability,
     support_mask_hash: u64,
+    /// The support/aperture record was rewritten since the last render; the
+    /// GI solve must restart on the new relation instead of freezing.
+    gi_support_dirty: bool,
     terrain_uploaded: bool,
     gi_brick_table: Vec<[u32; 3]>,
     gi_brick_stats: GiBrickStats,
@@ -11865,6 +11868,7 @@ impl RoomRenderer {
             materials_evicted: 0,
             dynamic_stability: SectionStability::Stable,
             support_mask_hash: 0,
+            gi_support_dirty: false,
             terrain_uploaded: false,
             gi_brick_table: Vec::new(),
             gi_brick_stats: GiBrickStats::default(),
@@ -13305,6 +13309,14 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             },
         );
         self.support_mask_hash = support_hash;
+        // A new support/aperture relation is a new solve: restart the field
+        // and mark the cascade dirty so an alternating authority does not
+        // freeze on the previous relation.
+        self.gi_initialized = false;
+        self.field_settle = 0;
+        self.field_key = 0;
+        self.field_run = 0;
+        self.gi_support_dirty = true;
     }
 
     /// Upload the GPU cloth section's buffers when its generation changed
@@ -13485,6 +13497,41 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     mix(u64::from(*root));
                 }
             }
+        }
+        // The support and aperture relation is transport, not camera state:
+        // alternating frame support or pack authority must change the key.
+        if let Some(frame) = frame {
+            mix(frame.support.len() as u64);
+            for value in &frame.support {
+                mix(u64::from(*value));
+            }
+            mix(frame.aperture.len() as u64);
+            for value in &frame.aperture {
+                mix(u64::from(value.to_bits()));
+            }
+        }
+        if let Some(pack) = scene.options.holon_pack.as_ref() {
+            // Pack identity is its published Arc plus bounds/counts: the
+            // immutable pack bytes are a large table (up to tens of MB) and
+            // hashing them every frame would dominate the update. A new pack
+            // is a new Arc; the table metadata catches any in-place wrapper
+            // difference without touching the payload.
+            mix(1);
+            mix(std::sync::Arc::as_ptr(pack) as usize as u64);
+            mix(pack.region_count as u64);
+            mix(pack.plane_count as u64);
+            for value in pack.dims {
+                mix(value as u64);
+            }
+            for value in pack.support_origin {
+                mix(u64::from(value.to_bits()));
+            }
+            mix(u64::from(pack.support_cell.to_bits()));
+            mix(pack.cells.len() as u64);
+            mix(pack.headers.len() as u64);
+            mix(pack.planes.len() as u64);
+        } else {
+            mix(0);
         }
         let lights: &[RoomLight] = match frame {
             Some(frame) if frame.lights_active => &frame.lights,
@@ -18718,9 +18765,10 @@ fn build_architecture_bvh(
         if holon_changed {
             self.holon_generation_seen = self.holons.generation;
         }
+        let support_changed = self.gi_support_dirty;
         let mut dirty = vec![0u32; MAX_GI_BRICKS];
         if self.gi_sparse {
-            if !self.gi_initialized || holon_changed {
+            if !self.gi_initialized || holon_changed || support_changed {
                 for value in dirty.iter_mut().take(table_len) {
                     *value = 1;
                 }
@@ -18927,7 +18975,9 @@ fn build_architecture_bvh(
         } else if self.gi_sparse {
             self.gi_update_batch > 0
         } else {
-            period_due && (any_dirty || !self.gi_sparse)
+            !self.gi_initialized
+                || support_changed
+                || (period_due && (any_dirty || !self.gi_sparse))
         };
         if update_gi {
             self.gi_updates = self.gi_updates.wrapping_add(1);
@@ -18939,6 +18989,7 @@ fn build_architecture_bvh(
         };
         self.gi_frame = self.gi_frame.wrapping_add(1);
         self.gi_initialized = true;
+        self.gi_support_dirty = false;
         self.gi_last_bricks = table_len;
         self.gi_last_keys = self.gi_brick_table.clone();
         self.gi_last_lights = active_lights
@@ -20675,6 +20726,57 @@ mod tests {
             terrain: None,
             page_snapshot: None,
         }
+    }
+
+    #[test]
+    fn scene_key_tracks_support_aperture_and_pack_authority() {
+        let scene = valid_scene();
+        let field = crate::field_scene::FieldScene::new(4.0, 24).expect("field scene");
+        let frame = field.prepare(&scene, [4, 4, 4]);
+        let base = RoomRenderer::scene_key(&scene, Some(&frame), true);
+        let mut changed_support = frame.clone();
+        changed_support.support[0] = if frame.support[0] == 0 { 1 } else { 0 };
+        assert_ne!(
+            base,
+            RoomRenderer::scene_key(&scene, Some(&changed_support), true),
+            "a changed support byte must change the scene key"
+        );
+        let mut changed_aperture = frame.clone();
+        changed_aperture.aperture[0] = if (changed_aperture.aperture[0] - 0.5).abs() < 0.01 {
+            0.25
+        } else {
+            0.5
+        };
+        assert_ne!(
+            base,
+            RoomRenderer::scene_key(&scene, Some(&changed_aperture), true),
+            "a changed aperture must change the scene key"
+        );
+        let mut with_pack = scene.clone();
+        let support = rheo_dzog::holon::HolonSupport::new([8, 8, 8], [0.0; 3], 0.25)
+            .expect("support");
+        let mut complex = rheo_dzog::holon::HolonComplex::new(support);
+        let plane = rheo_dzog::holon::HolonPlane::new([0.0, 0.0, 1.0], 0.0, 1.0, 0.0)
+            .expect("plane");
+        let region = rheo_dzog::holon::HolonRegion::from_planes(
+            &[plane],
+            0,
+            rheo_dzog::provenance::Origin::Observed,
+        )
+        .expect("region");
+        complex.insert([2, 2, 2], region).expect("insert");
+        with_pack.options.holon_pack = Some(std::sync::Arc::new(complex.pack()));
+        assert_ne!(
+            base,
+            RoomRenderer::scene_key(&with_pack, Some(&frame), true),
+            "publishing a pack authority must change the scene key"
+        );
+        let base_without_frame = RoomRenderer::scene_key(&scene, None, false);
+        assert_ne!(
+            base_without_frame,
+            RoomRenderer::scene_key(&with_pack, None, false),
+            "the field key must see pack authority changes"
+        );
     }
 
     #[test]
