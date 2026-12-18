@@ -514,7 +514,9 @@ contact sign, seam, memory and controls.
     - Removed the border-fraction frame rejection in `observed_level.rs`:
       persistent screen borders are valid 2D/bounded world content; flat,
       card/band and colour-wash refusals remain the UI-card guards. All 23
-      `observed_level` tests pass.
+      `observed_level` tests pass; `dzog-gen --observe-rooms` on Raptor 2D
+      now yields **2 room themes / 10 materials** (0.15 s) instead of the
+      previous single-region/zero-contact refusal.
     - Remaining X5 (open): feed one observer pose/depth/mask stream across the
       whole video, replace palette clustering/assignment/feature lifting with
       spatial place segmentation, derive spatial contacts/portals/dihedral/
