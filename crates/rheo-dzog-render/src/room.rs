@@ -3287,7 +3287,10 @@ pub fn material_record_bytes(
 /// radiance face or atlas page. `appearance.z` packs flags (bit 0 =
 /// sample-before-form) with `atlas_owner` in bits 1..=16; `appearance.w` packs
 /// mip bias (1/100 level) in bits 0..=15 with `mip_owner` in bits 16..=31.
-pub const SURFACE_FORM_SLOTS: usize = 1024;
+const fn surface_form_slots() -> usize {
+    4096
+}
+pub const SURFACE_FORM_SLOTS: usize = surface_form_slots();
 pub const SURFACE_FORM_ARCH_BASE: usize = 256;
 pub const SYNTH_SURFACE_FORM_SLOTS: usize = 256;
 pub const SURFACE_FORM_SLOT_BYTES: usize = 128;
@@ -23256,15 +23259,19 @@ mod surface_form_tests {
         assert_eq!(std::mem::size_of::<SurfaceFormGpu>(), SURFACE_FORM_SLOT_BYTES);
         assert_eq!(SURFACE_FORM_SLOT_BYTES, 128);
         let shader = room_shader_source();
-        assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 1024u;"));
+        assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 4096u;"));
         assert!(shader.contains("const SURFACE_FORM_ARCH_BASE: u32 = 256u;"));
         assert!(shader.contains("const FIELD_ATLAS_TILES: u32 = 5u;"));
         assert!(shader.contains("const FIELD_ATLAS_COLUMNS: u32 = 16u;"));
         assert!(shader.contains("const FIELD_ATLAS_SLOTS: u32 = 256u;"));
         assert!(shader.contains("@binding(64) var field_atlas_tex: texture_2d<f32>;"));
         assert!(shader.contains("@binding(65) var field_atlas_samp: sampler;"));
-        assert_eq!(SURFACE_FORM_SLOTS, 1024);
+        assert_eq!(SURFACE_FORM_SLOTS, 4096);
         assert_eq!(SURFACE_FORM_ARCH_BASE, 256);
+        assert!(
+            SURFACE_FORM_SLOTS - SURFACE_FORM_ARCH_BASE - 1 >= 1216,
+            "architecture form capacity must hold large observed-world material tables"
+        );
         assert_eq!(FIELD_ATLAS_TILES, 5);
         assert_eq!(FIELD_ATLAS_COLUMNS, 16);
         assert_eq!(FIELD_ATLAS_ROWS, 16);
