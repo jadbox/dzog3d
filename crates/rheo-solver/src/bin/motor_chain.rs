@@ -129,6 +129,12 @@ const DEPTH_CAP: f32 = 60.0;
 /// locked to zero instead of fitting camera noise as a depth-scaled step.
 const ZERO_PARALLAX_PX: f64 = 2.0;
 
+/// Mean absolute luma difference (0..255) between two source frames below
+/// which the pair is visually static: the images cannot support a translation
+/// estimate, so the baseline is locked to zero (6 LSB separates the Q2 static
+/// span at <=3.8 from real motion at >=11.9).
+const ZERO_PARALLAX_LUMA_MAE: f32 = 6.0;
+
 /// Native evidence from a certified view graph.
 ///
 /// The streaming chain breaks wherever one consecutive pair is refused; the
@@ -158,6 +164,19 @@ fn export_certified(
             let name = &cameras_list[index].0;
             let stem = name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s);
             read_depth(&depth_root.join(format!("{stem}.npy"))).ok()
+        })
+        .collect();
+
+    let frames_dir = depth_root.parent().map(|w| w.join("frames"));
+    let thumbs: Vec<Option<Vec<f32>>> = (0..count)
+        .map(|index| {
+            let path = frames_dir.as_ref()?.join(&cameras_list[index].0);
+            let bytes = std::fs::read(path).ok()?;
+            let image = image::load_from_memory(&bytes)
+                .ok()?
+                .resize_exact(64, 36, image::imageops::FilterType::Triangle)
+                .to_luma8();
+            Some(image.into_raw().into_iter().map(|v| v as f32).collect())
         })
         .collect();
 
@@ -280,6 +299,21 @@ fn export_certified(
         let r_ij = relative_rotation(edge);
         let scale_a = depth_gauge * depth_scales[edge.i];
         let scale_b = depth_gauge * depth_scales[edge.j];
+        let still_pair = match (&thumbs[edge.i], &thumbs[edge.j]) {
+            (Some(a), Some(b)) if a.len() == b.len() && !a.is_empty() => {
+                let mae = a
+                    .iter()
+                    .zip(b.iter())
+                    .map(|(x, y)| (x - y).abs())
+                    .sum::<f32>()
+                    / a.len() as f32;
+                mae <= ZERO_PARALLAX_LUMA_MAE
+            }
+            _ => false,
+        };
+        if still_pair {
+            return Some([0.0; 3]);
+        }
         let mut ts: Vec<[f64; 3]> = Vec::new();
         let mut parallax_px: Vec<f64> = Vec::new();
         for (k, inlier) in edge.mask.iter().enumerate() {
@@ -412,7 +446,6 @@ fn export_certified(
     // through the averaged poses. These are not a point cloud search -- they
     // are the surface sampled by the depth field, so upright/gauge/primitives
     // read one continuous record of the same world.
-    let frames_dir = depth_root.parent().map(|w| w.join("frames"));
     let mut points: Vec<serde_json::Value> = Vec::new();
     let per_view = 3000usize;
     // Intrinsics above are in the working (flow) frame; depth fields and the
@@ -2158,6 +2191,72 @@ mod tests {
             + center[2].as_f64().unwrap().powi(2))
         .sqrt();
         assert!(offset < 1.0e-9, "zero-parallax pair drifted {offset:.3} m");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn write_png_named_jpg(path: &Path, color: [u8; 3]) {
+        let image = image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+            64,
+            64,
+            image::Rgb(color),
+        ));
+        let mut file = std::fs::File::create(path).unwrap();
+        image.write_to(&mut file, image::ImageFormat::Png).unwrap();
+    }
+
+    #[test]
+    fn export_certified_locks_visually_static_pair_baseline_to_zero() {
+        let root = std::env::temp_dir().join(format!(
+            "rheo_motor_chain_static_pair_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let depth_dir = root.join("dp2_depth");
+        let frames_dir = root.join("frames");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        std::fs::create_dir_all(&frames_dir).unwrap();
+        write_constant_depth(&depth_dir.join("0001.npy"), 3.0, 4, 4);
+        write_constant_depth(&depth_dir.join("0002.npy"), 3.0, 4, 4);
+        write_png_named_jpg(&frames_dir.join("0001.jpg"), [120, 80, 40]);
+        write_png_named_jpg(&frames_dir.join("0002.jpg"), [120, 80, 40]);
+        let corners = [(0.05, 0.05), (0.15, 0.1), (-0.1, 0.08), (0.1, -0.12)];
+        let pa: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x, y]).collect();
+        let pb: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x + 0.02, y]).collect();
+        let edge = Edge {
+            i: 0,
+            j: 1,
+            r: identity(),
+            w: 1.0,
+            pa,
+            pb,
+            mask: vec![true; 4],
+        };
+        let cameras = vec![
+            ("0001.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0002.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+        ];
+        let out = root.join("evidence.json");
+        export_certified(
+            out.to_str().unwrap(),
+            &[identity(), identity()],
+            &[edge],
+            &cameras,
+            [480.0, 480.0, 240.0, 135.0],
+            (480, 270),
+            1.0,
+            &depth_dir,
+            1.0,
+            true,
+        )
+        .unwrap();
+        let evidence: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let center = evidence["cameras"][1]["center"].as_array().unwrap();
+        let offset = (center[0].as_f64().unwrap().powi(2)
+            + center[1].as_f64().unwrap().powi(2)
+            + center[2].as_f64().unwrap().powi(2))
+        .sqrt();
+        assert!(offset < 1.0e-9, "visually static pair drifted {offset:.3} m");
         let _ = std::fs::remove_dir_all(&root);
     }
 
