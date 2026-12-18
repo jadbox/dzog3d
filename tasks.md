@@ -240,6 +240,18 @@ contact sign, seam, memory and controls.
   where the seed explicitly delegates. **Falsifier:** observed page sampled on
   inferred provenance, fixed descriptor profile overrides measured observed
   appearance, or page mapping smears/tears.
+  - Progress (2026-12-18): initial production `observed_contact` 4-pose probe
+    (`/tmp/opencode/x2/probe_oc*`, frames copied to
+    `/mnt/storage/opencode/truth_closure/observed_contact_probe/`): luma
+    `13.4 / 48.3 / 48.3 / 43.6` vs previous closure `47.4 / 26.7 / 65.6 /
+    41.6`; poses 1/4 show fragmented observed support tiles, poses 2/3 show
+    void/gray background because observed-contact carrier has no inferred
+    extension in unobserved slots. Union of observed-contact + inferred
+    closure removed voids but Rheo pair review flagged severe z-fighting and
+    shards where carriers overlap; shift experiment did not resolve. X2 needs
+    observed page/material sampling on observed supports plus a principled
+    observed/inferred spatial composition (not overlay), verified at novel
+    poses and by Rheo.
 - [ ] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and
