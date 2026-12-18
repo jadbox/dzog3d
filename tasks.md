@@ -1183,6 +1183,29 @@ contact sign, seam, memory and controls.
       console snippet; (c) derive `lamp_material` from measured emissive/
       high-contrast accent features; (d) close remaining `source_fidelity`
       gaps and produce an observed-start 6 s clip with clean Rheo review.
+    - **Observed wall/floor luminaire threshold fix + observation probes
+      (2026-12-18, `622aab80`):** `observed_level.rs` caps
+      `FEATURE_EMISSION_MAX = 0.18` while `unfoldment.rs::feature_is_luminaire`
+      required `emission > 0.25` for `support != 2`, making observed
+      wall/floor beacons mathematically unpromotable. Lowered the wall/floor
+      threshold to `> 0.14` (`mean_luma >= ~0.60`, asserted in
+      `region_complex_emitter_keeps_thick_boundaries_levels_sky_and_inferred_provenance`).
+      On `clip_90.mp4` (`--observe-world`: 64 regions, 256 materials, 114/120
+      valid frames) wall/floor beacons now promote (6/9 luminaires). Raising
+      `FEATURE_MAX_PER_SUPPORT` `2 -> 6` pushed Wolf3D to 101 materials / 12
+      rooms (exceeding X5's `6 * rooms = 72` dedup budget because feature
+      materials are not interned), so kept at `2` pending feature-material
+      interning. Ruled out blind `room.wgsl` HF grit octaves (`0.7368 ->
+      0.7355`: `detail` overshot `0.821 -> 0.775`), blind dark-frame menu
+      dropping (23/25 `edge_black > 0.90` Q2 frames are real dark rooms with
+      HUD/weapon on bottom edge; only `f170/f298/f299` are menus), and
+      `lamp_material` fallback change (hit grey ceiling sky patch, delta
+      `+0.0007`, reverted). Moving multi-room `clip_90.mp4` native SfM probes
+      (20 s full and 5 s contiguous `t=12.5..17.5`) ran DepthPro2 cleanly but
+      `motor_chain` refused both due to sparse overlap (3-5 view components;
+      needs higher sampling fps). `source_fidelity_gate.py`: `pass=True`, Q2
+      `0.7368`, held-out `0.1793`; `x5_biome_place_gate.py`: `7/7 pass=True`;
+      storage `4.0G`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
