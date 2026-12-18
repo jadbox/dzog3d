@@ -1265,6 +1265,29 @@ contact sign, seam, memory and controls.
       tear before the `0.50 m` handoff on moving observed-start clips.
       `rheo-dzog` 559/559 pass, `source_fidelity_gate` `pass=True` (`0.7368`),
       `x5_biome_place_gate` 7/7 pass, storage `4.6G`.
+    - **Doom II generalization check + wall-lamp/banner clearance fix
+      (2026-12-18):** Ran zero-branch `dzog-gen` on
+      `sources/doom2_no_commentary.mp4 --start 6.0 --duration 0.9 --fps 25`
+      (`/mnt/storage/opencode/doom2_probe/`, `24.4 s`): observer mask `14.52%`,
+      **20/20** certified cameras, 59 long edges, 18 triangles (`1.00 deg`
+      median / `1.79 deg` p90 -> CERTIFIED), `joint-3view` `1.32 deg` ACCEPT,
+      53,510 points, `4.099 m` camera travel. 30 s `--observe-world`
+      (`t=6..36 s`): **178/180** valid frames, 41 regions, 165 interned
+      materials, 319 features, **37** emissive luminaires (`>0.14`).
+      Unfolded `base.lvl`: `26,316` regions, 1 room, 15 features, 1 observed
+      luminaire; `heldout_truth_gate` probe: fit SSIM `0.9680` / MS-SSIM
+      `0.9980` / MAE `1.71` / gap `0.0678`; held-out SSIM `0.5196` / MAE
+      `28.19` / gap `0.5372`; caught a real `repeat_pose_delta = 0.04`
+      non-determinism (exit 1). Visual audit (`out/1368_doom2_obs_start_6s.mp4`,
+      `out/1369_doom2_obs_sheet.png`): zero floating shards, zero double-grid
+      ghosting, zero overhanging doorway bar; **found and fixed** an inferred
+      wall lamp overlapping a placed wall banner/feature panel in
+      `inferred_surface_closure_on_plan` (`placed_wall_spans` now feeds lamp
+      `obstacles`, `unfoldment.rs`). Confirmed still present in Doom II:
+      observed-leaf cutout tear at `f=12` (before the `0.50 m` handoff) and
+      the `0.50 m` scene swap into inferred closure. `rheo-dzog` 559/559 pass
+      (`inferred_wall_lamps_clear_pilasters` pass), `source_fidelity_gate`
+      `pass=True` (`0.7368`), `x5_biome_place_gate` 7/7 pass, storage `4.8G`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

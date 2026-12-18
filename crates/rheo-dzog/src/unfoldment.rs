@@ -11739,6 +11739,7 @@ fn inferred_surface_closure_on_plan(
                 }
             }
         }
+        let mut placed_wall_spans: Vec<(f32, f32, f32)> = Vec::new();
         if !panel_here {
             let pil_v = f0 + (room_len * 0.20);
             let pil_v2 = f1 - (room_len * 0.20);
@@ -11802,6 +11803,7 @@ fn inferred_surface_closure_on_plan(
                 let b0 = banner_v - 0.5 * banner_len;
                 let b1 = banner_v + 0.5 * banner_len;
                 if b1 - b0 > 0.25 {
+                    placed_wall_spans.push((side, b0, b1));
                     push(
                         &mut out,
                         [
@@ -11978,6 +11980,11 @@ fn inferred_surface_closure_on_plan(
                 for &(portal_side, o0, o1) in &portal_spans {
                     if portal_side * wall_side > 0.0 {
                         obstacles.push((o0 - 0.08, o1 + 0.08));
+                    }
+                }
+                for &(banner_side, b0, b1) in &placed_wall_spans {
+                    if banner_side * wall_side > 0.0 {
+                        obstacles.push((b0 - 0.08, b1 + 0.08));
                     }
                 }
                 let Some((lamp_v, lamp_len)) = wall_clear_site(
