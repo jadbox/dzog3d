@@ -1494,7 +1494,8 @@ but Rheo still flags residual floating dark patches/seams at t=3 s. Stone-bay
 inferred wall luminaires now sit at the clear 0.50 bay center rather than
 inside the 0.80 pilaster; a temporary WGSL shadow-reach/all-arch-light
 occlusion experiment darkened the scene and hurt probe fidelity, so the
-embedded shader remains unchanged and X6 stays open.
+embedded shader remains unchanged (radius-only removal also stayed critical
+under Rheo review) and X6 stays open.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle

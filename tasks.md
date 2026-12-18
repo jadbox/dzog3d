@@ -779,8 +779,11 @@ contact sign, seam, memory and controls.
     BVH darkened fixed-exposure t=3 from luma 44.5 -> 17.7 and calibrated clip
     `out/1354_x6_q2_x5_support_6s.mp4` (exposure 0.815) still drew Rheo critical
     defects; source fidelity dropped to 0.55545 and failed control margin, so
-    the embedded shader stays. X6 remains open on residual inferred-closure
-    seams/floating patches and seed-control fixture redesign.
+    the embedded shader stays. Radius-only shadow reach removal (temp shader,
+    calibrated exposure 0.308) gave t=3 luma 53.0 / MAE 19.72 vs 1352 and still
+    drew Rheo critical defects (pillar seam/floating sliver), so it also was not
+    adopted. X6 remains open on residual inferred-closure seams/floating
+    patches and seed-control fixture redesign.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
