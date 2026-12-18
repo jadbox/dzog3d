@@ -376,6 +376,13 @@ struct WindowState {
     stream_pack: Option<Arc<rheo_dzog::holon::HolonPack>>,
     stream_path: Vec<[f32; 3]>,
     stream_waypoint: usize,
+    /// Seed/options/carriers retained so a stream slide re-unfolds the same
+    /// world-fixed Holon window as headless instead of shifting stale packs.
+    seed: Option<rheo_dzog::implicate::ImplicateSeed>,
+    field_texture: Option<crate::play::FieldTextureUpload>,
+    carrier_records: Vec<rheo_dzog_render::surface_query::SurfaceCarrierRecord>,
+    walk_cell: f32,
+    scene_floor: f32,
     /// Decoded density grid for camera collision and renderer upload. One
     /// shared decoder with the headless carrier.
     density_grid: Option<crate::scene_runtime::DensityGrid>,
@@ -807,13 +814,13 @@ impl WindowState {
             density,
             support: runtime_support,
             field_texture,
-            seed: _,
+            seed,
             frame_scale,
             carrier,
             config: _,
-            walk_cell: _,
+            walk_cell,
             bundle: _,
-            scene_floor: _,
+            scene_floor,
             scene_floor_source: _,
             processes: process_timeline,
         } = runtime;
@@ -1075,6 +1082,11 @@ impl WindowState {
             stream_pack,
             stream_path: initial_stream_path,
             stream_waypoint: 0,
+            seed,
+            field_texture,
+            carrier_records,
+            walk_cell,
+            scene_floor,
             walk_speed: frame_scale
                 .map(|scale| SCENE_WALK_SPEED_SCALE * scale)
                 .unwrap_or(DEFAULT_WALK_SPEED),
@@ -1651,59 +1663,150 @@ impl WindowState {
                         self.stream_min_z = self.scene.camera.position[2] - step;
                     }
                 } else {
-                // True slide: the world/support move -step, the camera stays.
-                // The camera's local position jumps to the near side, so the
-                // room clamp no longer pins it against the trigger.
+                // World-fixed slide: re-unfold the Holon window around the
+                // camera with the same seed/options the headless stream uses,
+                // rebuild exact carriers and the shared FieldSupport, and keep
+                // the camera/actor in world coordinates. No pack/scene/support
+                // treadmill shift.
                 self.stream_offset -= step;
-                self.stream_min_z -= step;
                 if let Err(error) = self.processes.rebase_frame_clock(&self.clock) {
                     eprintln!("window process rebase: {error}");
                 }
-                if let Some((support, _)) = self.support.as_mut() {
-                    // Treadmill: the support slides -step with the world, so
-                    // the module wall ahead moves away. The actor stays and
-                    // walks into the content it just crossed (periodic wrap).
-                    support.shift([0.0, 0.0, -step]);
-                    if let Some(actor) = self.actor.as_mut()
-                        && !support.walkable_at(actor.position[0], actor.position[2])
-                        && let Some((x, z)) =
-                            support.nearest_walkable(actor.position[0], actor.position[2])
-                    {
-                        actor.position[0] = x;
-                        actor.position[2] = z;
-                        self.scene.camera.position[0] = x;
-                        self.scene.camera.position[2] = z;
-                    }
-                    if autowalk.path == Some(true)
-                        && let Some(actor) = self.actor.as_ref()
-                        && let Some(walk) = field_walk(
-                            support,
-                            actor.position,
-                            autowalk_goal(
-                                actor.position,
-                                support.spawn[0],
-                                step,
-                                (self.clock.time() * 30.0) as u32,
-                                &autowalk,
+                if let Some(seed) = self.seed.clone() {
+                    if let Some(pack) = self.stream_pack.clone() {
+                        let cell = pack.support_cell.max(1.0e-4);
+                        let half_x = pack.dims[0] as f32 * cell * 0.5;
+                        let half_z = pack.dims[2] as f32 * cell * 0.5;
+                        let cam = self.scene.camera.position;
+                        let qx = (cam[0] / cell).round() * cell - half_x;
+                        let qz = (cam[2] / cell).round() * cell - half_z;
+                        let mut opts = rheo_dzog::unfoldment::UnfoldOptions::default();
+                        opts.dims = [pack.dims[0] as usize, pack.dims[1] as usize, pack.dims[2] as usize];
+                        opts.cell = cell;
+                        opts.origin = Some([qx, pack.support_origin[1], qz]);
+                        opts.progression_axis = self
+                            .observed
+                            .views
+                            .first()
+                            .map(|view| [view.yaw.sin(), 0.0, view.yaw.cos()]);
+                        opts.progression_origin = self
+                            .observed
+                            .views
+                            .first()
+                            .map(|view| [view.position[0], view.position[2]]);
+                        opts.toroidal_period_m = self.resolved_config.config.stream.toroidal_period_m;
+                        opts.periodic_tiling = self.resolved_config.config.legacy.periodic == Some(true);
+                        opts.observed_only = self.resolved_config.config.generator.observed_only == Some(true);
+                        opts.observed_projection =
+                            self.resolved_config.config.legacy.grammar_baseline != Some(true);
+                        match (
+                            rheo_dzog::unfoldment::unfold_brick(
+                                &seed,
+                                rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+                                opts,
                             ),
-                        )
-                    {
-                        let mut path = walk.path;
-                        path.truncate((path.len() + 1) / 2);
-                        self.stream_path = path;
-                        self.stream_waypoint = 0;
+                            rheo_dzog::unfoldment::planar_architecture_triangles(&seed, opts),
+                        ) {
+                            (Ok(brick), (arch, metrics)) => {
+                                let next_pack = Arc::new(brick.complex.pack());
+                                let (next_forms, next_carriers) =
+                                    crate::play::architecture_triangles_to_surface_form_carriers(
+                                        &arch,
+                                        Some(&seed),
+                                        self.field_texture.as_ref(),
+                                    )?;
+                                let mut records = self.carrier_records.clone();
+                                let next_exact = crate::carriers::replace_exact_architecture_records(
+                                    &mut records,
+                                    &next_forms,
+                                    &next_carriers,
+                                )?;
+                                let dispatch = crate::carriers::build_carrier_dispatch(&records)?;
+                                self.renderer
+                                    .upload_surface_carrier_dispatch(&self.queue, &dispatch)
+                                    .map_err(|error| format!("window surface carriers: {error}"))?;
+                                if !next_exact.is_empty() {
+                                    self.renderer
+                                        .update_surface_carriers_atomic(&self.queue, &next_exact)
+                                        .map_err(|error| format!("window exact carriers: {error}"))?;
+                                }
+                                if !next_carriers.is_empty() {
+                                    let axis = self
+                                        .observed
+                                        .views
+                                        .first()
+                                        .map(|view| [view.yaw.sin(), view.yaw.cos()])
+                                        .unwrap_or([0.0, 1.0]);
+                                    self.renderer.set_architecture_axis(&self.queue, axis);
+                                    self.renderer.set_architecture_metrics(
+                                        &self.queue,
+                                        [
+                                            metrics.floor_y,
+                                            metrics.ceil_y,
+                                            metrics.half_w,
+                                            if metrics.has_ceiling { 1.0 } else { 0.0 },
+                                            metrics.u_center,
+                                            metrics.v_stage,
+                                            metrics.pitch,
+                                            metrics.lamp_y_offset,
+                                        ],
+                                    );
+                                    self.renderer
+                                        .set_architecture_triangles_with_surface_forms(
+                                            &self.queue,
+                                            &next_forms,
+                                            &next_carriers,
+                                        )
+                                        .map_err(|error| format!("window architecture carriers: {error}"))?;
+                                }
+                                self.carrier_records = records;
+                                self.carrier_dispatch = dispatch;
+                                self.stream_pack = Some(next_pack.clone());
+                                self.scene.options.holon_pack = Some(next_pack.clone());
+                                let cell = next_pack.support_cell.max(1.0e-4);
+                                let dims = next_pack.dims;
+                                let origin = next_pack.support_origin;
+                                self.scene.room_min = [origin[0], origin[1], origin[2]];
+                                self.scene.room_max = [
+                                    origin[0] + dims[0] as f32 * cell,
+                                    origin[1] + dims[1] as f32 * cell,
+                                    origin[2] + dims[2] as f32 * cell,
+                                ];
+                                self.scene.sectors.clear();
+                                self.scene.portals.clear();
+                                if let Some(runtime) = crate::scene_runtime::build_support_with_config(
+                                    &self.scene,
+                                    self.density_grid.as_ref(),
+                                    &self.observed,
+                                    self.walk_cell,
+                                    Some((self.scene_floor, -1.0)),
+                                    &self.resolved_config.config,
+                                ) {
+                                    self.support = Some((runtime.support, runtime.eye));
+                                    if let Some(actor) = self.actor.as_mut() {
+                                        let support = &self.support.as_ref().unwrap().0;
+                                        if !support.walkable_at(actor.position[0], actor.position[2])
+                                            && let Some((x, z)) = support.nearest_walkable(actor.position[0], actor.position[2])
+                                        {
+                                            actor.position[0] = x;
+                                            actor.position[2] = z;
+                                        }
+                                    }
+                                }
+                                eprintln!(
+                                    "window stream slide: origin {{{:.1}, {:.1}, {:.1}}}, {} regions ({} obs, {} inf)",
+                                    origin[0], origin[1], origin[2], brick.complex.len(),
+                                    brick.stats.observed_regions, brick.stats.inferred_regions
+                                );
+                            }
+                            (Err(error), _) => eprintln!("window stream unfold: {error}"),
+                            (_, _) => {}
+                        }
                     }
+                } else {
+                    eprintln!("window stream slide skipped: no seed");
                 }
-                crate::play::shift_scene(&mut self.scene, [0.0, 0.0, -step]);
-                if let Some(pack) = self.stream_pack.as_ref() {
-                    let shifted = crate::play::shift_pack(pack, [0.0, 0.0, -step]);
-                    self.stream_pack = Some(Arc::new(shifted));
-                    self.scene.options.holon_pack = self.stream_pack.clone();
-                }
-                eprintln!(
-                    "window stream rebase: offset {:.2} m, camera {:.2}",
-                    self.stream_offset, self.scene.camera.position[2]
-                );
+                self.stream_min_z = trigger - step;
                 }
             }
         }
@@ -2596,13 +2699,13 @@ impl WindowState {
             density,
             support: runtime_support,
             field_texture,
-            seed: _,
+            seed,
             frame_scale,
             carrier,
             config: _,
-            walk_cell: _,
+            walk_cell,
             bundle: _,
-            scene_floor: _,
+            scene_floor,
             scene_floor_source: _,
             processes: process_timeline,
         } = runtime;
@@ -2691,6 +2794,11 @@ impl WindowState {
         self.witness_mesh = has_mesh && applied_carrier.witness_warp;
         self.carrier = applied_carrier;
         self.carrier_dispatch = carrier_dispatch;
+        self.seed = seed;
+        self.field_texture = field_texture;
+        self.carrier_records = carrier_records;
+        self.walk_cell = walk_cell;
+        self.scene_floor = scene_floor;
         if has_mesh {
             self.density_grid = density;
         } else {

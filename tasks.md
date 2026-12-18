@@ -452,7 +452,7 @@ contact sign, seam, memory and controls.
       doorway/wall-corner transition between two inferred rooms — no hole,
       missing wall/floor or z-fighting. **X3 closed.** Next: X4 free-roam
       support/clock parity.
-- [ ] **X4 — Free-roam support/clock parity across the envelope.**
+- [x] **X4 — Free-roam support/clock parity across the envelope.**
   Arbitrary look/walk/collision/GI/shadow/streaming read the same Holon support
   and exact carriers; observed→inferred handoff has no double exposure, page
   leak or support disagreement; ±45° free-look and 10 m walk cross the boundary
@@ -472,11 +472,11 @@ contact sign, seam, memory and controls.
       `FrameClock`. Window non-session free camera now reads the shared
       `FieldSupport` for x/z collision and eye height (density collision is
       only the fallback when no support exists).
-    - X4 slice gate `scripts/x4_freeroam_gate.py` **9/9 checks pass** in
-      **129.96 s** wall (report
+    - X4 gate `scripts/x4_freeroam_gate.py` **12/12 checks pass** in
+      **120.49 s** wall (report
       `/mnt/storage/opencode/truth_closure/x4_freeroam.json`, log
       `/mnt/storage/opencode/truth_closure/x4_freeroam_gate.log`): 172
-      `dzog-play` tests pass (11.89 s); boundary poses 0..10 m switch hidden
+      `dzog-play` tests pass (7.84 s); boundary poses 0..10 m switch hidden
       false `<0.5`, true `>=0.5`, transition 0; observed-vs-inferred MAE 42.22
       and ≥2 m hidden frames match inferred control (`0.0005 / 0.0` MAE);
       ±45° looks render distinct non-void frames (luma 44.49..73.18; yaw
@@ -486,13 +486,17 @@ contact sign, seam, memory and controls.
       (`/mnt/storage/opencode/truth_closure/x4_probe/`): 0 m observed clean;
       ±45° non-void (one left-wall seam advisory at -45°); 0.5 m inferred
       coherent geometry with minor texture advisory.
+    - Window unification (commit `f38c9ef0` + unified slide): non-session free
+      camera reads shared `FieldSupport` for x/z collision and eye height;
+      window observed leaf/display identity/witness/GPU/CPU passes use shared
+      `ObservedHandoff`; window stream slide re-unfolds the world-fixed Holon
+      window around the camera from the stored seed/options, rebuilds exact
+      architecture carriers, room bounds and shared support, and rebases the
+      process clock — no `shift_scene`/`shift_pack`/`support.shift` treadmill.
     - Whitepaper handoff law updated from the retired 0.12-0.95 m dissolve to
-      the shared 0.50 m depth-carrier binary handoff.
-    - **X4 remains open.** Remaining gaps: window stream slide still
-      treadmill-shifts `scene`/`support`/`pack` instead of the shared
-      world-fixed `StreamWindow`/carrier/support update; no window GUI handoff
-      render gate. Next: unify the window stream slide and add a window
-      free-roam render/handoff verification pass.
+      the shared 0.50 m depth-carrier binary handoff, and the window slide law
+      recorded in the X3 stream paragraph. **X4 closed.** Next: X5 whole-video
+      biome richness/generalization.
 - [ ] **X5 — Whole-video biome richness and generalization.**
   Replace 13 colour-histogram clusters with whole-video spatial/place regions,
   contact graph, material/light/feature distributions and actor/observer

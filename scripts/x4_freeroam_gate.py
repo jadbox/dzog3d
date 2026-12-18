@@ -165,6 +165,34 @@ def main() -> int:
         f"{summary} ({test_seconds:.2f}s)",
     )
 
+    window_source = (ROOT / "crates/dzog-play/src/play_window.rs").read_text()
+    check(
+        "window free camera uses the shared FieldSupport collision/eye law",
+        "if let Some((support, eye)) = self.support.as_ref()" in window_source
+        and "support.walkable_at(trial[0], trial[2])" in window_source
+        and "self.scene.camera.position[1] = ground - support.down_y * *eye" in window_source,
+        "play_window.rs free-camera movement reads shared support",
+    )
+    check(
+        "window observed handoff uses the shared ObservedHandoff and gates observed passes/witness",
+        "crate::scene_runtime::observed_handoff(" in window_source
+        and "self.renderer.set_observed_hidden(handoff.hidden)" in window_source
+        and "!self.observed_hidden" in window_source,
+        "play_window.rs handoff + observed GPU/CPU/witness gates",
+    )
+    check(
+        "window stream slide is world-fixed recentered unfold with carrier/support/clock update (no treadmill shift)",
+        "crate::play::shift_pack(" not in window_source
+        and "crate::play::shift_scene(" not in window_source
+        and "support.shift([" not in window_source
+        and "window stream slide: origin" in window_source
+        and "unfold_brick(" in window_source
+        and "build_support_with_config(" in window_source
+        and "replace_exact_architecture_records(" in window_source
+        and "rebase_frame_clock(&self.clock)" in window_source,
+        "play_window.rs unified world-fixed slide path",
+    )
+
     distances = [0.0, 0.3, 0.49, 0.5, 0.51, 0.95, 2.0, 10.0]
     boundary_poses = [
         {

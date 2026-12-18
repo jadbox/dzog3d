@@ -857,7 +857,12 @@ stay populated with zero mismatches and diverge from matched continuation by
 3.59%, 5.97% and 3.12% in window-region response (frozen margin 1%);
 observed-only emits 0 inferred cells and 0 inferred continuation. Gate:
 `scripts/x3_stream_gate.py` (21/21 checks, report
-`/mnt/storage/opencode/truth_closure/x3_stream.json`).
+`/mnt/storage/opencode/truth_closure/x3_stream.json`). The window adapter's
+stream slide now uses the same world-fixed recentering law: it re-unfolds the
+Holon window around the camera from the stored seed/options, rebuilds the
+exact architecture carriers and the shared `FieldSupport`, rebases the one
+process clock, and keeps camera/actor in world coordinates instead of shifting
+stale scene/support/pack copies.
 
 **Why this is not Perlin / WFC / L-systems / splats.** A noise field has no
 p-set, contact matrix, aperture or provenance; a heightmap is single-valued and

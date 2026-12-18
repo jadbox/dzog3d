@@ -36,6 +36,7 @@ STANDARD_GATES = [
     "level_topology_gate.py",
     "source_fidelity_gate.py",
     "x3_stream_gate.py",
+    "x4_freeroam_gate.py",
 ]
 
 

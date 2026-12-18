@@ -1757,6 +1757,95 @@
         "path": "/mnt/storage/opencode/truth_closure/x3_stream.json",
         "sha256": "4f51afe9d7623a9a1188e0437066e3372773f741d7c2f631fcccf15f2f0f8a1c"
       }
+    },
+    {
+      "id": "X4.freeroam_parity",
+      "schema": "rheo-gate/2",
+      "name": "X4 free-roam support, clock and observed\u2192inferred handoff parity",
+      "corpus": "q2_console bound bundle free-roam boundary/look/walk probe + dzog-play adapter parity tests",
+      "statistic": "shared ObservedHandoff boundary and zero double-exposure; hidden-vs-inferred page-leak delta; \u00b145\u00b0 free-look non-void; support-backed boundary walk; window source guards for shared support/handoff/world-fixed slide",
+      "controls": [
+        "observed-start vs inferred control",
+        "flat-depth handoff",
+        "custom free-roam pose vs evidence playback",
+        "shared support collision"
+      ],
+      "domain": {
+        "min_checks": 12
+      },
+      "measured": {
+        "pass": true,
+        "checks": 12,
+        "tests_passed": 172,
+        "handoff_boundary_m": 0.5,
+        "handoff_transition": 0.0,
+        "hidden_at": [
+          [
+            0.0,
+            0.3,
+            0.49,
+            0.5,
+            0.51,
+            0.95,
+            2.0,
+            10.0
+          ],
+          [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        ],
+        "observed_vs_inferred_mae": 42.219871520996094,
+        "late_vs_inferred_control_mae": [
+          0.00054931640625,
+          3.616898175096139e-05
+        ],
+        "look_luma": [
+          44.49,
+          60.82,
+          43.2,
+          73.18,
+          61.61,
+          71.09
+        ],
+        "look_yaw_deltas": [
+          30.420719146728516,
+          38.33478546142578,
+          53.17991256713867,
+          56.56364822387695
+        ],
+        "walk": {
+          "frames": 24,
+          "moved_distance": 7.958435535430908,
+          "walked_m": 9.026577580952774,
+          "reached": true,
+          "clearance": 0.5625,
+          "support_authority": "bundle",
+          "handoff_hidden_events": 22,
+          "handoff_events": 26
+        },
+        "timing_seconds": {
+          "cargo_tests": 7.844,
+          "boundary": 6.409,
+          "boundary_inferred": 6.715,
+          "look": 6.449,
+          "walk": 92.869
+        }
+      },
+      "rule": "observed evidence hands off at 0.50 m to labelled inferred continuation with no alpha double exposure or observed page leak; free-look \u00b145\u00b0 and support-backed boundary walk are non-void; headless and window share ObservedHandoff, FieldSupport collision, carrier options, world-fixed StreamWindow slide and FrameClock/process rebase",
+      "verdict": "pass",
+      "source": "scripts/x4_freeroam_gate.py",
+      "updated": "2026-12-18",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x4_freeroam.json",
+        "sha256": "d966c1c46baf779c7ed0e4877d2a7405d4e92a87d03d611411566e185bb9310c"
+      }
     }
   ],
   "gate_schema": "rheo-gates/2",
