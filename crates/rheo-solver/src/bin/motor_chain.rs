@@ -408,7 +408,11 @@ fn export_certified(
         let stride = (((dw * dh) as f64 / per_view as f64).sqrt() as usize).max(2);
         let frame = frames_dir
             .as_ref()
-            .and_then(|dir| image::open(dir.join(&cameras_list[index].0)).ok())
+            .and_then(|dir| {
+                std::fs::read(dir.join(&cameras_list[index].0))
+                    .ok()
+                    .and_then(|bytes| image::load_from_memory(&bytes).ok())
+            })
             .map(|img| img.to_rgb8());
         let r = abs[index];
         for v in (0..dh).step_by(stride) {
@@ -626,7 +630,9 @@ fn main() -> Result<(), String> {
             if entries.len() < 2 {
                 return Err("no-oracle needs at least two frames in <workdir>/frames".into());
             }
-            let first = image::open(&entries[0])
+            let first_bytes = std::fs::read(&entries[0])
+                .map_err(|error| format!("{}: {error}", entries[0].display()))?;
+            let first = image::load_from_memory(&first_bytes)
                 .map_err(|error| format!("{}: {error}", entries[0].display()))?;
             let (fw, fh) = (first.width() as f64, first.height() as f64);
             let scale = width as f64 / fw;
@@ -738,15 +744,20 @@ fn main() -> Result<(), String> {
             )
         })
         .collect();
-    let full_width = image::image_dimensions(work.join("frames").join(&cameras[0].0))
-        .map(|(w, _)| w as f64)
+    let full_width = std::fs::read(work.join("frames").join(&cameras[0].0))
+        .ok()
+        .and_then(|bytes| image::load_from_memory(&bytes).ok())
+        .map(|image| image.width() as f64)
         .unwrap_or(width as f64);
     let scale_used = width as f64 / full_width.max(1.0);
     let mut frames: Vec<(String, Vec<u8>)> = Vec::new();
     let mut frame_size = (0usize, 0usize);
     for (name, _) in &cameras[..count] {
         let path = work.join("frames").join(name);
-        let image = image::open(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+        let bytes = std::fs::read(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        let image = image::load_from_memory(&bytes)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
         let height = (image.height() as f64 * width as f64 / image.width() as f64).round() as u32;
         let small = image.resize_exact(width as u32, height.max(2), FilterType::Triangle);
         let luma = small.to_luma8();
