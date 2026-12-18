@@ -10,7 +10,7 @@ use rheo_dzog::implicate::{ImplicateSeed, SeedMaterial};
 use rheo_dzog::unfoldment::FormSpec;
 use rheo_dzog::unfoldment::{
     BrickKey, StreamWindow, SurfaceOptions, UnfoldOptions, mesh_from_complex, mesh_from_forms,
-    overlap_mismatch, stitch_windows, surface_from_complex, unfold_brick,
+    stitch_windows, surface_from_complex, unfold_brick,
 };
 use dzog_seed::bake_world_pages;
 use dzog_seed::evidence::{parse_dnsv, parse_obsv};
@@ -927,8 +927,30 @@ fn advance(seed_path: &str, prefix: &str, rest: &[String]) -> Result<(), String>
     let mut count = 25usize;
     let mut step = [0.0f32, 0.0, -8.0];
     let mut origin: Option<[f32; 3]> = None;
+    let mut write_packs = true;
+    let mut report_path: Option<String> = None;
+    let mut progression_axis: Option<[f32; 3]> = None;
+    let mut progression_origin: Option<[f32; 2]> = None;
     let mut index = 0;
     while index < rest.len() {
+        match rest[index].as_str() {
+            "--no-packs" => {
+                write_packs = false;
+                index += 1;
+                continue;
+            }
+            "--observed-only" => {
+                options.observed_only = true;
+                index += 1;
+                continue;
+            }
+            "--periodic" => {
+                options.periodic_tiling = true;
+                index += 1;
+                continue;
+            }
+            _ => {}
+        }
         let value = rest
             .get(index + 1)
             .ok_or_else(|| format!("{} needs a value", rest[index]))?;
@@ -936,18 +958,50 @@ fn advance(seed_path: &str, prefix: &str, rest: &[String]) -> Result<(), String>
             "--count" => count = parse(value, "--count")?,
             "--step" => step = parse_origin(value)?,
             "--dims" => {
-                let dims: usize = parse(value, "--dims")?;
-                options.dims = [dims; 3];
+                let parts: Vec<&str> = value.split(',').collect();
+                options.dims = if parts.len() == 1 {
+                    let dims: usize = parse(value, "--dims")?;
+                    [dims; 3]
+                } else if parts.len() == 3 {
+                    [
+                        parse(parts[0], "--dims x")?,
+                        parse(parts[1], "--dims y")?,
+                        parse(parts[2], "--dims z")?,
+                    ]
+                } else {
+                    return Err(format!("dims {value:?} is not N or x,y,z"));
+                };
             }
             "--cell" => options.cell = parse(value, "--cell")?,
             "--breadth" => options.max_breadth = parse(value, "--breadth")?,
+            "--min-scale" => options.motor_min_scale = parse(value, "--min-scale")?,
+            "--motors" => options.motors_per_atom = parse(value, "--motors")?,
+            "--max-regions" => options.max_regions = parse(value, "--max-regions")?,
             "--origin" => origin = Some(parse_origin(value)?),
+            "--progression-axis" => progression_axis = Some(parse_origin(value)?),
+            "--progression-origin" => {
+                let parts: Vec<&str> = value.split(',').collect();
+                if parts.len() != 2 {
+                    return Err(format!("progression origin {value:?} is not x,z"));
+                }
+                progression_origin = Some([
+                    parse(parts[0], "--progression-origin x")?,
+                    parse(parts[1], "--progression-origin z")?,
+                ]);
+            }
+            "--toroidal-period" => options.toroidal_period_m = Some(parse(value, "--toroidal-period")?),
+            "--json" => report_path = Some(value.clone()),
             other => return Err(format!("unknown advance option {other}")),
         }
         index += 2;
     }
+    options.progression_axis = progression_axis;
+    options.progression_origin = progression_origin;
     let bytes = std::fs::read(seed_path).map_err(|error| error.to_string())?;
-    let seed = ImplicateSeed::decode(&bytes)?;
+    let seed = ImplicateSeed::decode(&bytes).or_else(|_| {
+        let section = rheo_bundle::read_section(&bytes, "implicate")?;
+        ImplicateSeed::decode(&section)
+    })?;
     let start = origin.unwrap_or_else(|| {
         [
             seed.bounds.min[0] - options.cell,
@@ -956,23 +1010,115 @@ fn advance(seed_path: &str, prefix: &str, rest: &[String]) -> Result<(), String>
         ]
     });
     let mut window = StreamWindow::new(seed, start, step, options);
-    let mut previous: Option<rheo_dzog::unfoldment::UnfoldedBrick> = None;
     let mut overlap_total = 0u32;
     let mut mismatch_total = 0u32;
+    let mut max_offset_error = 0.0f32;
+    let mut max_normal_angle = 0.0f32;
+    let mut rows = Vec::new();
+    let world_cells = |brick: &rheo_dzog::unfoldment::UnfoldedBrick| {
+        brick
+            .complex
+            .cells()
+            .map(|cell| {
+                let world = [
+                    brick.support.origin[0] + (cell[0] as f32 + 0.5) * brick.support.cell,
+                    brick.support.origin[1] + (cell[1] as f32 + 0.5) * brick.support.cell,
+                    brick.support.origin[2] + (cell[2] as f32 + 0.5) * brick.support.cell,
+                ];
+                [
+                    (world[0] / brick.support.cell).floor() as i32,
+                    (world[1] / brick.support.cell).floor() as i32,
+                    (world[2] / brick.support.cell).floor() as i32,
+                ]
+            })
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let rss_kb = || -> u64 {
+        std::fs::read_to_string("/proc/self/status")
+            .ok()
+            .and_then(|text| {
+                text.lines()
+                    .find(|line| line.starts_with("VmRSS:"))
+                    .and_then(|line| line.split_whitespace().nth(1))
+                    .and_then(|value| value.parse().ok())
+            })
+            .unwrap_or(0)
+    };
+    let mut previous_cells = std::collections::BTreeSet::new();
     for window_index in 0..count {
         let brick = window.advance()?;
-        if let Some(previous) = &previous {
-            let (overlap, mismatch) = overlap_mismatch(previous, &brick);
-            overlap_total += overlap;
-            mismatch_total += mismatch;
+        let cells = world_cells(&brick);
+        let raw_seam = window.last_seam;
+        let (overlap, mismatch) = raw_seam.map_or((0, 0), |seam| {
+            (seam.overlap_cells, seam.mismatch_cells)
+        });
+        overlap_total += overlap;
+        mismatch_total += mismatch;
+        let leading = cells.difference(&previous_cells).count();
+        let evicted = previous_cells.difference(&cells).count();
+        let retained = cells.intersection(&previous_cells).count();
+        if let Some(seam) = raw_seam {
+            max_offset_error = max_offset_error.max(seam.max_offset_error_m);
+            max_normal_angle = max_normal_angle.max(seam.max_normal_angle_rad);
         }
-        let path = format!("{prefix}_{window_index:03}.holn");
-        std::fs::write(&path, brick.complex.pack().to_bytes())
-            .map_err(|error| error.to_string())?;
-        previous = Some(brick);
+        let digest = brick.digest();
+        let digest_hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        let origin = brick.support.origin;
+        let regions = brick.complex.len();
+        let observed_regions = brick.stats.observed_regions;
+        let inferred_regions = brick.stats.inferred_regions;
+        let forms = brick.stats.forms;
+        let contacts = brick.stats.contacts;
+        let rss = rss_kb();
+        if write_packs {
+            let path = format!("{prefix}_{window_index:03}.holn");
+            std::fs::write(&path, brick.complex.pack().to_bytes())
+                .map_err(|error| error.to_string())?;
+        }
+        rows.push(serde_json::json!({
+            "index": window_index,
+            "origin": origin,
+            "digest": digest_hex,
+            "regions": regions,
+            "observed_regions": observed_regions,
+            "inferred_regions": inferred_regions,
+            "forms": forms,
+            "contacts": contacts,
+            "overlap_cells": overlap,
+            "overlap_mismatch": mismatch,
+            "raw_max_offset_error_m": raw_seam.map_or(0.0, |seam| seam.max_offset_error_m),
+            "raw_max_normal_angle_rad": raw_seam.map_or(0.0, |seam| seam.max_normal_angle_rad),
+            "raw_material_mismatch": raw_seam.map_or(0, |seam| seam.material_mismatch_cells),
+            "leading_cells": leading,
+            "evicted_cells": evicted,
+            "retained_cells": retained,
+            "rss_kb": rss,
+        }));
+        previous_cells = cells;
+    }
+    let report = serde_json::json!({
+        "schema": "rheo-unfold-advance/1",
+        "seed": seed_path,
+        "dims": window.options.dims,
+        "cell": window.options.cell,
+        "step": step,
+        "count": count,
+        "travelled_m": window.travelled(),
+        "overlap_cells": overlap_total,
+        "mismatch_cells": mismatch_total,
+        "max_offset_error_m": max_offset_error,
+        "max_normal_angle_rad": max_normal_angle,
+        "windows": rows,
+    });
+    if let Some(path) = report_path {
+        std::fs::write(
+            &path,
+            serde_json::to_vec_pretty(&report).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
     }
     println!(
-        "advance: {count} windows, {:.1} m, {overlap_total} overlap cells, {mismatch_total} mismatches",
+        "advance: {count} windows, {:.1} m, {overlap_total} overlap cells, {mismatch_total} mismatches, max seam offset {max_offset_error:.6} m / {max_normal_angle:.6} rad",
         window.travelled()
     );
     Ok(())

@@ -87,6 +87,11 @@ pub struct UnfoldOptions {
     /// certified camera forward (the direction the player walks into the
     /// world). Continuous unfoldment aligns its corridor frame to this axis.
     pub progression_axis: Option<[f32; 3]>,
+    /// Toroidal continuation period along the progression axis (metres).
+    /// When set, the seed's inferred contact-closure grammar repeats modulo
+    /// this period as labelled inferred copies so sliding windows keep a
+    /// world-fixed, constant-memory leading slab.
+    pub toroidal_period_m: Option<f32>,
     /// Observed start position on the horizontal plane. The procedural lattice
     /// is anchored here so the observed corridor opens into an aligned bay.
     pub progression_origin: Option<[f32; 2]>,
@@ -127,6 +132,7 @@ impl Default for UnfoldOptions {
             seed_shift: None,
             progression_axis: None,
             progression_origin: None,
+            toroidal_period_m: None,
             periodic_tiling: false,
             observed_projection: true,
             observed_only: false,
@@ -1590,7 +1596,8 @@ pub fn unfold_brick(
         // Role-tagged planar-continuation cells already carry exact shared
         // contact planes; snapping them onto PCA forms seeded at cell centres
         // drifts tilted planes across the wall and breaks the architecture.
-        if region.memory_slot == 0
+        if options.toroidal_period_m.is_none()
+            && region.memory_slot == 0
             && let Some(primary) = region.planes().first().copied()
         {
             let cn = primary.normal();
@@ -4844,6 +4851,334 @@ fn observed_atom_microquad(
     })
 }
 
+/// One splice gallery bridging the finite region-complex plan around the
+/// progression axis. The connector is cloned from the high-boundary room's
+/// contact invariants (materials, height, aperture, floor) and attaches to the
+/// farthest-upstream matching room of the next tile, so the tiled world
+/// carries the same grammar instead of a generic room/box.
+struct ToroidalSplice {
+    node: RegionComplexNode,
+    high: usize,
+    low: usize,
+    high_edge: RegionComplexEdge,
+    low_edge: RegionComplexEdge,
+}
+
+fn toroidal_edge_template(
+    plan: &RegionComplexPlan,
+    high: &RegionComplexNode,
+    low: &RegionComplexNode,
+) -> RegionComplexEdge {
+    let template = high
+        .parent_edge
+        .and_then(|id| plan.edges.get(id))
+        .or_else(|| plan.edges.iter().find(|edge| edge.physical))
+        .or_else(|| plan.edges.first());
+    let aperture = (0.5 * (high.aperture + low.aperture)).clamp(0.06, 0.5);
+    RegionComplexEdge {
+        id: 0,
+        a: high.id,
+        b: low.id,
+        a_region: high.region,
+        b_region: low.region,
+        weight: template.map_or(0.25, |edge| edge.weight).clamp(0.05, 1.0),
+        aperture,
+        transmission: template.map_or(0.9, |edge| edge.transmission),
+        portal: RegionPortalRelation::default(),
+        dihedral: None,
+        level_delta: None,
+        motor: None,
+        confidence: 0.5,
+        measured: false,
+        provenance: ProvenanceRecord::inferred_closure(0),
+        physical: true,
+        tree: false,
+        portal_kind: template.map_or(0, |edge| edge.portal_kind),
+    }
+}
+
+fn build_toroidal_splices(
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+    period: f32,
+) -> Vec<ToroidalSplice> {
+    if plan.nodes.is_empty() {
+        return Vec::new();
+    }
+    let v_max = plan
+        .nodes
+        .iter()
+        .map(|node| node.v1)
+        .fold(f32::NEG_INFINITY, f32::max);
+    let tolerance = 0.75f32.max(plan.wall_thickness * 2.0);
+    let mut highs: Vec<usize> = plan
+        .nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, node)| node.v1 >= v_max - tolerance)
+        .map(|(index, _)| index)
+        .collect();
+    highs.sort_by(|a, b| {
+        plan.nodes[*b]
+            .v1
+            .total_cmp(&plan.nodes[*a].v1)
+            .then_with(|| a.cmp(b))
+    });
+    let mut splices: Vec<ToroidalSplice> = Vec::new();
+    for high_index in highs {
+        let high = &plan.nodes[high_index];
+        let mut best: Option<(usize, f32, f32)> = None;
+        for (low_index, low) in plan.nodes.iter().enumerate() {
+            let start = low.v0 + period;
+            let gap = start - high.v1;
+            let u0 = high.u0.max(low.u0);
+            let u1 = high.u1.min(low.u1);
+            let overlap = u1 - u0;
+            if gap <= 0.05 || overlap < 1.0 {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some((best_index, best_start, best_overlap)) => {
+                    if (start - best_start).abs() > 1.0e-4 {
+                        start < best_start
+                    } else if (overlap - best_overlap).abs() > 1.0e-4 {
+                        overlap > best_overlap
+                    } else {
+                        low_index < best_index
+                    }
+                }
+            };
+            if better {
+                best = Some((low_index, start, overlap));
+            }
+        }
+        let Some((low_index, _start, _overlap)) = best else {
+            continue;
+        };
+        let low = &plan.nodes[low_index];
+        let u0 = high.u0.max(low.u0);
+        let u1 = high.u1.min(low.u1);
+        let v0 = high.v1;
+        let v1 = low.v0 + period;
+        let overlaps_existing = splices.iter().any(|splice| {
+            let other = &splice.node;
+            let u_overlap = other.u1.min(u1) - other.u0.max(u0);
+            let v_overlap = other.v1.min(v1) - other.v0.max(v0);
+            u_overlap > 0.05 && v_overlap > 0.05
+        });
+        if overlaps_existing {
+            continue;
+        }
+        let mut node = high.clone();
+        node.id = 0;
+        node.region = high.region;
+        node.parent = Some(high.id);
+        node.parent_edge = None;
+        node.u0 = u0;
+        node.u1 = u1;
+        node.v0 = v0;
+        node.v1 = v1;
+        node.u_center = 0.5 * (u0 + u1);
+        node.v_mid = 0.5 * (v0 + v1);
+        node.width = u1 - u0;
+        node.length = v1 - v0;
+        node.half_width = 0.5 * node.width;
+        node.height = (high.ceil_y - high.floor_y).max(1.0);
+        node.extent = [node.width, node.height, node.length];
+        node.features.clear();
+        node.objects.clear();
+        node.observed_luminaire = false;
+        node.measured = false;
+        node.provenance = ProvenanceRecord::inferred_closure(0);
+        node.portal_width = high.portal_width;
+        node.portal_height = high.portal_height;
+        node.portal_offset = high.portal_offset;
+        let high_edge = toroidal_edge_template(plan, high, &node);
+        let low_edge = toroidal_edge_template(plan, &node, low);
+        splices.push(ToroidalSplice {
+            node,
+            high: high_index,
+            low: low_index,
+            high_edge,
+            low_edge,
+        });
+    }
+    let _ = frame;
+    splices
+}
+
+/// Tile the finite region-complex plan with period `period` along the
+/// progression axis and return the tiled plan plus observed-ownership flags.
+/// Only tile 0 keeps observed ownership; all translated copies and splice
+/// galleries are labelled inferred closure.
+fn tiled_toroidal_plan(
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+    period: f32,
+    origin: [f32; 3],
+    high: [f32; 3],
+    base_observed: &[bool],
+) -> (RegionComplexPlan, Vec<bool>) {
+    use std::collections::BTreeMap;
+    let splices = build_toroidal_splices(plan, frame, period);
+    let v_of = |p: [f32; 3]| p[0] * frame.axis_v[0] + p[2] * frame.axis_v[2];
+    let corners = [
+        [origin[0], origin[1], origin[2]],
+        [high[0], origin[1], origin[2]],
+        [origin[0], origin[1], high[2]],
+        [high[0], origin[1], high[2]],
+    ];
+    let window_v: Vec<f32> = corners.iter().map(|p| v_of(*p)).collect();
+    let window_lo = window_v.iter().copied().fold(f32::INFINITY, f32::min);
+    let window_hi = window_v.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let margin = 2.0f32;
+    let mut extent_min = plan
+        .nodes
+        .iter()
+        .map(|node| node.v0)
+        .fold(f32::INFINITY, f32::min);
+    let mut extent_max = plan
+        .nodes
+        .iter()
+        .map(|node| node.v1)
+        .fold(f32::NEG_INFINITY, f32::max);
+    for splice in &splices {
+        extent_min = extent_min.min(splice.node.v0);
+        extent_max = extent_max.max(splice.node.v1);
+    }
+    let raw_min = ((window_lo - margin - extent_max) / period).floor() as i32;
+    let raw_max = ((window_hi + margin - extent_min) / period).ceil() as i32;
+    // Keep one full period of neighbor tiles on both sides in the plan even
+    // when their geometry is outside the window: wall openings, interior
+    // bounds and portal spans for active nodes depend on adjacent nodes.
+    // Far tiles stay in the graph but their own emission is skipped below.
+    let k_min = raw_min - 2;
+    let k_max = raw_max + 2;
+    let tiles: Vec<i32> = (k_min..=k_max).collect();
+    let mut nodes: Vec<RegionComplexNode> = Vec::new();
+    let mut node_maps: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+    let mut conn_maps: BTreeMap<i32, Vec<usize>> = BTreeMap::new();
+    for &k in &tiles {
+        let shift = period * k as f32;
+        let mut map = Vec::with_capacity(plan.nodes.len());
+        for base in &plan.nodes {
+            let mut node = base.clone();
+            node.id = nodes.len();
+            node.v0 += shift;
+            node.v1 += shift;
+            node.v_mid += shift;
+            map.push(node.id);
+            nodes.push(node);
+        }
+        node_maps.insert(k, map);
+    }
+    for &k in &tiles {
+        let shift = period * k as f32;
+        let map = &node_maps[&k];
+        let mut conn_ids = Vec::with_capacity(splices.len());
+        for splice in &splices {
+            let mut node = splice.node.clone();
+            node.id = nodes.len();
+            node.v0 += shift;
+            node.v1 += shift;
+            node.v_mid += shift;
+            node.parent = Some(map[splice.high]);
+            conn_ids.push(node.id);
+            nodes.push(node);
+        }
+        conn_maps.insert(k, conn_ids);
+    }
+    let mut edges: Vec<RegionComplexEdge> = Vec::new();
+    for &k in &tiles {
+        let map = &node_maps[&k];
+        for edge in &plan.edges {
+            let mut copy = edge.clone();
+            copy.id = edges.len();
+            copy.a = map[edge.a];
+            copy.b = map[edge.b];
+            edges.push(copy);
+        }
+    }
+    for &k in &tiles {
+        let map = &node_maps[&k];
+        let next_map = node_maps.get(&(k + 1));
+        for (splice_index, splice) in splices.iter().enumerate() {
+            let conn_id = conn_maps[&k][splice_index];
+            let mut high_edge = splice.high_edge.clone();
+            high_edge.id = edges.len();
+            high_edge.a = map[splice.high];
+            high_edge.b = conn_id;
+            high_edge.a_region = nodes[high_edge.a].region;
+            high_edge.b_region = nodes[high_edge.b].region;
+            let parent_edge_id = high_edge.id;
+            edges.push(high_edge);
+            nodes[conn_id].parent_edge = Some(parent_edge_id);
+            if let Some(next) = next_map {
+                let mut low_edge = splice.low_edge.clone();
+                low_edge.id = edges.len();
+                low_edge.a = conn_id;
+                low_edge.b = next[splice.low];
+                low_edge.a_region = nodes[low_edge.a].region;
+                low_edge.b_region = nodes[low_edge.b].region;
+                edges.push(low_edge);
+            }
+        }
+    }
+    for (tile_index, &k) in tiles.iter().enumerate() {
+        let offset = tile_index * plan.edges.len();
+        for (base_index, &node_id) in node_maps[&k].iter().enumerate() {
+            nodes[node_id].parent_edge = plan.nodes[base_index]
+                .parent_edge
+                .map(|old| old + offset);
+            nodes[node_id].parent = plan.nodes[base_index]
+                .parent
+                .and_then(|parent| node_maps[&k].get(parent).copied());
+        }
+    }
+    let mut observed = vec![false; nodes.len()];
+    for &k in &tiles {
+        for &node_id in &node_maps[&k] {
+            let node = &nodes[node_id];
+            let active = node.v1 >= window_lo - margin && node.v0 <= window_hi + margin;
+            if !active {
+                observed[node_id] = true;
+            }
+        }
+        for &node_id in &conn_maps[&k] {
+            let node = &nodes[node_id];
+            let active = node.v1 >= window_lo - margin && node.v0 <= window_hi + margin;
+            if !active {
+                observed[node_id] = true;
+            }
+        }
+    }
+    if let Some(map) = node_maps.get(&0) {
+        for (base_index, &node_id) in map.iter().enumerate() {
+            if base_observed.get(base_index).copied().unwrap_or(false) {
+                observed[node_id] = true;
+            }
+        }
+    }
+    let root = node_maps
+        .get(&0)
+        .and_then(|map| map.get(plan.root).copied())
+        .unwrap_or(0);
+    let tiled = RegionComplexPlan {
+        schema: plan.schema.clone(),
+        nodes,
+        edges,
+        wall_thickness: plan.wall_thickness,
+        lamp_material: plan.lamp_material,
+        root,
+        components: plan.components,
+        branches: plan.branches,
+        loops: plan.loops,
+        levels: plan.levels,
+    };
+    (tiled, observed)
+}
+
 /// Fill unobserved slots inside observed-owned nodes with labelled inferred
 /// closure microtiles. Observed contact surfaces own their local clearance
 /// radius; cells beyond it receive inferred fill so observed nodes do not show
@@ -5332,7 +5667,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
     for support in &supports {
         // Count unclaimed atoms for this support before tiling; mixed closure
         // keeps only supports with substantial observed-atom backing.
-        let mut proposed = HashSet::new();
+        let mut proposed = BTreeSet::new();
         for &sample_index in &support.inliers {
             let atom_index = atom_indices[sample_index];
             if !covered.contains(&atom_index) {
@@ -5688,7 +6023,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
             });
         }
     }
-    let residual: HashSet<usize> = atom_indices
+    let residual: BTreeSet<usize> = atom_indices
         .iter()
         .copied()
         .filter(|index| !covered.contains(index))
@@ -6416,8 +6751,11 @@ fn observed_feature_projection_plan_in_frame(
         axis_v: frame.axis_v,
         u_min: frame.u_center - frame.half_w,
         u_max: frame.u_center + frame.half_w,
-        v_min: frame.v_min,
-        v_max: frame.v_max,
+        // World-fixed room envelope around the progression anchor. Using the
+        // moving window bounds here clamped observed fixtures to the leading
+        // edge and made carrier geometry slide with the window.
+        v_min: frame.v_anchor - frame.pitch,
+        v_max: frame.v_anchor + frame.pitch,
         y_min: frame.floor_y,
         y_max: frame.ceil_y,
     });
@@ -10809,8 +11147,29 @@ fn observed_node_ownership<'a>(
 
 fn inferred_surface_closure_impl(
     seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    frame: &SeedFrame,
+    include_features: bool,
+    observed_nodes: Option<&[bool]>,
+) -> (Vec<ArchQuad>, usize, ClosureReport) {
+    let Some(plan) = region_complex_plan_for_frame(seed, frame) else {
+        return (Vec::new(), 0, ClosureReport::default());
+    };
+    inferred_surface_closure_on_plan(
+        seed,
+        options,
+        frame,
+        &plan,
+        include_features,
+        observed_nodes,
+    )
+}
+
+fn inferred_surface_closure_on_plan(
+    seed: &ImplicateSeed,
     _options: UnfoldOptions,
     frame: &SeedFrame,
+    plan: &RegionComplexPlan,
     include_features: bool,
     observed_nodes: Option<&[bool]>,
 ) -> (Vec<ArchQuad>, usize, ClosureReport) {
@@ -10834,10 +11193,7 @@ fn inferred_surface_closure_impl(
         closure_emit(out, seed, c, normal, role, material, emission);
     };
     let mut out = Vec::new();
-    let Some(plan) = region_complex_plan_for_frame(seed, frame) else {
-        return (Vec::new(), 0, ClosureReport::default());
-    };
-    let portal_builds = plan_portal_builds(&plan, frame);
+    let portal_builds = plan_portal_builds(plan, frame);
     let node_observed = |index: usize| {
         observed_nodes.is_some_and(|flags| flags.get(index).copied().unwrap_or(false))
     };
@@ -10849,7 +11205,7 @@ fn inferred_surface_closure_impl(
         if node_observed(node_index) {
             continue;
         }
-        emit_node_shell_and_walls(&mut out, seed, frame, &plan, node, &portal_builds);
+        emit_node_shell_and_walls(&mut out, seed, frame, plan, node, &portal_builds);
     }
     for edge in &plan.edges {
         if !edge.physical || node_observed(edge.a) || node_observed(edge.b) {
@@ -10858,7 +11214,7 @@ fn inferred_surface_closure_impl(
         let Some(portal) = portal_builds.get(edge.id).copied().flatten() else {
             continue;
         };
-        emit_portal_geometry(&mut out, seed, frame, &plan, edge, &portal);
+        emit_portal_geometry(&mut out, seed, frame, plan, edge, &portal);
     }
 
     let mut emitted_features = 0usize;
@@ -10880,7 +11236,7 @@ fn inferred_surface_closure_impl(
         };
         let panel_here = node.material_form == crate::observed_level::MATERIAL_FORM_PANEL;
         let k = node.k;
-        let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(&plan, node);
+        let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(plan, node);
         let v_mid = 0.5 * (f0 + f1);
         let hw = node.half_width;
         let cy = node.ceil_y;
@@ -11036,7 +11392,7 @@ fn inferred_surface_closure_impl(
                     .collect()
             };
             let portal_spans =
-                console_bank_portal_spans(&plan, &portal_builds, node_index, node);
+                console_bank_portal_spans(plan, &portal_builds, node_index, node);
             for (bank_v, bank_len, side, accent_mat, ordinal) in bank_sites {
                 let Some((bank_v, bank_len)) = console_bank_site_with_portals(
                     f0,
@@ -11174,7 +11530,7 @@ fn inferred_surface_closure_impl(
                 let top_a = wp(col_u, v_mid, cy - 0.24);
                 let top_b = wp(brace_u, v_mid, cy - 1.25);
                 closure_strut(&mut out, seed, top_a, top_b, 0.075, 0.11, rib_material, 14, 0.0);
-                if (node.id + side) % 2 == 0 && has_ceiling {
+                if (node.k as usize + side) % 2 == 0 && has_ceiling {
                     let u_in = wall_u + inward * 0.30;
                     let a = wp(u_in, f0 + 0.48, floor_y + 0.12);
                     let b = wp(u_in, f0 + 1.62, (cy - 0.42).max(floor_y + 1.5));
@@ -11316,7 +11672,7 @@ fn inferred_surface_closure_impl(
             if has_ceiling {
                 let ceil_half_u = (hw * 0.12).clamp(0.22, 0.46);
                 let ceil_half_v = (room_len * 0.07).clamp(0.22, 0.42);
-                let frac = if node.id % 2 == 0 { 0.32f32 } else { 0.68f32 };
+                let frac = if node.k % 2 == 0 { 0.32f32 } else { 0.68f32 };
                 let v_lamp = f0 + room_len * frac;
                 if v_lamp >= f0 + ceil_half_v && v_lamp <= f1 - ceil_half_v {
                     let suspend = (room_h * 0.10).clamp(0.60, 1.10);
@@ -11490,7 +11846,7 @@ fn inferred_surface_closure_impl(
             }
         }
     }
-    let report = closure_report_from_plan(seed, frame, &plan, &portal_builds);
+    let report = closure_report_from_plan(seed, frame, plan, &portal_builds);
     (out, emitted_features, report)
 }
 
@@ -12292,7 +12648,33 @@ fn architecture_plan(
                     )
                 })
                 .unwrap_or_default();
-            let mut extension = if observed_nodes.is_empty() {
+            let toroidal_period = options
+                .toroidal_period_m
+                .filter(|period| period.is_finite() && *period > 1.0);
+            let mut extension = if let Some(period) = toroidal_period {
+                match diagnostics.plan.as_ref() {
+                    Some(plan) => {
+                        let (tiled, observed) = tiled_toroidal_plan(
+                            plan,
+                            &frame,
+                            period,
+                            origin,
+                            high,
+                            &observed_nodes,
+                        );
+                        inferred_surface_closure_on_plan(
+                            seed,
+                            options,
+                            &frame,
+                            &tiled,
+                            false,
+                            Some(&observed),
+                        )
+                        .0
+                    }
+                    None => Vec::new(),
+                }
+            } else if observed_nodes.is_empty() {
                 Vec::new()
             } else {
                 inferred_surface_closure_for_unobserved_nodes(
@@ -12667,10 +13049,7 @@ fn unfold_planar_continuation(
                 {
                     let mut planes: Vec<HolonPlane> = existing.planes().to_vec();
                     let duplicate = planes.iter().any(|other| {
-                        let dot = other.plane[0] * local.plane[0]
-                            + other.plane[1] * local.plane[1]
-                            + other.plane[2] * local.plane[2];
-                        dot.abs() > 0.999 && (other.plane[3] - local.plane[3]).abs() < 0.01
+                        planes_coincide(*other, local, cell_key, cell)
                     });
                     if !duplicate && planes.len() < MAX_HOLON_PLANES {
                         planes.push(local);
@@ -13092,6 +13471,7 @@ pub struct StreamWindow {
     pub step: [f32; 3],
     pub options: UnfoldOptions,
     pub advances: u32,
+    pub last_seam: Option<SeamReport>,
     previous: Option<UnfoldedBrick>,
 }
 
@@ -13109,6 +13489,7 @@ impl StreamWindow {
             step,
             options,
             advances: 0,
+            last_seam: None,
             previous: None,
         }
     }
@@ -13121,12 +13502,12 @@ impl StreamWindow {
     pub fn advance(&mut self) -> Result<UnfoldedBrick, String> {
         let mut options = self.options;
         options.origin = Some(self.origin);
-        options.seed_shift = Some([
-            self.origin[0] - self.base_origin[0],
-            self.origin[1] - self.base_origin[1],
-            self.origin[2] - self.base_origin[2],
-        ]);
+        // World-fixed seed: sliding the window must not translate observed
+        // evidence or create observed copies; leading slabs come from the
+        // seed-derived closure grammar (and its toroidal period when set).
+        options.seed_shift = None;
         let mut brick = unfold_brick(&self.seed, BrickKey::new(0, 0, 0), options)?;
+        self.last_seam = self.previous.as_ref().map(|prev| seam_report(prev, &brick));
         if let Some(prev) = &self.previous {
             let cell = brick.support.cell;
             let dims = brick.support.dims;
@@ -13189,16 +13570,41 @@ impl StreamWindow {
     }
 }
 
-/// Compare the world planes of two windows over their shared cells.
-pub fn overlap_mismatch(a: &UnfoldedBrick, b: &UnfoldedBrick) -> (u32, u32) {
+/// Measured world-plane agreement over the shared overlap frontier ∂W.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SeamReport {
+    pub overlap_cells: u32,
+    pub mismatch_cells: u32,
+    pub material_mismatch_cells: u32,
+    pub max_offset_error_m: f32,
+    pub max_normal_angle_rad: f32,
+}
+
+/// Compare the world planes of two windows over their shared cells, returning
+/// both the mismatch count and the worst world-plane seam error.
+pub fn seam_report(a: &UnfoldedBrick, b: &UnfoldedBrick) -> SeamReport {
+    let canonical = |mut normal: [f32; 3], mut offset: f32| -> ([f32; 3], f32) {
+        for axis in 0..3 {
+            if normal[axis].abs() > 1.0e-6 {
+                if normal[axis] < 0.0 {
+                    normal = [-normal[0], -normal[1], -normal[2]];
+                    offset = -offset;
+                }
+                break;
+            }
+        }
+        (normal, offset)
+    };
     let planes = |brick: &UnfoldedBrick| {
-        let mut map: BTreeMap<[i32; 3], ([f32; 3], f32, u32)> = BTreeMap::new();
+        let mut map: BTreeMap<
+            [i32; 3],
+            (Vec<([f32; 3], f32)>, u32, u32, Origin),
+        > = BTreeMap::new();
         for cell in brick.complex.cells() {
             let region = brick.complex.get(*cell).expect("cell is in the window");
-            let Some(plane) = region.planes().first() else {
+            if region.planes().is_empty() {
                 continue;
-            };
-            let normal = plane.normal();
+            }
             let world = [
                 brick.support.origin[0] + (cell[0] as f32 + 0.5) * brick.support.cell,
                 brick.support.origin[1] + (cell[1] as f32 + 0.5) * brick.support.cell,
@@ -13209,33 +13615,87 @@ pub fn overlap_mismatch(a: &UnfoldedBrick, b: &UnfoldedBrick) -> (u32, u32) {
                 (world[1] / brick.support.cell).floor() as i32,
                 (world[2] / brick.support.cell).floor() as i32,
             ];
-            let offset = plane.plane[3]
-                - (normal[0] * brick.support.origin[0]
-                    + normal[1] * brick.support.origin[1]
-                    + normal[2] * brick.support.origin[2]);
-            map.insert(key, (normal, offset, region.material));
+            let local_planes: Vec<([f32; 3], f32)> = region
+                .planes()
+                .iter()
+                .map(|plane| {
+                    let normal = plane.normal();
+                    let offset = plane.plane[3]
+                        - (normal[0] * brick.support.origin[0]
+                            + normal[1] * brick.support.origin[1]
+                            + normal[2] * brick.support.origin[2]);
+                    canonical(normal, offset)
+                })
+                .collect();
+            map.insert(
+                key,
+                (
+                    local_planes,
+                    region.material,
+                    region.memory_slot,
+                    region.provenance,
+                ),
+            );
         }
         map
     };
     let first = planes(a);
     let second = planes(b);
-    let mut overlap = 0;
-    let mut mismatch = 0;
-    for (key, (normal, offset, material)) in &first {
-        if let Some((other_normal, other_offset, other_material)) = second.get(key) {
-            overlap += 1;
-            let dot = normal[0] * other_normal[0]
-                + normal[1] * other_normal[1]
-                + normal[2] * other_normal[2];
-            if dot.abs() < 0.99
-                || (offset - other_offset).abs() > 0.05
-                || material != other_material
-            {
-                mismatch += 1;
+    let mut report = SeamReport::default();
+    for (key, (first_planes, material, memory_slot, provenance)) in &first {
+        if let Some((second_planes, other_material, other_slot, other_provenance)) =
+            second.get(key)
+        {
+            report.overlap_cells += 1;
+            let material_mismatch = material != other_material
+                || memory_slot != other_slot
+                || provenance != other_provenance;
+            if material_mismatch {
+                report.material_mismatch_cells += 1;
+            }
+            let mut mismatch = material_mismatch || first_planes.len() != second_planes.len();
+            let mut used = vec![false; second_planes.len()];
+            for (normal, offset) in first_planes {
+                let mut best: Option<(usize, f32, f32)> = None;
+                for (index, (other_normal, other_offset)) in
+                    second_planes.iter().enumerate()
+                {
+                    if used[index] {
+                        continue;
+                    }
+                    let dot = normal[0] * other_normal[0]
+                        + normal[1] * other_normal[1]
+                        + normal[2] * other_normal[2];
+                    let sign = if dot >= 0.0 { 1.0 } else { -1.0 };
+                    let offset_error = (offset - sign * other_offset).abs();
+                    let angle = dot.abs().clamp(0.0, 1.0).acos();
+                    if best.is_none_or(|(_, best_error, _)| offset_error < best_error) {
+                        best = Some((index, offset_error, angle));
+                    }
+                }
+                if let Some((index, offset_error, angle)) = best {
+                    used[index] = true;
+                    report.max_offset_error_m = report.max_offset_error_m.max(offset_error);
+                    report.max_normal_angle_rad = report.max_normal_angle_rad.max(angle);
+                    if angle > 0.99f32.acos() || offset_error > 0.05 {
+                        mismatch = true;
+                    }
+                } else {
+                    mismatch = true;
+                }
+            }
+            if mismatch {
+                report.mismatch_cells += 1;
             }
         }
     }
-    (overlap, mismatch)
+    report
+}
+
+/// Compare the world planes of two windows over their shared cells.
+pub fn overlap_mismatch(a: &UnfoldedBrick, b: &UnfoldedBrick) -> (u32, u32) {
+    let report = seam_report(a, b);
+    (report.overlap_cells, report.mismatch_cells)
 }
 
 fn inside(point: [f32; 3], low: [f32; 3], high: [f32; 3]) -> bool {
@@ -13280,6 +13740,44 @@ fn local_plane(plane: &SeedPlane, origin: [f32; 3]) -> Option<HolonPlane> {
     HolonPlane::new(plane.normal, offset, plane.aperture, plane.transmission)
 }
 
+/// Compare two local planes at the shared cell centre. Normalizing at a
+/// window-local point keeps deduplication independent of the window origin;
+/// comparing stored local offsets directly made the tolerance drift by
+/// `(n_a - n_b) · origin` across slides.
+fn planes_coincide(
+    mut a: HolonPlane,
+    mut b: HolonPlane,
+    cell: [i32; 3],
+    cell_size: f32,
+) -> bool {
+    let canonical = |plane: &mut HolonPlane| {
+        let n = plane.normal();
+        if let Some(axis) = (0..3).find(|axis| n[*axis].abs() > 1.0e-6)
+            && n[axis] < 0.0
+        {
+            for value in &mut plane.plane {
+                *value = -*value;
+            }
+        }
+    };
+    canonical(&mut a);
+    canonical(&mut b);
+    let na = a.normal();
+    let nb = b.normal();
+    let dot = na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2];
+    if dot <= 0.999 {
+        return false;
+    }
+    let center = [
+        (cell[0] as f32 + 0.5) * cell_size,
+        (cell[1] as f32 + 0.5) * cell_size,
+        (cell[2] as f32 + 0.5) * cell_size,
+    ];
+    let va = na[0] * center[0] + na[1] * center[1] + na[2] * center[2] + a.plane[3];
+    let vb = nb[0] * center[0] + nb[1] * center[1] + nb[2] * center[2] + b.plane[3];
+    (va - vb).abs() < 0.001
+}
+
 fn insert_region(
     complex: &mut HolonComplex,
     cell: [i32; 3],
@@ -13291,12 +13789,10 @@ fn insert_region(
 ) -> Result<bool, String> {
     if let Some(existing) = complex.get(cell).copied() {
         let mut planes = existing.planes().to_vec();
-        let duplicate = planes.iter().any(|other| {
-            let dot = other.plane[0] * plane.plane[0]
-                + other.plane[1] * plane.plane[1]
-                + other.plane[2] * plane.plane[2];
-            dot.abs() > 0.999 && (other.plane[3] - plane.plane[3]).abs() < 0.01
-        });
+        let cell_size = complex.support.cell;
+        let duplicate = planes
+            .iter()
+            .any(|other| planes_coincide(*other, plane, cell, cell_size));
         if !duplicate && planes.len() < 4 {
             planes.push(plane);
             // A later inferred plane (e.g. a wall meeting the floor cell) owns
@@ -14035,8 +14531,80 @@ mod tests {
         assert_eq!(window.advances, 2);
         assert_eq!(window.origin, [0.0, 0.0, -4.0]);
         assert!((window.travelled() - 4.0).abs() < 1.0e-6);
-        let (_overlap, mismatch) = overlap_mismatch(&first, &second);
+        let (overlap, mismatch) = overlap_mismatch(&first, &second);
         assert_eq!(mismatch, 0);
+        let seam = seam_report(&first, &second);
+        assert_eq!(seam.overlap_cells, overlap);
+        assert_eq!(seam.mismatch_cells, 0);
+        assert!(seam.max_offset_error_m <= 0.00579);
+        assert!(seam.max_normal_angle_rad <= 0.01);
+    }
+
+    #[test]
+    fn q2_toroidal_48m_window_is_world_fixed_deterministic_and_control_aware() {
+        let path = std::path::Path::new(
+            "/mnt/storage/opencode/tmp/pack_q2_rtx/sections/implicate.bin",
+        );
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = ImplicateSeed::decode(&bytes).unwrap();
+        let mut options = UnfoldOptions::default();
+        options.dims = [96, 48, 96];
+        options.cell = 0.5;
+        options.max_breadth = 6;
+        options.max_regions = 80_000;
+        options.origin = Some([-2.0, -1.4257804, -5.962393]);
+        options.progression_axis = Some([0.99904966, 0.0, -0.04358703]);
+        options.progression_origin = Some([0.0, 0.0]);
+        options.toroidal_period_m = Some(48.0);
+        let origin = options.origin.unwrap();
+        let mut window = StreamWindow::new(seed.clone(), origin, [8.0, 0.0, 0.0], options);
+        let first = window.advance().unwrap();
+        let second = window.advance().unwrap();
+        let seam = window.last_seam.expect("overlap frontier measured");
+        assert!(seam.overlap_cells > 1000, "overlap {}", seam.overlap_cells);
+        assert_eq!(seam.mismatch_cells, 0);
+        assert!(seam.max_offset_error_m <= 0.00579);
+        assert!(seam.max_normal_angle_rad <= 0.01);
+        let world_cells = |brick: &UnfoldedBrick| -> BTreeSet<[i32; 3]> {
+            let cell = brick.support.cell;
+            brick
+                .complex
+                .cells()
+                .map(|key| {
+                    let world = [
+                        brick.support.origin[0] + (key[0] as f32 + 0.5) * cell,
+                        brick.support.origin[1] + (key[1] as f32 + 0.5) * cell,
+                        brick.support.origin[2] + (key[2] as f32 + 0.5) * cell,
+                    ];
+                    [
+                        (world[0] / cell).floor() as i32,
+                        (world[1] / cell).floor() as i32,
+                        (world[2] / cell).floor() as i32,
+                    ]
+                })
+                .collect()
+        };
+        let first_cells = world_cells(&first);
+        let second_cells = world_cells(&second);
+        assert!(second_cells.difference(&first_cells).count() > 0, "leading slab");
+        assert!(first_cells.difference(&second_cells).count() > 0, "evicted slab");
+        assert!(first.stats.observed_regions > 0);
+        assert!(second.stats.inferred_regions > 0);
+        let _third = window.advance().unwrap();
+        let fourth = window.advance().unwrap();
+        assert_eq!(fourth.stats.observed_regions, 0, "observed stays at true position");
+        assert!(fourth.stats.inferred_regions > 0, "inferred continuation persists");
+        let mut repeat = StreamWindow::new(seed.clone(), origin, [8.0, 0.0, 0.0], options);
+        assert_eq!(repeat.advance().unwrap().digest(), first.digest());
+        let mut observed_only = options;
+        observed_only.observed_only = true;
+        let mut ol = StreamWindow::new(seed, origin, [8.0, 0.0, 0.0], observed_only);
+        let brick = ol.advance().unwrap();
+        assert_eq!(brick.stats.inferred_regions, 0);
+        assert_eq!(brick.stats.regions, brick.stats.observed_regions);
+        assert!(!brick.complex.is_empty());
     }
 
     #[test]
