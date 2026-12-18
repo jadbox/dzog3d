@@ -1045,7 +1045,29 @@ contact sign, seam, memory and controls.
     reports / seed controls must be rebuilt coherently so source-fidelity
     bundle digests, controls, and clip remain coherent). Source fidelity target
     0.85 remains unmet (0.7166), Rheo clip review and canonical promotion
-    remain open. X6 remains open.
+    remain open.
+    Fixed-world rebuild/source-fidelity conflict probe (2026-12-18):
+    `rebuild_world.py --name q2_x6_probe --bundle q2rtx_1280_zp4.lvl --work
+    gen_1280c_fixed_work --clip` (`48.44 s`, clip `37.35 s`, 28.8 MB bundle,
+    `world_build/q2_x6_probe`) builds a coherent fixed world (3 observed
+    regions / 464 forms / 23,373 regions; projection inferred closure) and
+    source-video frames via symlinked work. Source-fidelity gate on that world
+    (`/tmp/opencode/x6/sf_probe.log`): **overall 0.5614** (level 0.5636,
+    surface 0.5757, objects 0.5420; graph jaccard 0.4, extent 0.397, feature
+    recall 0.767 / density 0.346) — materially worse than canonical 0.7287
+    because the fixed observe rebuild replaces the old 14-region observed
+    world with 3 places and 14 features. Promoting the fixed bundle
+    canonically would therefore regress source fidelity; probe stays
+    non-canonical.
+    Sky-semantics measurement fix (2026-12-18, Rheo assert-red edit
+    `a0f0a81c`, `scripts/source_fidelity_gate.py` + test): closure sky mass now
+    compares the weighted fraction of chambers classified sky
+    (`ceiling_openness >= 0.5`), matching the source definition instead of
+    averaging raw openness; Q2 `sky_match 0.8073 -> 1.0`, Wolf `0.9611 -> 1.0`.
+    Source-fidelity gate re-run (`9.51 s`, pass=True): Q2 overall **0.728738**
+    (level 0.7798, surface 0.6675, objects 0.7406), Wolf 0.7174.
+    `x6_showcase_gate.py` now records q2 source fidelity 0.728738 and
+    canonical heldout gap 0.583235; both targets still unmet. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
