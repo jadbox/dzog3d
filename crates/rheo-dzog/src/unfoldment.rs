@@ -4267,7 +4267,7 @@ pub const OBSERVED_PATCH_MAX_SPAN_CELLS: f32 = 8.0;
 /// cap on supports, and deterministic RANSAC trials/seed.
 pub const OBSERVED_SURFACE_CELL_SCALE: f32 = 0.75;
 pub const OBSERVED_SURFACE_MIN_INLIERS: usize = 8;
-pub const OBSERVED_SURFACE_MAX_PLANES: usize = 32;
+pub const OBSERVED_SURFACE_MAX_PLANES: usize = 64;
 pub const OBSERVED_SURFACE_RANSAC_TRIALS: usize = 320;
 pub const OBSERVED_SURFACE_RANSAC_SEED: u64 = 0x5eed_c0de_9a3c_4d11;
 /// Named prior: half-side of one residual-atom cell quad relative to the seed
@@ -15752,6 +15752,31 @@ mod tests {
             }
         }
         let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert!(
+            plan.residual_fraction() <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION,
+            "residual fraction {} ({} / {}) supports {}",
+            plan.residual_fraction(),
+            plan.residual_atoms,
+            plan.observed_atoms,
+            plan.supports
+        );
+    }
+
+    #[test]
+    fn q2_observed_planar_support_residual_meets_gate() {
+        let path = std::path::Path::new(
+            "/mnt/storage/opencode/truth_closure/controls/q2_console/raw.seed",
+        );
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = crate::implicate::ImplicateSeed::decode(&bytes).unwrap();
+        let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert!(
+            plan.supports > 32,
+            "support budget must cover more than the old 32 facets, got {}",
+            plan.supports
+        );
         assert!(
             plan.residual_fraction() <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION,
             "residual fraction {} ({} / {}) supports {}",

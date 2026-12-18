@@ -484,25 +484,19 @@ pub fn fit_planes(
         let Some(plane) = fitted else {
             break;
         };
-        // Reject planes that duplicate an already accepted support.
-        let duplicate = planes.iter().any(|existing: &PlaneFit| {
-            let signed_facing = dot(existing.normal, plane.normal);
-            let (facing, offset_delta) = if signed_facing >= 0.0 {
-                (signed_facing, (existing.offset - plane.offset).abs())
-            } else {
-                (-signed_facing, (existing.offset + plane.offset).abs())
-            };
-            facing > 0.995 && offset_delta < options.inlier_tol_m
-        });
-        if !duplicate {
-            for &index in &plane.inliers {
-                assigned[index] = true;
-            }
+        // Keep a support when it explains new samples. Comparing normal and
+        // origin offset alone falsely merges distant facets with similar
+        // normals; novelty within the same inlier tolerance is the lawful test.
+        let novel = plane
+            .inliers
+            .iter()
+            .filter(|&&index| !assigned[index])
+            .count();
+        for &index in &plane.inliers {
+            assigned[index] = true;
+        }
+        if novel >= options.min_inliers {
             planes.push(plane);
-        } else {
-            for &index in &plane.inliers {
-                assigned[index] = true;
-            }
         }
     }
     Ok(planes)
@@ -636,6 +630,37 @@ mod tests {
             }
         }
         assert_eq!(parallel_pairs, 3, "box has three opposite-face pairs");
+    }
+
+    #[test]
+    fn distant_facets_with_similar_normals_are_not_duplicate_planes() {
+        let base = [0.0f32, 1.0, 0.0];
+        let tilted = normalize([0.02f32, 1.0, 0.0]).unwrap();
+        let mut samples = Vec::new();
+        for ix in 0..8 {
+            for iz in 0..8 {
+                let x = 100.0 + ix as f32 * 0.1;
+                let z = iz as f32 * 0.1;
+                samples.push(PlaneSample {
+                    xyz: [x, 0.0, z],
+                    normal: Some(base),
+                    sigma: 0.0,
+                });
+                let y = -(tilted[0] * x + tilted[2] * z) / tilted[1];
+                samples.push(PlaneSample {
+                    xyz: [x, y, z],
+                    normal: Some(tilted),
+                    sigma: 0.0,
+                });
+            }
+        }
+        let planes = fit_planes(&samples, &PlaneFitOptions::default()).unwrap();
+        assert_eq!(
+            planes.len(),
+            2,
+            "distant facets with similar normals must stay distinct, got {}",
+            planes.len()
+        );
     }
 
     #[test]
