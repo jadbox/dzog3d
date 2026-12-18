@@ -572,6 +572,13 @@ contact sign, seam, memory and controls.
   observed-depth floor, held-out composite gap Q2 `≤0.20` (from `0.6088`),
   source fidelity `≥0.85` (from `0.6050`), seam/contact/memory green. No
   fidelity claim from screenshots alone.
+  - Progress (2026-12-18, showcase gate scaffold): `scripts/x6_showcase_gate.py`
+    aggregates X3/X4/X5 artifacts and measures the remaining X6 target gaps:
+    Q2 held-out composite gap **0.60875** (target `≤0.20`) and source fidelity
+    overall **0.605038** (target `≥0.85`) are the blocking targets; X3/X4/X5
+    gates are green, and a 6 s showcase clip/sheet/Rheo review still needs to
+    be built after the fidelity gains. Report
+    `/mnt/storage/opencode/truth_closure/x6_showcase.json`. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
