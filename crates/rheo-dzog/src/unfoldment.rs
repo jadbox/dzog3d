@@ -7479,6 +7479,59 @@ fn closure_quad_hint(
     closure_emit(out, seed, corners, normal, role, material, emission);
 }
 
+const CLOSURE_BOX_FACE_NEG_V: u8 = 1 << 0;
+const CLOSURE_BOX_FACE_POS_V: u8 = 1 << 1;
+const CLOSURE_BOX_FACE_NEG_U: u8 = 1 << 2;
+const CLOSURE_BOX_FACE_POS_U: u8 = 1 << 3;
+const CLOSURE_BOX_FACE_TOP: u8 = 1 << 4;
+const CLOSURE_BOX_FACE_BOTTOM: u8 = 1 << 5;
+const CLOSURE_BOX_FACES_ALL: u8 = CLOSURE_BOX_FACE_NEG_V
+    | CLOSURE_BOX_FACE_POS_V
+    | CLOSURE_BOX_FACE_NEG_U
+    | CLOSURE_BOX_FACE_POS_U
+    | CLOSURE_BOX_FACE_TOP
+    | CLOSURE_BOX_FACE_BOTTOM;
+
+fn closure_box_masked(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    u0: f32,
+    u1: f32,
+    v0: f32,
+    v1: f32,
+    y0: f32,
+    y1: f32,
+    material: u16,
+    role: u32,
+    emission: f32,
+    faces: u8,
+) {
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let n_u = closure_n_u(frame);
+    let n_v = closure_n_v(frame);
+    let neg_u = closure_scale(n_u, -1.0);
+    let neg_v = closure_scale(n_v, -1.0);
+    if faces & CLOSURE_BOX_FACE_NEG_V != 0 {
+        closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v0, y1), wp(u0, v0, y1)], neg_v, role, material, emission);
+    }
+    if faces & CLOSURE_BOX_FACE_POS_V != 0 {
+        closure_emit(out, seed, [wp(u0, v1, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u0, v1, y1)], n_v, role, material, emission);
+    }
+    if faces & CLOSURE_BOX_FACE_NEG_U != 0 {
+        closure_emit(out, seed, [wp(u0, v0, y0), wp(u0, v1, y0), wp(u0, v1, y1), wp(u0, v0, y1)], neg_u, role, material, emission);
+    }
+    if faces & CLOSURE_BOX_FACE_POS_U != 0 {
+        closure_emit(out, seed, [wp(u1, v0, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u1, v0, y1)], n_u, role, material, emission);
+    }
+    if faces & CLOSURE_BOX_FACE_TOP != 0 {
+        closure_emit(out, seed, [wp(u0, v0, y1), wp(u1, v0, y1), wp(u1, v1, y1), wp(u0, v1, y1)], [0.0, 1.0, 0.0], role, material, emission);
+    }
+    if faces & CLOSURE_BOX_FACE_BOTTOM != 0 {
+        closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v1, y0), wp(u0, v1, y0)], [0.0, -1.0, 0.0], role, material, emission);
+    }
+}
+
 fn closure_box(
     out: &mut Vec<ArchQuad>,
     seed: &ImplicateSeed,
@@ -7493,17 +7546,7 @@ fn closure_box(
     role: u32,
     emission: f32,
 ) {
-    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
-    let n_u = closure_n_u(frame);
-    let n_v = closure_n_v(frame);
-    let neg_u = closure_scale(n_u, -1.0);
-    let neg_v = closure_scale(n_v, -1.0);
-    closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v0, y1), wp(u0, v0, y1)], neg_v, role, material, emission);
-    closure_emit(out, seed, [wp(u0, v1, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u0, v1, y1)], n_v, role, material, emission);
-    closure_emit(out, seed, [wp(u0, v0, y0), wp(u0, v1, y0), wp(u0, v1, y1), wp(u0, v0, y1)], neg_u, role, material, emission);
-    closure_emit(out, seed, [wp(u1, v0, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u1, v0, y1)], n_u, role, material, emission);
-    closure_emit(out, seed, [wp(u0, v0, y1), wp(u1, v0, y1), wp(u1, v1, y1), wp(u0, v1, y1)], [0.0, 1.0, 0.0], role, material, emission);
-    closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v1, y0), wp(u0, v1, y0)], [0.0, -1.0, 0.0], role, material, emission);
+    closure_box_masked(out, seed, frame, u0, u1, v0, v1, y0, y1, material, role, emission, CLOSURE_BOX_FACES_ALL);
 }
 
 /// Extrude a feature/relief carrier from a back plane to its front decal
@@ -10565,7 +10608,7 @@ fn emit_node_shell_and_walls(
         * trim_scale)
         .clamp(0.08, 0.42);
     let trim_y0 = (node.ceil_y - trim_h).max(node.floor_y + trim_h * 0.25);
-    if trim_y0 < node.ceil_y - 1.0e-4 && node_has_ceiling_for_walls(node) || trim_y0 < node.ceil_y - 1.0e-4 {
+    if node_has_ceiling_for_walls(node) && trim_y0 < node.ceil_y - 1.0e-4 {
         let trim_material = if panel_here { node.accent } else { node.wall };
         let n_u = closure_n_u(frame);
         let n_v = closure_n_v(frame);
@@ -11017,6 +11060,58 @@ fn console_bank_site_with_portals(
             desired_v.clamp(lower, upper)
         } else {
             0.5 * (lo + hi)
+        };
+        let distance = (center - desired_v).abs();
+        if best.is_none_or(|(best_distance, _, _)| distance < best_distance) {
+            best = Some((distance, center, len));
+        }
+    }
+    best.map(|(_, center, len)| (center, len))
+}
+
+/// Fit a wall-attached span within free intervals left by obstacles (pilaster
+/// or portal projections), shrinking only when the free interval is narrower
+/// than the requested span. Returns (center, fitted length).
+fn wall_clear_site(
+    lo: f32,
+    hi: f32,
+    desired_v: f32,
+    span_len: f32,
+    obstacles: &[(f32, f32)],
+) -> Option<(f32, f32)> {
+    if hi <= lo + 1.0e-4 {
+        return None;
+    }
+    let mut free = vec![(lo, hi)];
+    for &(cut0, cut1) in obstacles {
+        let mut next = Vec::new();
+        for (f0, f1) in free {
+            if cut1 <= f0 || cut0 >= f1 {
+                next.push((f0, f1));
+                continue;
+            }
+            if cut0 > f0 {
+                next.push((f0, cut0));
+            }
+            if cut1 < f1 {
+                next.push((cut1, f1));
+            }
+        }
+        free = next;
+    }
+    let mut best: Option<(f32, f32, f32)> = None;
+    for (f0, f1) in free {
+        let span = f1 - f0;
+        if span <= 1.0e-4 {
+            continue;
+        }
+        let len = span_len.min(span);
+        let lower = f0 + 0.5 * len;
+        let upper = f1 - 0.5 * len;
+        let center = if lower <= upper {
+            desired_v.clamp(lower, upper)
+        } else {
+            0.5 * (f0 + f1)
         };
         let distance = (center - desired_v).abs();
         if best.is_none_or(|(best_distance, _, _)| distance < best_distance) {
@@ -11569,6 +11664,30 @@ fn inferred_surface_closure_on_plan(
             }
         }
         if !panel_here {
+            let pil_v = f0 + (room_len * 0.20);
+            let pil_v2 = f1 - (room_len * 0.20);
+            let pilaster_spans: Vec<(f32, f32)> = if room_len > 2.6 {
+                vec![
+                    (pil_v - 0.20, pil_v + 0.20),
+                    (pil_v2 - 0.20, pil_v2 + 0.20),
+                ]
+            } else {
+                Vec::new()
+            };
+            let portal_spans =
+                console_bank_portal_spans(plan, &portal_builds, node_index, node);
+            let obstacles_for_side = |side: f32, pad: f32| -> Vec<(f32, f32)> {
+                let mut obstacles: Vec<(f32, f32)> = pilaster_spans
+                    .iter()
+                    .map(|&(a, b)| (a - pad, b + pad))
+                    .collect();
+                for &(portal_side, o0, o1) in &portal_spans {
+                    if portal_side * side > 0.0 {
+                        obstacles.push((o0 - pad, o1 + pad));
+                    }
+                }
+                obstacles
+            };
             let banner_sites: Vec<(f32, f32, u16)> = if wall_features.is_empty() {
                 vec![(v_mid, bank_side, theme.accent)]
             } else {
@@ -11576,12 +11695,7 @@ fn inferred_surface_closure_on_plan(
                     .iter()
                     .map(|f| {
                         let side = if f.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
-                        let v = room_span_clamp(
-                            f0 + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len,
-                            f0,
-                            f1,
-                            0.75,
-                        );
+                        let v = f0 + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len;
                         let material = if (f.material as usize) < seed.materials.len() {
                             f.material
                         } else {
@@ -11599,8 +11713,18 @@ fn inferred_surface_closure_on_plan(
                 let banner_y = floor_y + room_h * 0.45;
                 let bu = wall_u + inward * 0.020;
                 let bn = closure_scale(n_u, inward);
-                let b0 = (banner_v - banner_half).max(f0 + 0.28);
-                let b1 = (banner_v + banner_half).min(f1 - 0.28);
+                let obstacles = obstacles_for_side(side, 0.06);
+                let Some((banner_v, banner_len)) = wall_clear_site(
+                    f0 + 0.28,
+                    f1 - 0.28,
+                    banner_v,
+                    banner_half * 2.0,
+                    &obstacles,
+                ) else {
+                    continue;
+                };
+                let b0 = banner_v - 0.5 * banner_len;
+                let b1 = banner_v + 0.5 * banner_len;
                 if b1 - b0 > 0.25 {
                     push(
                         &mut out,
@@ -11634,16 +11758,35 @@ fn inferred_surface_closure_on_plan(
                     );
                 }
             }
-            let pil_v = f0 + (room_len * 0.20);
-            let pil_v2 = f1 - (room_len * 0.20);
-            if room_len > 2.6 {
-                for pv in [pil_v, pil_v2] {
-                    for (w_u, inw) in [(u_lo, 1.0f32), (u_hi, -1.0f32)] {
-                        let u0 = w_u;
-                        let u1 = w_u + inw * 0.24;
-                        let (umin, umax) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
-                        closure_box(&mut out, seed, frame, umin, umax, pv - 0.20, pv + 0.20, floor_y, cy, theme.wall, 10, 0.0);
-                    }
+            for pv in pilaster_spans.iter().map(|&(a, b)| 0.5 * (a + b)) {
+                for (w_u, inw) in [(u_lo, 1.0f32), (u_hi, -1.0f32)] {
+                    let u0 = w_u;
+                    let u1 = w_u + inw * 0.24;
+                    let (umin, umax) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
+                    let wall_face = if inw > 0.0 {
+                        CLOSURE_BOX_FACE_NEG_U
+                    } else {
+                        CLOSURE_BOX_FACE_POS_U
+                    };
+                    let faces = CLOSURE_BOX_FACES_ALL
+                        & !wall_face
+                        & !CLOSURE_BOX_FACE_BOTTOM
+                        & !CLOSURE_BOX_FACE_TOP;
+                    closure_box_masked(
+                        &mut out,
+                        seed,
+                        frame,
+                        umin,
+                        umax,
+                        pv - 0.20,
+                        pv + 0.20,
+                        floor_y,
+                        cy,
+                        theme.wall,
+                        10,
+                        0.0,
+                        faces,
+                    );
                 }
             }
             for f in &floor_features {
@@ -11654,27 +11797,53 @@ fn inferred_surface_closure_on_plan(
                 };
                 let wall_u = if side > 0.0 { u_hi } else { u_lo };
                 let inward = -side;
-                let pv = room_span_clamp(
-                    f0 + f.anchor[1].clamp(0.22, 0.78) * room_len,
-                    f0,
-                    f1,
-                    0.55,
-                );
+                let desired_v = f0 + f.anchor[1].clamp(0.22, 0.78) * room_len;
+                let requested_half_v = (room_len * 0.10).clamp(0.26, 0.44);
+                let obstacles = obstacles_for_side(side, 0.06);
+                let Some((pv, fitted_len)) = wall_clear_site(
+                    f0 + 0.11,
+                    f1 - 0.11,
+                    desired_v,
+                    requested_half_v * 2.0,
+                    &obstacles,
+                ) else {
+                    continue;
+                };
+                let half_v = 0.5 * fitted_len;
                 let depth = (hw * 0.22).clamp(0.32, 0.55);
                 let u0 = wall_u;
                 let u1 = wall_u + inward * depth;
                 let (umin, umax) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
-                let half_v = (room_len * 0.10).clamp(0.26, 0.44);
-                closure_box(&mut out, seed, frame, umin, umax, pv - half_v, pv + half_v, floor_y, floor_y + 0.72, theme.wall, 10, 0.0);
-                let top_u = wall_u + inward * (depth * 0.55);
+                let wall_face = if inward > 0.0 {
+                    CLOSURE_BOX_FACE_NEG_U
+                } else {
+                    CLOSURE_BOX_FACE_POS_U
+                };
+                let faces = CLOSURE_BOX_FACES_ALL & !wall_face & !CLOSURE_BOX_FACE_BOTTOM;
+                closure_box_masked(
+                    &mut out,
+                    seed,
+                    frame,
+                    umin,
+                    umax,
+                    pv - half_v,
+                    pv + half_v,
+                    floor_y,
+                    floor_y + 0.72,
+                    theme.wall,
+                    10,
+                    0.0,
+                    faces,
+                );
+                let front_u = wall_u + inward * (depth + 0.004);
                 let bn = closure_scale(n_u, inward);
                 push(
                     &mut out,
                     [
-                        wp(top_u, pv - half_v * 0.65, floor_y + 0.74),
-                        wp(top_u, pv + half_v * 0.65, floor_y + 0.74),
-                        wp(top_u, pv + half_v * 0.65, floor_y + 0.80),
-                        wp(top_u, pv - half_v * 0.65, floor_y + 0.80),
+                        wp(front_u, pv - half_v * 0.65, floor_y + 0.12),
+                        wp(front_u, pv + half_v * 0.65, floor_y + 0.12),
+                        wp(front_u, pv + half_v * 0.65, floor_y + 0.62),
+                        wp(front_u, pv - half_v * 0.65, floor_y + 0.62),
                     ],
                     bn,
                     15,
@@ -11707,13 +11876,50 @@ fn inferred_surface_closure_on_plan(
                 0.80
             };
             let v_side = f0 + room_len * lamp_frac;
-            if v_side >= f0 + lamp_half_w && v_side <= f1 - lamp_half_w {
-                let v0l = v_side - lamp_half_w;
-                let v1l = v_side + lamp_half_w;
+            let pil_v = f0 + (room_len * 0.20);
+            let pil_v2 = f1 - (room_len * 0.20);
+            let pilaster_spans: Vec<(f32, f32)> = if !panel_here && room_len > 2.6 {
+                vec![
+                    (pil_v - 0.20, pil_v + 0.20),
+                    (pil_v2 - 0.20, pil_v2 + 0.20),
+                ]
+            } else {
+                Vec::new()
+            };
+            let portal_spans =
+                console_bank_portal_spans(plan, &portal_builds, node_index, node);
+            for (wall_u, inward, wall_side) in [
+                (u_lo, 1.0f32, -1.0f32),
+                (u_hi, -1.0f32, 1.0f32),
+            ] {
+                let mut obstacles: Vec<(f32, f32)> = pilaster_spans
+                    .iter()
+                    .map(|&(a, b)| (a - 0.05, b + 0.05))
+                    .collect();
+                for &(portal_side, o0, o1) in &portal_spans {
+                    if portal_side * wall_side > 0.0 {
+                        obstacles.push((o0 - 0.08, o1 + 0.08));
+                    }
+                }
+                let Some((lamp_v, lamp_len)) = wall_clear_site(
+                    f0 + 0.10,
+                    f1 - 0.10,
+                    v_side,
+                    lamp_half_w * 2.0,
+                    &obstacles,
+                ) else {
+                    continue;
+                };
+                if lamp_len < lamp_half_w * 2.0 - 1.0e-4 {
+                    continue;
+                }
+                let v0l = lamp_v - lamp_half_w;
+                let v1l = lamp_v + lamp_half_w;
                 let y0 = lamp_y - lamp_half_h;
                 let y1 = lamp_y + lamp_half_h;
-                push(&mut out, [wp(u_lo + inset, v0l, y0), wp(u_lo + inset, v1l, y0), wp(u_lo + inset, v1l, y1), wp(u_lo + inset, v0l, y1)], n_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
-                push(&mut out, [wp(u_hi - inset, v0l, y0), wp(u_hi - inset, v1l, y0), wp(u_hi - inset, v1l, y1), wp(u_hi - inset, v0l, y1)], neg_u, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
+                let lamp_u = wall_u + inward * inset;
+                let lamp_normal = closure_scale(n_u, inward);
+                push(&mut out, [wp(lamp_u, v0l, y0), wp(lamp_u, v1l, y0), wp(lamp_u, v1l, y1), wp(lamp_u, v0l, y1)], lamp_normal, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
             }
             if has_ceiling {
                 let ceil_half_u = (hw * 0.12).clamp(0.22, 0.46);
@@ -19338,14 +19544,29 @@ mod tests {
             })
             .copied()
             .collect();
+        let panels: Vec<ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|quad| quad.role == 15 && quad.normal[1].abs() < 0.5)
+            .copied()
+            .collect();
         assert!(!lamps.is_empty(), "scan closure should emit wall lamps");
         assert!(!pilasters.is_empty(), "stone bay should emit pilasters");
+        assert!(!panels.is_empty(), "stone bay should emit wall/floor panels");
         for lamp in &lamps {
             let (llo, lhi) = bounds(lamp);
             for pilaster in &pilasters {
                 let (plo, phi) = bounds(pilaster);
                 let overlap = (0..3).all(|axis| llo[axis] < phi[axis] - 1.0e-4 && lhi[axis] > plo[axis] + 1.0e-4);
                 assert!(!overlap, "wall lamp {llo:?}..{lhi:?} intersects pilaster {plo:?}..{phi:?}");
+            }
+        }
+        for panel in &panels {
+            let (qlo, qhi) = bounds(panel);
+            for pilaster in &pilasters {
+                let (plo, phi) = bounds(pilaster);
+                let overlap = (0..3).all(|axis| qlo[axis] < phi[axis] - 1.0e-4 && qhi[axis] > plo[axis] + 1.0e-4);
+                assert!(!overlap, "feature panel {qlo:?}..{qhi:?} intersects pilaster {plo:?}..{phi:?}");
             }
         }
     }
