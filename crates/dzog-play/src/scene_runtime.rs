@@ -30,6 +30,44 @@ pub const DEFAULT_WALK_SPEED: f32 = 2.0;
 pub const SCENE_WALK_SPEED_SCALE: f32 = 1.4;
 pub const DEFAULT_STREAM_STEP: f32 = 6.0;
 pub const WINDOW_STREAM_STEP: f32 = 8.0;
+
+/// Distance from the first certified view where the observed leaf gives way
+/// to the labelled inferred continuation. The depth carrier supplies the
+/// continuous handoff; no alpha double exposure is applied.
+pub const OBSERVED_HANDOFF_END_M: f32 = 0.50;
+
+/// Shared observed→inferred handoff state for headless and window adapters.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ObservedHandoff {
+    pub moved_distance: f32,
+    pub hidden: bool,
+    pub transition: f32,
+    pub playback: bool,
+}
+
+/// One handoff law: observed evidence is withheld once the camera leaves the
+/// certified near-view pocket, unless the run is explicit observed playback or
+/// the flat-depth capture has no 3-D continuation. `transition` stays zero:
+/// double exposure is forbidden, the depth carrier is the continuous handoff.
+pub fn observed_handoff(
+    moved_distance: f32,
+    observed_inferred_world: bool,
+    observed_playback: bool,
+    inferred_start: bool,
+    flat_depth: bool,
+) -> ObservedHandoff {
+    let hidden = !observed_playback
+        && observed_inferred_world
+        && (moved_distance >= OBSERVED_HANDOFF_END_M
+            || inferred_start
+            || (flat_depth && moved_distance > 0.001));
+    ObservedHandoff {
+        moved_distance,
+        hidden,
+        transition: 0.0,
+        playback: observed_playback,
+    }
+}
 pub const FIELD_COMPLEX_RADIUS: f32 = 16.0;
 pub const FIELD_COMPLEX_BOUNCES: usize = 24;
 
@@ -1633,6 +1671,19 @@ impl SceneRuntime {
         }
         options.observed_projection =
             self.config.config.legacy.grammar_baseline != Some(true);
+        options.toroidal_period_m = self.config.config.stream.toroidal_period_m;
+        options.periodic_tiling = self.config.config.legacy.periodic == Some(true);
+        options.observed_only = self.config.config.generator.observed_only == Some(true);
+        options.progression_axis = self
+            .observed
+            .views
+            .first()
+            .map(|view| [view.yaw.sin(), 0.0, view.yaw.cos()]);
+        options.progression_origin = self
+            .observed
+            .views
+            .first()
+            .map(|view| [view.position[0], view.position[2]]);
         let (triangles, metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(seed, options);
         if triangles.is_empty() {
@@ -2917,5 +2968,20 @@ pub(crate) mod tests {
         assert!(disabled.support.is_none());
         let _ = std::fs::remove_file(path);
     }
+    #[test]
+    fn observed_handoff_boundary_is_shared_binary_and_no_double_exposure() {
+        let start = observed_handoff(0.0, true, false, false, false);
+        assert!(!start.hidden);
+        assert_eq!(start.transition, 0.0);
+        assert!(!observed_handoff(0.49, true, false, false, false).hidden);
+        assert!(observed_handoff(0.50, true, false, false, false).hidden);
+        let playback = observed_handoff(10.0, true, true, false, false);
+        assert!(!playback.hidden);
+        assert!(playback.playback);
+        assert!(observed_handoff(0.0, true, false, true, false).hidden);
+        assert!(observed_handoff(0.01, true, false, false, true).hidden);
+        assert_eq!(observed_handoff(0.01, true, false, false, true).transition, 0.0);
+    }
+
 }
 

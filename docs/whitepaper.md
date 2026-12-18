@@ -779,12 +779,19 @@ role-tagged Inferred regions; the observed evidence stays in the leaf mesh
 and on the observed provenance channel, never relabelled. The renderer's
 `gi.z` flag tells the direct Holon trace that a role-tagged pack is an
 architecture complex and skips leftover observed atom cells; `gi.w` hides the
-observed leaf once the walker leaves the handoff interval. The handoff is a
-true dissolve, not a pop: while the camera moves 0.12-0.95 m from the first
-certified view, `dzog-play` renders the pure inferred Holon carrier into a
-second reference frame (`set_observed_hidden_now` + readback) and blends the
-observed-projected frame with it by distance, so the observed shell gives way
-continuously to the world. Floor and ceiling cell layers are kept single-role:
+observed leaf once the walker leaves the near-view pocket. The handoff is one
+shared state (`ObservedHandoff`): at 0.50 m from the first certified view (or
+0.001 m for a flat-depth capture, or immediately under the explicit
+inferred-start diagnostic) the observed leaf is hidden, display identity is
+off, and observed witness/depth slots are withheld. The earlier 0.12-0.95 m
+CPU alpha dissolve was retired after it double-exposed observed footage onto
+inferred bricks; there is no alpha crossfade — the measured depth carrier is
+the continuous handoff, and the shared state is emitted per frame as a
+`handoff` trace event and recorded in the run manifest. Registered evidence
+playback keeps observed traffic at recorded views; custom free-roam poses and
+walk obey the distance handoff. Headless and the window adapter call the same
+function; the window observed GPU/CPU passes and witness slots are gated by its
+hidden flag. Floor and ceiling cell layers are kept single-role:
 walls start from the next vertical cell row, their plane margin still reaching
 the seam, so floor tiles never pick up wall-material patches; covered vs open
 floor exposure lives in the continuously trilinearly-blended Holon

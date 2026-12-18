@@ -11530,6 +11530,7 @@ fn record(
         .filter(|v: &f32| v.is_finite() && *v > 0.0)
         .unwrap_or(1.0);
     let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
+    let mut last_handoff = crate::scene_runtime::ObservedHandoff::default();
     for frame in 0..total_frames {
         let dt = clock.advance();
         process_timeline
@@ -11935,6 +11936,9 @@ fn record(
                                 })?;
                         }
                         stream.slides += 1;
+                        if let Err(error) = process_timeline.rebase_frame_clock(&clock) {
+                            eprintln!("stream process rebase: {error}");
+                        }
                         eprintln!(
                             "stream slide #{}: cam {{{:.1}, {:.1}, {:.1}}} -> origin {{{:.1}, {:.1}, {:.1}}}, {} regions ({} obs, {} inf)",
                             stream.slides,
@@ -12310,30 +12314,44 @@ fn record(
                 (dx * dx + dy * dy + dz * dz).sqrt()
             });
         const OBSERVED_FADE_START: f32 = 0.03;
-        const OBSERVED_FADE_END: f32 = 0.50;
+        const OBSERVED_FADE_END: f32 = crate::scene_runtime::OBSERVED_HANDOFF_END_M;
         let observed_inferred_world = stream_state.is_some();
         // Observed captures start visible and hand off to the inferred
         // continuation after walking past the observed envelope; the pure
         // inferred start remains an explicit diagnostic opt-in.
         let inferred_start = config.config.legacy.holon_start == Some(true)
             && field_config.observed_start != Some(true);
-        // Evidence poses are observed traffic: never replace the observed
-        // carrier with an inferred tube there (flat-depth 2D captures have
-        // no 3-D continuation to offer).
-        // Explicit Holon start with a pose path drives the inferred carrier
-        // instead of registered observed-pose playback.
-        let observed_playback = options.poses.is_some()
+        // Registered evidence playback keeps observed traffic; explicit custom
+        // pose files are free-roam and obey the shared distance handoff.
+        let observed_playback = options.poses.as_deref()
+            == Some(std::path::Path::new("evidence"))
             && !options.walk
             && config.config.legacy.holon_start != Some(true);
-        let observed_hidden = !observed_playback
-            && observed_inferred_world
-            && (moved_distance >= OBSERVED_FADE_END
-                || inferred_start
-                || (flat_depth && moved_distance > 0.001));
-        // No CPU alpha crossfade: a double exposure of observed footage and
-        // inferred architecture ghosted LEDs/monitors onto bricks. The
-        // observed depth carrier is the continuous handoff instead.
-        let observed_transition = false;
+        let handoff = crate::scene_runtime::observed_handoff(
+            moved_distance,
+            observed_inferred_world,
+            observed_playback,
+            inferred_start,
+            flat_depth,
+        );
+        let observed_hidden = handoff.hidden;
+        // No CPU alpha crossfade: double exposure of observed footage and
+        // inferred architecture ghosts LEDs/monitors onto bricks. The depth
+        // carrier is the continuous handoff.
+        let observed_transition = handoff.transition > 0.0;
+        last_handoff = handoff;
+        trace.event(
+            "handoff",
+            serde_json::json!({
+                "frame": frame,
+                "position": scene.camera.position,
+                "yaw": scene.camera.yaw,
+                "moved_distance": handoff.moved_distance,
+                "hidden": handoff.hidden,
+                "transition": handoff.transition,
+                "playback": handoff.playback,
+            }),
+        );
         if config.config.walk.debug == Some(true) {
             eprintln!(
                 "frame {frame} moved {moved_distance:.3} flat_depth {flat_depth} stream {} hidden {observed_hidden} transition {observed_transition} obs_pass {observed_depth_pass}",
@@ -13445,6 +13463,7 @@ fn record(
         "route": route_manifest,
         "implicate_sha256": implicate_sha256,
         "processes": process_manifest,
+        "handoff": last_handoff,
         "presentation": presentation_manifest,
         "walk": walk_summary,
         "render": {

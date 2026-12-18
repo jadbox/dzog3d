@@ -458,6 +458,40 @@ contact sign, seam, memory and controls.
   leak or support disagreement; ±45° free-look and 10 m walk cross the boundary
   tear-free. **Falsifier:** render/walk/collision divergence or a second
   support/clock path.
+  - Progress (2026-12-18, shared observed→inferred handoff/free-roam probe):
+    - Shared `ObservedHandoff` in `scene_runtime.rs`: 0.50 m binary handoff
+      (flat-depth 0.001 m; explicit inferred-start), transition always 0 (no
+      alpha double exposure), called by headless and window. Headless emits
+      per-frame `handoff` trace events (position, moved distance, hidden) and
+      manifest state; custom pose files obey the distance handoff while
+      `evidence` playback keeps observed traffic; window observed leaf,
+      display identity, witness slots and observed GPU/CPU passes are gated by
+      the hidden flag. `SceneRuntime` carriers/route now inherit
+      `stream.toroidal_period_m`, periodic/observed-only and progression
+      axis/origin; headless slide rebases the process clock on the shared
+      `FrameClock`.
+    - X4 slice gate `scripts/x4_freeroam_gate.py` **9/9 checks pass** in
+      **129.96 s** wall (report
+      `/mnt/storage/opencode/truth_closure/x4_freeroam.json`, log
+      `/mnt/storage/opencode/truth_closure/x4_freeroam_gate.log`): 172
+      `dzog-play` tests pass (11.89 s); boundary poses 0..10 m switch hidden
+      false `<0.5`, true `>=0.5`, transition 0; observed-vs-inferred MAE 42.22
+      and ≥2 m hidden frames match inferred control (`0.0005 / 0.0` MAE);
+      ±45° looks render distinct non-void frames (luma 44.49..73.18; yaw
+      deltas 30.42..56.56); support walk `authority=support`,
+      `clearance=0.5625`, planned path 21.0 m, walked 9.027 m, moved 7.958 m,
+      22 hidden events, every frame non-void. Rheo probe review
+      (`/mnt/storage/opencode/truth_closure/x4_probe/`): 0 m observed clean;
+      ±45° non-void (one left-wall seam advisory at -45°); 0.5 m inferred
+      coherent geometry with minor texture advisory.
+    - Whitepaper handoff law updated from the retired 0.12-0.95 m dissolve to
+      the shared 0.50 m depth-carrier binary handoff.
+    - **X4 remains open.** Remaining gaps: window non-session free-camera still
+      uses its density/mesh collision path (not the shared `FieldSupport`);
+      window stream slide still treadmill-shifts `scene`/`support`/`pack`
+      instead of the shared world-fixed `StreamWindow`/carrier/support update;
+      no window GUI handoff render gate. Next: unify window free-camera
+      collision and stream slide with the shared support/slide helper.
 - [ ] **X5 — Whole-video biome richness and generalization.**
   Replace 13 colour-histogram clusters with whole-video spatial/place regions,
   contact graph, material/light/feature distributions and actor/observer

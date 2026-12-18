@@ -351,6 +351,8 @@ struct WindowState {
     observed: crate::play::ObservedField,
     observed_gpu: Option<ObservedGpu>,
     gpu_observed_frames: u32,
+    observed_hidden: bool,
+    handoff: crate::scene_runtime::ObservedHandoff,
     started: std::time::Instant,
     clock: FrameClock,
     /// One runtime process channel (world + observer-attached/free layers).
@@ -1053,6 +1055,8 @@ impl WindowState {
             observed,
             observed_gpu: None,
             gpu_observed_frames: 0,
+            observed_hidden: false,
+            handoff: crate::scene_runtime::ObservedHandoff::default(),
             started: std::time::Instant::now(),
             clock: FrameClock::new(options.fps),
             processes: process_timeline,
@@ -1723,6 +1727,30 @@ impl WindowState {
                 self.upload_runtime_billboards(&taken);
             }
         }
+        let moved_distance = self
+            .observed
+            .views
+            .first()
+            .map_or(0.0, |view| {
+                let dx = self.scene.camera.position[0] - view.position[0];
+                let dy = self.scene.camera.position[1] - view.position[1];
+                let dz = self.scene.camera.position[2] - view.position[2];
+                (dx * dx + dy * dy + dz * dz).sqrt()
+            });
+        let inferred_start = self.resolved_config.config.legacy.holon_start == Some(true);
+        let handoff = crate::scene_runtime::observed_handoff(
+            moved_distance,
+            !self.observed.views.is_empty(),
+            false,
+            inferred_start,
+            false,
+        );
+        self.handoff = handoff;
+        self.observed_hidden = handoff.hidden;
+        if !self.observed.views.is_empty() {
+            self.renderer.set_observed_hidden(handoff.hidden);
+            self.renderer.set_display_identity(!handoff.hidden);
+        }
         let mut level_frame = self.complex.prepare(self.scene.camera.position);
         let mut dynamic_capsule_entries: Vec<crate::presentation::ComposedCapsule> = Vec::new();
         if let Some(actor) = self.actor.as_ref() {
@@ -1790,13 +1818,14 @@ impl WindowState {
                 .as_ref()
                 .map(|grid| grid.voxel * 2.0)
                 .unwrap_or(0.2);
+            let has_witness = !slots.is_empty() && !self.observed_hidden;
             self.renderer.set_witness_slots(
                 &self.queue,
                 &slots,
                 gauge,
-                true,
+                has_witness,
                 support_slack,
-                self.carrier.observed_depth_pass,
+                self.carrier.observed_depth_pass && !self.observed_hidden,
             );
         }
         let mut lines = menu_lines(
@@ -1935,6 +1964,7 @@ impl WindowState {
         // cannot project (1-view control: 0.77% bounds failures). The CPU
         // inverse warp remains the A/B control (RHEO_CPU_WARP=1).
         let want_gpu = !self.observed.views.is_empty()
+            && !self.observed_hidden
             && self.renderer.density_active()
             && self.resolved_config.config.field.cpu_warp != Some(true)
             && self.resolved_config.config.field.warp_splat != Some(true);
@@ -2212,7 +2242,7 @@ impl WindowState {
         // Observed warp: the density is the fill; the footage's own radiance
         // is the face wherever a recorded view can see. Copy the frame,
         // warp on CPU, write back. Bgra surfaces swap R/B around the warp.
-        if !self.observed.views.is_empty() && !gpu_observed {
+        if !self.observed.views.is_empty() && !gpu_observed && !self.observed_hidden {
             let (w, h) = (self.config.width, self.config.height);
             let bgra = matches!(
                 self.config.format,
