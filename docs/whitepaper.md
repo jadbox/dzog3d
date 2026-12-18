@@ -1375,6 +1375,17 @@ no longer skips `ARCH_FORM_DECAL` carriers; objects enter architecture/shadow
 BVH and walk-support geometry with observed-only field tiles and isolated
 inferred reflectance; generic role-6 form-0 maps to `ARCH_FORM_DECAL`. 59
 unfoldment tests, 126 dzog-play tests and 248 renderer tests pass.
+**Generated-chamber visual closure (2026-12-17).** Feature carriers refine
+measured source extent at most `1.25x` and clamp half-extent to `0.32 m`
+(wall-plane thickness `<= 0.06 m`, floor/ceiling `<= 0.18 m`); only horizontal
+floor/ceiling features keep measured in-plane orientation while wall fixtures
+stay plumb and wall-aligned. Console dressing picks at most one floor feature
+per wall side, clamps depth against structural-column clearance, trims to free
+intervals outside portal spans, and skips sites too narrow for a solid
+cabinet; route walk paths add column-detour waypoints and the route-fallback
+camera heading uses the same look-ahead damped law as the cinematic walk. An
+observed ceiling luminaire suppresses the inferred room lamp only when that
+luminaire is actually projected (open-sky stone chambers keep inferred light).
 **Process tracks, runtime clock and unified surfaces (2026-12-17
 post-F6 integration).** Observed/free/observer processes carry bounded
 `ProcessTrack` silhouettes, trajectories, IoU confidence and honest

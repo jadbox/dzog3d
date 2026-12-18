@@ -10685,6 +10685,78 @@ fn record(
                                             fov_deg: fov,
                                         });
                                     }
+                                    // Look ahead along the route polyline with the
+                                    // same damped heading law as the cinematic walk:
+                                    // segment-only yaw snaps toward a wall while
+                                    // detouring around a column instead of toward
+                                    // the upcoming doorway.
+                                    if poses.len() > 1 {
+                                        let mut arc = vec![0.0f32; poses.len()];
+                                        for i in 1..poses.len() {
+                                            let a = poses[i - 1].position;
+                                            let b = poses[i].position;
+                                            arc[i] = arc[i - 1]
+                                                + (b[0] - a[0]).hypot(b[1] - a[1]).hypot(b[2] - a[2]);
+                                        }
+                                        let total_arc = arc.last().copied().unwrap_or(0.0);
+                                        let sample_at = |s: f32| -> [f32; 3] {
+                                            let s = s.clamp(0.0, total_arc);
+                                            let mut segment = 0usize;
+                                            while segment + 2 < poses.len()
+                                                && arc[segment + 1] < s
+                                            {
+                                                segment += 1;
+                                            }
+                                            let span =
+                                                (arc[segment + 1] - arc[segment]).max(1.0e-6);
+                                            let t = ((s - arc[segment]) / span).clamp(0.0, 1.0);
+                                            let a = poses[segment].position;
+                                            let b = poses[segment + 1].position;
+                                            [
+                                                a[0] + (b[0] - a[0]) * t,
+                                                a[1] + (b[1] - a[1]) * t,
+                                                a[2] + (b[2] - a[2]) * t,
+                                            ]
+                                        };
+                                        let lookahead =
+                                            (walk_speed * WALK_YAW_LOOKAHEAD_S).clamp(1.2, 3.2);
+                                        let mut targets = Vec::with_capacity(poses.len());
+                                        for i in 0..poses.len() {
+                                            let s = arc[i];
+                                            let pa = sample_at(s);
+                                            let pb = sample_at(s + lookahead);
+                                            let (dx, dz) = (pb[0] - pa[0], pb[2] - pa[2]);
+                                            if dx.hypot(dz) >= 1.0e-4 {
+                                                targets.push(dx.atan2(dz));
+                                            } else if let Some(previous) = targets.last().copied()
+                                            {
+                                                targets.push(previous);
+                                            } else {
+                                                targets.push(poses[i].yaw);
+                                            }
+                                        }
+                                        // Keep the exact first-route tangent at the
+                                        // opening frame, then damp toward the look-ahead.
+                                        let mut yaw = poses[0].yaw;
+                                        let mut rate = 0.0f32;
+                                        for i in 1..poses.len() {
+                                            let dt = ((arc[i] - arc[i - 1])
+                                                / walk_speed.max(0.2))
+                                                .max(1.0e-4);
+                                            let error = wrap_angle(targets[i] - yaw);
+                                            let desired = (error / WALK_YAW_TAU_S)
+                                                .clamp(-WALK_YAW_RATE_LIMIT, WALK_YAW_RATE_LIMIT);
+                                            let alpha =
+                                                1.0 - (-dt / WALK_YAW_RATE_TAU_S).exp();
+                                            rate += (desired - rate) * alpha;
+                                            rate = rate.clamp(
+                                                -WALK_YAW_RATE_LIMIT,
+                                                WALK_YAW_RATE_LIMIT,
+                                            );
+                                            yaw = wrap_angle(yaw + rate * dt);
+                                            poses[i].yaw = yaw;
+                                        }
+                                    }
                                     let start = poses[0].clone();
                                     eprintln!(
                                         "walk: source-paced route fallback ({:.1} m support path < {:.1} m target), {:.1} m over {} waypoints ({} nodes, portals via {})",

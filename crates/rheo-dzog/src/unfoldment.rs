@@ -5421,6 +5421,11 @@ fn carrier_local(p: [f32; 3], bounds: &CarrierEnvelope) -> [f32; 3] {
     ]
 }
 
+/// Maximum half-extent of a surface-feature carrier. Observed source blobs
+/// refine a fixture, but never inflate into room-filling slabs in a generated
+/// chamber.
+const FEATURE_CARRIER_MAX_HALF: f32 = 0.32;
+
 /// One generic object carrier from a measured `ObjectDetail` (or compact
 /// feature fallback): an oriented, support-attached volume with a front face
 /// and extruded bevel sides. The back face sits on the support plane, corners
@@ -5448,7 +5453,13 @@ fn feature_object_quads(
     let mut hv = half_v;
     let mut thickness = 0.015;
     if let Some(object) = object {
-        if let Some(orientation) = object.orientation {
+        // A wall-mounted fixture stays plumb and wall-aligned: projecting a
+        // 3-D source orientation into the wall plane rotated tall panels into
+        // overlapping diamond blobs. Horizontal floor/ceiling features keep
+        // their measured in-plane orientation.
+        if normal[1].abs() >= 0.5
+            && let Some(orientation) = object.orientation
+        {
             let ou = closure_dot(orientation, tu);
             let ov = closure_dot(orientation, tv);
             let len = (ou * ou + ov * ov).sqrt();
@@ -5478,18 +5489,23 @@ fn feature_object_quads(
             let extent_u = extent_along(tu);
             let extent_v = extent_along(tv);
             let normal_extent = extent_along(normal);
+            // The measured source extent refines the normalized feature
+            // blob, not supersize it: a 2.5x blow-up turned a wall fixture
+            // into a room-filling slab in front of the camera.
             if extent_u.is_finite() && extent_u > 0.0 {
-                hu = extent_u.clamp(0.02, (hu * 2.5).max(0.05));
+                hu = extent_u.clamp(0.02, (hu * 1.25).max(0.05));
             }
             if extent_v.is_finite() && extent_v > 0.0 {
-                hv = extent_v.clamp(0.02, (hv * 2.5).max(0.05));
+                hv = extent_v.clamp(0.02, (hv * 1.25).max(0.05));
             }
+            let cap = if normal[1].abs() < 0.5 { 0.06 } else { 0.18 };
             if normal_extent.is_finite() && normal_extent > 0.0 {
-                thickness = normal_extent.clamp(0.015, 0.40);
+                thickness = normal_extent.clamp(0.015, cap);
             }
         }
         if let Some(relief) = object.relief {
-            thickness = thickness.max((0.015 + relief.clamp(0.0, 1.0) * 0.12).min(0.40));
+            let cap = if normal[1].abs() < 0.5 { 0.06 } else { 0.18 };
+            thickness = thickness.max((0.015 + relief.clamp(0.0, 1.0) * 0.12).min(cap));
         }
         if let Some(depth) = object.depth {
             // Stereo depth varies across the object; use it only to bound a
@@ -5561,6 +5577,8 @@ fn feature_object_quads(
             bounds.axis_u[2] * local_c[0] + bounds.axis_v[2] * local_c[1],
         ];
     }
+    hu = hu.clamp(0.02, FEATURE_CARRIER_MAX_HALF);
+    hv = hv.clamp(0.02, FEATURE_CARRIER_MAX_HALF);
     let thickness = thickness.max(0.001);
     let color = if role == 8 {
         seed_lamp_color(seed)
@@ -6609,17 +6627,19 @@ fn closure_console_bank(
     mat_rib: u16,
     mat_accent: u16,
     ordinal: i32,
+    depth_scale: f32,
 ) {
     let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let depth_scale = depth_scale.clamp(0.22, 1.0);
     let n_u = closure_n_u(frame);
     let n_v = closure_n_v(frame);
     let neg_v = closure_scale(n_v, -1.0);
     let inward_n = closure_scale(n_u, inward);
     let v0 = v_center - 0.5 * bank_len;
     let v1 = v_center + 0.5 * bank_len;
-    let front_u = wall_u + inward * 1.02;
+    let front_u = wall_u + inward * 1.02 * depth_scale;
     let base_top = floor_y + 0.92;
-    let tower_front = wall_u + inward * 0.62;
+    let tower_front = wall_u + inward * 0.62 * depth_scale;
     let (u_min, u_max) = if wall_u <= front_u { (wall_u, front_u) } else { (front_u, wall_u) };
     closure_box(out, seed, frame, u_min, u_max, v0, v1, floor_y, base_top, mat_rib, 17, 0.0);
     // Front kick/control panels on the cabinet face.
@@ -6647,7 +6667,7 @@ fn closure_console_bank(
     // Sloped control deck from the front edge up to the pylon face, closed
     // as a solid wedge over the cabinet (no floating thin slab).
     let u_back = tower_front + inward * 0.02;
-    let u_front = wall_u + inward * 1.06;
+    let u_front = wall_u + inward * 1.06 * depth_scale;
     let y_back = floor_y + 1.50;
     let y_front = floor_y + 1.06;
     let deck = [
@@ -9805,6 +9825,149 @@ fn emit_portal_geometry(
     }
 }
 
+/// Choose at most one floor feature per wall side for console-bank dressing.
+/// Repeated observed floor features in one region (e.g. the same obstacle
+/// sampled twice) must not stamp overlapping console decks into each other;
+/// the heaviest feature on each side owns the site.
+fn console_bank_features_by_side<'a>(
+    features: &[&'a SeedFeature],
+    bank_side: f32,
+) -> Vec<(f32, &'a SeedFeature)> {
+    let mut chosen: [Option<(f32, &'a SeedFeature)>; 2] = [None, None];
+    for feature in features {
+        let side = if feature.anchor[0].abs() > 0.05 {
+            feature.anchor[0].signum()
+        } else {
+            bank_side
+        };
+        let slot = if side > 0.0 { 1 } else { 0 };
+        let replace = match chosen[slot] {
+            None => true,
+            Some((_, best)) => feature.weight > best.weight,
+        };
+        if replace {
+            chosen[slot] = Some((side, *feature));
+        }
+    }
+    let mut out = Vec::new();
+    for entry in chosen.into_iter().flatten() {
+        out.push(entry);
+    }
+    out
+}
+
+/// Maximum inward depth for a console bank against its wall. A bank whose
+/// longitudinal span meets a structural column is clamped to the wall/column
+/// clearance; if the clearance cannot fit a solid cabinet the site is skipped
+/// instead of clipping the column.
+fn console_bank_depth_limit(
+    wall_u: f32,
+    inward: f32,
+    column_u: f32,
+    column_radius: f32,
+    v0: f32,
+    v1: f32,
+    column_v: f32,
+    free_columns: bool,
+) -> Option<f32> {
+    if !free_columns {
+        return Some(1.06);
+    }
+    let clearance = if inward < 0.0 {
+        wall_u - (column_u + column_radius)
+    } else {
+        (column_u - column_radius) - wall_u
+    };
+    let meets_column = v0 <= column_v + column_radius + 0.06
+        && v1 >= column_v - column_radius - 0.06;
+    if meets_column {
+        let available = clearance - 0.04;
+        (available >= 0.25).then_some(available.min(1.06))
+    } else {
+        // The column is outside the bank's longitudinal span, so the bank can
+        // use the full depth without touching it.
+        Some(1.06)
+    }
+}
+
+/// Portal openings on a node's side walls, as (side, v0, v1) spans. Console
+/// banks on a u wall must clear these so a doorway is never sealed by a pylon.
+fn console_bank_portal_spans(
+    plan: &RegionComplexPlan,
+    portal_builds: &[Option<PortalBuild>],
+    node_index: usize,
+    node: &RegionComplexNode,
+) -> Vec<(f32, f32, f32)> {
+    let mut spans = Vec::new();
+    for edge in &plan.edges {
+        if edge.a != node_index && edge.b != node_index {
+            continue;
+        }
+        let Some(portal) = portal_builds.get(edge.id).copied().flatten() else {
+            continue;
+        };
+        if portal.axis != 0 {
+            continue;
+        }
+        let side = if portal.boundary >= node.u_center {
+            1.0
+        } else {
+            -1.0
+        };
+        spans.push((side, portal.o0, portal.o1));
+    }
+    spans
+}
+
+/// Fit a console bank of `bank_len` near `desired_v` in the free wall intervals
+/// left by portal openings on the same side. Returns the shifted center and
+/// possibly shortened length, or None when no clear span can hold a cabinet.
+fn console_bank_site_with_portals(
+    f0: f32,
+    f1: f32,
+    desired_v: f32,
+    bank_len: f32,
+    side: f32,
+    portal_spans: &[(f32, f32, f32)],
+) -> Option<(f32, f32)> {
+    let mut free = vec![(f0 + 0.20, f1 - 0.20)];
+    for &(portal_side, o0, o1) in portal_spans {
+        if portal_side * side < 0.0 {
+            continue;
+        }
+        let cut0 = o0 - 0.25;
+        let cut1 = o1 + 0.25;
+        let mut next = Vec::new();
+        for (lo, hi) in free {
+            if cut1 <= lo || cut0 >= hi {
+                next.push((lo, hi));
+                continue;
+            }
+            if cut0 > lo {
+                next.push((lo, cut0));
+            }
+            if cut1 < hi {
+                next.push((cut1, hi));
+            }
+        }
+        free = next;
+    }
+    let mut best: Option<(f32, f32, f32)> = None;
+    for (lo, hi) in free {
+        let span = hi - lo;
+        if span < 1.10 {
+            continue;
+        }
+        let len = bank_len.min(span);
+        let center = desired_v.clamp(lo + 0.5 * len, hi - 0.5 * len);
+        let distance = (center - desired_v).abs();
+        if best.is_none_or(|(best_distance, _, _)| distance < best_distance) {
+            best = Some((distance, center, len));
+        }
+    }
+    best.map(|(_, center, len)| (center, len))
+}
+
 fn inferred_surface_closure(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -9873,7 +10036,7 @@ fn inferred_surface_closure_impl(
     }
 
     let mut emitted_features = 0usize;
-    for node in &plan.nodes {
+    for (node_index, node) in plan.nodes.iter().enumerate() {
         let theme = SeedRoom {
             wall: node.wall,
             accent: node.accent,
@@ -10028,15 +10191,10 @@ fn inferred_surface_closure_impl(
                 let bank_len = max_bank_len(None);
                 vec![(v_mid, bank_len, bank_side, theme.accent, k * 97 + 3)]
             } else {
-                floor_features
-                    .iter()
+                console_bank_features_by_side(&floor_features, bank_side)
+                    .into_iter()
                     .enumerate()
-                    .map(|(slot, f)| {
-                        let side = if f.anchor[0].abs() > 0.05 {
-                            f.anchor[0].signum()
-                        } else {
-                            bank_side
-                        };
+                    .map(|(slot, (side, f))| {
                         let bank_len = max_bank_len(Some(f));
                         let v = bank_v_for(f, bank_len);
                         let accent = if (f.material as usize) < seed.materials.len() {
@@ -10048,10 +10206,35 @@ fn inferred_surface_closure_impl(
                     })
                     .collect()
             };
+            let portal_spans =
+                console_bank_portal_spans(&plan, &portal_builds, node_index, node);
             for (bank_v, bank_len, side, accent_mat, ordinal) in bank_sites {
+                let Some((bank_v, bank_len)) = console_bank_site_with_portals(
+                    f0,
+                    f1,
+                    bank_v,
+                    bank_len,
+                    side,
+                    &portal_spans,
+                ) else {
+                    continue;
+                };
                 let bank_inward = -side;
-                let pylon_center_u = if side > 0.0 { column_u_r } else { column_u_l };
-                let bank_wall_u = pylon_center_u - bank_inward * 0.15;
+                let bank_wall_u = if side > 0.0 { u_hi } else { u_lo };
+                let column_u = if side > 0.0 { column_u_r } else { column_u_l };
+                let Some(depth_limit) = console_bank_depth_limit(
+                    bank_wall_u,
+                    bank_inward,
+                    column_u,
+                    column_radius,
+                    bank_v - bank_len * 0.5,
+                    bank_v + bank_len * 0.5,
+                    v_mid,
+                    free_columns,
+                ) else {
+                    continue;
+                };
+                let depth_scale = (depth_limit / 1.06).clamp(0.22, 1.0);
                 closure_console_bank(
                     &mut out,
                     seed,
@@ -10065,6 +10248,7 @@ fn inferred_surface_closure_impl(
                     rib_material,
                     accent_mat,
                     ordinal,
+                    depth_scale,
                 );
             }
         }
@@ -10277,7 +10461,16 @@ fn inferred_surface_closure_impl(
                 );
             }
         }
-        if !room_observed_luminaire {
+        // An observed ceiling luminaire only suppresses the inferred lamp when
+        // that fixture can actually be projected; in an open-sky stone chamber
+        // it is skipped, and suppressing inferred light too leaves the room
+        // black.
+        let observed_luminaire_projected = node.features.iter().any(|&index| {
+            seed.features.get(index).is_some_and(|feature| {
+                feature_is_luminaire(feature) && (feature.support != 2 || has_ceiling)
+            })
+        });
+        if !(room_observed_luminaire && observed_luminaire_projected) {
             let lamp_half_w = (room_len * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.14, 0.34);
             let lamp_half_h = (room_h * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.14, 0.34);
             let lamp_y = floor_y + room_h * 0.58;
@@ -10786,6 +10979,77 @@ fn node_floor(plan: &RegionComplexPlan, id: usize) -> f32 {
     plan.nodes.get(id).map(|node| node.floor_y).unwrap_or(0.0)
 }
 
+/// A detour point around a panel chamber's structural column when the straight
+/// center-to-portal line would pass through it. Returns a global (u, v) point
+/// on the clear side of the nearest column, or None when the line is clear.
+fn route_column_detour(
+    node: &RegionComplexNode,
+    target_u: f32,
+    target_v: f32,
+) -> Option<(f32, f32)> {
+    if node.material_form != crate::observed_level::MATERIAL_FORM_PANEL
+        || node.half_width < 1.4
+    {
+        return None;
+    }
+    let hw = node.half_width;
+    let inset = (hw * 0.52)
+        .max(0.75)
+        .min((hw - 0.85).max(0.75));
+    let radius = (hw * 0.095).clamp(0.34, 0.54);
+    let center = (node.u_center, node.v_mid);
+    let target = (target_u, target_v);
+    let segment_distance = |a: (f32, f32), b: (f32, f32), p: (f32, f32)| -> f32 {
+        let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+        let len2 = dx * dx + dy * dy;
+        if len2 < 1.0e-8 {
+            return (p.0 - a.0).hypot(p.1 - a.1);
+        }
+        let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / len2).clamp(0.0, 1.0);
+        (a.0 + dx * t - p.0).hypot(a.1 + dy * t - p.1)
+    };
+    let columns = [
+        (node.u_center - inset, node.v_mid),
+        (node.u_center + inset, node.v_mid),
+    ];
+    let nearest = columns
+        .iter()
+        .copied()
+        .min_by(|a, b| {
+            segment_distance(center, target, *a)
+                .total_cmp(&segment_distance(center, target, *b))
+        })?;
+    let straight_clearance = segment_distance(center, target, nearest);
+    if straight_clearance >= radius + 0.55 {
+        return None;
+    }
+    let clear = radius + 0.85;
+    let lo = node.v0 + 0.35;
+    let hi = node.v1 - 0.35;
+    let mut best: Option<(f32, (f32, f32))> = None;
+    for sign in [-1.0f32, 1.0] {
+        let detour_v = (node.v_mid + sign * clear).clamp(lo, hi);
+        if (detour_v - node.v_mid).abs() < radius + 0.50 {
+            continue;
+        }
+        let detour = (nearest.0, detour_v);
+        let clearance = columns
+            .iter()
+            .map(|&column| {
+                segment_distance(center, detour, column)
+                    .min(segment_distance(detour, target, column))
+            })
+            .fold(f32::INFINITY, f32::min);
+        if clearance < radius + 0.38 {
+            continue;
+        }
+        if best.is_none_or(|(best_clearance, _)| clearance > best_clearance) {
+            best = Some((clearance, detour));
+        }
+    }
+    best.map(|(_, point)| point)
+}
+
 /// Continuous floor-following walk path through the region graph: room
 /// centers connected through their physical portals, including stair/ramp
 /// waypoints where contact level deltas are measured. Pure and deterministic;
@@ -10833,14 +11097,31 @@ pub fn route_walk_path(
         let Some(to_node) = plan.nodes.get(to.node) else {
             continue;
         };
+        let from_node = plan.nodes.get(from.node);
         if edge.physical
             && let Some(portal) = portal_builds.get(edge.id).copied().flatten()
         {
-            let portal_pos = if portal.axis == 1 {
-                closure_wp(&frame, 0.5 * (portal.o0 + portal.o1), portal.boundary, portal.max_floor)
+            let (portal_u, portal_v) = if portal.axis == 1 {
+                (0.5 * (portal.o0 + portal.o1), portal.boundary)
             } else {
-                closure_wp(&frame, portal.boundary, 0.5 * (portal.o0 + portal.o1), portal.max_floor)
+                (portal.boundary, 0.5 * (portal.o0 + portal.o1))
             };
+            let portal_pos = if portal.axis == 1 {
+                closure_wp(&frame, portal_u, portal_v, portal.max_floor)
+            } else {
+                closure_wp(&frame, portal_u, portal_v, portal.max_floor)
+            };
+            if let Some(node) = from_node
+                && let Some((detour_u, detour_v)) = route_column_detour(node, portal_u, portal_v)
+            {
+                waypoints.push(RouteWalkWaypoint {
+                    node: node.id,
+                    region: node.region,
+                    position: closure_wp(&frame, detour_u, detour_v, node.floor_y),
+                    floor_y: node.floor_y,
+                    via_edge: Some(edge.id),
+                });
+            }
             let portal_node = if from.node == edge.a { edge.b } else { edge.a };
             let portal_waypoint = RouteWalkWaypoint {
                 node: portal_node,
@@ -10953,6 +11234,26 @@ pub fn route_walk_path(
                 via_edge: Some(edge_id),
             });
             continue;
+        }
+        if edge.physical
+            && let Some(portal) = portal_builds.get(edge.id).copied().flatten()
+        {
+            let (portal_u, portal_v) = if portal.axis == 1 {
+                (0.5 * (portal.o0 + portal.o1), portal.boundary)
+            } else {
+                (portal.boundary, 0.5 * (portal.o0 + portal.o1))
+            };
+            if let Some((detour_u, detour_v)) =
+                route_column_detour(to_node, portal_u, portal_v)
+            {
+                waypoints.push(RouteWalkWaypoint {
+                    node: to_node.id,
+                    region: to_node.region,
+                    position: closure_wp(&frame, detour_u, detour_v, to_node.floor_y),
+                    floor_y: to_node.floor_y,
+                    via_edge: Some(edge_id),
+                });
+            }
         }
         waypoints.push(RouteWalkWaypoint {
             node: to_node.id,
@@ -16607,6 +16908,75 @@ mod tests {
         assert_eq!(red.form, blue.form);
         assert_eq!(red.roughness, blue.roughness);
         assert_eq!(red.form_scale, blue.form_scale);
+    }
+
+    #[test]
+    fn console_banks_choose_one_per_side_and_clamp_to_column_clearance() {
+        use crate::implicate::SeedFeature;
+        use crate::provenance::ProvenanceRecord;
+        let feature = |anchor: [f32; 2], weight: f32| SeedFeature {
+            room: 0,
+            support: 0,
+            material: 0,
+            anchor,
+            half_extent: [0.08, 0.08],
+            emission: 0.0,
+            weight,
+            provenance: ProvenanceRecord::inferred_closure(1),
+        };
+        let features = [
+            feature([-0.20, 0.50], 0.40),
+            feature([-0.30, 0.60], 0.90),
+            feature([0.30, 0.50], 0.50),
+        ];
+        let refs: Vec<&SeedFeature> = features.iter().collect();
+        let chosen = console_bank_features_by_side(&refs, 1.0);
+        assert_eq!(chosen.len(), 2, "one bank per wall side");
+        assert_eq!(chosen[0].0, -1.0);
+        assert!((chosen[0].1.weight - 0.90).abs() < 1.0e-6);
+        assert_eq!(chosen[1].0, 1.0);
+        assert!((chosen[1].1.weight - 0.50).abs() < 1.0e-6);
+
+        assert_eq!(
+            console_bank_depth_limit(4.0, -1.0, 2.08, 0.40, 3.0, 5.0, 4.0, true),
+            Some(1.06),
+            "a wide wall gap carries the full console depth"
+        );
+        let limited =
+            console_bank_depth_limit(2.33, -1.0, 1.21, 0.34, 1.4, 3.8, 2.6, true)
+                .expect("clearance fits a solid cabinet");
+        assert!((limited - 0.74).abs() < 1.0e-5, "column clearance {limited}");
+        assert_eq!(
+            console_bank_depth_limit(1.0, -1.0, 0.5, 0.4, 0.0, 2.0, 1.0, true),
+            None,
+            "a bank that would clip the column is omitted"
+        );
+        assert_eq!(
+            console_bank_depth_limit(2.33, -1.0, 1.21, 0.34, 3.0, 4.2, 1.0, true),
+            Some(1.06),
+            "a bank clear of the column in v keeps full depth"
+        );
+        assert_eq!(
+            console_bank_depth_limit(1.0, -1.0, 0.5, 0.4, 0.0, 2.0, 1.0, false),
+            Some(1.06)
+        );
+
+        // A doorway on the same wall shifts the bank into the clear span and
+        // never leaves it overlapping the portal.
+        let spans = [(1.0f32, 4.0f32, 6.0f32)];
+        let (center, len) = console_bank_site_with_portals(0.0, 10.0, 5.0, 2.4, 1.0, &spans)
+            .expect("clear span fits the bank");
+        assert!(
+            center + 0.5 * len <= 4.0 - 0.24 || center - 0.5 * len >= 6.0 + 0.24,
+            "bank {center} +- {len} overlaps portal"
+        );
+        assert!((len - 2.4).abs() < 1.0e-5);
+        // A portal spanning the only wall leaves no room for a bank.
+        let blocked = [(1.0f32, 1.0f32, 9.0f32)];
+        assert!(console_bank_site_with_portals(0.0, 10.0, 5.0, 2.4, 1.0, &blocked).is_none());
+        // An opposite-side portal does not constrain this bank.
+        let other = [(-1.0f32, 1.0f32, 9.0f32)];
+        assert!(console_bank_site_with_portals(0.0, 10.0, 5.0, 2.4, 1.0, &other).is_some());
     }
 
     #[test]

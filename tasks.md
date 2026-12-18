@@ -29,7 +29,7 @@
   `0.0000`; observed counterfactuals/door/cloth unavailable); ontology sweep
   red `166` witnesses; `demo3d` fixture pattern regression fixed (brick/
   bullseye/wood patterns restored, baseline clean); truth ledger `open`
-  movement `780b99434a37…`.
+  movement `53a26cb560b1…` (updated after accepted-limit removal).
 - **Performance profile (2026-12-17):** static `--play` reuses the bundle
   `holon` pack instead of re-unfolding (`unfold_brick` was `60.49 s` of
   `65.84 s` Q2 startup): Q2 one-pose `65.84 s -> 4.84 s` with `0 px` diff;
@@ -40,8 +40,26 @@
   `466.2 s -> 180.74 s` cold-mixed run; wolf cache hit `15.43 s -> 0.014 s`
   byte-identical. Warmup kept (0 vs 48/90 changes `147k`/`204k` px).
 - **All 11 standard gates pass**; crate tests:
-  `rheo-dzog` 538, `rheo-dzog-render` 275, `dzog-play` 167, `rheo-bundle` 12;
-  `demo3d --fixture` pass (pattern-restored baseline clean).
+  `rheo-dzog` 541, `rheo-dzog-render` 277, `dzog-play` 167, `dzog-seed` 50,
+  `rheo-bundle` 12; `demo3d --fixture` pass (p95 10.42 ms, 0 px base/stream
+  delta); `gpu_cascade_parity` pass (`mean_abs 0.000879`, `max_abs 0.015625`).
+- **Q2 generated-chamber visual closure (2026-12-17):** console dressing emits
+  one bank per wall side, clears portal spans, clamps depth at column
+  clearance and skips narrow sites; route walk paths add column-detour
+  waypoints and the route-fallback camera uses the cinematic look-ahead damped
+  heading law (max yaw rate `1.15 rad/s`). Feature carriers refine measured
+  extent at most `1.25x`, clamp half-extent `0.32 m` (wall thickness
+  `<=0.06 m`, floor/ceiling `<=0.18 m`), keep wall fixtures plumb and only
+  rotate floor/ceiling features in-plane; an observed ceiling luminaire only
+  suppresses inferred room light when actually projected (open-sky chambers
+  stay lit). Clip `out/1330_q2_holon_free_6s.mp4` (`4e148ce0023d…`, 144 frames,
+  AV1 Main/AAC 1280x720 24 fps, luma 23.89–68.22, delta mean 10.66 p95 17.14
+  max 20.81, clip 0%); bundle
+  `/mnt/storage/opencode/world_build/q2_console/unfolded.lvl`
+  (`79a7f795cda0…`, 128011 regions, 3515 forms, 62 feature quads). Rheo review:
+  giant diamond wall panels gone, wall fixtures wall-aligned and compact,
+  region 1 lit; residual advisory defects: hard-edged wall shadow/radiance
+  patches, column-base bright tiles, brief wall close-ups.
 - Final f8 canonical rebuilds: Q2 unfolded `5a853ca91e3e…` / world
   `4848ead96f2c…` / clip `f0f6e955bd2e…`; Wolf `ca3539550d8b…` /
   `fcca20b65d0a…` / `9709b730b79c…`; 2D holdout `11b264ed4a67…` /
