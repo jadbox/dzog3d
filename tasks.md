@@ -530,13 +530,24 @@ contact sign, seam, memory and controls.
       same-palette/far-place -> 2 regions + measured motor and
       different-palette/same-place -> 1 region. Observed-level tests 24 pass;
       `rheo-dzog` 554 tests pass (10.07 s).
-    - Remaining X5 (open): feed one observer pose/depth/mask stream across the
-      whole video (replace disjoint scan/evidence frame inputs), remove the
-      no-pose appearance fallback for planar/film captures, derive spatial
-      portals/dihedral/level relations and material p-set sharing, gate
-      Q2+Wolf+Raptor 2D+film with palette-place controls by frozen margins,
-      and keep Q2 RTX/Wolf3D/Doom 2 as the priority demo set (no Doom 2 bundle
-      is present under /mnt/storage/opencode yet).
+    - Structural planar fallback + unified observer stream: removed the
+      coarse palette histogram / k-means room path. Planar/film frames without
+      poses now segment into palette-invariant structural places from an 8x8
+      spatial edge-orientation layout (`PLACE_STRUCTURE_TOLERANCE = 0.01`);
+      `dzog-gen` feeds one unified observer stream (evidence frames + masks +
+      pose/depth) when poses exist, with scan frames only as the no-pose
+      fallback. Spatial place assignment, feature lifting and contact motors
+      now operate on the same frame set. Evidence: `observed_level` 24 tests
+      pass (palette-only variants collapse to one place; structural forms stay
+      distinct); `rheo-dzog` 554 pass 9.62 s; `dzog-play` 172 pass 8.58 s;
+      Raptor 2D `dzog-gen --observe-rooms` now **3 room themes / 14 materials**
+      (structural no-pose fallback).
+    - Remaining X5 (open): spatially derive portals/dihedral/level relations
+      across all world shapes, share/dedup material p-sets across places,
+      validate actor/observer separation on the unified stream, add X5 gate +
+      palette-place controls on Q2, Wolf, Raptor 2D and film (film fixture not
+      present; Doom 2 bundle not present), then run full gates. Keep Q2
+      RTX/Wolf3D/Doom 2 as priority demos.
 - [ ] **X6 — Showcase closure.**
   6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
   Rheo visual review + whitepaper/ledger update. Targets: exact-start error at

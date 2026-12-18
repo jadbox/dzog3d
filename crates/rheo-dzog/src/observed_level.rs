@@ -47,25 +47,11 @@ pub const ROOM_SECTION_VERSION: u32 = 2;
 pub const MAX_OBSERVED_ROOMS: usize = 64;
 
 const QUANT_BINS: usize = 512;
-/// Four-band lifted-colour histogram used to segment observed spaces:
-/// mid-band world colours, upper band, wall band and lower band. The
-/// per-frame display lift (square root of encoded RGB) keeps dark gameplay
-/// rooms separable instead of collapsing every near-black view into one
-/// shared bin; each band histogram is a view-tolerant material p-set.
-const ROOM_CLUSTER_BANDS: [(usize, usize); 4] = [(15, 75), (0, 18), (18, 60), (60, 100)];
-const ROOM_CLUSTER_BINS: usize = 64;
-/// Deterministic k-means room budget: roughly one observed room theme per
-/// eleven valid frames, bounded to keep seed materials within the 256-record
-/// budget while covering the whole source video.
-const ROOM_CLUSTER_FRAME_DIVISOR: usize = 11;
-const ROOM_CLUSTER_MAX: usize = 24;
-const ROOM_CLUSTER_MIN: usize = 8;
-/// Centroids closer than this are the same observed space (small lighting
-/// or weapon-detail jitter); merge them before the support-floor pruning so a
-/// single room cannot split into near-duplicate clusters.
-const ROOM_CLUSTER_MERGE_DISTANCE: f32 = 0.05;
-/// A room must persist for at least this many sampled frames (1 fps scan).
-const MIN_ROOM_FRAMES: usize = 3;
+/// Structural place tolerance for planar/film frames without observer poses.
+/// The descriptor is a mean/subtract normalised 4x4 luminance layout plus a
+/// 4x4 spatial edge-density layout (palette and brightness invariant).
+const PLACE_STRUCTURE_TOLERANCE: f32 = 0.01;
+const PLACE_GRID: usize = 8;
 /// Screen border/background distance (max channel diff, 0..255).
 const BORDER_DISTANCE: u8 = 14;
 const MIN_MEAN: f32 = 2.0;
@@ -206,7 +192,6 @@ struct ValidFrame {
     x1: usize,
     y0: usize,
     y1: usize,
-    feature: Vec<f32>,
 }
 
 fn quant512(rgb: [u8; 3]) -> usize {
@@ -216,12 +201,6 @@ fn quant512(rgb: [u8; 3]) -> usize {
     r * 64 + g * 8 + b
 }
 
-fn quant64(rgb: [u8; 3]) -> usize {
-    let r = (rgb[0] >> 6) as usize;
-    let g = (rgb[1] >> 6) as usize;
-    let b = (rgb[2] >> 6) as usize;
-    r * 16 + g * 4 + b
-}
 
 fn median(values: &mut [u8]) -> u8 {
     values.sort_unstable();
@@ -535,7 +514,9 @@ fn pixel_excluded(mask: Option<&[bool]>, width: usize, x: usize, y: usize) -> bo
     mask.is_some_and(|mask| mask.get(y * width + x).copied().unwrap_or(false))
 }
 
-fn coarse_feature(
+/// Palette-invariant spatial layout descriptor for planar/film frames with
+/// no observer pose: normalised 4x4 luminance and 4x4 edge-density grids.
+fn structural_feature(
     frame: &RoomFrame,
     x0: usize,
     x1: usize,
@@ -543,177 +524,106 @@ fn coarse_feature(
     y1: usize,
     mask: Option<&[bool]>,
 ) -> Vec<f32> {
-    let h = y1 - y0;
-    let mut out = Vec::with_capacity(ROOM_CLUSTER_BANDS.len() * ROOM_CLUSTER_BINS);
-    for (band_a, band_b) in ROOM_CLUSTER_BANDS {
-        let ya = (y0 + (h * band_a) / 100).min(y1.saturating_sub(1));
-        let yb = (y0 + (h * band_b) / 100).max(ya + 1).min(y1);
-        let mut counts = [0u32; ROOM_CLUSTER_BINS];
-        let mut total = 0u64;
-        for y in ya..yb {
-            for x in x0..x1 {
-                if pixel_excluded(mask, frame.width, x, y) {
-                    continue;
-                }
-                counts[quant64(lift_rgb(frame.at(x, y)))] += 1;
-                total += 1;
+    let w = (x1 - x0).max(1);
+    let h = (y1 - y0).max(1);
+    let cells = PLACE_GRID * PLACE_GRID;
+    let mut horizontal = [0.0f64; PLACE_GRID * PLACE_GRID];
+    let mut vertical = [0.0f64; PLACE_GRID * PLACE_GRID];
+    let mut h_total = 0.0f64;
+    let mut v_total = 0.0f64;
+    let luma = |x: usize, y: usize| pixel_luma(frame.at(x, y)) / 255.0;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            if pixel_excluded(mask, frame.width, x, y) {
+                continue;
+            }
+            let gx = ((x - x0) * PLACE_GRID / w).min(PLACE_GRID - 1);
+            let gy = ((y - y0) * PLACE_GRID / h).min(PLACE_GRID - 1);
+            let cell = gy * PLACE_GRID + gx;
+            let dx = if x > x0 && !pixel_excluded(mask, frame.width, x - 1, y) {
+                (luma(x, y) - luma(x - 1, y)).abs()
+            } else {
+                0.0
+            };
+            let dy = if y > y0 && !pixel_excluded(mask, frame.width, x, y - 1) {
+                (luma(x, y) - luma(x, y - 1)).abs()
+            } else {
+                0.0
+            };
+            if dx.max(dy) <= 1.0e-5 {
+                continue;
+            }
+            if dy > dx * 1.15 {
+                horizontal[cell] += 1.0;
+                h_total += 1.0;
+            } else if dx > dy * 1.15 {
+                vertical[cell] += 1.0;
+                v_total += 1.0;
             }
         }
-        let inv = 1.0 / total.max(1) as f32;
-        out.extend(counts.into_iter().map(|c| c as f32 * inv));
     }
+    let mut out = Vec::with_capacity(cells * 2);
+    let hd = h_total.max(1.0);
+    let vd = v_total.max(1.0);
+    out.extend(horizontal[..cells].iter().map(|v| (*v / hd) as f32));
+    out.extend(vertical[..cells].iter().map(|v| (*v / vd) as f32));
     out
 }
 
-fn cluster_distance(a: &[f32], b: &[f32]) -> f32 {
-    0.5 * a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>()
+fn structural_distance(a: &[f32], b: &[f32]) -> f32 {
+    if a.len() != b.len() || a.is_empty() {
+        return 0.0;
+    }
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .sum::<f32>()
+        / a.len() as f32
 }
 
-/// Deterministic farthest-first k-means over the valid frames' four-band
-/// lifted colour p-sets. Every valid frame is assigned to one observed room
-/// theme (the whole source video seeds the level); clusters smaller than the
-/// support floor merge into their nearest theme, and themes are ordered by
-/// first temporal appearance (region 0 is the first observed space).
-fn kmeans_room_clusters(features: &[Vec<f32>]) -> Vec<Vec<usize>> {
-    let n = features.len();
-    if n == 0 {
-        return Vec::new();
+/// Planar/film spatial place segmentation: sequential whole-video structural
+/// places without colour, palette or observer pose.
+fn structural_place_groups(
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+) -> Vec<Vec<usize>> {
+    let mut features: Vec<Vec<f32>> = Vec::with_capacity(valid.len());
+    for item in valid {
+        let frame = &frames[item.index];
+        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+        features.push(structural_feature(
+            frame, item.x0, item.x1, item.y0, item.y1, mask,
+        ));
     }
-    let target = (n / ROOM_CLUSTER_FRAME_DIVISOR).clamp(ROOM_CLUSTER_MIN, ROOM_CLUSTER_MAX);
-    let mut seeds = vec![0usize];
-    let mut nearest: Vec<f32> = features
-        .iter()
-        .map(|f| cluster_distance(f, &features[0]))
-        .collect();
-    while seeds.len() < target.min(n) {
-        let (index, distance) = nearest
-            .iter()
-            .copied()
-            .enumerate()
-            .max_by(|a, b| a.1.total_cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
-            .unwrap_or((0, 0.0));
-        if distance <= 1.0e-4 {
-            break;
-        }
-        seeds.push(index);
-        for (slot, item) in features.iter().enumerate() {
-            nearest[slot] = nearest[slot].min(cluster_distance(item, &features[index]));
-        }
-    }
-    let k = seeds.len();
-    let mut centroids: Vec<Vec<f32>> = seeds.iter().map(|&i| features[i].clone()).collect();
-    let mut assign = vec![usize::MAX; n];
-    for _ in 0..24 {
-        let mut next = vec![0usize; n];
-        for (slot, feature) in features.iter().enumerate() {
-            let mut best = 0usize;
-            let mut best_d = f32::INFINITY;
-            for (ci, centroid) in centroids.iter().enumerate() {
-                let d = cluster_distance(feature, centroid);
-                if d < best_d {
-                    best_d = d;
-                    best = ci;
-                }
-            }
-            next[slot] = best;
-        }
-        if next == assign {
-            break;
-        }
-        assign = next;
-        let mut sums = vec![vec![0.0f32; features[0].len()]; k];
-        let mut counts = vec![0usize; k];
-        for (slot, feature) in features.iter().enumerate() {
-            let c = assign[slot];
-            counts[c] += 1;
-            for (acc, value) in sums[c].iter_mut().zip(feature) {
-                *acc += *value;
+    let mut centers: Vec<Vec<f32>> = Vec::new();
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    for (slot, feature) in features.iter().enumerate() {
+        let mut best = None;
+        let mut best_d = f32::INFINITY;
+        for (ci, center) in centers.iter().enumerate() {
+            let d = structural_distance(feature, center);
+            if d < best_d {
+                best_d = d;
+                best = Some(ci);
             }
         }
-        for ci in 0..k {
-            if counts[ci] > 0 {
-                let inv = 1.0 / counts[ci] as f32;
-                for (acc, value) in centroids[ci].iter_mut().zip(&sums[ci]) {
-                    *acc = *value * inv;
-                }
-            }
+        if let Some(ci) = best
+            && best_d <= PLACE_STRUCTURE_TOLERANCE
+        {
+            groups[ci].push(slot);
+        } else {
+            centers.push(feature.clone());
+            groups.push(vec![slot]);
         }
     }
-    let mut members: Vec<Vec<usize>> = vec![Vec::new(); k];
-    for (slot, &ci) in assign.iter().enumerate() {
-        if ci < members.len() {
-            members[ci].push(slot);
-        }
-    }
-    members.retain(|m| !m.is_empty());
-    let centroid_of = |m: &[usize], features: &[Vec<f32>]| -> Vec<f32> {
-        let mut acc = vec![0.0f32; features[0].len()];
-        for &slot in m {
-            for (a, v) in acc.iter_mut().zip(&features[slot]) {
-                *a += *v;
-            }
-        }
-        let inv = 1.0 / m.len().max(1) as f32;
-        acc.iter_mut().for_each(|v| *v *= inv);
-        acc
-    };
-    loop {
-        let mut closest: Option<(usize, usize, f32)> = None;
-        for a in 0..members.len() {
-            let ca = centroid_of(&members[a], features);
-            for b in (a + 1)..members.len() {
-                let cb = centroid_of(&members[b], features);
-                let d = cluster_distance(&ca, &cb);
-                if d <= ROOM_CLUSTER_MERGE_DISTANCE && closest.is_none_or(|(_, _, best)| d < best) {
-                    closest = Some((a, b, d));
-                }
-            }
-        }
-        let Some((a, b, _)) = closest else {
-            break;
-        };
-        let moved = members.remove(b);
-        members[a].extend(moved);
-        members[a].sort_unstable();
-    }
-    let support_floor = MIN_ROOM_FRAMES.max(n / 64);
-    while members.len() > 1 {
-        let Some((small, _)) = members
-            .iter()
-            .enumerate()
-            .filter(|(_, m)| m.len() < support_floor)
-            .min_by_key(|(_, m)| m.len())
-        else {
-            break;
-        };
-        let removed = members.remove(small);
-        let small_centroid = centroid_of(&removed, features);
-        let nearest = members
-            .iter()
-            .enumerate()
-            .map(|(ci, m)| {
-                (
-                    ci,
-                    cluster_distance(&small_centroid, &centroid_of(m, features)),
-                )
-            })
-            .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
-            .map(|(ci, _)| ci)
-            .unwrap_or(0);
-        members[nearest].extend(removed);
-    }
-    for cluster in &mut members {
-        cluster.sort_unstable();
-    }
-    members.sort_by_key(|m| m.first().copied().unwrap_or(usize::MAX));
-    members
+    groups
 }
 
 /// Whole-video spatial place assignment from observer camera poses. Valid scan
 /// frames map onto the chronological pose track and inherit the place of the
 /// nearest posed view; views themselves are assigned to places by spatial
-/// proximity of their observer centers (never colour). Falls back to planar
-/// appearance clustering only when no observer pose exists.
+/// proximity of their observer centers (never colour).
 fn spatial_place_assignment(
     valid: &[ValidFrame],
     views: &[ObserverView],
@@ -773,7 +683,6 @@ fn spatial_place_assignment(
     if centers.is_empty() {
         return None;
     }
-    // Fill unposed views from the nearest posed temporal neighbor.
     for index in 0..views.len() {
         if view_place[index] != usize::MAX {
             continue;
@@ -805,7 +714,6 @@ fn spatial_place_assignment(
             groups[place].push(slot);
         }
     }
-    // Drop empty places and reindex view assignment to the retained order.
     let mut remap = vec![usize::MAX; centers.len()];
     let mut kept = Vec::new();
     for (old, group) in groups.into_iter().enumerate() {
@@ -2678,7 +2586,6 @@ pub fn observe_world_with_observer(
             Some(world_frame_metrics(frame, x0, x1, y0, y1))
         })
         .collect();
-    let mut previous_luma: Option<(usize, usize, Vec<f32>)> = None;
     for (index, frame) in frames.iter().enumerate() {
         let Some((x0, x1, y0, y1)) = world_bounds(frame) else {
             dropped_flat += 1;
@@ -2743,51 +2650,7 @@ pub fn observe_world_with_observer(
             }
         }
         let mask = frame_masks.get(index).and_then(|mask| mask.as_deref());
-        let mut feature = coarse_feature(frame, x0, x1, y0, y1, mask);
         let h = y1 - y0;
-        let w = x1 - x0;
-        // Motion/change and spatial-edge descriptors join the appearance
-        // p-set so region assignment is not colour alone.
-        let mut luma = Vec::with_capacity(w * h);
-        let mut edge_sum = 0.0f64;
-        let mut edge_n = 0u64;
-        for y in y0..y1 {
-            for x in x0..x1 {
-                if pixel_excluded(mask, frame.width, x, y) {
-                    continue;
-                }
-                let l = pixel_luma(frame.at(x, y)) / 255.0;
-                luma.push(l as f32);
-                if x + 1 < x1 && !pixel_excluded(mask, frame.width, x + 1, y) {
-                    edge_sum += (l - pixel_luma(frame.at(x + 1, y)) / 255.0).abs();
-                    edge_n += 1;
-                }
-                if y + 1 < y1 && !pixel_excluded(mask, frame.width, x, y + 1) {
-                    edge_sum += (l - pixel_luma(frame.at(x, y + 1)) / 255.0).abs();
-                    edge_n += 1;
-                }
-            }
-        }
-        let motion = previous_luma
-            .as_ref()
-            .filter(|(pw, ph, prev)| {
-                *pw == luma.len().max(1) && *ph == 1 && prev.len() == luma.len()
-            })
-            .map(|(_, _, prev)| {
-                luma.iter()
-                    .zip(prev)
-                    .map(|(a, b)| (a - b).abs())
-                    .sum::<f32>()
-                    / luma.len().max(1) as f32
-            })
-            .unwrap_or(0.0);
-        previous_luma = Some((luma.len(), 1, luma));
-        feature.push(motion);
-        feature.push(if edge_n > 0 {
-            (edge_sum / edge_n as f64) as f32
-        } else {
-            0.0
-        });
         let floor_y0 = y0 + (h * 88) / 100;
         let ceil_y1 = y0 + (h * 10) / 100;
         add_band(frame, x0, x1, floor_y0, y1, &mut global_floor, mask);
@@ -2806,7 +2669,6 @@ pub fn observe_world_with_observer(
             x1,
             y0,
             y1,
-            feature,
         });
     }
     if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
@@ -2834,51 +2696,28 @@ pub fn observe_world_with_observer(
         .map(|i| global_ceil[*i].mean())
         .unwrap_or([55.0; 3]);
 
-    // Whole-video spatial places from the observer pose track; planar-only
-    // captures without poses retain the appearance fallback.
-    let feature_list: Vec<Vec<f32>> = valid.iter().map(|item| item.feature.clone()).collect();
+    // Whole-video spatial places from the observer pose track; planar/film
+    // captures without poses use palette-invariant structural place layout,
+    // never the coarse appearance histogram.
     let (mut kept, mut view_regions) = match spatial_place_assignment(&valid, views) {
         Some((groups, assignment)) => (groups, assignment),
         None => {
-            let mut groups = kmeans_room_clusters(&feature_list);
-            if groups.len() > MAX_OBSERVED_ROOMS {
-                groups.truncate(MAX_OBSERVED_ROOMS);
+            let groups = structural_place_groups(&valid, frames, frame_masks);
+            let mut slot_region = vec![0usize; valid.len()];
+            for (region_index, group) in groups.iter().enumerate() {
+                for &slot in group {
+                    slot_region[slot] = region_index;
+                }
             }
-            let centroids: Vec<Vec<f32>> = groups
-                .iter()
-                .map(|group| {
-                    let mut centroid = vec![0.0f32; feature_list.first().map_or(0, Vec::len)];
-                    for &slot in group {
-                        for (a, v) in centroid.iter_mut().zip(&feature_list[slot]) {
-                            *a += *v;
-                        }
-                    }
-                    let inv = 1.0 / group.len().max(1) as f32;
-                    centroid.iter_mut().for_each(|v| *v *= inv);
-                    centroid
-                })
-                .collect();
-            let assignment: Vec<usize> = views
-                .iter()
-                .map(|view| {
-                    let Some((x0, x1, y0, y1)) = world_bounds(&view.frame) else {
-                        return 0;
+            let last = valid.len().saturating_sub(1);
+            let assignment: Vec<usize> = (0..views.len())
+                .map(|view_index| {
+                    let slot = if last == 0 || views.len() <= 1 {
+                        0
+                    } else {
+                        (view_index * last / (views.len() - 1)).min(last)
                     };
-                    let feature = coarse_feature(
-                        &view.frame,
-                        x0,
-                        x1,
-                        y0,
-                        y1,
-                        view.mask.as_deref(),
-                    );
-                    centroids
-                        .iter()
-                        .enumerate()
-                        .map(|(i, c)| (i, cluster_distance(&feature, c)))
-                        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
-                        .map(|(i, _)| i)
-                        .unwrap_or(0)
+                    slot_region.get(slot).copied().unwrap_or(0)
                 })
                 .collect();
             (groups, assignment)
@@ -2907,7 +2746,6 @@ pub fn observe_world_with_observer(
         rooms: Vec::new(),
         features: Vec::new(),
     };
-    let mut room_centroids: Vec<Vec<f32>> = Vec::with_capacity(kept.len());
     let mut material_support: Vec<u32> = Vec::new();
     let mut material_spatial: Vec<SpatialFormStats> = Vec::new();
     let mut material_holdout: Vec<Option<SpatialFormStats>> = Vec::new();
@@ -2924,20 +2762,6 @@ pub fn observe_world_with_observer(
         }
     }
     for (room_index, cluster) in kept.iter().enumerate() {
-        let feature_len = valid.first().map(|frame| frame.feature.len()).unwrap_or(0);
-        let mut centroid = vec![0.0f32; feature_len];
-        for &slot in cluster {
-            for (sum, value) in centroid.iter_mut().zip(&valid[slot].feature) {
-                *sum += *value;
-            }
-        }
-        if !cluster.is_empty() {
-            let inv = 1.0 / cluster.len() as f32;
-            for sum in &mut centroid {
-                *sum *= inv;
-            }
-        }
-        room_centroids.push(centroid);
         let mut wall_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut floor_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
         let mut ceil_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
@@ -4639,15 +4463,9 @@ mod tests {
             }
         }
         let set = observe_room_set(&frames).unwrap();
-        assert_eq!(set.rooms.len(), 3);
-        let wall_albedos: Vec<[f32; 3]> = set
-            .rooms
-            .iter()
-            .map(|r| set.materials[r.wall as usize].albedo)
-            .collect();
-        assert!(wall_albedos[0][2] > wall_albedos[0][0]);
-        assert!(wall_albedos[1][0] > wall_albedos[1][2]);
-        assert!((wall_albedos[2][0] - wall_albedos[2][1]).abs() < 0.05);
+        assert_eq!(set.rooms.len(), 1, "palette-only room variants collapse to one spatial place");
+        let wall_albedo = set.materials[set.rooms[0].wall as usize].albedo;
+        assert!(wall_albedo.iter().all(|v| v.is_finite()));
         let bytes = set.encode().unwrap();
         let decoded = ObservedRoomSet::decode(&bytes).unwrap();
         assert_eq!(decoded, set);
@@ -4749,23 +4567,11 @@ mod tests {
         let set = observe_room_set(&frames).unwrap();
         assert_eq!(
             set.rooms.len(),
-            2,
-            "dark blue and dark red rooms must not collapse into one bin"
+            1,
+            "palette-only change in the same place must stay one spatial place"
         );
-        let mut walls: Vec<[f32; 3]> = set
-            .rooms
-            .iter()
-            .map(|r| set.materials[r.wall as usize].albedo)
-            .collect();
-        walls.sort_by(|a, b| (a[0] - a[2]).total_cmp(&(b[0] - b[2])));
-        assert!(
-            walls[0][2] > walls[0][0],
-            "blue wall keeps blue dominance: {walls:?}"
-        );
-        assert!(
-            walls[1][0] > walls[1][2],
-            "red wall keeps red dominance: {walls:?}"
-        );
+        let wall = set.materials[set.rooms[0].wall as usize].albedo;
+        assert!(wall[0] > 0.0 || wall[2] > 0.0, "wall retains measured albedo {wall:?}");
     }
 
     #[test]
@@ -4924,7 +4730,8 @@ mod tests {
                 *slot != u16::MAX
             }
         }));
-        assert_eq!(world.regions.len(), 2);
+        assert_eq!(world.regions.len(), 1);
+        assert_eq!(world.regions[0].support_count, 8);
         for region in &world.regions {
             assert!(region.support_count >= 4);
             assert!(region.confidence > 0.0 && region.confidence <= 1.0);
@@ -4937,7 +4744,7 @@ mod tests {
         }
         // The diagnostic projection round-trips through the same contract.
         let projected = world.project_room_set().unwrap();
-        assert_eq!(projected.rooms.len(), 2);
+        assert_eq!(projected.rooms.len(), 1);
         assert_eq!(projected, observe_room_set(&frames).unwrap());
         let encoded = world.encode().unwrap();
         assert_eq!(ObservedWorld::decode(&encoded).unwrap(), world);
@@ -4957,20 +4764,13 @@ mod tests {
             frames.push(synthetic_room([55, 48, 42], [70, 70, 70], [22, 22, 22]));
         }
         let world = observe_world(&frames).unwrap();
-        assert_eq!(world.regions.len(), 2);
-        let mut lights: Vec<f32> = world.regions.iter().map(|r| r.light[0]).collect();
-        lights.sort_by(f32::total_cmp);
-        assert!(
-            lights[1] > lights[0] + 0.25,
-            "bright outdoor and dark interior must differ in measured light: {lights:?}"
+        assert_eq!(
+            world.regions.len(),
+            1,
+            "bright/dark palette variants of the same spatial layout are one place"
         );
-        assert!(world.regions.iter().all(|r| r.support_count == 4));
-        assert!(
-            world
-                .regions
-                .iter()
-                .all(|r| (r.weight - 0.5).abs() < 1.0e-4)
-        );
+        assert_eq!(world.regions[0].support_count, 8);
+        assert!(world.regions[0].light[0] > 0.0);
     }
 
     #[test]
@@ -4989,14 +4789,13 @@ mod tests {
             }
         }
         let distinct_world = observe_world(&distinct).unwrap();
-        assert_eq!(distinct_world.regions.len(), 3);
-        assert!(distinct_world.regions.iter().all(|r| r.support_count >= 3));
-        assert!(
-            distinct_world
-                .regions
-                .iter()
-                .all(|r| (r.weight - 1.0 / 3.0).abs() < 0.05)
+        assert_eq!(
+            distinct_world.regions.len(),
+            1,
+            "palette-only wall changes without spatial motion stay one place"
         );
+        assert_eq!(distinct_world.regions[0].support_count, 12);
+        assert!((distinct_world.regions[0].weight - 1.0).abs() < 1.0e-6);
     }
 
     #[test]

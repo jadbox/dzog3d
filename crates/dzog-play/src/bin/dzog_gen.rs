@@ -2257,18 +2257,31 @@ fn observe_video_world(
     work: &Path,
     scan_width: usize,
 ) -> Result<rheo_dzog::observed_world::ObservedWorld, String> {
-    let frames = load_video_scan_frames(video, work, scan_width)?;
-    let masks = scan_observer_masks(&frames);
     let views = load_observer_views(work);
     if !views.is_empty() {
+        // One unified observer stream: the evidence frames carry pose/depth
+        // and masks, so spatial place assignment, support lifting and feature
+        // regions read the same frame set (scan frames are only the no-pose
+        // film/2D fallback).
+        let frames: Vec<rheo_dzog::observed_level::RoomFrame> =
+            views.iter().map(|view| view.frame.clone()).collect();
+        let masks: Vec<Option<Vec<bool>>> =
+            views.iter().map(|view| view.mask.clone()).collect();
         eprintln!(
-            "dzog-gen: observer pass {} scan frames ({} masked) + {} evidence views with pose/depth",
+            "dzog-gen: unified observer pass {} evidence frames ({} masked) with pose/depth",
             frames.len(),
-            masks.iter().filter(|mask| mask.is_some()).count(),
-            views.len()
+            masks.iter().filter(|mask| mask.is_some()).count()
         );
+        return rheo_dzog::observed_level::observe_world_with_observer(&frames, &masks, &views);
     }
-    rheo_dzog::observed_level::observe_world_with_observer(&frames, &masks, &views)
+    let frames = load_video_scan_frames(video, work, scan_width)?;
+    let masks = scan_observer_masks(&frames);
+    eprintln!(
+        "dzog-gen: planar observer pass {} scan frames ({} masked), no pose/depth",
+        frames.len(),
+        masks.iter().filter(|mask| mask.is_some()).count()
+    );
+    rheo_dzog::observed_level::observe_world_with_observer(&frames, &masks, &[])
 }
 
 /// One observer pass: screen-stable HUD/overlay masks computed on the same
