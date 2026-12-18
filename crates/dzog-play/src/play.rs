@@ -8550,18 +8550,45 @@ pub(crate) fn apply_holon_support(
         pack.support_origin[2] + dims[2] as f32 * pack.support_cell,
     ];
     pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
-    // Headroom band starts above the floor plane's own support layer: the
-    // measured floor can sit a fraction of a cell below the pack's floor
-    // surface, so +2 still included the floor and blocked every cell. Start
-    // 0.5 m above the measured floor so the floor slab and low thresholds
-    // are below the headroom band while walls and props still block.
-    let iy0 = ((floor_y + 0.5 - pack.support_origin[1]) / pack.support_cell).ceil() as i32;
-    let iy1 = iy0 + 3;
     // Walk at the pack's own resolution. A 0.5 m walk grid over a 0.25 m
     // complex merged the post/bench cells into the path and eroded the
     // corridor away; the one support is read at its native cell.
     let width = dims[0];
     let height = dims[2];
+    // The pack's floor datum comes from the seed plan; the runtime walk floor
+    // comes from measured depth. They can differ by a room height on scanned
+    // worlds, so derive the pack floor from the modal lowest solid cell per
+    // column instead of assuming the measured datum matches the pack.
+    let mut floor_counts = vec![0usize; dims[1]];
+    let mut column_base = vec![None::<usize>; width * height];
+    for iz in 0..height {
+        for ix in 0..width {
+            let index = iz * width + ix;
+            for py in 0..dims[1] {
+                let at = (iz * dims[1] + py) * width + ix;
+                if open[at] == 0 {
+                    column_base[index] = Some(py);
+                    floor_counts[py] += 1;
+                    break;
+                }
+            }
+        }
+    }
+    let floor_py = floor_counts
+        .iter()
+        .enumerate()
+        .max_by_key(|(py, count)| (**count, std::cmp::Reverse(*py)))
+        .map(|(py, _)| py)
+        .unwrap_or_else(|| {
+            (((floor_y - pack.support_origin[1]) / pack.support_cell).floor().max(0.0) as usize)
+                .min(dims[1] - 1)
+        });
+    let pack_floor_y =
+        pack.support_origin[1] + (floor_py as f32 + 0.5) * pack.support_cell;
+    // Headroom band starts above the pack's own floor slab while walls and
+    // props still block.
+    let iy0 = ((pack_floor_y + 0.5 - pack.support_origin[1]) / pack.support_cell).ceil() as i32;
+    let iy1 = iy0 + 3;
     // Keep observed-density obstacles already measured in the incoming
     // support: the pack's observed projection can omit sparse/contactless
     // colliders (Q2 pack was 152x152 fully open), so replacing it let the
@@ -8607,7 +8634,9 @@ pub(crate) fn apply_holon_support(
                 blocked = true;
             }
             next.blocked[index] = blocked;
-            if !blocked {
+            let has_floor = column_base[index]
+                .is_some_and(|base| base.abs_diff(floor_py) <= 1);
+            if !blocked && has_floor {
                 next.ground[index] = Some(floor_y);
             }
         }
@@ -15723,4 +15752,46 @@ mod typed_config_behavior_tests {
             },
         );
     }
+
+    #[test]
+    fn holon_support_uses_pack_floor_and_keeps_gap_unwalkable() {
+        let bundle_path =
+            std::path::Path::new("/mnt/storage/opencode/world_build/q2_x5_scan/unfolded.lvl");
+        let Ok(bundle) = std::fs::read(bundle_path) else {
+            return;
+        };
+        let Ok(pack_bytes) = read_section(&bundle, "holon") else {
+            return;
+        };
+        let pack = rheo_dzog::holon::HolonPack::from_bytes(&pack_bytes)
+            .expect("scan bundle holon pack decodes");
+        let mut support = crate::nav::FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 0.1,
+            width: 1,
+            height: 1,
+            ground: vec![Some(0.0)],
+            walkable: vec![true],
+            blocked: vec![false],
+            floor_y: -0.711034,
+            down_y: -1.0,
+            spawn: [0.0, 0.0, 0.0],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        };
+        apply_holon_support(&pack, &mut support, -0.711034).expect("apply holon support");
+        let ix = ((-1.4375 - support.min_x) / support.cell).floor() as usize;
+        let iz = ((2.65625 - support.min_z) / support.cell).floor() as usize;
+        let index = iz * support.width + ix;
+        assert!(
+            support.ground[index].is_none(),
+            "gap outside the floor footprint must not get synthetic ground"
+        );
+        assert!(
+            support.nearest_walkable(0.0, 0.0).is_some(),
+            "observed start should remain on a real floor cell"
+        );
+    }
+
 }
