@@ -66,12 +66,6 @@ const ROOM_CLUSTER_MERGE_DISTANCE: f32 = 0.05;
 const MIN_ROOM_FRAMES: usize = 3;
 /// Screen border/background distance (max channel diff, 0..255).
 const BORDER_DISTANCE: u8 = 14;
-/// A world window mostly equal to the screen border is a UI/menu card.
-const BORDER_FRACTION_LIMIT: f32 = 0.25;
-/// A very dark outer ring is a dark scene, not a flat screen card; only
-/// chromatic/bright borders trigger the border-card rejection. Dark menus
-/// still fall out through the flat/card/overlay filters.
-const BORDER_MIN_LUMA: u8 = 24;
 const MIN_MEAN: f32 = 2.0;
 const MIN_STD: f32 = 5.0;
 /// A screen card/title/intermission frame has one coarse background color
@@ -2555,7 +2549,7 @@ pub fn observe_world_with_observer(
     }
     let mut valid: Vec<ValidFrame> = Vec::new();
     let mut dropped_flat = 0usize;
-    let mut dropped_border = 0usize;
+    let dropped_border = 0usize;
     let mut dropped_card = 0usize;
     let mut dropped_overlay = 0usize;
     let mut global_floor: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());

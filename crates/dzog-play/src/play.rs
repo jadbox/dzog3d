@@ -8487,57 +8487,6 @@ fn clone_mesh_geometry(
 
 /// Make the uploaded Holon pack the walk's floor/obstacle authority.
 ///
-/// Shift every world-space field of a scene by `offset`. The camera is shifted
-/// by the caller; the room, panels, bodies, lights and portals move together so
-/// the view is continuous across a window rebase.
-pub(crate) fn shift_scene(scene: &mut RoomScene, offset: [f32; 3]) {
-    let shift = |point: &mut [f32; 3]| {
-        for axis in 0..3 {
-            point[axis] += offset[axis];
-        }
-    };
-    shift(&mut scene.room_min);
-    shift(&mut scene.room_max);
-    for panel in &mut scene.panels {
-        shift(&mut panel.min);
-        shift(&mut panel.max);
-    }
-    for capsule in &mut scene.capsules {
-        shift(&mut capsule.a);
-        shift(&mut capsule.b);
-    }
-    for sphere in &mut scene.spheres {
-        shift(&mut sphere.center);
-    }
-    for light in &mut scene.lights {
-        shift(&mut light.position);
-    }
-    if let Some(pair) = scene.side_room.as_mut() {
-        shift(&mut pair.0);
-        shift(&mut pair.1);
-    }
-    if let Some(pair) = scene.portal.as_mut() {
-        shift(&mut pair.0);
-        shift(&mut pair.1);
-    }
-    for sector in &mut scene.sectors {
-        shift(&mut sector.0);
-        shift(&mut sector.1);
-    }
-    for portal in &mut scene.portals {
-        shift(&mut portal.min);
-        shift(&mut portal.max);
-    }
-    if let Some(terrain) = scene.terrain.as_mut() {
-        shift(&mut terrain.far.min);
-        shift(&mut terrain.far.max);
-        if let Some(near) = terrain.near.as_mut() {
-            shift(&mut near.min);
-            shift(&mut near.max);
-        }
-    }
-}
-
 pub(crate) fn shift_pack(pack: &rheo_dzog::holon::HolonPack, offset: [f32; 3]) -> rheo_dzog::holon::HolonPack {
     let mut shifted = pack.clone();
     for axis in 0..3 {

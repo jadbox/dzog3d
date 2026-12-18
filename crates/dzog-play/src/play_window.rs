@@ -1800,7 +1800,6 @@ impl WindowState {
                                 );
                             }
                             (Err(error), _) => eprintln!("window stream unfold: {error}"),
-                            (_, _) => {}
                         }
                     }
                 } else {
