@@ -930,6 +930,12 @@ contact sign, seam, memory and controls.
     observed carrier's blocky dark/mosaic regions may reflect noisy per-atom
     material labels (61% neighbor-material disagreement), not only geometry;
     next carrier work needs visible-surface/material-region coherence.
+    Observed-only carrier probe via params (`generator.observed_only=true`,
+    `RHEO_HOLON_START=1`, t=3 pose) confirms intrinsic patchwork: 19596
+    architecture triangles / 9798 forms render as disjoint dark/blue quads,
+    large holes/void, and isolated floating panels (`/tmp/opencode/x6/obs_only_real`);
+    the projected contact carrier needs support-plane hole closure and material
+    consolidation, not just node ownership/conflict threshold changes.
     X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
