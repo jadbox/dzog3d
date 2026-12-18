@@ -4331,6 +4331,10 @@ pub const OBSERVED_FREE_SLOT_CLEARANCE_M: f32 = 0.38;
 /// closure.
 pub const OBSERVED_NODE_MAX_SUPPORT_CONFLICT: f32 = 0.38;
 pub const OBSERVED_NODE_CONFLICT_VOXEL_CELLS: f32 = 0.6;
+/// Named prior: an observed-owned node's contact quads must form coherent
+/// surfaces rather than fragmented confetti shards (mean quad area in m²);
+/// fragmented clouds fall back to clean labelled inferred closure.
+pub const OBSERVED_NODE_MIN_MEAN_QUAD_AREA_M2: f32 = 0.25;
 /// Named prior: observed support area budget relative to seed envelope area.
 pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
 /// Named priors for mixed-closure envelope consonance: observed support quads
@@ -11246,6 +11250,7 @@ fn observed_node_ownership<'a>(
     };
     let quads: Vec<&ArchQuad> = observed.collect();
     let mut areas = vec![0.0f32; plan.nodes.len()];
+    let mut quad_counts = vec![0usize; plan.nodes.len()];
     let mut voxels: Vec<BTreeMap<[i32; 3], BTreeSet<usize>>> =
         (0..plan.nodes.len()).map(|_| BTreeMap::new()).collect();
     let voxel = voxel.max(1.0e-3);
@@ -11271,6 +11276,7 @@ fn observed_node_ownership<'a>(
             continue;
         };
         areas[node_index] += quad_area(quad);
+        quad_counts[node_index] += 1;
         let c = quad.corners;
         for su in [0.1f32, 0.5, 0.9] {
             for sv in [0.1f32, 0.5, 0.9] {
@@ -11313,8 +11319,14 @@ fn observed_node_ownership<'a>(
             } else {
                 0.0
             };
+            let mean_quad_area = if quad_counts[index] > 0 {
+                areas[index] / quad_counts[index] as f32
+            } else {
+                0.0
+            };
             shell > 0.0
                 && areas[index] >= shell * OBSERVED_NODE_MIN_SHELL_FRACTION
+                && mean_quad_area >= OBSERVED_NODE_MIN_MEAN_QUAD_AREA_M2
                 && conflict_fraction <= OBSERVED_NODE_MAX_SUPPORT_CONFLICT
         })
         .collect()

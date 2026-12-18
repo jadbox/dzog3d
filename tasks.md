@@ -1240,6 +1240,31 @@ contact sign, seam, memory and controls.
       - `AGENTS.md`: added hygiene note on concurrent OpenCode
         `session.revert.stage` clobbering the shared worktree (`37afbf36`).
       - Storage: `4.4G` under `/mnt/storage/opencode`.
+    - **`1364` glitch root-cause fix (`OBSERVED_NODE_MIN_MEAN_QUAD_AREA_M2`,
+      2026-12-18):** Diagnosed `out/1364` frame by frame (`sheet12.png` vs
+      `RHEO_HOLON_START=1` `sheet12_inf.png`): (1) nodes 0 and 1 passed
+      `OBSERVED_NODE_MIN_SHELL_FRACTION = 0.05` and conflict `<= 0.38` despite
+      `559` tiny fragmented `observed_contact` quads (`mean_patch_m2 = 0.094`,
+      `1,765` patches / `37` supports), replacing both room shells with a
+      floating brown shard cloud and dark void in frames 24–72; (2) video frame
+      12 (`~0.16 m` into the `0.50 m` handoff) exposed the jagged masked edge
+      of the `0001.jpg` observed leaf over the void behind it; (3) the
+      `support` walk (`y=0.67`, floor `-0.12`) crossed node 0/1's `0.84 m`
+      floor-level step (`0.02` vs `-0.82`). Added
+      `OBSERVED_NODE_MIN_MEAN_QUAD_AREA_M2 = 0.25` in
+      `observed_node_ownership` (`unfoldment.rs`): fragmented sub-tile shard
+      clouds fall back cleanly to continuous labelled `RegionComplexPlan`
+      closure (`clip90`: `obs_nodes 2 -> 0`, `unobs_nodes 5`, `1,264` clean
+      quads). Rebuilt `q2_clip90_certified/unfolded.lvl` and saved
+      `out/1366_x6_q2_clip90_clean_6s.mp4` +
+      `out/1367_x6_q2_clip90_clean_sheet.png` (`RHEO_HOLON_START=1`, route,
+      settled exposure `0.032`): floating brown shard cloud and black void
+      frames eliminated. Remaining honest defects: grey horizontal bar across
+      the stepped doorway (upper-node floor feature/console overhang), brief
+      wall close-ups at fast `8.0 m/s` route speed, and observed-leaf cutout
+      tear before the `0.50 m` handoff on moving observed-start clips.
+      `rheo-dzog` 559/559 pass, `source_fidelity_gate` `pass=True` (`0.7368`),
+      `x5_biome_place_gate` 7/7 pass, storage `4.6G`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
