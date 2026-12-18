@@ -4726,7 +4726,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
         samples.push(crate::plane_fit::PlaneSample {
             xyz: atom.position,
             normal: None,
-            sigma: 0.0,
+            sigma: atom.residual.max(0.0),
         });
     }
     if samples.len() < OBSERVED_SURFACE_MIN_INLIERS {
@@ -15718,6 +15718,48 @@ mod tests {
             }
         }
         assert!(mixed_closure_parity(&seed, &inflated).is_err());
+    }
+
+    #[test]
+    fn observed_planar_support_uses_measured_atom_residual_as_uncertainty() {
+        let bounds = SeedBounds::new([-1.0; 3], [4.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [11u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        let residual = 0.04f32;
+        for ix in 0..12 {
+            for iz in 0..12 {
+                let y = 0.16 * (((ix * 37 + iz * 53) % 17) as f32) / 16.0;
+                let position = [ix as f32 * 0.1, y, iz as f32 * 0.1];
+                seed.push_atom(SeedAtom {
+                    position,
+                    plane: SeedPlane::new([0.0, 1.0, 0.0], -y, 1.0, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual,
+                })
+                .unwrap();
+            }
+        }
+        let plan = observed_planar_surface_projection_plan(&seed).unwrap();
+        assert!(
+            plan.residual_fraction() <= OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION,
+            "residual fraction {} ({} / {}) supports {}",
+            plan.residual_fraction(),
+            plan.residual_atoms,
+            plan.observed_atoms,
+            plan.supports
+        );
     }
 
     #[test]

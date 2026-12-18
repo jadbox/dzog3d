@@ -1152,8 +1152,19 @@ labelled `InferredClosure`: observed contact geometry is invariant under
 swapped seeds, inferred slots are deterministic, video/seed swaps change only
 inferred geometry, and the mixed-closure candidate is still not promoted
 (`scripts/observed_contact_gate.py` 8/8: Q2 26 supports, residual
-7712/25657 = 0.301, mixed 34 quads / 4.46 m² = 0.34% envelope; Wolf refused;
-production `InferredClosure`). `scripts/holon_conformance_gate.py` replaces
+7712/25657 = 0.301 before uncertainty propagation, mixed 16 quads / 2.07 m²
+= 0.16% envelope after it; Wolf refused; production `InferredClosure`).
+**Observed planar support uncertainty (2026-12-17, X1).** The observed planar
+support fit now uses the measured `SeedAtom.residual` as each
+`PlaneSample.sigma` rather than claiming zero uncertainty; the inlier radius
+is `max(OBSERVED_SURFACE_TOL, PLANE_SIGMA_SCALE * residual)`. The covering test
+`observed_planar_support_uses_measured_atom_residual_as_uncertainty` fails
+assert-red on the old zero-sigma body and passes on the new one. Measured Q2
+`observed_only` residual atoms drop `7712 -> 4739` (`0.3006 -> 0.1847`) and
+support quads `15203 -> 11804`; the 0.05 coherence prior still rejects the
+observed carrier in favor of inferred closure, and the witnessed/unwitnessed
+start probe shows the remaining observed-projection distortion is not yet
+solved. `scripts/holon_conformance_gate.py` replaces
 static token checks with **25 checks** (all PASS): production grammar absence,
 observed template constants absent, provenance and carrier rejection,
 renderer role/type branches absent, single-support invariants, plus actual

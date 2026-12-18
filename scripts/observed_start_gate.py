@@ -44,14 +44,13 @@ MODES = {
         "RHEO_NO_WITNESS_WARP": "1",
         "RHEO_NO_OBSERVED_DEPTH": "1",
     },
-    "observed_playback": {},
-    "observed_surface": {
+    "observed_identity": {},
+    "observed_projection": {
+        "RHEO_FIELD_AT_OBSERVED": "1",
         "RHEO_NO_REPROJECT": "1",
-        "RHEO_NO_WITNESS_WARP": "1",
     },
-    "hybrid": {
-        "RHEO_HOLON_START": "1",
-        "RHEO_OBSERVED_START": "1",
+    "observed_projection_no_witness": {
+        "RHEO_FIELD_AT_OBSERVED": "1",
         "RHEO_NO_REPROJECT": "1",
         "RHEO_NO_WITNESS_WARP": "1",
     },
@@ -241,21 +240,24 @@ def main() -> int:
         save_pair(source_path, Path(row["frame"]), out_dir / f"source_vs_{name}.png")
         modes[name] = row
 
-    observed = modes["observed_playback"]["metrics"]
+    identity = modes["observed_identity"]["metrics"]
+    projected = modes["observed_projection"]["metrics"]
+    no_witness = modes["observed_projection_no_witness"]["metrics"]
     closure = modes["closure"]["metrics"]
-    gap = closure["masked_rgb_mae"] - observed["masked_rgb_mae"]
-    closure_gap_ok = observed["masked_rgb_mae"] + CLOSURE_MARGIN <= closure["masked_rgb_mae"]
+    gap = closure["masked_rgb_mae"] - projected["masked_rgb_mae"]
+    identity_gap = closure["masked_rgb_mae"] - identity["masked_rgb_mae"]
+    closure_gap_ok = projected["masked_rgb_mae"] + CLOSURE_MARGIN <= closure["masked_rgb_mae"]
     checks.append({
-        "label": f"observed playback beats inferred closure by >= {CLOSURE_MARGIN:.2f} masked MAE",
+        "label": f"observed projection beats inferred closure by >= {CLOSURE_MARGIN:.2f} masked MAE",
         "ok": closure_gap_ok,
-        "detail": f"observed={observed['masked_rgb_mae']:.3f} closure={closure['masked_rgb_mae']:.3f} gap={gap:.3f}",
+        "detail": f"projection={projected['masked_rgb_mae']:.3f} closure={closure['masked_rgb_mae']:.3f} gap={gap:.3f}",
     })
-    same_surface = modes["observed_surface"]["sha256"] == modes["observed_playback"]["sha256"]
-    same_hybrid = modes["hybrid"]["sha256"] == modes["observed_playback"]["sha256"]
     checks.append({
-        "label": "probe modes rendered deterministically",
+        "label": "probe modes rendered deterministically and distinguished",
         "ok": all(m["sha256"] for m in modes.values()),
-        "detail": f"observed_surface_equals_playback={same_surface} hybrid_equals_playback={same_hybrid}",
+        "detail": f"identity={identity['masked_rgb_mae']:.3f} projection={projected['masked_rgb_mae']:.3f} "
+                  f"no_witness={no_witness['masked_rgb_mae']:.3f} "
+                  f"witness_changes_projection={modes['observed_projection']['sha256'] != modes['observed_projection_no_witness']['sha256']}",
     })
     probe_pass = all(c["ok"] for c in checks)
     report = {
@@ -280,13 +282,17 @@ def main() -> int:
         "pair_dir": str(out_dir),
         "modes": modes,
         "ceiling": {
-            "observed_masked_rgb_mae": observed["masked_rgb_mae"],
+            "identity_masked_rgb_mae": identity["masked_rgb_mae"],
+            "observed_projection_masked_rgb_mae": projected["masked_rgb_mae"],
+            "observed_projection_no_witness_masked_rgb_mae": no_witness["masked_rgb_mae"],
             "closure_masked_rgb_mae": closure["masked_rgb_mae"],
-            "observed_minus_closure": gap,
+            "observed_projection_minus_closure": gap,
+            "identity_minus_closure": identity_gap,
             "gap_closed_fraction": gap / max(closure["masked_rgb_mae"], 1e-9),
-            "observed_top_ms_ssim": observed["clean_top_ms_ssim"],
+            "projection_top_ms_ssim": projected["clean_top_ms_ssim"],
+            "projection_no_witness_top_ms_ssim": no_witness["clean_top_ms_ssim"],
             "closure_top_ms_ssim": closure["clean_top_ms_ssim"],
-            "observed_luma_correlation": observed["masked_luma_correlation"],
+            "projection_luma_correlation": projected["masked_luma_correlation"],
             "closure_luma_correlation": closure["masked_luma_correlation"],
         },
         "checks": checks,
@@ -294,9 +300,10 @@ def main() -> int:
     out_path.parent.mkdir(parents=True, exist_ok=True)
     out_path.write_text(json.dumps(report, indent=2) + "\n")
     print(
-        f"observed start probe: observed masked MAE {observed['masked_rgb_mae']:.3f} "
-        f"(top MS-SSIM {observed['clean_top_ms_ssim']:.4f}) | closure masked MAE "
-        f"{closure['masked_rgb_mae']:.3f} (top MS-SSIM {closure['clean_top_ms_ssim']:.4f}) | "
+        f"observed start probe: identity MAE {identity['masked_rgb_mae']:.3f} | "
+        f"projection MAE {projected['masked_rgb_mae']:.3f} (top MS-SSIM {projected['clean_top_ms_ssim']:.4f}) | "
+        f"projection-no-witness MAE {no_witness['masked_rgb_mae']:.3f} | "
+        f"closure MAE {closure['masked_rgb_mae']:.3f} (top MS-SSIM {closure['clean_top_ms_ssim']:.4f}) | "
         f"gap {gap:.3f} ({100*gap/max(closure['masked_rgb_mae'],1e-9):.1f}% of closure)"
     )
     print(f"observed start probe: {report['verdict']} pass={report['pass']} -> {out_path}")
