@@ -916,7 +916,11 @@ contact sign, seam, memory and controls.
     slab/block geometry at the t=3 pose (`/tmp/opencode/x6/tilefix_pose`), so it
     is not shippable; hands off the 0.5 m transition until the observed carrier
     surfaces are true visible-surface planes, not a hidden-surface-free slab
-    union. X6 remains open.
+    union. Follow-up probe with observed feature carriers culled (`0` feature
+    quads; 689 observed contact quads kept, node 0 still owned) renders the same
+    dark slab/blocks (`/tmp/opencode/x6/nofeat_tile_pose`), proving the slabs
+    are contact tiling itself, not unanchored feature boxes; fully reverted and
+    binaries rebuilt. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
