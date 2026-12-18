@@ -92,9 +92,11 @@ const FEATURE_BRIGHT_LUMA: f32 = 0.85;
 /// A localized feature track occupies a bounded share of the observed window.
 const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
-const FEATURE_MAX_PER_SUPPORT: usize = 2;
+/// Tracked object/feature cap per support. Feature materials are interned
+/// via `intern_observed_material`, so richer object lists stay deduplicated.
+const FEATURE_MAX_PER_SUPPORT: usize = 6;
 const FEATURE_COMPONENT_MIN_PIXELS: usize = 6;
-const FEATURE_TRACK_CANDIDATES_PER_FRAME: usize = 4;
+const FEATURE_TRACK_CANDIDATES_PER_FRAME: usize = 8;
 const FEATURE_TRACK_MAX_GAP: usize = 2;
 const FEATURE_TRACK_IOU_MIN: f32 = 0.10;
 const FEATURE_TRACK_MATCH_DISTANCE: f32 = 0.14;
@@ -2567,10 +2569,12 @@ fn intern_observed_material(
     material_coverage: &mut Vec<f32>,
 ) -> u16 {
     material.roughness = spatial.roughness;
-    let existing = set.materials.iter().position(|candidate| {
+    // Never merge an emissive feature/material onto a non-emissive surface.
+    let existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
         candidate.form == material.form
-            && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.04)
-            && (candidate.roughness - material.roughness).abs() <= 0.12
+            && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.015)
+            && (candidate.roughness - material.roughness).abs() <= 0.04
+            && (emission > 0.0) == (material_emission[idx] > 0.0)
     });
     if let Some(index) = existing {
         let i = index as u16;
@@ -3327,33 +3331,55 @@ pub fn observe_world_with_observer(
     // overflow p-sets merge into the nearest retained albedo/form (never a
     // silent tail truncation).
     let requested_materials = set.materials.len() + pending_features.len();
-    let room_material_count = set.materials.len();
-    let free_feature_slots = MAX_SEED_MATERIALS.saturating_sub(room_material_count);
-    let keep_features = pending_features.len().min(free_feature_slots);
     let mut merged_features = 0u32;
     let mut feature_meta: Vec<FeatureDraft> = Vec::with_capacity(pending_features.len());
-    for (feature_index, draft) in pending_features.into_iter().enumerate() {
-        let material = if feature_index < keep_features {
-            let index = set.materials.len() as u16;
-            let mut material = material_from_radiance(draft.colour_lifted, draft.weight);
-            material.form = draft.form;
-            material.roughness = draft.spatial_form.roughness;
-            material_spatial.push(draft.spatial_form);
-            material_holdout.push(None);
-            material_emission.push(draft.emission);
-            material_coverage.push(draft.weight.clamp(0.0, 1.0));
-            set.materials.push(material);
-            material_support.push(draft.pixel_count);
+    for draft in pending_features {
+        let mut candidate_material = material_from_radiance(draft.colour_lifted, draft.weight);
+        candidate_material.form = draft.form;
+        candidate_material.roughness = draft.spatial_form.roughness;
+        let matching_existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
+            candidate.form == candidate_material.form
+                && (0..3).all(|c| (candidate.albedo[c] - candidate_material.albedo[c]).abs() <= 0.015)
+                && (candidate.roughness - candidate_material.roughness).abs() <= 0.04
+                && (draft.emission > 0.0) == (material_emission[idx] > 0.0)
+        });
+        let material = if matching_existing.is_some() || set.materials.len() < MAX_SEED_MATERIALS {
+            let before = set.materials.len();
+            let index = intern_observed_material(
+                &mut set,
+                candidate_material,
+                draft.spatial_form,
+                None,
+                draft.emission,
+                draft.weight,
+                draft.pixel_count,
+                &mut material_support,
+                &mut material_spatial,
+                &mut material_holdout,
+                &mut material_emission,
+                &mut material_coverage,
+            );
+            if set.materials.len() == before {
+                merged_features += 1;
+            }
             index
         } else {
             // Keep the world contract consistent under overflow: merge into
-            // the nearest retained material by lifted albedo.
+            // the nearest retained material by lifted albedo (preferring
+            // matching emission sign so non-emissive walls stay dark).
             let mut best = 0u16;
             let mut best_d = f32::INFINITY;
+            let want_em = draft.emission > 0.0;
             for (candidate, m) in set.materials.iter().enumerate() {
-                let d = (0..3)
-                    .map(|c| (m.albedo[c] - draft.colour_lifted[c] / 255.0).powi(2))
-                    .sum::<f32>();
+                let penalty = if (material_emission[candidate] > 0.0) == want_em {
+                    0.0
+                } else {
+                    10.0
+                };
+                let d = penalty
+                    + (0..3)
+                        .map(|c| (m.albedo[c] - draft.colour_lifted[c] / 255.0).powi(2))
+                        .sum::<f32>();
                 if d < best_d {
                     best_d = d;
                     best = candidate as u16;
