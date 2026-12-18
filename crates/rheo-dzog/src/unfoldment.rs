@@ -5614,7 +5614,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
         atom_indices.push(index);
         samples.push(crate::plane_fit::PlaneSample {
             xyz: atom.position,
-            normal: None,
+            normal: Some(atom.plane.normal),
             sigma: atom.residual.max(0.0),
         });
     }
@@ -19491,6 +19491,50 @@ mod tests {
         assert_eq!(inferred, plan.diagnostics.inferred_extension_quads);
     }
 
+
+
+    #[test]
+    fn observed_support_fit_respects_measured_atom_normals() {
+        let bounds = SeedBounds::new([-2.0; 3], [2.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [7u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.6, 0.55, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        for ix in 0..3 {
+            for iy in 0..3 {
+                seed.push_atom(SeedAtom {
+                    position: [ix as f32 * 0.25, iy as f32 * 0.25, 1.0],
+                    plane: SeedPlane::new(
+                        [1.0, 0.0, 0.0],
+                        -(ix as f32 * 0.25),
+                        1.0,
+                        0.0,
+                    )
+                    .unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+            }
+        }
+        // Every atom carries a measured normal orthogonal to the plane the
+        // positions lie on; the support fit must reject that plane instead of
+        // fitting coplanarity while ignoring measured orientation.
+        let quads = observed_planar_surface_projection_plan(&seed).unwrap();
+        let planar = observed_planar_surface_projection_plan_with_threshold(&seed, 0.0, false);
+        assert!(planar.is_err() || planar.as_ref().is_ok_and(|plan| plan.supports == 0));
+        assert!(!quads.quads.is_empty());
+    }
 
     #[test]
     fn inferred_wall_lamps_clear_pilasters() {
