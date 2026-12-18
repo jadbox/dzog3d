@@ -649,31 +649,38 @@ contact sign, seam, memory and controls.
     localizing the black shard/hole artifacts to the Holon field/material-atlas
     appearance rather than the observed leaf or legacy base scene. Next:
     regenerate/repair the X5 field atlas and validate at the source pose.
-    Held-out pose-binding law (2026-12-18, Rheo edit witness): the bundle's
-    registered OBSV views now bind the evidence record through one fit-only
-    similarity transform (scale, proper rotation, translation; 3-axis Kabsch
-    + centre least squares over fit cameras present in both evidence and OBSV;
-    exact registered OBSV poses for fit anchors, holdout cameras mapped only by
-    the fit-only transform, refused above `0.35 m` RMSE / `3 deg` median axis
-    error). Default Q2 fixture (16 anchors, `0.0919 m` RMSE, `0.235 deg`)
-    recovers the stale evidence frame: fit SSIM `0.42 -> 0.8791` (MAE `3.46`),
-    held-out SSIM `0.4103 -> 0.5399` (MAE `13.36`), held-out composite gap
-    `0.608794 -> 0.557133` (`x6_heldout_binding_probe.json`; full gate
-    refreshed in `heldout_truth.json`). Rebuilt coherent `q2_x5_base` +
-    `q2_x5_work` probe: fit SSIM `0.9750`, held-out SSIM `0.5082`, gap
-    `0.5711`. Rebuilt X5 support clip (`RHEO_WALK_SPEED=0.4`, 144 frames,
-    support authority, `route_fallback` false, moved `1.94 m`, exposure
-    `0.50496`): `out/1344_x6_q2_x5_support_6s.mp4` (`a770f3c03095...`, pinned
-    in `q2_x5_showcase/build_manifest.json` with play manifest/trace) + sheet
+    Held-out pose-binding capability (2026-12-18, Rheo edit witnesses):
+    `--bind-observer-frame` (opt-in) binds the evidence record to the bundle's
+    registered OBSV views through one fit-only similarity transform (scale,
+    proper rotation, translation; 3-axis Kabsch + centre least squares over fit
+    cameras present in both evidence and OBSV; exact registered OBSV poses for
+    fit anchors, holdout cameras mapped only by the fit-only transform, refused
+    above `0.35 m` RMSE / `3 deg` median axis error). Default Q2 fixture probe
+    (16 anchors, `0.0919 m` RMSE, `0.235 deg`): fit SSIM `0.42 -> 0.8791` (MAE
+    `3.46`), held-out SSIM `0.4103 -> 0.5399` (MAE `13.36`), held-out composite
+    gap `0.608794 -> 0.557133` (`x6_heldout_binding_probe.json`). Rebuilt
+    coherent `q2_x5_base` + `q2_x5_work` probe: fit SSIM `0.9750`, held-out SSIM
+    `0.5082`, gap `0.5711`. With binding enabled on the full gate, all four
+    seed controls collapse below the frozen `0.01` margin (margins
+    `0.0002`/`0.0004`/`0.0009`/`-0.0006`) because correctly posed near-observed
+    Q2 holdout views barely expose seed-mutated geometry; therefore the binding
+    stays opt-in and the default gate is restored to the recorded evidence
+    frame (`176.32 s`, pass=True, Q2 gap `0.608794`, control margins
+    `0.0252/0.0206/0.0181/0.0854`; source-fidelity `0.605038` pass; enabled
+    failure artifact `x6_heldout_binding_full_controls_failed.json`).
+    Seed-control fixture redesign is required before enabling it by default. Rebuilt X5 support clip (`RHEO_WALK_SPEED=0.4`, 144
+    frames, support authority, `route_fallback` false, moved `1.94 m`, exposure
+    `0.50496`): `out/1344_x6_q2_x5_support_6s.mp4` (`a770f3c03095...`, pinned in
+    `q2_x5_showcase/build_manifest.json` with play manifest/trace) + sheet
     `out/1345_x6_q2_x5_support_sheet.png`. Observed start frame 0 is Rheo
-    **CLEAN** (matches source console room); frames 3/5 after the 0.5 m
-    handoff show fractured inferred-extension geometry — Rheo **critical
-    defects present**. Source-fidelity probe on `1344`: Q2 overall
-    **0.590388** (level `0.545593`, surface `0.618406`, objects `0.609963`;
-    observer mask bottom_leak `0.867` fails) — below the `0.605038` baseline
-    and `0.85` target. X6 remains open on inferred-extension appearance/
-    geometry coherence, observed-world/mask regeneration, and the held-out/
-    source-fidelity targets.
+    **CLEAN** (matches source console room); frames 3/5 after the 0.5 m handoff
+    show fractured inferred-extension geometry — Rheo **critical defects
+    present**. Source-fidelity probe on `1344`: Q2 overall **0.590388** (level
+    `0.545593`, surface `0.618406`, objects `0.609963`; observer mask
+    bottom_leak `0.867` fails) — below the `0.605038` baseline and `0.85`
+    target. X6 remains open on inferred-extension appearance/geometry
+    coherence, observed-world/mask regeneration, seed-control redesign, and the
+    held-out/source-fidelity targets.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

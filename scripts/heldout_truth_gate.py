@@ -384,7 +384,8 @@ def tile_shuffle_source(source: Path, out: Path) -> Path:
 
 
 def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
-                  fit_count: int, hold_count: int) -> dict:
+                  fit_count: int, hold_count: int,
+                  bind_frame: bool = False) -> dict:
     evidence_path = work / "evidence.json"
     frames_dir = work / "frames"
     ev = json.loads(evidence_path.read_text())
@@ -399,8 +400,21 @@ def measure_world(label: str, bundle: Path, work: Path, tmp: Path,
     scene = M.bundle_scene(bundle, scene_dir)
     frame = M.Frame.of(scene)
     fov = float(scene["camera"]["fov_deg"])
-    cameras, exact_poses, binding = bind_cameras_to_bundle(
-        ev, frame, scene_dir, fit)
+    if bind_frame:
+        cameras, exact_poses, binding = bind_cameras_to_bundle(
+            ev, frame, scene_dir, fit)
+    else:
+        cameras = M.cameras(ev, frame, "all")
+        exact_poses = {}
+        binding = {
+            "method": "evidence_frame",
+            "obsv_views": 0,
+            "fit_anchors": 0,
+            "applied": False,
+            "position_rmse_m": None,
+            "axis_median_deg": None,
+            "scale": None,
+        }
 
     # Calibrate exposure on fit poses only; holdout never touches calibration.
     probe_dir = tmp / label / "probe"
@@ -520,6 +534,13 @@ def main() -> int:
                         help="label:bundle:work (repeatable)")
     parser.add_argument("--fit-poses", type=int, default=4)
     parser.add_argument("--holdout-poses", type=int, default=4)
+    parser.add_argument(
+        "--bind-observer-frame",
+        action="store_true",
+        help="Bind evidence poses to the bundle OBSV frame through fit-only "
+             "anchors (experimental: seed-control margins collapse under correct "
+             "near-observed poses)",
+    )
     parser.add_argument("--out", default="/mnt/storage/opencode/truth_closure/heldout_truth.json")
     parser.add_argument("--tmp", default="/tmp/opencode/heldout_truth_gate")
     parser.add_argument(
@@ -556,7 +577,9 @@ def main() -> int:
             checks.append({"label": f"{label}: inputs present", "ok": False,
                            "detail": f"bundle={bundle.exists()} evidence={(work / 'evidence.json').exists()}"})
             continue
-        row = measure_world(label, bundle, work, tmp, args.fit_poses, args.holdout_poses)
+        row = measure_world(
+            label, bundle, work, tmp, args.fit_poses, args.holdout_poses,
+            bind_frame=args.bind_observer_frame)
         row["in_fit_source_fidelity"] = source_gap.get(label)
         results[label] = row
         matched_gap = row["holdout_composite"]["composite_gap"]
@@ -631,12 +654,14 @@ def main() -> int:
                     matched_row = measure_world(
                         matched_label, matched_bundle, work, tmp,
                         args.fit_poses, args.holdout_poses,
+                        bind_frame=args.bind_observer_frame,
                     )
                     matched_cache[key] = matched_row
                 control_label = f"{base_label}__seed_control__{name}"
                 control_row = measure_world(
                     control_label, control_bundle, work, tmp,
                     args.fit_poses, args.holdout_poses,
+                    bind_frame=args.bind_observer_frame,
                 )
                 matched_gap = float(matched_row["holdout_composite"]["composite_gap"])
                 control_gap = float(control_row["holdout_composite"]["composite_gap"])
