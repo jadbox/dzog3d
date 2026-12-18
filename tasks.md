@@ -1067,7 +1067,33 @@ contact sign, seam, memory and controls.
     Source-fidelity gate re-run (`9.51 s`, pass=True): Q2 overall **0.728738**
     (level 0.7798, surface 0.6675, objects 0.7406), Wolf 0.7174.
     `x6_showcase_gate.py` now records q2 source fidelity 0.728738 and
-    canonical heldout gap 0.583235; both targets still unmet. X6 remains open.
+    canonical heldout gap 0.583235; both targets still unmet.
+    Preserved-structure fixed-evidence probe (2026-12-18, canonical promotion
+    reverted): packing the q2_f6 13-region/79-feature `observed/world` section
+    into the fixed bundle and rebuilding (`world_build/q2_x6_f6w_probe`,
+    `rebuild_world.py --clip`, `101.27 s`, clip `77.54 s`) preserves the
+    observed-world structure and gives **held-out gap 0.1794** (`world_build/
+    q2_x6_f6w_probe/unfolded.lvl`, 83,935 regions, 2,652 forms) with source
+    fidelity **0.7102** (level 0.7610, surface 0.6695, objects 0.6982; only
+    the canonical heldout bundle-binding check failed before promotion).
+    Canonical promotion (new bundle sha `6af7d0f4...`, fixed evidence, new clip
+    `out/1361_x6_q2_fixed_f6w_6s.mp4`, rebuilt controls `controls/q2_x6_fixed`)
+    failed the seed-control contract: under observed playback all control
+    margins collapsed to ~0 (`matched 0.1794`, controls `0.1793-0.1795`, margins
+    `-0.0000` FAIL) because fixed poses make observed playback exact; under
+    inferred-start `RHEO_HOLON_START=1` the matched inferred gap 0.6391 was
+    *worse* than shuffled/flat/single controls (`0.5986-0.5991`, margins
+    `-0.0400` to `-0.0406` FAIL; observed_only +0.0965 PASS) because the fixed
+    seed carries only 1,310 atoms and inferred placement is near noise at the
+    static bound poses. Also `q2_x6_f6w_probe/clip_6s.mp4` t=3 Rheo review
+    flags critical wall panel ghosting/seam. Canonical `q2rtx_1280.lvl`, work evidence, controls,
+    heldout truth and source-fidelity report were restored from
+    `backup_x6_canonical_before_fixed/` (old sha `5a853ca9...`, heldout gap
+    0.5832, source fidelity 0.7287, both gates pass); f6w probe artifacts kept
+    under `world_build/q2_x6_f6w_probe/` and
+    `truth_closure/heldout_q2_f6w_probe.json`. X6 remains open on seed-control
+    fixture redesign for fixed-evidence worlds, source fidelity 0.85, and a
+    clean observed-start clip.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
