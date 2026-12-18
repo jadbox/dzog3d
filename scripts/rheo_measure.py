@@ -469,13 +469,18 @@ def ms_ssim(a: np.ndarray, b: np.ndarray) -> float:
 
 
 def structure_score(source: Path, render_png: Path) -> float:
-    """Multi-scale SSIM: a structural/perceptual score, not a sharpness count."""
-    a = np.asarray(Image.open(source).convert("L"), dtype=float) / 255.0
-    b = np.asarray(Image.open(render_png).convert("L"), dtype=float) / 255.0
-    if a.shape != b.shape:
-        h = min(a.shape[0], b.shape[0])
-        w = min(a.shape[1], b.shape[1])
-        a, b = a[:h, :w], b[:h, :w]
+    """Multi-scale SSIM: a structural/perceptual score, not a sharpness count.
+
+    Source footage and renders share the camera field of view, so a size
+    mismatch is resampled onto the render grid, never cropped: cropping the
+    top-left corner compares a different scene.
+    """
+    source_img = Image.open(source).convert("L")
+    render_img = Image.open(render_png).convert("L")
+    if source_img.size != render_img.size:
+        source_img = source_img.resize(render_img.size, Image.BILINEAR)
+    a = np.asarray(source_img, dtype=float) / 255.0
+    b = np.asarray(render_img, dtype=float) / 255.0
     return ms_ssim(a, b)
 
 

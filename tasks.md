@@ -971,7 +971,25 @@ contact sign, seam, memory and controls.
     coherent textured surface without HUD/weapon, with inferred closure filling
     the right extension. This is the first viable dense observed carrier path;
     integrating it requires separating observed world visibility from observer
-    face/viewport gating in the X4 handoff law/player. X6 remains open.
+    face/viewport gating in the X4 handoff law/player.
+    Held-out measurement fix (2026-12-18, Rheo assert-red edit,
+    `scripts/rheo_measure.py` + `scripts/test_rheo_measure_structure.py`):
+    `structure_score` cropped mismatched-resolution inputs to the top-left
+    `min(h), min(w)` overlap instead of resampling onto the render grid, so
+    640x360 renders vs 1280x720 sources scored MS-SSIM ~0.26 even for exact
+    observed blits (`rheo evaluate image` SSIM 0.974). It now resamples the
+    source onto the render grid with bilinear filtering. New regression test
+    `test_structure_score_resamples_field_of_view` fails old (0.009) and passes
+    new (1.0); `rheo_measure.py --selftest` passes. Bound Q2 matched smoke
+    (`--bind-observer-frame`, 4+4, 22.35 s): gap **0.557541 -> 0.430759**
+    (fit gap 0.375361 -> 0.139357; holdout MS-SSIM 0.268 -> 0.631). Full
+    default held-out gate re-run (`171.39 s`): Q2 gap **0.5832** (was
+    0.608626), all worlds pass, controls margins shuffled +0.0253,
+    flat +0.0540, single_scale +0.0550, observed_only +0.1061. Bound control
+    rescore from rendered frames: flat +0.0143 (now PASS), single_scale
+    +0.0154, observed_only +0.0166, shuffled -0.0078 still FAIL. X6 target
+    <=0.20 remains unmet (gap 0.4308 bound / 0.5832 default); source fidelity
+    unchanged at 0.605038. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
