@@ -33,6 +33,7 @@ PLAY = ROOT / "target/fast/dzog-play"
 TOOL = ROOT / "target/fast/dzog-tool"
 SCHEMA = "rheo-observed-start-gate/1"
 DEFAULT_BUNDLE = Path("/mnt/storage/opencode/world_build/q2_console/unfolded.lvl")
+DEFAULT_OBSERVED_ONLY_BUNDLE = Path("/mnt/storage/opencode/truth_closure/controls/q2_console/observed_only.lvl")
 DEFAULT_OUT = Path("/mnt/storage/opencode/truth_closure/observed_start.json")
 DEFAULT_FRAME = "0001.jpg"
 DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 720
@@ -256,6 +257,11 @@ def selftest() -> int:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bundle", default=str(DEFAULT_BUNDLE))
+    parser.add_argument(
+        "--observed-only-bundle",
+        default=str(DEFAULT_OBSERVED_ONLY_BUNDLE),
+        help="optional observed-only carrier bundle for mode (b)",
+    )
     parser.add_argument("--frame", default=DEFAULT_FRAME, help="OBSV view name pinned as reference")
     parser.add_argument("--reference", default="", help="optional reference RGB PNG override")
     parser.add_argument("--mask", default="", help="optional world-mask PNG override (white=world)")
@@ -311,6 +317,23 @@ def main() -> int:
         row["metrics"] = masked_metrics(source_rgb, render_rgb, world_mask)
         save_pair(source_path, Path(row["frame"]), out_dir / f"source_vs_{name}.png")
         modes[name] = row
+    observed_only_bundle = Path(args.observed_only_bundle)
+    if observed_only_bundle.exists():
+        name = "observed_only_projection"
+        env_extra = {
+            "RHEO_FIELD_AT_OBSERVED": "1",
+            "RHEO_NO_REPROJECT": "1",
+            "RHEO_NO_WITNESS_WARP": "1",
+        }
+        row = render_mode(
+            observed_only_bundle, name, env_extra, out_dir, args.width, args.height, args.warmup
+        )
+        row["bundle"] = str(observed_only_bundle)
+        row["bundle_sha256"] = sha256_file(observed_only_bundle)
+        render_rgb = np.asarray(Image.open(row["frame"]).convert("RGB"), dtype=np.float32)
+        row["metrics"] = masked_metrics(source_rgb, render_rgb, world_mask)
+        save_pair(source_path, Path(row["frame"]), out_dir / f"source_vs_{name}.png")
+        modes[name] = row
 
     identity = modes["observed_identity"]["metrics"]
     projected = modes["observed_projection"]["metrics"]
@@ -330,6 +353,15 @@ def main() -> int:
         "detail": f"identity_mae={identity['masked_rgb_mae']:.3f} "
                   f"corr={identity['masked_luma_correlation']:.4f}",
     })
+    if "observed_only_projection" in modes:
+        observed_only = modes["observed_only_projection"]["metrics"]
+        checks.append({
+            "label": "observed-only carrier does not lose to inferred closure",
+            "ok": observed_only["masked_rgb_mae"] + CLOSURE_MARGIN <= closure["masked_rgb_mae"],
+            "detail": f"observed_only={observed_only['masked_rgb_mae']:.3f} "
+                      f"closure={closure['masked_rgb_mae']:.3f} "
+                      f"gap={closure['masked_rgb_mae'] - observed_only['masked_rgb_mae']:.3f}",
+        })
     checks.append({
         "label": "probe modes rendered deterministically and distinguished",
         "ok": all(m["sha256"] for m in modes.values()),
@@ -386,6 +418,14 @@ def main() -> int:
             "closure_top_ms_ssim": closure["clean_top_ms_ssim"],
             "projection_luma_correlation": projected["masked_luma_correlation"],
             "closure_luma_correlation": closure["masked_luma_correlation"],
+            **(
+                {
+                    "observed_only_masked_rgb_mae": modes["observed_only_projection"]["metrics"]["masked_rgb_mae"],
+                    "observed_only_top_ms_ssim": modes["observed_only_projection"]["metrics"]["clean_top_ms_ssim"],
+                }
+                if "observed_only_projection" in modes
+                else {}
+            ),
         },
         "checks": checks,
     }

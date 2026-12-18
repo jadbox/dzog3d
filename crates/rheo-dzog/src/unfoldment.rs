@@ -6265,6 +6265,9 @@ pub fn observed_projection_gate_with_subspace(
             continue;
         }
         observed += 1;
+        let atom_tol = plane_tol.max(
+            crate::plane_fit::PLANE_SIGMA_SCALE * atom.residual.max(0.0),
+        );
         let mut best_distance = f32::INFINITY;
         let mut hit = false;
         for quad in quads {
@@ -6280,7 +6283,7 @@ pub fn observed_projection_gate_with_subspace(
                 + offset)
                 .abs();
             best_distance = best_distance.min(distance);
-            if distance > plane_tol {
+            if distance > atom_tol {
                 continue;
             }
             let edge_u = [
@@ -15718,6 +15721,64 @@ mod tests {
             }
         }
         assert!(mixed_closure_parity(&seed, &inflated).is_err());
+    }
+
+    #[test]
+    fn observed_projection_gate_uses_per_atom_residual_uncertainty() {
+        let bounds = SeedBounds::new([-1.0; 3], [3.0; 3]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [12u8; 32]).unwrap();
+        let material = seed
+            .push_material(SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        let mut push = |position: [f32; 3], offset: f32| {
+            seed.push_atom(SeedAtom {
+                position,
+                plane: SeedPlane::new([0.0, 0.0, 1.0], offset, 1.0, 0.0).unwrap(),
+                distinction: [0.8, 0.4, 0.2, 0.8],
+                heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                scale: 0,
+                material,
+                provenance: Origin::Observed,
+                observations: 3,
+                residual: 0.02,
+            })
+            .unwrap();
+        };
+        for i in 0..10 {
+            push([i as f32 * 0.1, 0.0, 1.0], -1.0);
+        }
+        push([0.0, 0.5, 1.04], -1.04);
+        let role = 10;
+        let quad = ArchQuad {
+            corners: [
+                [-0.05, -0.3, 1.0],
+                [1.05, -0.3, 1.0],
+                [1.05, 0.8, 1.0],
+                [-0.05, 0.8, 1.0],
+            ],
+            normal: [0.0, 0.0, 1.0],
+            color: [0.5; 3],
+            emission: 0.0,
+            role,
+            material,
+            roughness: 0.7,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: surface_form_descriptor(role, 1),
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::SeedContact,
+                1,
+            ),
+        };
+        let parity = observed_projection_gate(&seed, &[quad]).unwrap();
+        assert_eq!(parity.observed_atoms, 11);
+        assert_eq!(parity.covered_atoms, 11);
     }
 
     #[test]
