@@ -19032,6 +19032,30 @@ fn build_architecture_bvh(
             .map(|light| (light.position, light.intensity))
             .collect();
         if update_gi {
+            if self.gi_sparse && any_dirty {
+                let dims = self.gi_copy_dims;
+                let texels = dims[0] * dims[1] * dims[2];
+                let zeros = vec![0u8; texels * 8];
+                queue.write_texture(
+                    wgpu::TexelCopyTextureInfo {
+                        texture: &self.gi_sample,
+                        mip_level: 0,
+                        origin: wgpu::Origin3d::ZERO,
+                        aspect: wgpu::TextureAspect::All,
+                    },
+                    &zeros,
+                    wgpu::TexelCopyBufferLayout {
+                        offset: 0,
+                        bytes_per_row: Some((dims[0] * 8) as u32),
+                        rows_per_image: Some(dims[1] as u32),
+                    },
+                    wgpu::Extent3d {
+                        width: dims[0] as u32,
+                        height: dims[1] as u32,
+                        depth_or_array_layers: dims[2] as u32,
+                    },
+                );
+            }
             if self.gi_sparse {
                 let coarse_groups = [
                     (self.gi_coarse_dims[0] as u32).div_ceil(4),
@@ -19046,7 +19070,11 @@ fn build_architecture_bvh(
                 pass.set_bind_group(0, &self.gi_coarse_bind, &[]);
                 pass.dispatch_workgroups(coarse_groups[0], coarse_groups[1], coarse_groups[2]);
                 drop(pass);
-                let coarse_bounces = self.gi_bounces.min(1);
+                let coarse_bounces = if any_dirty {
+                    self.gi_bounces
+                } else {
+                    self.gi_bounces.min(1)
+                };
                 for pass_index in 0..coarse_bounces {
                     let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                         label: Some("dzog room gi coarse cascade"),
@@ -19126,7 +19154,11 @@ fn build_architecture_bvh(
             // Sparse GI amortizes the Neumann series: one cascade pass per
             // frame instead of all passes inside one update. Dense keeps the
             // one-shot cascade.
-            let cascade_passes = if self.gi_sparse { 1 } else { self.gi_bounces };
+            let cascade_passes = if self.gi_sparse {
+                if any_dirty { self.gi_bounces } else { 1 }
+            } else {
+                self.gi_bounces
+            };
             for _ in 0..cascade_passes {
                 let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                     label: Some("dzog room gi cascade"),
@@ -25319,6 +25351,141 @@ mod gi_light_order_tests {
             trace: wgpu::Trace::Off,
         }))
         .expect("device")
+    }
+
+    fn read_target(device: &wgpu::Device, queue: &wgpu::Queue, target: &wgpu::Texture) -> Vec<u8> {
+        let bytes_per_row = 64 * 4;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("dzog gi light order readback"),
+            size: (bytes_per_row * 64) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("dzog gi light order copy"),
+        });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: target,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(bytes_per_row),
+                    rows_per_image: Some(64),
+                },
+            },
+            wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+        );
+        queue.submit(Some(encoder.finish()));
+        let slice = buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let data = slice.get_mapped_range().expect("mapped").to_vec();
+        data
+    }
+
+    #[test]
+    fn changed_light_history_repeats_bit_exact() {
+        let (device, queue) = headless_device();
+        let mut renderer = RoomRenderer::new_sparse(
+            &device,
+            &queue,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            [8, 8, 8],
+            [4, 4, 4],
+            [4, 4, 4],
+            [4, 4, 4],
+        )
+        .expect("renderer");
+        let mut scene = RoomScene {
+            residual: None,
+            observed: None,
+            camera: RoomCamera {
+                position: [8.0, 6.0, 12.0],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 50.0,
+            },
+            room_min: [0.0, 0.0, 0.0],
+            room_max: [16.0, 12.0, 24.0],
+            lights: vec![
+                RoomLight {
+                    position: [8.0, 6.0, 12.0],
+                    color: [1.0; 3],
+                    intensity: 20.0,
+                    radius: 0.2,
+                    direction: [0.0; 3],
+                    outer_cos: -1.0,
+                    inner_cos: -1.0,
+                    shadows: true,
+                    caustics: false,
+                    room: 0,
+                },
+                RoomLight {
+                    position: [8.0, 6.0, 13.0],
+                    color: [1.0; 3],
+                    intensity: 18.0,
+                    radius: 0.2,
+                    direction: [0.0; 3],
+                    outer_cos: -1.0,
+                    inner_cos: -1.0,
+                    shadows: true,
+                    caustics: false,
+                    room: 0,
+                },
+            ],
+            panels: Vec::new(),
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: RoomOptions::default(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![([0.0, 0.0, 0.0], [16.0, 12.0, 24.0])],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("dzog gi light history target"),
+            size: wgpu::Extent3d {
+                width: 64,
+                height: 64,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let render = |renderer: &mut RoomRenderer, scene: &RoomScene| {
+            renderer.update(&queue, scene).expect("update");
+            renderer.render(&device, &queue, &view, 64, 64, scene).expect("render");
+        };
+        render(&mut renderer, &scene);
+        let first = read_target(&device, &queue, &target);
+        scene.lights[0].intensity = 35.0;
+        render(&mut renderer, &scene);
+        scene.lights[0].intensity = 20.0;
+        render(&mut renderer, &scene);
+        let repeat = read_target(&device, &queue, &target);
+        assert_eq!(first, repeat, "restored light history must repeat bit-exact");
     }
 
     #[test]
