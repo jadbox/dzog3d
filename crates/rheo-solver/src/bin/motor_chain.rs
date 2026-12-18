@@ -135,6 +135,14 @@ const ZERO_PARALLAX_PX: f64 = 2.0;
 /// span at <=3.8 from real motion at >=11.9).
 const ZERO_PARALLAX_LUMA_MAE: f32 = 6.0;
 
+fn component_root(parent: &mut [usize], mut x: usize) -> usize {
+    while parent[x] != x {
+        parent[x] = parent[parent[x]];
+        x = parent[x];
+    }
+    x
+}
+
 /// Native evidence from a certified view graph.
 ///
 /// The streaming chain breaks wherever one consecutive pair is refused; the
@@ -179,6 +187,78 @@ fn export_certified(
             Some(image.into_raw().into_iter().map(|v| v as f32).collect())
         })
         .collect();
+    // Visually static frames share one camera pose: threshold their pairwise
+    // thumbnail luma MAE into connected components, average each component's
+    // rotation, and later collapse each component's centre. Otherwise
+    // inconsistent long-baseline closure loops stretch a static cluster.
+    let mut parent: Vec<usize> = (0..count).collect();
+    let thumb_mae = |a: &Option<Vec<f32>>, b: &Option<Vec<f32>>| -> Option<f32> {
+        let (a, b) = (a.as_ref()?, b.as_ref()?);
+        if a.len() != b.len() || a.is_empty() {
+            return None;
+        }
+        let mae = a
+            .iter()
+            .zip(b.iter())
+            .map(|(x, y)| (x - y).abs())
+            .sum::<f32>()
+            / a.len() as f32;
+        Some(mae)
+    };
+    for i in 0..count {
+        for j in (i + 1)..count {
+            if thumb_mae(&thumbs[i], &thumbs[j])
+                .is_some_and(|mae| mae <= ZERO_PARALLAX_LUMA_MAE)
+            {
+                let ri = component_root(&mut parent, i);
+                let rj = component_root(&mut parent, j);
+                if rj > ri {
+                    parent[rj] = ri;
+                } else {
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+    let mut group_id = vec![0usize; count];
+    let mut groups: Vec<Vec<usize>> = Vec::new();
+    let mut root_group: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+    for i in 0..count {
+        let root = component_root(&mut parent, i);
+        let gid = if let Some(gid) = root_group.get(&root) {
+            *gid
+        } else {
+            let gid = groups.len();
+            groups.push(Vec::new());
+            root_group.insert(root, gid);
+            gid
+        };
+        group_id[i] = gid;
+        groups[gid].push(i);
+    }
+    let mut abs_eff = abs.to_vec();
+    for members in &groups {
+        if members.len() < 2 {
+            continue;
+        }
+        let reference = abs_eff[members[0]];
+        let mut sum = [0.0f64; 3];
+        for &member in members {
+            let delta = rotation_log(compose(abs_eff[member], transpose(reference)));
+            for c in 0..3 {
+                sum[c] += delta[c];
+            }
+        }
+        let n = members.len() as f64;
+        let average = compose(
+            rotation_exp([sum[0] / n, sum[1] / n, sum[2] / n]),
+            reference,
+        );
+        for &member in members {
+            abs_eff[member] = average;
+        }
+    }
+    let abs = &abs_eff;
 
     // Metric baseline for an edge in its stored i->j direction. The pair's
     // essential-matrix rotation is noisy on zero-parallax frames; use the
@@ -299,19 +379,7 @@ fn export_certified(
         let r_ij = relative_rotation(edge);
         let scale_a = depth_gauge * depth_scales[edge.i];
         let scale_b = depth_gauge * depth_scales[edge.j];
-        let still_pair = match (&thumbs[edge.i], &thumbs[edge.j]) {
-            (Some(a), Some(b)) if a.len() == b.len() && !a.is_empty() => {
-                let mae = a
-                    .iter()
-                    .zip(b.iter())
-                    .map(|(x, y)| (x - y).abs())
-                    .sum::<f32>()
-                    / a.len() as f32;
-                mae <= ZERO_PARALLAX_LUMA_MAE
-            }
-            _ => false,
-        };
-        if still_pair {
+        if group_id[edge.i] == group_id[edge.j] {
             return Some([0.0; 3]);
         }
         let mut ts: Vec<[f64; 3]> = Vec::new();
@@ -432,6 +500,24 @@ fn export_certified(
                 centres[edge.i][c] += 0.35 * e[c];
                 centres[edge.j][c] -= 0.35 * e[c];
             }
+        }
+    }
+    for members in &groups {
+        if members.len() < 2 {
+            continue;
+        }
+        let n = members.len() as f64;
+        let mut mean = [0.0f64; 3];
+        for &member in members {
+            for c in 0..3 {
+                mean[c] += centres[member][c];
+            }
+        }
+        for c in 0..3 {
+            mean[c] /= n;
+        }
+        for &member in members {
+            centres[member] = mean;
         }
     }
     // Anchor the world at the first camera.
@@ -2257,6 +2343,62 @@ mod tests {
             + center[2].as_f64().unwrap().powi(2))
         .sqrt();
         assert!(offset < 1.0e-9, "visually static pair drifted {offset:.3} m");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn export_certified_collapses_visually_static_cluster_centres() {
+        let root = std::env::temp_dir().join(format!(
+            "rheo_motor_chain_static_cluster_{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&root);
+        let depth_dir = root.join("dp2_depth");
+        let frames_dir = root.join("frames");
+        std::fs::create_dir_all(&depth_dir).unwrap();
+        std::fs::create_dir_all(&frames_dir).unwrap();
+        for name in ["0001.npy", "0002.npy", "0003.npy"] {
+            write_constant_depth(&depth_dir.join(name), 3.0, 4, 4);
+        }
+        write_png_named_jpg(&frames_dir.join("0001.jpg"), [120, 80, 40]);
+        write_png_named_jpg(&frames_dir.join("0002.jpg"), [120, 80, 40]);
+        write_png_named_jpg(&frames_dir.join("0003.jpg"), [20, 200, 60]);
+        let corners = [(0.05, 0.05), (0.15, 0.1), (-0.1, 0.08), (0.1, -0.12)];
+        let pa: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x, y]).collect();
+        let pb_plus: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x + 0.02, y]).collect();
+        let pb_minus: Vec<[f64; 2]> = corners.iter().map(|&(x, y)| [x - 0.02, y]).collect();
+        let edges = vec![
+            Edge { i: 0, j: 2, r: identity(), w: 1.0, pa: pa.clone(), pb: pb_plus, mask: vec![true; 4] },
+            Edge { i: 1, j: 2, r: identity(), w: 1.0, pa: pa.clone(), pb: pb_minus, mask: vec![true; 4] },
+        ];
+        let cameras = vec![
+            ("0001.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0002.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+            ("0003.jpg".to_string(), Oracle { rotation: identity(), center: [0.0; 3] }),
+        ];
+        let out = root.join("evidence.json");
+        export_certified(
+            out.to_str().unwrap(),
+            &[identity(), identity(), identity()],
+            &edges,
+            &cameras,
+            [480.0, 480.0, 240.0, 135.0],
+            (480, 270),
+            1.0,
+            &depth_dir,
+            1.0,
+            true,
+        )
+        .unwrap();
+        let evidence: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        let c0 = evidence["cameras"][0]["center"].as_array().unwrap();
+        let c1 = evidence["cameras"][1]["center"].as_array().unwrap();
+        let gap = ((c0[0].as_f64().unwrap() - c1[0].as_f64().unwrap()).powi(2)
+            + (c0[1].as_f64().unwrap() - c1[1].as_f64().unwrap()).powi(2)
+            + (c0[2].as_f64().unwrap() - c1[2].as_f64().unwrap()).powi(2))
+        .sqrt();
+        assert!(gap < 1.0e-9, "visually static cluster centres differ {gap:.3} m");
         let _ = std::fs::remove_dir_all(&root);
     }
 
