@@ -50,7 +50,7 @@ const QUANT_BINS: usize = 512;
 /// Structural place tolerance for planar/film frames without observer poses.
 /// The descriptor is a mean/subtract normalised 4x4 luminance layout plus a
 /// 4x4 spatial edge-density layout (palette and brightness invariant).
-const PLACE_STRUCTURE_TOLERANCE: f32 = 0.01;
+const PLACE_STRUCTURE_TOLERANCE: f32 = 0.005;
 const PLACE_GRID: usize = 8;
 /// Screen border/background distance (max channel diff, 0..255).
 const BORDER_DISTANCE: u8 = 14;

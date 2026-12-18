@@ -542,12 +542,22 @@ contact sign, seam, memory and controls.
       distinct); `rheo-dzog` 554 pass 9.62 s; `dzog-play` 172 pass 8.58 s;
       Raptor 2D `dzog-gen --observe-rooms` now **3 room themes / 14 materials**
       (structural no-pose fallback).
-    - Remaining X5 (open): spatially derive portals/dihedral/level relations
-      across all world shapes, share/dedup material p-sets across places,
-      validate actor/observer separation on the unified stream, add X5 gate +
-      palette-place controls on Q2, Wolf, Raptor 2D and film (film fixture not
-      present; Doom 2 bundle not present), then run full gates. Keep Q2
-      RTX/Wolf3D/Doom 2 as priority demos.
+    - Structural place fallback (`PLACE_STRUCTURE_TOLERANCE = 0.005`, 8x8
+      orientation layout) plus unified observer stream committed (`6b30ed35`);
+      `scripts/x5_biome_place_gate.py` runs and passes **6/7** checks: 24
+      observed-level tests; palette/k-means path removed; unified evidence
+      stream; spatial place richness + deterministic digests for Q2
+      (18 rooms / 108 materials), Wolf3D (12 / 111), Raptor 2D (4 / 20).
+      The seventh check is a named **data-requirement**: no film clip exists
+      under `/mnt/storage/opencode` (`film_fixture: null`), so X5 cannot close.
+      Report `/mnt/storage/opencode/truth_closure/x5_biome_place.json`.
+    - Remaining X5 (open): add film fixture for zero-branch film verification;
+      spatially derive portals/dihedral/level relations across all world
+      shapes; share/dedup material p-sets across places (Q2 currently 108
+      materials for 18 places); validate actor/observer separation on unified
+      stream; extend gates/controls to film + Q2/Wolf/Raptor palette-place
+      margins. Keep Q2 RTX/Wolf3D/Doom 2 as priority demos (Doom 2 bundle
+      absent).
 - [ ] **X6 — Showcase closure.**
   6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
   Rheo visual review + whitepaper/ledger update. Targets: exact-start error at
