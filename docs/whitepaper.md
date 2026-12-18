@@ -1477,8 +1477,13 @@ past each other by one ULP; all room-span/portal/bank/feature clamps now fall
 back to the span midpoint through ordered clamp guards (`room_span_clamp` and
 local guards). Probe source fidelity on the dense bundle + 6 s walk reaches
 Q2 `0.622961` (level `0.4586`, surface `0.7107`, objects `0.7124`, above the
-`0.6050` baseline), with held-out probe gap `0.5677`; the rendered clip still
-shows inferred-extension shard/dark-wall defects, so X6 stays open.
+`0.6050` baseline), with held-out probe gap `0.5677`. The zero-owned-plan
+carrier leak is now closed: `architecture_plan` culls observed contact/feature
+quads whenever node ownership was computed, even when no node qualifies
+(observed `surface_quads` 18454 -> 13555, feature quads 1080 -> 0, inferred
+extension unchanged), with a regression test that fails the old mixed carrier
+plan. The rendered clip still shows inferred-closure void/seam/floating-patch
+geometry and route-fallback framing, so X6 stays open.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle

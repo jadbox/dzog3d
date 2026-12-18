@@ -719,6 +719,27 @@ contact sign, seam, memory and controls.
     with shuffled/single-flat seeds remain 0.720541/0.721388 (+0.0048/+0.0057)
     and mismatch the 0.01 freeze. X6 remains open; binding stays opt-in and
     default gates remain on the passing baseline.
+    Zero-owned observed-carrier cull fix (2026-12-18, Rheo MCP edit + test):
+    root cause of the scan-clip shard cloud was `architecture_plan` retaining
+    observed contact/feature carriers beside full inferred closure when all
+    nodes were unobserved-owned (`observed_nodes = 0/64`, guard required
+    `any(owned)`). Culling whenever ownership exists (`!observed_nodes.is_empty()`)
+    drops `surface_quads` 18454 -> 13555, `feature_quads` 1080 -> 0, keeps
+    inferred extension 13555, and adds regression test
+    `zero_owned_observed_nodes_fall_back_entirely_to_inferred_closure`
+    (fails old observed carriers, passes new; commit `d9a55a47`; Rheo
+    `architecture_plan` review exact). Rebuilt scan bundle (16.01 s). Single
+    t=3 pose now has no shard cloud, but Rheo verdict remains **critical
+    defects present** (large grey void/fragmented wall geometry). New 6 s clip
+    `out/1348_x6_q2_x5_scan_6s.mp4` (`52eafae855c5...`, 144 frames, 72.78 s,
+    7.2 m route fallback because cull shrank support path 4.4 m < 7.2 m
+    target, exposure 0.13354) + sheet
+    `out/1349_x6_q2_x5_scan_sheet.png`; Rheo t=0 and t=3: **critical defects
+    present** (wall/floor seams, floating flat-color polygons, route-fallback
+    framing). Source-fidelity probe on `1348`: Q2 overall 0.591416 (level
+    0.458553, surface 0.65906, objects 0.667505; only heldout binding check
+    fails). X6 remains open on inferred-closure void/seam/floating-patch
+    geometry, support/route fallback, and seed-control fixture redesign.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
