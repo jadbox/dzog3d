@@ -587,9 +587,18 @@ contact sign, seam, memory and controls.
     (`held-out truth gate: baseline pass=True`, Q2 gap **0.6088**, all four
     seed controls pass margins; 182.94 s). `demo3d --fixture` passes
     (`p95 8.83/8.83 ms delta 2.71`, parity 0 px, base/stream 0 px, 29.97 s).
-    Report `/mnt/storage/opencode/truth_closure/x6_showcase.json`. X6 remains
-    open pending fidelity gains and a fresh 6 s free-roam clip/contact
-    sheet/Rheo clean review.
+    Fresh 6 s clip rendered with latest engine (`out/1335_x6_q2_freeroam_6s.mp4`,
+    1280x720 24 fps, 144 frames, AV1 Main, 115.22 s); fresh pair sheet
+    `out/1336_x6_q2_fresh_pair_t3.png`. Source-fidelity run on the fresh Q2
+    clip: overall **0.605255** (level 0.4264, surface 0.6708, objects 0.7375;
+    HF 0.352, luma 0.470, chroma 0.235), gate exits 1 because the fresh clip
+    SHA is not pinned in the build manifest; held-out truth gap **0.608794**
+    (target ≤0.20). Rheo `inspect_media` failed with local llama-server exit
+    status 1; manual frame inspection shows dark blue tiled corridor with
+    grey semi-transparent overlay/flicker blocks on background wall, still
+    below showcase quality. Report `/mnt/storage/opencode/truth_closure/x6_showcase.json`.
+    X6 remains open pending fidelity gains and a clean 6 s showcase clip /
+    contact sheet / Rheo clean review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
