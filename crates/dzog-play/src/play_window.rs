@@ -1541,23 +1541,38 @@ impl WindowState {
                 delta[axis] = (forward[axis] * move_forward + right[axis] * move_right)
                     * fixed_step.unwrap_or(speed);
             }
-            // Density collision, axis-separated: a step into an occupied
-            // cell is refused on that axis only, so the camera slides along
-            // walls instead of flying through them (the melt users saw
-            // walking forward). Outside the grid is free void.
-            for axis in 0..3 {
-                let mut trial = self.scene.camera.position;
-                trial[axis] += delta[axis];
-                if fixed_step.is_some() || !self.density_occupied(trial) {
-                    self.scene.camera.position = trial;
+            // Shared support collision: the free camera reads the same
+            // FieldSupport as the headless walk (density/observed/Holon pack
+            // authority). Density collision remains only when no support was
+            // built (e.g. a scene-only bundle).
+            if let Some((support, eye)) = self.support.as_ref() {
+                for axis in [0usize, 2usize] {
+                    let mut trial = self.scene.camera.position;
+                    trial[axis] += delta[axis];
+                    if fixed_step.is_some() || support.walkable_at(trial[0], trial[2]) {
+                        self.scene.camera.position[axis] = trial[axis];
+                    }
                 }
-            }
-            if fixed_step.is_none() {
+                if let Some(ground) =
+                    support.ground_at(self.scene.camera.position[0], self.scene.camera.position[2])
+                {
+                    self.scene.camera.position[1] = ground - support.down_y * *eye;
+                }
+            } else {
                 for axis in 0..3 {
-                    self.scene.camera.position[axis] = self.scene.camera.position[axis].clamp(
-                        self.scene.room_min[axis] + 0.3,
-                        self.scene.room_max[axis] - 0.3,
-                    );
+                    let mut trial = self.scene.camera.position;
+                    trial[axis] += delta[axis];
+                    if fixed_step.is_some() || !self.density_occupied(trial) {
+                        self.scene.camera.position = trial;
+                    }
+                }
+                if fixed_step.is_none() {
+                    for axis in 0..3 {
+                        self.scene.camera.position[axis] = self.scene.camera.position[axis].clamp(
+                            self.scene.room_min[axis] + 0.3,
+                            self.scene.room_max[axis] - 0.3,
+                        );
+                    }
                 }
             }
             // Exact surface collision: never inside the fused mesh.

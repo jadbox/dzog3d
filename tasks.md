@@ -469,7 +469,9 @@ contact sign, seam, memory and controls.
       the hidden flag. `SceneRuntime` carriers/route now inherit
       `stream.toroidal_period_m`, periodic/observed-only and progression
       axis/origin; headless slide rebases the process clock on the shared
-      `FrameClock`.
+      `FrameClock`. Window non-session free camera now reads the shared
+      `FieldSupport` for x/z collision and eye height (density collision is
+      only the fallback when no support exists).
     - X4 slice gate `scripts/x4_freeroam_gate.py` **9/9 checks pass** in
       **129.96 s** wall (report
       `/mnt/storage/opencode/truth_closure/x4_freeroam.json`, log
@@ -486,12 +488,11 @@ contact sign, seam, memory and controls.
       coherent geometry with minor texture advisory.
     - Whitepaper handoff law updated from the retired 0.12-0.95 m dissolve to
       the shared 0.50 m depth-carrier binary handoff.
-    - **X4 remains open.** Remaining gaps: window non-session free-camera still
-      uses its density/mesh collision path (not the shared `FieldSupport`);
-      window stream slide still treadmill-shifts `scene`/`support`/`pack`
-      instead of the shared world-fixed `StreamWindow`/carrier/support update;
-      no window GUI handoff render gate. Next: unify window free-camera
-      collision and stream slide with the shared support/slide helper.
+    - **X4 remains open.** Remaining gaps: window stream slide still
+      treadmill-shifts `scene`/`support`/`pack` instead of the shared
+      world-fixed `StreamWindow`/carrier/support update; no window GUI handoff
+      render gate. Next: unify the window stream slide and add a window
+      free-roam render/handoff verification pass.
 - [ ] **X5 — Whole-video biome richness and generalization.**
   Replace 13 colour-histogram clusters with whole-video spatial/place regions,
   contact graph, material/light/feature distributions and actor/observer
