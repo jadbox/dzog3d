@@ -1801,6 +1801,8 @@ pub struct ArchTriangle {
     pub color: [f32; 3],
     pub emission: f32,
     pub role: u32,
+    /// Seed material index carried from the projected `ArchQuad`.
+    pub material: u16,
     /// Reflectance roughness from the seed Holon material record.
     pub roughness: f32,
     /// Reflectance metallic weight from the seed Holon material record.
@@ -2304,6 +2306,15 @@ pub struct ProjectionDiagnostics {
     /// Pure contact-graph region-complex plan for this window, when available.
     #[serde(default)]
     pub plan: Option<RegionComplexPlan>,
+    /// Inferred closure quads added only in unobserved region-complex nodes.
+    #[serde(default)]
+    pub inferred_extension_quads: usize,
+    /// Region-complex nodes owned by observed contact surfaces.
+    #[serde(default)]
+    pub observed_nodes: usize,
+    /// Region-complex nodes filled by inferred closure.
+    #[serde(default)]
+    pub unobserved_nodes: usize,
 }
 
 struct ArchPlan {
@@ -2348,6 +2359,7 @@ fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
                     color: quad.color,
                     emission: quad.emission,
                     role: quad.role,
+                    material: quad.material,
                     roughness: quad.roughness,
                     metallic: quad.metallic,
                     form_scale: quad.form_scale,
@@ -4298,6 +4310,10 @@ pub const OBSERVED_SURFACE_MAX_RESIDUAL_FRACTION: f32 = 0.05;
 /// Named prior for mixed observed + inferred closure: minimum support-atom
 /// fraction of observed atoms required to keep a planar observed support.
 pub const MIXED_SUPPORT_MIN_FRACTION: f32 = 0.05;
+/// Named prior for observed/inferred spatial composition: a region-complex
+/// node is owned by the observed carrier when observed contact area covers at
+/// least this fraction of its shell; inferred closure fills only the rest.
+pub const OBSERVED_NODE_MIN_SHELL_FRACTION: f32 = 0.05;
 /// Named prior: observed support area budget relative to seed envelope area.
 pub const MIXED_OBSERVED_AREA_BUDGET: f32 = 1.0;
 /// Named priors for mixed-closure envelope consonance: observed support quads
@@ -4694,6 +4710,35 @@ impl ObservedSurfacePlan {
     }
 }
 
+/// Cells on a support plane crossed by an observed open/aperture atom. Gap
+/// closing must not fill these cells or an observed doorway/window closes.
+fn support_aperture_cells(
+    open_positions: &[[f32; 3]],
+    p0: [f32; 3],
+    normal: [f32; 3],
+    u: [f32; 3],
+    v: [f32; 3],
+    cell: f32,
+    plane_tol: f32,
+) -> std::collections::BTreeSet<(i32, i32)> {
+    let mut cells = std::collections::BTreeSet::new();
+    for &position in open_positions {
+        let rel = [
+            position[0] - p0[0],
+            position[1] - p0[1],
+            position[2] - p0[2],
+        ];
+        let distance = (rel[0] * normal[0] + rel[1] * normal[1] + rel[2] * normal[2]).abs();
+        if distance > plane_tol {
+            continue;
+        }
+        let cu = rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2];
+        let cv = rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2];
+        cells.insert(((cu / cell).floor() as i32, (cv / cell).floor() as i32));
+    }
+    cells
+}
+
 pub fn observed_planar_surface_projection_plan(
     seed: &ImplicateSeed,
 ) -> Result<ObservedSurfacePlan, String> {
@@ -4729,6 +4774,17 @@ fn observed_planar_surface_projection_plan_with_threshold(
             sigma: atom.residual.max(0.0),
         });
     }
+    let open_positions: Vec<[f32; 3]> = seed
+        .atoms
+        .iter()
+        .filter(|atom| {
+            atom.provenance == Origin::Observed
+                && atom.observations > 0
+                && observed_atom_is_open(atom)
+                && atom.position.iter().all(|v| v.is_finite())
+        })
+        .map(|atom| atom.position)
+        .collect();
     if samples.len() < OBSERVED_SURFACE_MIN_INLIERS {
         let quads = observed_contact_projection_plan_filtered(seed, None)?;
         let support_quads = quads.len();
@@ -4776,14 +4832,31 @@ fn observed_planar_surface_projection_plan_with_threshold(
             continue;
         }
         normal = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
-        for axis in 0..3 {
-            if normal[axis].abs() > 1.0e-4 {
-                if normal[axis] < 0.0 {
-                    normal = [-normal[0], -normal[1], -normal[2]];
-                    offset = -offset;
+        let mut side_sum = [0.0f64; 3];
+        for &atom_index in &proposed {
+            let n = seed.atoms[atom_index].plane.normal;
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if len > 1.0e-6 && len.is_finite() {
+                for axis in 0..3 {
+                    side_sum[axis] += (n[axis] / len) as f64;
                 }
-                break;
             }
+        }
+        let side = [
+            side_sum[0] as f32,
+            side_sum[1] as f32,
+            side_sum[2] as f32,
+        ];
+        let side_dot = side[0] * normal[0] + side[1] * normal[1] + side[2] * normal[2];
+        if side_dot < 0.0
+            || (side_dot == 0.0
+                && normal
+                    .iter()
+                    .position(|v| v.abs() > 1.0e-4)
+                    .is_some_and(|axis| normal[axis] < 0.0))
+        {
+            normal = [-normal[0], -normal[1], -normal[2]];
+            offset = -offset;
         }
         let helper = if normal[1].abs() < 0.8 {
             [0.0, 1.0, 0.0]
@@ -4860,8 +4933,19 @@ fn observed_planar_surface_projection_plan_with_threshold(
                         }
                     }
                 }
+                let aperture_cells = support_aperture_cells(
+                    &open_positions,
+                    p0,
+                    normal,
+                    u,
+                    v,
+                    cell,
+                    plane_tol,
+                );
                 for cell in fill {
-                    cells.insert(cell);
+                    if !aperture_cells.contains(&cell) {
+                        cells.insert(cell);
+                    }
                 }
             }
             let row_map = rows.entry(support_material).or_default();
@@ -4869,11 +4953,15 @@ fn observed_planar_surface_projection_plan_with_threshold(
                 row_map.entry(cj).or_default().insert(ci);
             }
         } else {
+            let mut union_cells: BTreeSet<(i32, i32)> = BTreeSet::new();
+            let mut cell_materials: BTreeMap<(i32, i32), Vec<u16>> = BTreeMap::new();
+            let mut material_counts: BTreeMap<u16, usize> = BTreeMap::new();
             for atom_index in proposed {
                 if !covered.insert(atom_index) {
                     continue;
                 }
                 let atom = &seed.atoms[atom_index];
+                *material_counts.entry(atom.material).or_default() += 1;
                 let rel = [
                     atom.position[0] - p0[0],
                     atom.position[1] - p0[1],
@@ -4888,6 +4976,70 @@ fn observed_planar_surface_projection_plan_with_threshold(
                     .entry(cj)
                     .or_default()
                     .insert(ci);
+                union_cells.insert((ci, cj));
+                cell_materials.entry((ci, cj)).or_default().push(atom.material);
+            }
+            if OBSERVED_SURFACE_CLOSE_1_CELL_GAPS {
+                let aperture_cells = support_aperture_cells(
+                    &open_positions,
+                    p0,
+                    normal,
+                    u,
+                    v,
+                    cell,
+                    plane_tol,
+                );
+                let mut fill: BTreeSet<(i32, i32)> = BTreeSet::new();
+                let mut by_row: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+                let mut by_col: BTreeMap<i32, Vec<i32>> = BTreeMap::new();
+                for &(ci, cj) in &union_cells {
+                    by_row.entry(cj).or_default().push(ci);
+                    by_col.entry(ci).or_default().push(cj);
+                }
+                for (cj, mut cols) in by_row {
+                    cols.sort_unstable();
+                    for pair in cols.windows(2) {
+                        if pair[1] - pair[0] == 2 {
+                            fill.insert((pair[0] + 1, cj));
+                        }
+                    }
+                }
+                for (ci, mut rows_y) in by_col {
+                    rows_y.sort_unstable();
+                    for pair in rows_y.windows(2) {
+                        if pair[1] - pair[0] == 2 {
+                            fill.insert((ci, pair[0] + 1));
+                        }
+                    }
+                }
+                let fallback = material_counts
+                    .iter()
+                    .max_by(|(ma, ca), (mb, cb)| ca.cmp(cb).then_with(|| mb.cmp(ma)))
+                    .map(|(material, _)| *material)
+                    .unwrap_or(0);
+                for (ci, cj) in fill {
+                    if union_cells.contains(&(ci, cj)) || aperture_cells.contains(&(ci, cj)) {
+                        continue;
+                    }
+                    let mut votes: BTreeMap<u16, usize> = BTreeMap::new();
+                    for (di, dj) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        if let Some(materials) = cell_materials.get(&(ci + di, cj + dj)) {
+                            for &material in materials {
+                                *votes.entry(material).or_default() += 1;
+                            }
+                        }
+                    }
+                    let owner = votes
+                        .iter()
+                        .max_by(|(ma, ca), (mb, cb)| ca.cmp(cb).then_with(|| mb.cmp(ma)))
+                        .map(|(material, _)| *material)
+                        .unwrap_or(fallback);
+                    rows.entry(owner)
+                        .or_default()
+                        .entry(cj)
+                        .or_default()
+                        .insert(ci);
+                }
             }
         }
         let mut rects: Vec<(u16, i32, i32, i32, i32)> = Vec::new();
@@ -5012,15 +5164,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
         if nlen <= 1.0e-6 || !nlen.is_finite() {
             continue;
         }
-        let mut normal = [n[0] / nlen, n[1] / nlen, n[2] / nlen];
-        for axis in 0..3 {
-            if normal[axis].abs() > 1.0e-4 {
-                if normal[axis] < 0.0 {
-                    normal = [-normal[0], -normal[1], -normal[2]];
-                }
-                break;
-            }
-        }
+        let normal = [n[0] / nlen, n[1] / nlen, n[2] / nlen];
         let helper = if normal[1].abs() < 0.8 {
             [0.0, 1.0, 0.0]
         } else {
@@ -10061,7 +10205,7 @@ fn inferred_surface_closure(
     options: UnfoldOptions,
     frame: &SeedFrame,
 ) -> Vec<ArchQuad> {
-    inferred_surface_closure_impl(seed, options, frame, false).0
+    inferred_surface_closure_impl(seed, options, frame, false, None).0
 }
 
 /// Inferred closure plus each region's own observed feature records projected
@@ -10073,7 +10217,79 @@ fn inferred_surface_closure_with_features(
     frame: &SeedFrame,
     include_features: bool,
 ) -> (Vec<ArchQuad>, usize, ClosureReport) {
-    inferred_surface_closure_impl(seed, options, frame, include_features)
+    inferred_surface_closure_impl(seed, options, frame, include_features, None)
+}
+
+/// Inferred closure extended only into unobserved slots: nodes owned by the
+/// observed carrier are skipped (shell, details, portals, inferred features),
+/// leaving one carrier authority per spatial node.
+fn inferred_surface_closure_for_unobserved_nodes(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    frame: &SeedFrame,
+    include_features: bool,
+    observed_nodes: &[bool],
+) -> (Vec<ArchQuad>, usize, ClosureReport) {
+    inferred_surface_closure_impl(
+        seed,
+        options,
+        frame,
+        include_features,
+        Some(observed_nodes),
+    )
+}
+
+/// A region node is observed-owned when measured observed contact area inside
+/// its shell reaches `OBSERVED_NODE_MIN_SHELL_FRACTION` of the shell area.
+fn observed_node_ownership<'a>(
+    frame: &SeedFrame,
+    plan: &RegionComplexPlan,
+    observed: impl Iterator<Item = &'a ArchQuad>,
+) -> Vec<bool> {
+    let quad_area = |q: &ArchQuad| -> f32 {
+        let c = q.corners;
+        let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+        let e2 = [c[3][0] - c[0][0], c[3][1] - c[0][1], c[3][2] - c[0][2]];
+        let cr = [
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0],
+        ];
+        (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt()
+    };
+    let mut areas = vec![0.0f32; plan.nodes.len()];
+    for quad in observed {
+        let center = [
+            quad.corners.iter().map(|p| p[0]).sum::<f32>() * 0.25,
+            quad.corners.iter().map(|p| p[1]).sum::<f32>() * 0.25,
+            quad.corners.iter().map(|p| p[2]).sum::<f32>() * 0.25,
+        ];
+        let u = center[0] * frame.axis_u[0] + center[2] * frame.axis_u[2];
+        let v = center[0] * frame.axis_v[0] + center[2] * frame.axis_v[2];
+        for (index, node) in plan.nodes.iter().enumerate() {
+            if u >= node.u0
+                && u <= node.u1
+                && v >= node.v0
+                && v <= node.v1
+                && center[1] >= node.floor_y
+                && center[1] <= node.ceil_y
+            {
+                areas[index] += quad_area(quad);
+                break;
+            }
+        }
+    }
+    plan.nodes
+        .iter()
+        .enumerate()
+        .map(|(index, node)| {
+            let shell = 2.0
+                * (node.width * node.length
+                    + node.width * node.height
+                    + node.length * node.height);
+            shell > 0.0 && areas[index] >= shell * OBSERVED_NODE_MIN_SHELL_FRACTION
+        })
+        .collect()
 }
 
 fn inferred_surface_closure_impl(
@@ -10081,6 +10297,7 @@ fn inferred_surface_closure_impl(
     _options: UnfoldOptions,
     frame: &SeedFrame,
     include_features: bool,
+    observed_nodes: Option<&[bool]>,
 ) -> (Vec<ArchQuad>, usize, ClosureReport) {
     let SeedFrame {
         axis_u,
@@ -10106,15 +10323,21 @@ fn inferred_surface_closure_impl(
         return (Vec::new(), 0, ClosureReport::default());
     };
     let portal_builds = plan_portal_builds(&plan, frame);
+    let node_observed = |index: usize| {
+        observed_nodes.is_some_and(|flags| flags.get(index).copied().unwrap_or(false))
+    };
     let rib_material = mat_wall_dark;
     let detail_material = |ordinal: i32| -> u16 { closure_detail_material(seed, ordinal) };
     let lamp_material = plan.lamp_material;
 
-    for node in &plan.nodes {
+    for (node_index, node) in plan.nodes.iter().enumerate() {
+        if node_observed(node_index) {
+            continue;
+        }
         emit_node_shell_and_walls(&mut out, seed, frame, &plan, node, &portal_builds);
     }
     for edge in &plan.edges {
-        if !edge.physical {
+        if !edge.physical || node_observed(edge.a) || node_observed(edge.b) {
             continue;
         }
         let Some(portal) = portal_builds.get(edge.id).copied().flatten() else {
@@ -10125,6 +10348,9 @@ fn inferred_surface_closure_impl(
 
     let mut emitted_features = 0usize;
     for (node_index, node) in plan.nodes.iter().enumerate() {
+        if node_observed(node_index) {
+            continue;
+        }
         let theme = SeedRoom {
             wall: node.wall,
             accent: node.accent,
@@ -11538,11 +11764,39 @@ fn architecture_plan(
             // Observed atoms already span the captured window; do not replicate
             // them along the module axis (that would duplicate observed
             // surfaces into overlapping shifted copies).
+            let observed_nodes = diagnostics
+                .plan
+                .as_ref()
+                .map(|plan| {
+                    observed_node_ownership(
+                        &frame,
+                        plan,
+                        contact_quads.iter().chain(feature_quads.iter()),
+                    )
+                })
+                .unwrap_or_default();
+            let extension = if observed_nodes.is_empty() {
+                Vec::new()
+            } else {
+                inferred_surface_closure_for_unobserved_nodes(
+                    seed,
+                    options,
+                    &frame,
+                    false,
+                    &observed_nodes,
+                )
+                .0
+            };
+            diagnostics.observed_nodes =
+                observed_nodes.iter().filter(|owned| **owned).count();
+            diagnostics.unobserved_nodes = observed_nodes.len() - diagnostics.observed_nodes;
+            diagnostics.inferred_extension_quads = extension.len();
             let mut observed = contact_quads;
             observed.extend(feature_quads.iter().copied());
             diagnostics.projection_path = Some("observed_contact".into());
-            diagnostics.surface_quads = observed.len();
+            diagnostics.surface_quads = observed.len() + extension.len();
             diagnostics.feature_quads = feature_quads.len();
+            observed.extend(extension);
             if let Some(plan) = diagnostics.plan.as_ref() {
                 let portal_builds = plan_portal_builds(plan, &frame);
                 diagnostics.closure =
@@ -15607,8 +15861,8 @@ mod tests {
         let base_area: f32 = base.quads.iter().map(quad_area).sum();
         let consolidated_area: f32 = consolidated.quads.iter().map(quad_area).sum();
         assert!(
-            consolidated_area > base_area * 1.01,
-            "gap closing expands area {base_area} -> {consolidated_area}"
+            (consolidated_area - base_area).abs() < 1.0e-4,
+            "both carriers close the same gap: {base_area} vs {consolidated_area}"
         );
         // Envelope consonance requires every observed corner inside the base.
         let mk = |cx: f32, half: f32| ArchQuad {
@@ -15632,6 +15886,126 @@ mod tests {
         let base_quad = mk(0.0, 1.0);
         assert!(mixed_observed_support_conforms(1.0, &mk(0.0, 0.5), std::slice::from_ref(&base_quad)));
         assert!(!mixed_observed_support_conforms(1.0, &mk(0.0, 1.7), &[base_quad]));
+    }
+
+    #[test]
+    fn observed_support_normals_follow_measured_side_and_gap_fill_preserves_apertures() {
+        let build = |with_aperture: bool| -> ImplicateSeed {
+            let bounds = SeedBounds::new([-1.0; 3], [4.0; 3]).unwrap();
+            let mut seed = ImplicateSeed::new(0.25, bounds, 1, [11u8; 32]).unwrap();
+            seed.push_material(SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+            let cell = 0.1875f32;
+            let push = |seed: &mut ImplicateSeed,
+                        position: [f32; 3],
+                        normal: [f32; 3],
+                        aperture: f32| {
+                let nlen = (normal[0] * normal[0]
+                    + normal[1] * normal[1]
+                    + normal[2] * normal[2])
+                    .sqrt();
+                let n = [normal[0] / nlen, normal[1] / nlen, normal[2] / nlen];
+                let offset = -(n[0] * position[0] + n[1] * position[1] + n[2] * position[2]);
+                seed.push_atom(SeedAtom {
+                    position,
+                    plane: SeedPlane::new(n, offset, aperture, 0.0).unwrap(),
+                    distinction: [0.8, 0.4, 0.2, 0.8],
+                    heat: SeedHeat::new(0.7, 0.5, 0.2, 0.4).unwrap(),
+                    scale: 0,
+                    material: 0,
+                    provenance: Origin::Observed,
+                    observations: 3,
+                    residual: 0.01,
+                })
+                .unwrap();
+            };
+            for ci in 0..4 {
+                for cj in 0..4 {
+                    if ci == 1 && cj == 1 {
+                        continue;
+                    }
+                    push(
+                        &mut seed,
+                        [(ci as f32 + 0.5) * cell, 0.001, (cj as f32 + 0.5) * cell],
+                        [0.0, 1.0, 0.0],
+                        1.0,
+                    );
+                }
+            }
+            // A side wall measured from the interior: its front face looks -z.
+            for ci in 0..4 {
+                for cj in 0..4 {
+                    push(
+                        &mut seed,
+                        [(ci as f32 + 0.5) * cell, 1.0 + (cj as f32 + 0.5) * cell, 2.0],
+                        [0.0, 0.0, -1.0],
+                        1.0,
+                    );
+                }
+            }
+            if with_aperture {
+                push(
+                    &mut seed,
+                    [1.5 * cell, 0.001, 1.5 * cell],
+                    [0.0, 1.0, 0.0],
+                    0.0,
+                );
+            }
+            seed
+        };
+        let quad_area = |q: &ArchQuad| -> f32 {
+            let c = q.corners;
+            let e1 = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+            let e2 = [c[3][0] - c[0][0], c[3][1] - c[0][1], c[3][2] - c[0][2]];
+            let cr = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt()
+        };
+        let plan = observed_planar_surface_projection_plan(&build(false)).unwrap();
+        assert_eq!(plan.residual_atoms, 0, "all planar atoms must be covered");
+        let floor: Vec<&ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|q| q.normal[1] > 0.65)
+            .collect();
+        assert!(!floor.is_empty(), "up-facing observed floor must keep role floor");
+        assert!(floor.iter().all(|q| q.role == 1), "floor role must follow measured +y side");
+        let wall: Vec<&ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|q| q.normal[2].abs() > 0.9)
+            .collect();
+        assert!(!wall.is_empty(), "observed side wall must be present");
+        assert!(
+            wall.iter().all(|q| q.normal[2] < -0.9),
+            "wall normal must follow the measured interior-facing atom side"
+        );
+        let cell_area = 0.1875f32 * 0.1875f32;
+        let closed_floor: f32 = floor.iter().map(|q| quad_area(q)).sum();
+        assert!(
+            closed_floor > 15.5 * cell_area,
+            "one-cell floor gap must close on the union grid: {closed_floor} vs {}",
+            15.5 * cell_area
+        );
+        let aperture_plan = observed_planar_surface_projection_plan(&build(true)).unwrap();
+        let aperture_floor: f32 = aperture_plan
+            .quads
+            .iter()
+            .filter(|q| q.normal[1] > 0.65)
+            .map(quad_area)
+            .sum();
+        assert!(
+            aperture_floor < 15.5 * cell_area && aperture_floor > 14.0 * cell_area,
+            "open aperture atom must block the gap fill: {aperture_floor} vs {cell_area}"
+        );
     }
 
     #[test]
@@ -15863,6 +16237,60 @@ mod tests {
             .closure
             .expect("observed_contact diagnostics carry the closure chamber report");
         assert!(!closure.chambers.is_empty());
+    }
+
+    #[test]
+    fn q2_observed_contact_composes_inferred_closure_only_in_unobserved_nodes() {
+        let path = std::path::Path::new(
+            "/mnt/storage/opencode/tmp/pack_q2_rtx/sections/implicate.bin",
+        );
+        let Ok(bytes) = std::fs::read(path) else {
+            return;
+        };
+        let seed = ImplicateSeed::decode(&bytes).unwrap();
+        let plan = architecture_plan(
+            &seed,
+            UnfoldOptions::default(),
+            seed.bounds.min,
+            seed.bounds.max,
+            12,
+        );
+        assert_eq!(
+            plan.diagnostics.projection_path.as_deref(),
+            Some("observed_contact")
+        );
+        assert!(plan.diagnostics.observed_nodes > 0);
+        assert!(plan.diagnostics.unobserved_nodes > 0);
+        assert!(plan.diagnostics.inferred_extension_quads > 0);
+        let observed = plan
+            .quads
+            .iter()
+            .filter(|quad| {
+                quad.provenance.origin == Origin::Observed
+                    && quad.provenance.producer == ProducerRelation::SeedContact
+            })
+            .count();
+        let inferred = plan
+            .quads
+            .iter()
+            .filter(|quad| {
+                quad.provenance.origin == Origin::Inferred
+                    && quad.provenance.producer == ProducerRelation::InferredClosure
+            })
+            .count();
+        assert_eq!(inferred, plan.diagnostics.inferred_extension_quads);
+        assert!(observed > 0 && inferred > 0);
+        // Parity on the observed contact subset remains intact after composition.
+        let observed_quads: Vec<ArchQuad> = plan
+            .quads
+            .iter()
+            .filter(|quad| {
+                quad.provenance.origin == Origin::Observed
+                    && quad.provenance.producer == ProducerRelation::SeedContact
+            })
+            .copied()
+            .collect();
+        observed_projection_gate(&seed, &observed_quads).unwrap();
     }
 
     #[test]

@@ -1157,6 +1157,24 @@ labelled `InferredClosure` with the same region-complex closure report
 populated from the one plan. Observed contact geometry remains invariant under
 swapped seeds; inferred slots stay deterministic; provenance and parity laws
 are unchanged.
+
+**Observed/inferred spatial composition and observed appearance (2026-12-18,
+X2).** Composition is node-exclusive on the one region-complex support: a
+node is observed-owned when measured observed contact area reaches
+`OBSERVED_NODE_MIN_SHELL_FRACTION` of its shell; observed-owned nodes suppress
+inferred shell, features, and portal frames, while unobserved nodes carry
+`InferredClosure` only. Observed support normals follow the measured
+atom-plane front side; one-cell gap closing operates on the union cell set and
+never fills a cell crossed by an observed aperture atom, with fill cells
+inheriting deterministic neighbor-majority material while original observed
+cells retain material-matched coverage. Observed material identity is carried
+through triangulation and resolves the field atlas tile by seed material
+index; observed carriers compile measured material p-sets (albedo, spatial
+form, optics, coverage, confidence) directly rather than through descriptor
+profiles, preserving carrier provenance. The field atlas samples on the
+world-projected plane frame at the physical swatch period; inferred carriers
+never claim a field tile or observed page, and the provenance gate precedes
+every observed atlas read.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

@@ -22867,6 +22867,8 @@ mod architecture_closure_tests {
         assert!(gate < field_sample, "field atlas is read before the provenance gate");
         assert!(function.contains("let field_tile = form.appearance.y;"));
         assert!(function.contains("field_tile < FIELD_ATLAS_SLOTS"));
+        assert!(function.contains("frame_coord / FIELD_PAGE_PERIOD"));
+        assert!(!function.contains("fract(frame_coord * camera.field_tex.y)"));
         assert!(!function.contains("observed_textures, samp, atlas_uv, lod);\n        return AppearanceSample(true, sampled.rgb, false, true);"));
         assert!(source.contains("if (hit.page == 0xFFFFFFFDu || hit.synth == 4098u)"));
         assert!(!source.contains("synth == 4098u && camera.field_tex.x > 0.5"));

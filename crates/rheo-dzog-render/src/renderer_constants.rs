@@ -47,6 +47,9 @@ pub const GI_DISPLAY_GAIN: f32 = 0.16;
 pub const CREASE_GAIN: f32 = 0.5;
 pub const DUST_GAIN: f32 = 0.35;
 pub const RELIEF_GAIN: f32 = 0.5;
+/// World-space period of one de-lit material field swatch (metres). One
+/// observed field tile covers one physical patch, sampled on the plane frame.
+pub const FIELD_PAGE_PERIOD: f32 = 0.60;
 pub const CAVITY_GAIN: f32 = 0.12;
 pub const RELIEF_TINT_GAIN: f32 = 0.28;
 pub const AO_BLEND: f32 = 0.75;
@@ -337,6 +340,7 @@ pub fn renderer_constants_wgsl() -> String {
     u32_const(&mut out, "FIELD_ATLAS_SLOTS", FIELD_ATLAS_SLOTS);
     u32_const(&mut out, "FIELD_ATLAS_MIPS", FIELD_ATLAS_MIPS);
     f32_const(&mut out, "FIELD_ATLAS_LOD_MAX", FIELD_ATLAS_LOD_MAX);
+    f32_const(&mut out, "FIELD_PAGE_PERIOD", FIELD_PAGE_PERIOD);
     out.push_str(&format!(
         "const FIELD_TILE_SIZE: f32 = {};\n",
         f32_literal(FIELD_TILE_SIZE as f32)

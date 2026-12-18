@@ -3762,12 +3762,13 @@ fn surface_page_sample(
             f32(field_tile % FIELD_ATLAS_COLUMNS),
             f32(field_tile / FIELD_ATLAS_COLUMNS),
         );
-        let tiled = fract(frame_coord * camera.field_tex.y);
+        // World-projected plane frame in physical field-swatch periods; the
+        // tile is sampled continuously across the support, not per world axis.
+        let page_coord = frame_coord / FIELD_PAGE_PERIOD;
+        let tiled = fract(page_coord);
         let atlas_uv = (tile_xy + (tiled * (FIELD_TILE_SIZE - 2.0) + 1.0) / FIELD_TILE_SIZE)
             / f32(FIELD_ATLAS_COLUMNS);
-        let dist = length(hit.p - camera.position_time.xyz);
-        let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
-        let texels = dist / max(focal, 1.0) * FIELD_TILE_SIZE * camera.field_tex.y;
+        let texels = max(fwidth(page_coord.x), fwidth(page_coord.y)) * FIELD_TILE_SIZE;
         let mip_bias = f32(form.appearance.w & 0xFFFFu) * 0.01;
         let lod = clamp(log2(max(texels, 1.0)) + mip_bias, 0.0, FIELD_ATLAS_LOD_MAX);
         let sampled = textureSampleLevel(field_atlas_tex, field_atlas_samp, atlas_uv, lod);
@@ -3833,12 +3834,11 @@ fn observed_detail_band(
             f32(field_tile % FIELD_ATLAS_COLUMNS),
             f32(field_tile / FIELD_ATLAS_COLUMNS),
         );
-        let tiled = fract(frame_coord * camera.field_tex.y);
+        let page_coord = frame_coord / FIELD_PAGE_PERIOD;
+        let tiled = fract(page_coord);
         let atlas_uv = (tile_xy + (tiled * (FIELD_TILE_SIZE - 2.0) + 1.0) / FIELD_TILE_SIZE)
             / f32(FIELD_ATLAS_COLUMNS);
-        let dist = length(hit.p - camera.position_time.xyz);
-        let focal = camera.resolution.y * 0.5 / max(camera.forward_tan.w, 1.0e-4);
-        let texels = dist / max(focal, 1.0) * FIELD_TILE_SIZE * camera.field_tex.y;
+        let texels = max(fwidth(page_coord.x), fwidth(page_coord.y)) * FIELD_TILE_SIZE;
         let keep = observed_detail_keep(texels);
         if (keep <= 0.0) {
             return vec3<f32>(0.0);
@@ -4516,8 +4516,9 @@ fn evaluate_micro_surface(
     if (page.valid) {
         if (page.detail_only) {
             let page_l = dot(page.rgb, vec3<f32>(0.2126, 0.7152, 0.0722));
-            let detail = clamp(page_l / 0.42, 0.86, 1.14);
-            albedo = clamp(albedo * mix(1.0, detail, 0.50), vec3<f32>(0.02), vec3<f32>(1.4));
+            let detail = clamp(page_l / 0.42, 0.65, 1.35);
+            let weight = 0.85 * clamp(max(form.optics.w, 0.35), 0.35, 1.0);
+            albedo = clamp(albedo * mix(1.0, detail, weight), vec3<f32>(0.02), vec3<f32>(1.4));
         } else {
             let form_delta = albedo - form.albedo.rgb;
             let weight = clamp(form.optics.w, 0.0, 4.0);

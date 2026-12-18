@@ -252,6 +252,46 @@ contact sign, seam, memory and controls.
     observed page/material sampling on observed supports plus a principled
     observed/inferred spatial composition (not overlay), verified at novel
     poses and by Rheo.
+  - Progress (2026-12-18, page/material + composition slice):
+    - Non-overlay composition: observed-owned region-complex nodes suppress
+      inferred shell/features/portals; inferred closure is emitted only in
+      unobserved nodes (`OBSERVED_NODE_MIN_SHELL_FRACTION = 0.05`). Q2
+      production diagnostics: `observed_nodes 4`, `unobserved_nodes 9`,
+      `inferred_extension_quads 1668`, contact patches `8979` (gap close +
+      orientation), area `805.88 / 1321.94 m²`, max quad `7.17`, residual
+      unchanged `740 / 25657 = 0.02884`; Wolf `surface_quads 1924`.
+    - Observed geometry: support normals align to measured atom-plane side
+      (floor/ceiling roles restored); union-grid 1-cell gap closing with
+      observed-aperture cell mask and neighbor-majority material fill;
+      test `observed_support_normals_follow_measured_side_and_gap_fill_preserves_apertures`.
+      `q2_observed_contact_composes_inferred_closure_only_in_unobserved_nodes`
+      pins observed/inferred split and observed-subset parity.
+    - Observed pages/materials: `ArchTriangle.material` preserves seed
+      material index; field tiles resolve directly by material map; observed
+      carriers compile measured observed p-set albedo/spatial/coverage/
+      confidence through `SurfaceForm::from_carrier` (producer `SeedContact`
+      preserved; no descriptor albedo/flattening); field atlas sampled on the
+      world-projected plane frame at `FIELD_PAGE_PERIOD = 0.60 m` with
+      normalized luma detail. Tests
+      `field_material_pset_parses_measured_spatial_form`,
+      `observed_carrier_keeps_measured_appearance_and_material_identity`;
+      shader provenance gate precedes atlas reads.
+    - 4-pose probe (`/tmp/opencode/x2/probe_pages.mp4`, frames copied to
+      `/mnt/storage/opencode/truth_closure/observed_contact_probe/pages/f01..04.png`,
+      55.55 s): luma
+      `18.3 / 35.0 / 71.3 / 46.0` (composed pre-pages
+      `34.6 / 31.8 / 65.9 / 42.4`; old observed-contact
+      `13.4 / 48.3 / 48.3 / 43.6`). Rheo pair review: pose 4 reads as a
+      coherent Quake-2 industrial room with no shards/voids/z-fighting; pose 1
+      still critical: overlapping observed-support plane shards, z-fighting
+      and dark holes in the observed-owned node. X2 remains open on that
+      observed-support over-segmentation/visual-coherence defect.
+    - Verification (profiled): `rheo-dzog` 549 tests pass 9.31 s;
+      `dzog-play` 170 pass 7.66 s; `rheo-dzog-render` 279 pass 4.75 s;
+      `observed_contact_gate.py` 8/8 (86.37 s); `world_diversity_gate.py`
+      39/39 (0.58 s cached); all 11 `qa.py gates` pass (61.98 s);
+      `observed_start_gate.py` pass (identity 0.000, projection 3.247,
+      no-witness 0.321, closure 55.680; 82.15 s).
 - [ ] **X3 — Seed-derived infinite continuation and seam.**
   Carry the same contact/motor/aperture grammar through the 48 m toroidal
   window at 8 m steps; evict trailing / unfold leading from `S + C_ij` and

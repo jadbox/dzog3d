@@ -967,6 +967,19 @@ pub fn load_doors(path: &Path) -> Vec<([f32; 3], f32, u32)> {
 /// The field atlas section: production bundles carry a structured
 /// `rheo-field-materials/1` material->tile map and a 16x16 tile atlas; legacy
 /// bundles carry only a 640x128 five-tile role swatch row and thresholds.
+/// Measured observed material p-set carried by the field-material metadata.
+/// Albedo/optics/spatial form are measurements, not descriptor priors.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ObservedMaterialPset {
+    pub albedo: [f32; 3],
+    pub roughness: f32,
+    pub metallic: f32,
+    pub emission: f32,
+    pub coverage: f32,
+    pub confidence: f32,
+    pub spatial: Option<rheo_dzog::observed_world::SpatialFormStats>,
+}
+
 pub struct FieldTextureUpload {
     pub rgba: Vec<u8>,
     pub width: u32,
@@ -976,11 +989,17 @@ pub struct FieldTextureUpload {
     pub legacy: bool,
     /// Seed material index -> field atlas tile, loaded from structured metadata.
     pub material_tiles: Vec<Option<u32>>,
+    /// Seed material index -> measured observed p-set (spatial form, coverage).
+    pub observed_psets: Vec<Option<ObservedMaterialPset>>,
 }
 
 impl FieldTextureUpload {
     pub(crate) fn tile_for_material(&self, material: usize) -> Option<u32> {
         self.material_tiles.get(material).copied().flatten()
+    }
+
+    pub(crate) fn observed_pset(&self, material: usize) -> Option<ObservedMaterialPset> {
+        self.observed_psets.get(material).copied().flatten()
     }
 }
 
@@ -1030,6 +1049,104 @@ fn parse_field_material_tiles(meta: Option<&serde_json::Value>) -> Vec<Option<u3
         return tiles;
     }
     Vec::new()
+}
+
+fn parse_spatial_form_stats(
+    value: Option<&serde_json::Value>,
+) -> Option<rheo_dzog::observed_world::SpatialFormStats> {
+    let value = value?;
+    let bands = value.get("band_energy")?.as_array()?;
+    if bands.len() < 4 {
+        return None;
+    }
+    let number = |key: &str| {
+        value
+            .get(key)
+            .and_then(|item| item.as_f64())
+            .map(|item| item as f32)
+            .unwrap_or(0.0)
+    };
+    let band = |index: usize| {
+        bands[index]
+            .as_f64()
+            .map(|item| item as f32)
+            .unwrap_or(0.0)
+            .max(0.0)
+    };
+    let stats = rheo_dzog::observed_world::SpatialFormStats {
+        band_energy: [band(0), band(1), band(2), band(3)],
+        orientation_anisotropy: number("orientation_anisotropy"),
+        edge_density: number("edge_density").max(0.0),
+        contrast: number("contrast").max(0.0),
+        periodicity_scale: number("periodicity_scale").max(0.0),
+        component_size_mean: number("component_size_mean").max(0.0),
+        relief: number("relief").max(0.0),
+        roughness: number("roughness").max(0.0),
+    };
+    stats.validate().ok()?;
+    Some(stats)
+}
+
+fn parse_field_material_psets(
+    meta: Option<&serde_json::Value>,
+) -> Vec<Option<ObservedMaterialPset>> {
+    let Some(entries) = meta
+        .and_then(|value| value.get("materials"))
+        .and_then(|value| value.as_array())
+    else {
+        return Vec::new();
+    };
+    let mut psets: Vec<Option<ObservedMaterialPset>> = Vec::new();
+    for (index, entry) in entries.iter().enumerate() {
+        let material = entry
+            .get("material")
+            .and_then(|value| value.as_u64())
+            .map(|value| value as usize)
+            .unwrap_or(index);
+        if material >= rheo_dzog::implicate::MAX_SEED_MATERIALS * 4 {
+            continue;
+        }
+        if psets.len() <= material {
+            psets.resize(material + 1, None);
+        }
+        let Some(observed) = entry.get("observed_pset").filter(|value| value.is_object()) else {
+            continue;
+        };
+        let rgb = |key: &str| -> [f32; 3] {
+            let array = entry
+                .get(key)
+                .and_then(|value| value.as_array())
+                .or_else(|| observed.get(key).and_then(|value| value.as_array()));
+            let Some(array) = array else {
+                return [0.0; 3];
+            };
+            [0, 1, 2].map(|channel| {
+                array
+                    .get(channel)
+                    .and_then(|value| value.as_f64())
+                    .map(|value| value as f32)
+                    .unwrap_or(0.0)
+            })
+        };
+        let scalar = |key: &str, fallback: f32| {
+            observed
+                .get(key)
+                .and_then(|value| value.as_f64())
+                .or_else(|| entry.get(key).and_then(|value| value.as_f64()))
+                .map(|value| value as f32)
+                .unwrap_or(fallback)
+        };
+        psets[material] = Some(ObservedMaterialPset {
+            albedo: rgb("albedo"),
+            roughness: scalar("roughness", 0.5),
+            metallic: scalar("metallic", 0.0),
+            emission: scalar("emission", 0.0),
+            coverage: scalar("coverage", 1.0),
+            confidence: scalar("confidence", 1.0),
+            spatial: parse_spatial_form_stats(observed.get("spatial_form")),
+        });
+    }
+    psets
 }
 
 /// Load the overlay section, if the seed carries one. A seed without it (every
@@ -1094,6 +1211,7 @@ pub(crate) fn load_field_texture_bytes(bytes: &[u8]) -> Option<FieldTextureUploa
             thresholds,
             legacy: false,
             material_tiles: parse_field_material_tiles(meta.as_ref()),
+            observed_psets: parse_field_material_psets(meta.as_ref()),
         });
     }
     let image = image::imageops::resize(&image, 640, 128, image::imageops::FilterType::Triangle);
@@ -1104,6 +1222,7 @@ pub(crate) fn load_field_texture_bytes(bytes: &[u8]) -> Option<FieldTextureUploa
         thresholds,
         legacy: true,
         material_tiles: Vec::new(),
+        observed_psets: Vec::new(),
     })
 }
 
@@ -8653,6 +8772,12 @@ fn architecture_material_field_tile(
     if field.legacy {
         return Some(0);
     }
+    // The measured seed-material index carried by the projected quad is the
+    // authoritative map key; identical albedo/roughness p-sets keep distinct
+    // tiles.
+    if let Some(tile) = field.tile_for_material(t.material as usize) {
+        return Some(tile);
+    }
     let seed = seed?;
     let mut fallback = None;
     for (index, material) in seed.materials.iter().enumerate() {
@@ -8767,24 +8892,73 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
         let field_tile = field
             .and_then(|field| architecture_material_field_tile(t, seed, field))
             .unwrap_or(SURFACE_ATLAS_NONE);
-        let input = ArchitectureSurfaceInput {
-            role: t.role,
-            material_form: t.form,
-            form_scale: t.form_scale,
-            roughness: t.roughness,
-            metallic: t.metallic,
-            albedo: t.color,
-            emission: t.emission,
-            origin: t.provenance.origin,
-            generation: t.provenance.generation,
-            closure,
-            field_atlas: if field.is_some() && t.provenance.origin.writes_evidence() {
-                Some(field_tile)
-            } else {
-                None
-            },
-        };
-        forms.push(rheo_dzog_render::room::architecture_surface_form(&input)?);
+        if t.provenance.origin.writes_evidence() {
+            // Observed support: compile the measured material record directly
+            // instead of running the descriptor prior over it. Albedo, spatial
+            // form, coverage, confidence and producer provenance survive.
+            use rheo_dzog::observed_world::{AppearanceFace, AppearanceRecord};
+            use rheo_dzog::surface_form::{SurfaceCarrierSample, SurfaceForm};
+            let pset = field.and_then(|field| field.observed_pset(t.material as usize));
+            let material_form = rheo_dzog::surface_form::surface_form_prior(t.form)
+                .map_or(t.form, |prior| prior.material_form);
+            let spatial = pset
+                .and_then(|pset| pset.spatial)
+                .or_else(|| {
+                    rheo_dzog::surface_form::surface_form_prior(t.form).map(|prior| prior.spatial)
+                });
+            let material_albedo = seed
+                .and_then(|seed| seed.materials.get(t.material as usize))
+                .map_or(t.color, |material| material.albedo);
+            let coverage = pset.map_or(1.0, |pset| pset.coverage.clamp(0.0, 1.0));
+            let confidence = pset.map_or(1.0, |pset| pset.confidence.clamp(0.0, 1.0));
+            let emission = t.emission.max(pset.map_or(0.0, |pset| pset.emission.max(0.0)));
+            let appearance = AppearanceRecord {
+                face: AppearanceFace::Reflectance,
+                coverage,
+                uv_u: [1.0, 0.0, 0.0],
+                uv_v: [0.0, 1.0, 0.0],
+                atlas_owner: t.material,
+                atlas_slot: if field_tile != SURFACE_ATLAS_NONE {
+                    field_tile as u16
+                } else {
+                    rheo_dzog_render::room::FIELD_ATLAS_SLOTS as u16
+                },
+                mip_owner: 0,
+                sample_before_form: true,
+            };
+            let sample = SurfaceCarrierSample {
+                slot: t.material,
+                role: t.role,
+                material_form,
+                descriptor: Some(t.form),
+                albedo: material_albedo,
+                roughness: t.roughness,
+                metallic: t.metallic,
+                emission,
+                form_scale: t.form_scale,
+                spatial,
+                appearance: Some(appearance),
+                coverage: Some(coverage),
+                confidence: Some(confidence),
+                provenance: t.provenance,
+            };
+            forms.push(SurfaceForm::from_carrier(&sample));
+        } else {
+            let input = ArchitectureSurfaceInput {
+                role: t.role,
+                material_form: t.form,
+                form_scale: t.form_scale,
+                roughness: t.roughness,
+                metallic: t.metallic,
+                albedo: t.color,
+                emission: t.emission,
+                origin: t.provenance.origin,
+                generation: t.provenance.generation,
+                closure,
+                field_atlas: None,
+            };
+            forms.push(rheo_dzog_render::room::architecture_surface_form(&input)?);
+        }
     }
     let mut carriers = Vec::with_capacity(triangles.len());
     for (index, triangle) in triangles.iter().copied().enumerate() {
@@ -14610,6 +14784,7 @@ mod overlay_tests {
             color: material.albedo,
             emission: 0.0,
             role: 10,
+            material: 0,
             roughness: material.roughness,
             metallic: 0.0,
             form_scale: 0.0,
@@ -14623,6 +14798,7 @@ mod overlay_tests {
             thresholds: [0.2, 0.36],
             legacy: false,
             material_tiles: vec![Some(7)],
+            observed_psets: Vec::new(),
         };
         let observed = make(ProvenanceRecord::new(
             Origin::Observed,
@@ -14645,6 +14821,7 @@ mod overlay_tests {
             thresholds: [0.1, 0.2],
             legacy: true,
             material_tiles: Vec::new(),
+            observed_psets: Vec::new(),
         };
         let (_, legacy_tiles) = architecture_triangles_to_observed_with_fields(
             &[observed, inferred],
@@ -14654,6 +14831,145 @@ mod overlay_tests {
         .expect("legacy");
         assert_eq!(legacy_tiles[..2], [0, 0]);
         assert_eq!(legacy_tiles[2..], [u32::MAX, u32::MAX]);
+    }
+
+    #[test]
+    fn field_material_pset_parses_measured_spatial_form() {
+        let meta = serde_json::json!({
+            "materials": [{
+                "material": 2,
+                "albedo": [0.2, 0.4, 0.6],
+                "roughness": 0.7,
+                "observed_pset": {
+                    "coverage": 0.35,
+                    "confidence": 0.8,
+                    "metallic": 0.25,
+                    "emission": 0.1,
+                    "spatial_form": {
+                        "band_energy": [0.1, 0.2, 0.3, 0.4],
+                        "orientation_anisotropy": 0.5,
+                        "edge_density": 0.15,
+                        "contrast": 0.2,
+                        "periodicity_scale": 0.3,
+                        "component_size_mean": 0.4,
+                        "relief": 0.25,
+                        "roughness": 0.6
+                    }
+                }
+            }]
+        });
+        let psets = super::parse_field_material_psets(Some(&meta));
+        let pset = psets[2].expect("material 2 p-set");
+        assert_eq!(pset.albedo, [0.2, 0.4, 0.6]);
+        assert!((pset.coverage - 0.35).abs() < 1.0e-6);
+        assert!((pset.confidence - 0.8).abs() < 1.0e-6);
+        assert!((pset.metallic - 0.25).abs() < 1.0e-6);
+        let spatial = pset.spatial.expect("measured spatial form");
+        assert_eq!(spatial.band_energy, [0.1, 0.2, 0.3, 0.4]);
+        assert!((spatial.orientation_anisotropy - 0.5).abs() < 1.0e-6);
+        assert!(psets[0].is_none());
+    }
+
+    #[test]
+    fn observed_carrier_keeps_measured_appearance_and_material_identity() {
+        use crate::play::{
+            architecture_triangles_to_observed_with_fields,
+            architecture_triangles_to_surface_form_carriers, FieldTextureUpload,
+            ObservedMaterialPset,
+        };
+        use rheo_dzog::implicate::{ImplicateSeed, SeedBounds, SeedMaterial};
+        use rheo_dzog::observed_world::SpatialFormStats;
+        use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+        use rheo_dzog::unfoldment::ArchTriangle;
+
+        let bounds = SeedBounds::new([-1.0; 3], [1.0; 3]).expect("bounds");
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [0u8; 32]).expect("seed");
+        for index in 0..2 {
+            seed.push_material(SeedMaterial {
+                albedo: [0.42, 0.31, 0.17],
+                roughness: 0.55,
+                form: 3,
+                weight: 1.0,
+            })
+            .expect("material");
+            let _ = index;
+        }
+        let spatial = SpatialFormStats {
+            band_energy: [0.15, 0.25, 0.35, 0.25],
+            orientation_anisotropy: 0.4,
+            edge_density: 0.18,
+            contrast: 0.22,
+            periodicity_scale: 0.5,
+            component_size_mean: 0.6,
+            relief: 0.3,
+            roughness: 0.5,
+        };
+        let pset = ObservedMaterialPset {
+            albedo: [0.42, 0.31, 0.17],
+            roughness: 0.55,
+            metallic: 0.1,
+            emission: 0.0,
+            coverage: 0.6,
+            confidence: 0.75,
+            spatial: Some(spatial),
+        };
+        let field = FieldTextureUpload {
+            rgba: Vec::new(),
+            width: 2048,
+            height: 2048,
+            thresholds: [0.2, 0.36],
+            legacy: false,
+            material_tiles: vec![Some(3), Some(9)],
+            observed_psets: vec![Some(pset), Some(pset)],
+        };
+        let make = |material: u16, provenance: ProvenanceRecord| ArchTriangle {
+            positions: [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normal: [0.0, 0.0, 1.0],
+            color: seed.materials[material as usize].albedo,
+            emission: 0.0,
+            role: 10,
+            material,
+            roughness: 0.55,
+            metallic: 0.1,
+            form_scale: 0.0,
+            form: rheo_dzog::unfoldment::surface_form_descriptor(10, 3),
+            provenance,
+        };
+        let observed = make(
+            1,
+            ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 2),
+        );
+        let inferred = make(1, ProvenanceRecord::inferred_closure(2));
+        // Identical albedo/roughness materials keep distinct field tiles by
+        // their carried seed-material index.
+        let (_, tiles) = architecture_triangles_to_observed_with_fields(
+            &[observed, inferred],
+            Some(&seed),
+            Some(&field),
+        )
+        .expect("tiles");
+        assert_eq!(tiles, vec![9, 9, u32::MAX, u32::MAX]);
+
+        let (forms, carriers) = architecture_triangles_to_surface_form_carriers(
+            &[observed, inferred],
+            Some(&seed),
+            Some(&field),
+        )
+        .expect("forms");
+        assert_eq!(forms.len(), 2);
+        assert_eq!(carriers.len(), 4);
+        let observed_form = &forms[0];
+        assert_eq!(observed_form.albedo, [0.42, 0.31, 0.17]);
+        assert_eq!(observed_form.spatial, spatial);
+        assert_eq!(observed_form.provenance.origin, Origin::Observed);
+        assert_eq!(observed_form.provenance.producer, ProducerRelation::SeedContact);
+        assert_eq!(observed_form.appearance.atlas_owner, 1);
+        assert_eq!(observed_form.observed_page_slot(), Some(9));
+        assert!((observed_form.coverage - 0.6).abs() < 1.0e-6);
+        let inferred_form = &forms[1];
+        assert_eq!(inferred_form.provenance.origin, Origin::Inferred);
+        assert_eq!(inferred_form.observed_page_slot(), None);
+        assert!(inferred_form.appearance.atlas_slot >= rheo_dzog_render::room::FIELD_ATLAS_SLOTS as u16);
     }
 
     #[test]
@@ -14667,6 +14983,7 @@ mod overlay_tests {
             color: [0.5, 0.5, 0.5],
             emission: 0.0,
             role: 10,
+            material: 0,
             roughness: 0.5,
             metallic: 0.0,
             form_scale: 0.0,
@@ -14939,6 +15256,7 @@ mod architecture_carrier_tests {
             thresholds: [0.2, 0.36],
             legacy: false,
             material_tiles: vec![Some(3), Some(7), Some(11)],
+            observed_psets: Vec::new(),
         };
         (seed, decal, door, machine, field)
     }
@@ -14958,6 +15276,7 @@ mod architecture_carrier_tests {
                 color,
                 emission: 0.0,
                 role,
+                material,
                 roughness,
                 metallic: 0.0,
                 form_scale: 0.0,
@@ -15037,6 +15356,7 @@ mod architecture_carrier_tests {
             thresholds: [0.2, 0.36],
             legacy: false,
             material_tiles: vec![Some(5)],
+            observed_psets: Vec::new(),
         };
         let (converted, tiles) =
             architecture_triangles_to_observed_with_fields(&arch, Some(&seed), Some(&field))
