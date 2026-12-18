@@ -1019,7 +1019,33 @@ contact sign, seam, memory and controls.
     pass=True): Q2 overall **0.605038 -> 0.716595** (level 0.4264 -> 0.7451,
     surface 0.6675, objects 0.7406), Wolf overall -> 0.7149. X6 showcase gate
     now reads q2 source fidelity 0.716595 and heldout gap 0.583235; both
-    targets remain unmet (0.85 / <=0.20). X6 remains open.
+    targets remain unmet (0.85 / <=0.20).
+    Zero-parallax observability completion (2026-12-18, Rheo assert-red Rust
+    edits): `f0f780eb` locks edges with median rotation-compensated
+    correspondence parallax <=2 px to zero; `f5095660` locks visually static
+    pairs by source thumbnail luma; `383c5f7f` groups visually static frames
+    into one camera pose (averaged rotor + collapsed centre) and zeros
+    intra-group baselines; `b7e8263e` uses 320x180 thumbnails with 2 LSB
+    threshold (Q2 consecutive static span <=1.295 LSB; motion 4->5 = 11.06,
+    5->6 = 3.04, 19->20 = 12.16; static cluster 0006..0019 collapses exactly,
+    steps 0005->0006 0.097 m, 0019->0020 0.808 m). `29d477d5` decodes frame
+    bytes by content (integration test `frame_decode`); `98bb7669` prefers
+    the latest recorded view when multiple observed views share one near-static
+    pose (unit test fails old index tie). `rheo-solver` motor_chain 6/6 + frame_decode
+    1/1, dzog-play tie test pass; all binaries rebuilt.
+    Fixed-evidence bundle probe (`/tmp/opencode/x6/q2rtx_1280_zp4.lvl`, work
+    `/mnt/storage/opencode/q2_rtx/gen_1280c_fixed_work`, original RGBA frames
+    preserved, depth scale calibrated): held-out truth gate (both unbound and
+    `--bind-observer-frame`, 18.55 s) **gap 0.557541 -> 0.430759 -> 0.1793**
+    (fit gap 0.1109; holdout SSIM 0.8509, MAE 5.60, IoU 0.4413, MS-SSIM
+    0.8855; rows 0017-19 SSIM 0.968-0.969 / MAE 1.76-1.79 / IoU 0.553-0.554,
+    0020 SSIM 0.500 / MAE 17.05 / IoU 0.105). This meets the Q2 held-out
+    `<=0.20` target on the probe. Canonical artifacts are not yet promoted
+    (`q2rtx_1280.lvl` / `gen_1280c/work/evidence.json` / `q2_f6` source-fidelity
+    reports / seed controls must be rebuilt coherently so source-fidelity
+    bundle digests, controls, and clip remain coherent). Source fidelity target
+    0.85 remains unmet (0.7166), Rheo clip review and canonical promotion
+    remain open. X6 remains open.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
