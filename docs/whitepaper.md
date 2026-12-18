@@ -1438,66 +1438,6 @@ only `control.spawn_light` changed, and reject the zero-intensity control,
 while canonical observed counterfactual pairs and door/cloth records are
 unavailable, so the gate stays `predicted_only`/open rather than claiming
 observed intervention fidelity.
-**Held-out pose binding to the bundle observed frame (2026-12-18).**
-Held-out rendering requires evaluation poses in the same frame the bundle was
-built in. `scripts/heldout_truth_gate.py --bind-observer-frame` (opt-in) reads
-the bundle's registered OBSV views (`evidence/appearance`) and binds the
-evidence record with one similarity transform (scale, proper rotation,
-translation) fitted only on fit cameras present in both the evidence split and
-OBSV (centre least squares plus Kabsch on the three camera axes). Fit anchors
-use their exact registered OBSV poses; holdout cameras are mapped by the
-fit-only transform and never enter the fit. The binding refuses and falls back
-to the recorded scene frame when fewer than six fit anchors exist or the anchor
-residual exceeds `0.35 m` position RMSE or `3 deg` median axis error, recording
-the decision in `pose_binding`. On the default Q2 fixture the stale evidence
-frame (pitch error ~0.69 rad) binds with 16 anchors, `0.0919 m` RMSE and
-`0.235 deg` median axis error, lifting fit SSIM `0.42 -> 0.8791` and held-out
-SSIM `0.4103 -> 0.5399` (composite gap `0.6088 -> 0.5571`). A coherently
-regenerated bundle/work pair (`q2_x5_base` + `q2_x5_work`) binds with zero
-positional residual (`0.0001 m`). The binding is measurement-only and opt-in:
-with it enabled, the four seed controls collapse to margins `0.0002`/`0.0004`/
-`0.0009`/`-0.0006` (below the frozen `0.01` margin) because the near-observed
-Q2 holdout poses barely expose seed-mutated geometry once correctly posed;
-the default gate therefore stays on the recorded evidence frame until the
-seed-control fixture is redesigned for correct-pose sensitivity. Inferred-only
-control probes (`RHEO_HOLON_START=1` + binding) restore margins for
-`shuffled_motors` (`+0.0444`) and `flat_heat` (`+0.0309`) but not
-`single_scale` (`-0.0002`) or `observed_only` (`+0.0058`); a combined
-single-scale+flat-heat control reaches `+0.0330`, while observed-only seed
-variants remain at `+0.0048`/`+0.0057`, below the `0.01` freeze, so this remains
-an open fixture-redesign requirement.
-**Dense observed-world contracts and ordered clamps (2026-12-18).**
-Observing the 300 scan frames of Q2 with the X5 spatial-material pass yields
-64 regions / 256 materials / 217 features (275 valid, unknown 0.0833) and a
-64-room unfolded bundle; legacy 13-room/131-material worlds fit the 767-row
-architecture form table, while this dense world needs 1216 unique rows, so
-`SURFACE_FORM_SLOTS` rises to 4096 (capacity 3839) with a pinned test. Narrow
-observed rooms exposed `f32::clamp` panics when room margins cross or round
-past each other by one ULP; all room-span/portal/bank/feature clamps now fall
-back to the span midpoint through ordered clamp guards (`room_span_clamp` and
-local guards). Probe source fidelity on the dense bundle + 6 s walk reaches
-Q2 `0.622961` (level `0.4586`, surface `0.7107`, objects `0.7124`, above the
-`0.6050` baseline), with held-out probe gap `0.5677`. The zero-owned-plan
-carrier leak is now closed: `architecture_plan` culls observed contact/feature
-quads whenever node ownership was computed, even when no node qualifies
-(observed `surface_quads` 18454 -> 13555, feature quads 1080 -> 0, inferred
-extension unchanged), with a regression test that fails the old mixed carrier
-plan. A corrected support-walk clip restores the clean observed start at frame
-0 (`out/1350_x6_q2_x5_support_6s.mp4`, speed 0.8 m/s, support authority), but
-its inferred extension leaves the plan coverage (camera at x `-1.44` while the
-scan seed starts at x `1.83`), producing a grey/black void and hard seams at
-t=3 s. Support now derives the pack floor datum from the modal lowest solid
-cell per column (fixing the 0.079 m seed-floor vs -0.711 m measured-floor
-mismatch) and marks ground only on actual floor footprint cells; the
-re-rendered support walk stays inside the plan with a clean observed start,
-but Rheo still flags residual floating dark patches/seams at t=3 s. Stone-bay
-inferred wall luminaires now sit at the clear 0.50 bay center rather than
-inside the 0.80 pilaster; a temporary WGSL shadow-reach/all-arch-light
-occlusion experiment darkened the scene and hurt probe fidelity, so the
-embedded shader remains unchanged (radius-only removal also stayed critical
-under Rheo review). Disabling structural shadows raises t=3 luma `44.5 ->
-75.2` but Rheo still flags the dark wall/seam/floating geometry; a slower
-support walk (`1358`) remains critical too, so X6 stays open.
 **Startup and gate profiling (2026-12-17).** Profiling one Q2 static player
 invocation with `RHEO_STARTUP_TIMING=1` measured `65.84 s` total, of which
 `60.49 s` was `unfold_brick` re-unfolding the seed even though the bundle
