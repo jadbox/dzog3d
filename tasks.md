@@ -1414,6 +1414,52 @@ contact sign, seam, memory and controls.
           emission / panel form differ from the source) plus missing observed
           page projection on plane shells (`X6.2b`).
 
+### X6.4b–X6.5 — Seed-fidelity invariants + generic continuation (2026-12-18 decision)
+
+**Decision.** The primary path to "any seed video -> infinite world" (2D
+raycast/isometric, 3D game footage, real film) is **not** envelope handoff or
+observed-shell page projection (those refine the observed rim only). It is to
+complete the measured seed record (world-space support, dual appearance face,
+emission/object p-sets) and make inferred continuation `U(S, b)` a pure,
+template-free function of those invariants. One closure law must then serve all
+capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
+`CaptureModel`) without panel/stone game-style branches.
+
+- [ ] **X6.4b — World-space support + dual appearance measurement.**
+  Sample material/radiance statistics on pose/depth-lifted support patches
+  (not fixed screen percentages). Each support patch records both de-lit
+  reflectance p-set and measured world-space radiance (`MeasuredRadiance`:
+  mean RGB, luma mean/std, sample count) so bright ceilings/lights/windows are
+  not collapsed into wall reflectance by the `0.42` normalization; preserve
+  2D/planar fallback when depth/pose is absent.
+  - Progress (2026-12-18): added `MeasuredRadiance` and optional
+    `SurfacePatch.measured_radiance` (`observed_world.rs`, validated and
+    serde legacy-safe); `attach_observer_support` accumulates world-space
+    radiance from masked pose/depth views per region support in the same
+    sample loop that lifts the support planes. Metric test asserts ceiling
+    radiance `< 0.65 ×` wall/floor on the synthetic room and wall/floor luma
+    tracks measured pixel colour (`rheo-dzog` 561/561, `dzog-seed` 50/50).
+    Next: consume `MeasuredRadiance` in material/form split + closure lighting.
+- [ ] **X6.4c — Emissive/feature/object p-sets across domains.** Promote large
+  structured bright residuals (ceiling light grids, wall strips, windows, 2D
+  glow cards) into measured emissive/object records with deterministic budget
+  policies instead of arbitrary area caps; replace the single wall-detail
+  ratio form classifier with measured multi-statistic form classification
+  (band energies, orientation, periodicity, component scale). Observer
+  masks/actor separation stay enforced; no HUD/page leakage.
+- [ ] **X6.5 — Generic seed-driven inferred continuation.** Rewrite
+  `inferred_surface_closure_on_plan` to emit shells, apertures, per-support
+  materials/lighting and fixture placements strictly from seed invariants
+  (`RegionComplexPlan`, contact/motor grammar, measured material p-sets,
+  measured emission/light/object distributions, depth-gated sky). Delete the
+  `panel_here`/stone-bay template branches; 2D planar, 3D game and film
+  captures use the same closure law selected by `CaptureModel`.
+- [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
+  and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
+  on held-out source statistics, no observed pixels on inferred geometry),
+  `x3_stream`, `x4_freeroam`, `x5_biome_place`, plus shuffled-motors/
+  flat-heat/single-scale/observed-only controls and Rheo clip review.
+
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
 inferred geometry; hand-authored/template room grammar or Minecraft grid;

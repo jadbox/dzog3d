@@ -27,6 +27,7 @@ use crate::implicate::{
     feature_provenance_code, feature_provenance_from,
 };
 use crate::observed_world::{
+    MeasuredRadiance,
     AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy,
     MAX_TRACK_SAMPLES, OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact,
     ObservedFeature, ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry,
@@ -3733,6 +3734,10 @@ fn attach_observer_support(
     let mut camera_centers: Vec<Vec<[f64; 3]>> = vec![Vec::new(); region_count];
     let mut top_depth_total: Vec<u64> = vec![0; region_count];
     let mut top_depth_unbounded: Vec<u64> = vec![0; region_count];
+    let mut radiance_rgb = vec![[[0.0f64; 3]; 3]; region_count];
+    let mut radiance_luma = vec![[0.0f64; 3]; region_count];
+    let mut radiance_luma2 = vec![[0.0f64; 3]; region_count];
+    let mut radiance_count = vec![[0u64; 3]; region_count];
     // Geometry-derived sky gate (form, not magnitude): a bright indoor ceiling
     // has bounded overhead depth, whereas open sky runs past this range.
     const SKY_UNBOUNDED_DEPTH_M: f32 = 40.0;
@@ -3836,6 +3841,18 @@ fn attach_observer_support(
                 if !p.iter().all(|value| value.is_finite()) {
                     continue;
                 }
+                let rgb = view.frame.at(x, y);
+                let r = rgb[0] as f64 / 255.0;
+                let g = rgb[1] as f64 / 255.0;
+                let b = rgb[2] as f64 / 255.0;
+                let l = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let accum = &mut radiance_rgb[region_index][support];
+                accum[0] += r;
+                accum[1] += g;
+                accum[2] += b;
+                radiance_luma[region_index][support] += l;
+                radiance_luma2[region_index][support] += l * l;
+                radiance_count[region_index][support] += 1;
                 if points[region_index][support].len() < 4096 {
                     points[region_index][support].push(p);
                 }
@@ -3958,6 +3975,25 @@ fn attach_observer_support(
             let confidence = ((samples.len() as f32 / (samples.len() as f32 + 32.0))
                 * (1.0 / (1.0 + rms * 4.0)))
                 .clamp(0.0, 1.0);
+            let measured_radiance = if radiance_count[region_index][support] > 0 {
+                let n = radiance_count[region_index][support] as f64;
+                let rgb = radiance_rgb[region_index][support];
+                let luma_mean = radiance_luma[region_index][support] / n;
+                let luma_var =
+                    (radiance_luma2[region_index][support] / n - luma_mean * luma_mean).max(0.0);
+                Some(MeasuredRadiance {
+                    mean_rgb: [
+                        (rgb[0] / n).clamp(0.0, 1.0) as f32,
+                        (rgb[1] / n).clamp(0.0, 1.0) as f32,
+                        (rgb[2] / n).clamp(0.0, 1.0) as f32,
+                    ],
+                    luma_mean: luma_mean.clamp(0.0, 1.0) as f32,
+                    luma_std: luma_var.sqrt() as f32,
+                    samples: radiance_count[region_index][support].min(u32::MAX as u64) as u32,
+                })
+            } else {
+                None
+            };
             patches.push(SurfacePatch {
                 support: support as u16,
                 normal,
@@ -3966,6 +4002,7 @@ fn attach_observer_support(
                 material: support_materials[support],
                 coverage,
                 confidence,
+                measured_radiance,
             });
             if support == 0 && normal[1].abs() > 0.7 {
                 floor_level = Some(-offset / normal[1]);
@@ -5146,7 +5183,31 @@ mod tests {
                     .all(|value| value.is_finite() && *value > 0.0)
             );
             assert!(patch.coverage.is_finite() && patch.confidence.is_finite());
+            let radiance = patch
+                .measured_radiance
+                .expect("metric support patch carries world-space radiance");
+            assert!(radiance.samples > 0 && radiance.luma_mean > 0.0 && radiance.luma_std >= 0.0);
         }
+        let patch_luma = |wanted: u16| -> f32 {
+            support
+                .surface_patches
+                .iter()
+                .find(|patch| patch.support == wanted)
+                .and_then(|patch| patch.measured_radiance)
+                .expect("support radiance")
+                .luma_mean
+        };
+        let ceiling_luma = patch_luma(2);
+        let wall_luma = patch_luma(1);
+        let floor_luma = patch_luma(0);
+        assert!(
+            ceiling_luma < wall_luma * 0.65 && ceiling_luma < floor_luma * 0.65,
+            "world-space ceiling radiance must stay darker than wall/floor: {ceiling_luma} vs {wall_luma}/{floor_luma}"
+        );
+        assert!(
+            (wall_luma - 0.347).abs() < 0.08 && (floor_luma - 0.353).abs() < 0.08,
+            "world-space wall/floor radiance must track measured pixel colour: {wall_luma}/{floor_luma}"
+        );
     }
 
     #[test]

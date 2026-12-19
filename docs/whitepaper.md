@@ -1260,7 +1260,12 @@ merges two records only when albedo, roughness, emission class and measured
 spatial form statistics (band energy, edge density, contrast, orientation
 anisotropy) agree, so equal-reflectance supports with distinct measured forms
 keep separate field tiles; near the 256-material budget the interning falls
-back to albedo/roughness merge so the world record stays within its bounds. The field atlas samples on the
+back to albedo/roughness merge so the world record stays within its bounds.
+Metric support patches sampled from pose/depth observer views additionally
+carry `MeasuredRadiance` (display-referred mean RGB, luma mean/std, sample
+count) beside their de-lit reflectance p-set, so world-space brightness and
+emission contrast (e.g. a lit ceiling grid versus wall panels) survives
+reflectance normalization and remains available to closure/lighting laws. The field atlas samples on the
 world-projected plane frame at the physical swatch period; inferred carriers
 never claim a field tile or observed page, and the provenance gate precedes
 every observed atlas read.

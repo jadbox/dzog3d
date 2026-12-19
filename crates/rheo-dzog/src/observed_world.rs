@@ -177,6 +177,33 @@ impl MaterialAppearance {
     }
 }
 
+/// Measured world-space radiance statistics for one observed support patch.
+/// Display-referred mean RGB / luma with world-space sample count; kept beside
+/// the de-lit reflectance p-set so brightness/emission contrast (e.g. a lit
+/// ceiling grid vs wall panels) is not normalized away.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredRadiance {
+    pub mean_rgb: [f32; 3],
+    pub luma_mean: f32,
+    pub luma_std: f32,
+    pub samples: u32,
+}
+
+impl MeasuredRadiance {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.mean_rgb.iter().any(|v| !v.is_finite() || *v < 0.0 || *v > 1.0)
+            || !self.luma_mean.is_finite()
+            || !(0.0..=1.0).contains(&self.luma_mean)
+            || !self.luma_std.is_finite()
+            || self.luma_std < 0.0
+            || self.samples == 0
+        {
+            return Err("measured radiance is invalid".into());
+        }
+        Ok(())
+    }
+}
+
 /// One measured support-surface patch of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SurfacePatch {
@@ -188,6 +215,10 @@ pub struct SurfacePatch {
     pub material: u16,
     pub coverage: f32,
     pub confidence: f32,
+    /// Measured world-space radiance on this support patch (optional for
+    /// legacy/planar records).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub measured_radiance: Option<MeasuredRadiance>,
 }
 
 impl SurfacePatch {
@@ -214,6 +245,9 @@ impl SurfacePatch {
             || !(0.0..=1.0).contains(&self.confidence)
         {
             return Err("surface patch is invalid".into());
+        }
+        if let Some(radiance) = &self.measured_radiance {
+            radiance.validate()?;
         }
         Ok(())
     }
