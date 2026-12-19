@@ -1597,7 +1597,7 @@ pub(crate) const DESCRIPTOR_PROFILES: &[DescriptorProfile] = &[
     DescriptorProfile { material_form: 3, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 3, lamp_closure: false },
     DescriptorProfile { material_form: ARCH_FORM_WALL_TIMBER, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 1, lamp_closure: false },
     DescriptorProfile { material_form: 1, level: LevelRule::Fixed(0.36), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 1, lamp_closure: false },
-    DescriptorProfile { material_form: ARCH_FORM_CROWN_TRIM, level: LevelRule::Trim, gain: 1.16, mix: MixRule::TrimMix, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_CROWN_TRIM, level: LevelRule::Trim, gain: 1.16, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
     DescriptorProfile { material_form: ARCH_FORM_DARK_REVEAL, level: LevelRule::Fixed(0.07), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
     DescriptorProfile { material_form: ARCH_FORM_DECAL, level: LevelRule::Fixed(0.42), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: false },
     DescriptorProfile { material_form: ARCH_FORM_WALL_PANEL, level: LevelRule::Fixed(0.56), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 9, lamp_closure: false },

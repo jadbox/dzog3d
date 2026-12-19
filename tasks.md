@@ -900,22 +900,30 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     fresh Q2/Wolf scan worlds measure 0.000, removing invented daylight
     desaturation); ambient fill is neutral; accent wall p-set selection now
     uses chromaticity separation so cyan door/trim survives beside blue
-    walls; synthesized masonry narrows joints and adds a signed bevel rim.
-    Fresh 10-region scan probes (isolated `RHEO_SCRATCH`, current order +
-    rebuilt clips): Q2 surface `0.756` overall `0.7625`, identity palette
-    `.576`/motif `.440`/organic `.778`/landmark `.814` (only palette below
-    `.58` by `.004`); Wolf surface `0.589` overall `0.7275`, identity palette
-    `.439`/motif `.408`/organic `.616`/landmark `.484` (palette and motif
-    below floor). Direct wall comparison (`/tmp/opencode/wall_compare`):
-    gray stone render improved to smaller blocks, thin dark mortar and
-    top-left bevel rim (`style.cell_scale 3.0`), but brick aspect remains too
-    regular vs hand-cut source blocks; Wolf blue wall source is tall vertical
-    panels/cyan door while render is horizontal blue brick with cyan crown
-    trim; wood-wall region still resolves as gray stone (region material
-    mismatch). Gate floors remain red; promotion stays blocked. Tests:
-    `measured_open_sky_share_weights_observed_region_details_only`,
-    `closed_measured_sky_is_zero_and_open_or_legacy_keeps_derived_daylight`,
-    `transport_moment` 5/5, appearance order 6/6, workspace check green.
+    walls; measured motif synthesis narrows joints and adds a signed bevel rim.
+    Fresh 10-region scan probe (`wolf_x67e_motif` / `q2_x67e_motif`, isolated
+    `RHEO_SCRATCH`, rebuilt clips): Q2 overall `0.7820` surface `0.8055`,
+    identity palette `.581`/motif `.459`/organic `.730`/landmark `.734` (all
+    axes pass); Wolf overall `0.7542` surface `0.6541`, identity palette
+    `.439`/motif `.427`/organic `.674`/landmark `.486` (only palette below
+    `.58`). `x6_visual_identity_gate.py` on the probes: **26/27 checks pass**,
+    sole failure `wolf3d: palette_field >= 0.58` (`0.439`); all five controls
+    fail by margin. Probe source-fidelity report has two expected held-out
+    failures because `heldout_truth.json` still binds the canonical old
+    bundles; canonical promotion + held-out/start/x3/x4/x5 refresh remains
+    blocked. Direct wall comparison
+    (`/mnt/storage/opencode/x6_identity/wall_compare`): gray stone render
+    improved to thin dark mortar and top-left bevel rim, but fixed brick rows
+    stayed too geometric vs organic Wolf3D blocks (some tall, some small).
+    Replaced the ashlar fallback with a generic measured motif partition:
+    binary space subdivision driven by measured aspect and size variation
+    (cells range from small units to tall/wide spans; no fixed brick
+    rows/courses), measured joints/organic corner chips/bevel, and rectified
+    8x8 grid/harmonic modulation when pose/depth exists; default
+    `style.cell_scale` calibrated to 2.0. Measured accent p-set now also emits
+    wall accent panels clear of portals and crown trim keeps accent without
+    neutral wash. Tests: `rheo-dzog` lib 599; `dzog-play` lib 180; `dzog-gen`
+    8; renderer surface_form 20; `x6_visual_identity_gate --self-test` pass.
   - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan
     Workstream 0).** Render measured viewport HUD/crosshair/status bars and
     the held weapon/pistol as camera-local observer substructures with their

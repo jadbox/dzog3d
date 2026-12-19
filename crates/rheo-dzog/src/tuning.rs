@@ -31,7 +31,7 @@ pub struct AppearanceOrderStyle {
 impl Default for AppearanceOrderStyle {
     fn default() -> Self {
         Self {
-            cell_scale: [1.0, 1.0],
+            cell_scale: [2.0, 2.0],
             seam_darkening: 0.72,
             field_strength: 1.0,
             tone_mix: 0.14,

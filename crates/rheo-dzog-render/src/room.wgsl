@@ -4436,10 +4436,91 @@ fn order_block_hash(seed: u32, a: f32, b: f32) -> f32 {
     ));
 }
 
-/// Measured motif layout: a jittered, staggered rectangular masonry field.
-/// The measured aspect elongates blocks, the measured size variation makes
-/// row heights and block widths irregular (dynamic masonry, not a square
-/// graph-paper lattice), and the measured joint width cuts real mortar gaps.
+/// One measured rectangular motif partition: binary space subdivision of a
+/// coarse order cell. Splits depend on measured size variation and aspect, so
+/// cells range from small units to tall/wide spans without global courses or
+/// a brick template.
+struct MotifCell {
+    origin: vec2<f32>,
+    size: vec2<f32>,
+    hash: f32,
+};
+
+fn measured_motif_cell(
+    form: SurfaceForm,
+    q: vec2<f32>,
+    width_var: f32,
+    row_var: f32,
+    aspect: f32,
+) -> MotifCell {
+    let root_size = 2.2;
+    let root = floor(q / root_size) * root_size;
+    var a = root;
+    var b = root + vec2<f32>(root_size, root_size);
+    let size_var = clamp(max(width_var, row_var), 0.05, 0.65);
+    let seed = form.seed.x;
+    for (var level = 0u; level < 3u; level = level + 1u) {
+        let size = b - a;
+        let split_hash = order_block_hash(
+            seed,
+            a.x * 11.0 + a.y * 17.0 + f32(level) * 37.0,
+            13.0,
+        );
+        let split_prob = clamp(0.62 + 0.35 * size_var - 0.10 * f32(level), 0.30, 0.86);
+        if (split_hash > split_prob) {
+            break;
+        }
+        let orient_hash = order_block_hash(
+            seed,
+            a.x * 7.0 + a.y * 29.0 + f32(level) * 53.0,
+            19.0,
+        );
+        let extent_x = max(size.x * aspect, 1.0e-3);
+        let p_vertical = clamp(
+            0.72 * extent_x / max(extent_x + size.y, 1.0e-3) * 2.0,
+            0.18,
+            0.82,
+        );
+        let frac = 0.32 + 0.36 * order_block_hash(
+            seed,
+            a.x * 5.0 + a.y * 23.0 + f32(level) * 41.0,
+            31.0,
+        );
+        if (orient_hash < p_vertical && size.x > 0.38) {
+            let cut = a.x + size.x * frac;
+            if (q.x < cut) {
+                b.x = cut;
+            } else {
+                a.x = cut;
+            }
+        } else if (size.y > 0.38) {
+            let cut = a.y + size.y * frac;
+            if (q.y < cut) {
+                b.y = cut;
+            } else {
+                a.y = cut;
+            }
+        } else {
+            break;
+        }
+    }
+    let h = order_block_hash(
+        seed,
+        a.x * 17.0 + a.y * 31.0 + b.x * 41.0 + b.y * 59.0,
+        47.0,
+    );
+    return MotifCell(a, max(b - a, vec2<f32>(0.02)), h);
+}
+
+/// Measured motif field synthesis over one support. The recorded order is a
+/// compact field invariant (palette, low-frequency field, motif scale/aspect,
+/// joint width, size variation, tone/texture contrast and organic
+/// irregularity), not a brick template. Unrectified supports synthesize an
+/// organic rectangular motif partition driven by measured size variation and
+/// aspect (cells can be small, wide or tall multi-unit spans); rectified 8x8
+/// symbolic grids modulate cell classes/tone through measured phase and
+/// orientation. Joints, bevel and organic corner chips come from measured
+/// order invariants.
 fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> OrderLayout {
     let flat = measured_order_single_cluster(form);
     if (flat > 0.5) {
@@ -4463,13 +4544,8 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
         row_var = 0.04;
     }
     aspect = clamp(aspect, 0.25, 4.0);
-    // A populated rectified symbolic grid owns measured occupancy/edge shape
-    // and alignment; screen-space gap variance no longer adds synthetic ragged
-    // warp, running-bond stagger or block-size jitter on top of it.
     let grid_regular = motif_grid_present;
     stagger = clamp(stagger * (1.0 - 0.9 * grid_regular), 0.0, 1.0);
-    // Measured joint half-width includes the dark bevel rim; render the true
-    // mortar gap narrower so block faces dominate like the source pixel wall.
     mortar_w = clamp(mortar_w * 0.55, 0.0, 0.12);
     width_var = clamp(width_var * mix(1.0, 0.35, grid_regular), 0.0, 0.60);
     tone_var = clamp(tone_var, 0.0, 1.0);
@@ -4489,104 +4565,39 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
         f32(form.seed.x % 131u) * 0.37,
         f32(form.seed.x % 79u) * 0.53,
     );
-    // Coherent domain warp bends mortar courses and block boundaries;
-    // measured organic irregularity controls how hand-hewn/ragged they read.
     let warp_a = value_noise2(s * 1.35 + org_seed) - 0.5;
     let warp_b = value_noise2(s * 1.35 + org_seed + vec2<f32>(11.7, 5.3)) - 0.5;
-    let s_org = s + vec2<f32>(warp_a, warp_b) * organic * 0.16;
-
-    // Four-row macro cell with normalized jittered row heights.
-    let gy = floor(s_org.y * 0.25);
-    let ly = s_org.y - gy * 4.0;
-    var hs = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
-    var hsum = 0.0;
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let h = 1.0 + row_var * (order_block_hash(form.seed.x, gy, f32(k)) - 0.5) * 2.0;
-        hs[k] = h;
-        hsum += h;
-    }
-    let hnorm = 4.0 / max(hsum, 0.001);
-    var row_k = 0.0;
-    var row_start = 0.0;
-    var row_h = 1.0;
-    var hacc = 0.0;
-    var found_row = false;
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let hk = hs[k] * hnorm;
-        if (!found_row && ly >= hacc && (ly < hacc + hk || k == 3u)) {
-            row_k = f32(k);
-            row_start = hacc;
-            row_h = hk;
-            found_row = true;
-        }
-        hacc += hk;
-    }
-    let row = gy * 4.0 + row_k;
-    let v_local = clamp((ly - row_start) / max(row_h, 0.001), 0.0, 0.9999);
-
-    // Running-bond stagger plus a measured block-width phase per row.
-    let bx = s_org.x / aspect + row * stagger
-        + (order_block_hash(form.seed.x, row, 19.0) - 0.5) * width_var * 0.35;
-
-    // Four-column macro cell per row with normalized jittered widths.
-    let gx = floor(bx * 0.25);
-    let lx = bx - gx * 4.0;
-    var ws = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
-    var wsum = 0.0;
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let w = 1.0 + width_var
-            * (order_block_hash(form.seed.x, row * 7.0 + gx * 4.0 + f32(k), 3.0) - 0.5) * 2.0;
-        ws[k] = w;
-        wsum += w;
-    }
-    let wnorm = 4.0 / max(wsum, 0.001);
-    var col_k = 0.0;
-    var col_start = 0.0;
-    var col_w = 1.0;
-    var wacc = 0.0;
-    var found_col = false;
-    for (var k = 0u; k < 4u; k = k + 1u) {
-        let wk = ws[k] * wnorm;
-        if (!found_col && lx >= wacc && (lx < wacc + wk || k == 3u)) {
-            col_k = f32(k);
-            col_start = wacc;
-            col_w = wk;
-            found_col = true;
-        }
-        wacc += wk;
-    }
-    let col = gx * 4.0 + col_k;
-    let u_local = clamp((lx - col_start) / max(col_w, 0.001), 0.0, 0.9999);
-
-    // Joint distances in base-cell units. Width is measured width/aspect so
-    // the mortar gap has an approximately uniform physical thickness.
-    let du = min(u_local, 1.0 - u_local) * col_w;
-    let dv = min(v_local, 1.0 - v_local) * row_h;
+    let s_org = s + vec2<f32>(warp_a, warp_b) * organic * 0.08;
+    let q = vec2<f32>(s_org.x / max(aspect, 0.25), s_org.y);
+    let cell = measured_motif_cell(form, q, width_var, row_var, aspect);
+    let local = vec2<f32>(
+        clamp((q.x - cell.origin.x) / cell.size.x, 0.0, 0.9999),
+        clamp((q.y - cell.origin.y) / cell.size.y, 0.0, 0.9999),
+    );
+    let du = min(local.x, 1.0 - local.x) * cell.size.x;
+    let dv = min(local.y, 1.0 - local.y) * cell.size.y;
     let edge_noise = value_noise2(s * vec2<f32>(7.1, 6.3) + org_seed + vec2<f32>(3.7, 8.1)) - 0.5;
-    let corner_hash = order_block_hash(form.seed.x, col * 13.0 + row * 29.0, 41.0);
-    let corner_r = organic * (0.06 + 0.11 * corner_hash);
-    let corner_reach = max(corner_r * 1.6, 0.01);
+    let corner_r = organic;
+    let corner_hash = order_block_hash(
+        form.seed.x,
+        cell.origin.x * 13.0 + cell.origin.y * 29.0,
+        41.0,
+    );
+    let corner_reach = max(corner_r * (0.04 + 0.08 * corner_hash), 0.01);
     let corner_w = (1.0 - smoothstep(0.0, corner_reach, du))
         * (1.0 - smoothstep(0.0, corner_reach, dv));
     let edge = max(
         0.0,
-        min(du, dv) - corner_w * corner_r * 1.5 + edge_noise * organic * 0.085,
+        min(du, dv) - corner_w * corner_r * 0.09 + edge_noise * organic * 0.045,
     );
     let aa = clamp(fp_cells * 0.75, 0.002, 0.30);
     let base_joint = 1.0 - smoothstep(max(mortar_w - aa, 0.0), mortar_w + aa, edge);
-    let block_hash = hash21(
-        vec2<f32>(col * 17.0 + gx * 131.0, row * 31.0 + gy * 59.0)
-            + vec2<f32>(f32(form.seed.x % 251u), f32(form.seed.x % 53u)),
-    );
+    let block_hash = cell.hash;
     let base_tone = mix(1.0, 0.68 + 0.64 * block_hash, tone_var);
-    // Measured symbolic motif grid: sample one 8x8 rectified cell tile over
-    // block coordinates with measured phase and orientation. Grid mortar/void
-    // cells widen joints, face/edge tones select palette and relief, and the
-    // low-order harmonic basis gently modulates the measured field.
     var grid_info = vec4<f32>(0.0, 0.5, 0.0, 0.0);
     if (motif_grid_present > 0.5) {
         let hp = form.order_harmonics[0];
-        let uv = fract(vec2<f32>(bx, row) * 0.125 + vec2<f32>(hp.x, hp.y));
+        let uv = fract(cell.origin * 0.125 + vec2<f32>(hp.x, hp.y));
         let grid_cell = vec2<u32>(
             u32(min(uv.x * 8.0, 7.0)),
             u32(min(uv.y * 8.0, 7.0)),
@@ -4604,16 +4615,12 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
         mix(base_tone, 0.70 + 0.60 * grid_info.y, 0.65),
         grid_info.z > 0.5,
     );
-    // Carved pixel-stone bevel: a crisp inner rim just inside the mortar,
-    // lit on the upper/left edge and shaded on the lower/right edge. This is
-    // the relief cue that makes block faces read as seated masonry rather
-    // than flat wallpaper.
     let inner = max(edge - mortar_w, 0.0);
     let rim_w = clamp(mortar_w * 1.6 + 0.035, 0.03, 0.14);
     let rim = smoothstep(0.0, rim_w * 0.35, inner)
         * (1.0 - smoothstep(rim_w * 0.55, rim_w, inner));
-    let lit_u = select(0.0, 1.0, u_local < 0.5);
-    let lit_v = select(0.0, 1.0, v_local < 0.5);
+    let lit_u = select(0.0, 1.0, local.x < 0.5);
+    let lit_v = select(0.0, 1.0, local.y < 0.5);
     let lit_side = select(lit_v, lit_u, du < dv);
     let bevel = rim * (lit_side * 2.0 - 1.0) * select(0.0, 1.0, base_joint < 0.5)
         * mix(1.0, 0.45, grid_regular);

@@ -10804,6 +10804,11 @@ fn emit_node_shell_and_walls(
         let normal = wall_normal(frame, axis, inward_sign);
         let outer_normal = closure_scale(normal, -1.0);
         let neighbors = geometric_side_neighbors(plan, node, dir);
+        let neighbor_spans: Vec<(f32, f32)> = neighbors
+            .iter()
+            .map(|(_, raw_a, raw_b)| (raw_a.max(s_lo), raw_b.min(s_hi)))
+            .filter(|(a, b)| *b > *a + 1.0e-4)
+            .collect();
         let mut cursor = s_lo;
         let emit_exterior = |out: &mut Vec<ArchQuad>, a: f32, b: f32| {
             if b <= a + 1.0e-4 {
@@ -10869,6 +10874,53 @@ fn emit_node_shell_and_walls(
         }
         if cursor < s_hi - 1.0e-4 {
             emit_exterior(out, cursor, s_hi);
+        }
+        // Measured accent panel/door leaf on the longest solid wall span,
+        // clear of portal openings. This places the observed accent p-set
+        // (cyan door/trim, rusted panel, timber bay) on a wall face instead
+        // of only a ceiling cornice strip.
+        let mut free_spans: Vec<(f32, f32)> = Vec::new();
+        let mut free_cursor = s_lo;
+        for &(a, b) in &neighbor_spans {
+            if a > free_cursor + 1.0e-4 {
+                free_spans.push((free_cursor, a));
+            }
+            free_cursor = free_cursor.max(b);
+        }
+        if free_cursor < s_hi - 1.0e-4 {
+            free_spans.push((free_cursor, s_hi));
+        }
+        if let Some(&(span_a, span_b)) = free_spans
+            .iter()
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+        {
+            let span = span_b - span_a;
+            if span >= 0.65 && node.height >= 1.0 && node.accent != node.wall {
+                let panel_w = (span * 0.38).clamp(0.45, 1.35).min(span - 0.12);
+                let panel_h = (node.height * 0.62).clamp(0.9, 2.15);
+                let bottom = node.floor_y + 0.02;
+                let top = (bottom + panel_h).min(node.ceil_y - 0.06).max(bottom + 0.4);
+                let mid = 0.5 * (span_a + span_b);
+                let a = mid - 0.5 * panel_w;
+                let b = mid + 0.5 * panel_w;
+                let face = fixed + inward_sign * 0.014;
+                let quad = if axis == 0 {
+                    [
+                        wp(face, a, bottom),
+                        wp(face, b, bottom),
+                        wp(face, b, top),
+                        wp(face, a, top),
+                    ]
+                } else {
+                    [
+                        wp(a, face, bottom),
+                        wp(b, face, bottom),
+                        wp(b, face, top),
+                        wp(a, face, top),
+                    ]
+                };
+                push(out, quad, normal, 15, node.accent, 0.0);
+            }
         }
         let _ = half_t;
     }

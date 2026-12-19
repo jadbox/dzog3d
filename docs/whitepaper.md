@@ -1417,11 +1417,19 @@ non-rectangular face occupancy and displaces micro-relief by the measured
 irregularity (`style.organic_scale`, zero = rectangular control). The wall
 accent p-set is selected by chromaticity-direction separation from the modal
 wall p-set (not another brightness quantile of the same hue), so a measured
-cyan door/trim survives beside a dominant blue or stone wall. Synthesized
-masonry narrows the measured dark gap to the true mortar width and adds a
-crisp top-left-lit / lower-right-shaded inner bevel rim, matching pixel-stone
-relief instead of a flat wallpaper grid; the style exposes `cell_scale` for
-measured-density calibration. Where
+cyan door/trim survives beside a dominant blue or stone wall. Unrectified
+appearance order is synthesized as a measured rectangular motif partition:
+a binary space subdivision driven by measured aspect and size variation emits
+cells ranging from small units to tall/wide spans (no fixed brick rows,
+courses or ashlar template), with joint width, crisp bevel rim and organic
+corner chips driven by measured order invariants; a rectified 8x8 symbolic
+grid modulates cell classes/tone through its measured phase/orientation. The
+motif partition is a generic texture/pattern impression, not a brick
+simulator; the style exposes `cell_scale` (default 2.0) for measured-density
+calibration. Measured accent material is carried on wall accent panels placed
+on the longest portal-free solid wall span of each region plus direct crown
+trim without neutral wash, so cyan/rusted/timber accent p-sets survive as
+themselves. Where
 pose/depth supports a metric plane, the observer rectifies sampled support
 pixels into the patch tangent frame and measures one 8x8 symbolic motif grid
 (void/mortar/face/edge class + 4-bit relative tone) plus a low-order harmonic
