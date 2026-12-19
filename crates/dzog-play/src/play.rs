@@ -8617,10 +8617,11 @@ pub(crate) fn apply_holon_support_with_observed(
     // corridor away; the one support is read at its native cell.
     let width = dims[0];
     let height = dims[2];
-    // Each column carries its own floor base: a seed may have raised
-    // chambers or stairs at different floor heights. A single modal floor
-    // dropped every raised room from the support, disconnecting its portal.
-    // The headroom band starts above that column's own floor slab.
+    // The pack's floor datum comes from the seed plan; the runtime walk floor
+    // comes from measured depth. They can differ by a room height on scanned
+    // worlds, so derive the pack floor from the modal lowest solid cell per
+    // column instead of assuming the measured datum matches the pack.
+    let mut floor_counts = vec![0usize; dims[1]];
     let mut column_base = vec![None::<usize>; width * height];
     for iz in 0..height {
         for ix in 0..width {
@@ -8629,11 +8630,27 @@ pub(crate) fn apply_holon_support_with_observed(
                 let at = (iz * dims[1] + py) * width + ix;
                 if open[at] == 0 {
                     column_base[index] = Some(py);
+                    floor_counts[py] += 1;
                     break;
                 }
             }
         }
     }
+    let floor_py = floor_counts
+        .iter()
+        .enumerate()
+        .max_by_key(|(py, count)| (**count, std::cmp::Reverse(*py)))
+        .map(|(py, _)| py)
+        .unwrap_or_else(|| {
+            (((floor_y - pack.support_origin[1]) / pack.support_cell).floor().max(0.0) as usize)
+                .min(dims[1] - 1)
+        });
+    let pack_floor_y =
+        pack.support_origin[1] + (floor_py as f32 + 0.5) * pack.support_cell;
+    // Headroom band starts above the pack's own floor slab while walls and
+    // props still block.
+    let iy0 = ((pack_floor_y + 0.5 - pack.support_origin[1]) / pack.support_cell).ceil() as i32;
+    let iy1 = iy0 + 3;
     // Keep observed-density obstacles already measured in the incoming
     // support: the pack's observed projection can omit sparse/contactless
     // colliders (Q2 pack was 152x152 fully open), so replacing it let the
@@ -8696,17 +8713,13 @@ pub(crate) fn apply_holon_support_with_observed(
                     .is_some_and(|oi| observed.walkable[oi] && !observed_obstacle);
             let mut blocked = false;
             if !observed_open_floor {
-                if let Some(base) = column_base[index] {
-                    let iy0 = base as i32 + 5;
-                    let iy1 = iy0 + 3;
-                    for py in iy0..=iy1 {
-                        if py < 0 || py >= dims[1] as i32 {
-                            continue;
-                        }
-                        let at = (iz * dims[1] + py as usize) * dims[0] + ix;
-                        if open[at] == 0 {
-                            blocked = true;
-                        }
+                for py in iy0..=iy1 {
+                    if py < 0 || py >= dims[1] as i32 {
+                        continue;
+                    }
+                    let at = (iz * dims[1] + py as usize) * dims[0] + ix;
+                    if open[at] == 0 {
+                        blocked = true;
                     }
                 }
                 if !blocked && observed_obstacle {
@@ -8714,11 +8727,10 @@ pub(crate) fn apply_holon_support_with_observed(
                 }
             }
             next.blocked[index] = blocked;
-            let base_ground = column_base[index]
-                .map(|py| pack.support_origin[1] + (py as f32 + 0.5) * pack.support_cell);
-            if !blocked && (observed_open_floor || base_ground.is_some()) {
-                next.ground[index] =
-                    Some(if observed_open_floor { floor_y } else { base_ground.unwrap() });
+            let has_floor = observed_open_floor
+                || column_base[index].is_some_and(|base| base.abs_diff(floor_py) <= 1);
+            if !blocked && has_floor {
+                next.ground[index] = Some(floor_y);
             }
         }
     }

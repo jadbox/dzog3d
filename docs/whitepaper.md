@@ -107,11 +107,10 @@ frozen negative controls; no scalar override:**
    skips the band), the recorded loop continues from the observed weight
    already shown (`1 - previous_transition`) scaled by the four shared-clock
    steps 0.75/0.5/0.25/0.0 so the observed->inferred change cannot pop. The
-   merged Holon support reads each column's own floor base (raised chambers
-   and stairs are not dropped against a single modal floor), then keeps only
-   the spawn-connected walkable support; disconnected ground fragments remain
-   rendered but are marked void in the walk map (`+`, counted as
-   `void_ground_cells` in the gate report) with one walkable component.
+   merged Holon support keeps only the spawn-connected walkable support;
+   disconnected ground fragments remain rendered but are marked void in the
+   walk map (`+`, counted as `void_ground_cells` in the gate report) with one
+   walkable component.
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
