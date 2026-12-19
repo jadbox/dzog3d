@@ -111,6 +111,17 @@
   unseen): fit SSIM .9243 / MAE 3.45; **held-out SSIM .8601 / MAE 4.71**,
   composite gap **.1701**, tile-shuffle control gap .7282 (margin .5582),
   repeat delta 0; seed-control bundles pending after clean start.
+  `q2_clean3` observed-span capture ledger:
+  `coherence/q2_rtx/observed_span_clean3/ledger.json`: I1 pass again
+  (16/16, MAE .0054, SSIM .9877, I1 .9534, pset .9969; controls rejected);
+  I3 axes visual .992 (palette 1.0, motif .985, organic .985, landmark .999)
+  but other-game control pending; I2/I4/I5 pending. Negative evidence: clip
+  frame 0 still does not equal observed view 0 (Rheo: blocky voxel world vs
+  source industrial machinery; `observed_frame_share 0.0`, walk
+  `route_fallback true path 0.0`): route fallback bypasses the observed-start
+  insertion and walks inferred palette rooms. Next C2/C3 work: make walk
+  include observed seed start and seed-grounded observed rooms; replace
+  palette-block inferred rooms with source-derived seed appearance/closure.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
