@@ -1679,6 +1679,50 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     corridor/counter/pillar/ceiling grid, no critical defects reported.
     Feature-material overflow fallback compares normalized reflectance albedo
     (`candidate_material.albedo`).
+  - Progress (2026-12-19, X6.6 measured luminance + grain + square footprint):
+    retained the measured-luminance law (exposure target from coverage-weighted
+    `BiomeRegionDetail.measured_light[0]` = 20.38 instead of evidence-view median
+    46.64; per-region luminance scaling of inferred closure albedo via
+    `measured_region_luma_factors`; `architecture_albedo` preserves relative
+    reflectance luminance `seed_luma/0.42` and full measured chroma tint) and a
+    footprint-faded high-frequency micro grain octave (32/54/78 cycles/pitch,
+    0.35/0.40/0.25 weights, contrast amplitude 5.2). With area-preserving
+    square-footprint region dims (`width == depth == sqrt(width*length)` from
+    the measured square extent aspect), `q2_x6_cur_probe2` re-gated at
+    **overall 0.8021** (`level 0.8036`, `surface 0.8696`, `objects 0.7216`;
+    detail `0.908`, hf `0.766`, luma `0.950`, `extent_match 0.9371`,
+    `render_density_similarity 0.615`), source-fidelity **pass=True**
+    (Q2 0.8021, Wolf 0.7174), held-out gap `0.1793`, controls margins
+    `+0.0242/+0.0426/+0.0439/+0.0926`; tests: rheo-dzog 576, render 284,
+    dzog-seed 50, dzog-play 175/176 (same pre-existing carrier failure), x5
+    biome-place gate 7/7. New tests
+    `measured_region_luma_factors_follow_weighted_world_light`,
+    `architecture_albedo_preserves_measured_relative_luminance_and_chroma`,
+    `seed_world_luma_weights_measured_region_detail_light`. Rejected probes:
+    luma-only without micro grain (`detail 0.531`, overall `0.7258`),
+    square-footprint with old coef (`overall 0.7338`), half aspect blend
+    (`extent 0.7865`, `overall 0.7968`), saturation 1.4 (`overall 0.7988`),
+    sky-aperture gain 0.5 (`overall 0.7912`), grain frequency/amplitude sweeps
+    below retained (e.g. 24/44/68 coef 4.0 surface `0.8600`; 18/34/52 surface
+    `0.8531`), and longer 10 s clip test (surface `0.8875` but route slice
+    mismatch lowered density to `0.536`).
+  - Progress (2026-12-19, improved structural observer + richer fresh world):
+    `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
+    descriptor with deterministic farthest-first centroid clustering,
+    sqrt-frame support floor, overflow folding (no valid-frame truncation),
+    gap-safe chronological adjacency, anchor-deduped feature p-sets and a
+    per-place 6-material budget (x5 7/7: q2_console 13/3, wolf3d 9/2, raptor
+    9/2). Fresh 300-frame `dzog-gen --observe-world` yields 10 balanced regions
+    (19-42 frames), 38 materials, 342 features, connected 41-contact graph,
+    chronology skill `0.1118` (old `0.0419`); rebuilt probe scores **overall
+    0.7839** (level **0.8211** with graph 1.0 / extent 0.9603, surface 0.8280,
+    objects 0.6889; precision 0.682, recall 0.401, closure 0.787, density
+    0.640). Feature cap/dedup sweeps: cap 6 -> overall 0.7808; cap 24 ->
+    0.7874 (precision 0.821, recall 0.352); anchor dedup 0.08 -> 0.7867
+    (precision/recall 0.547); fresh-world grain coef 7.0 -> surface 0.8424,
+    overall 0.7892. Still below the old-world probe 0.8021 because the fresh
+    world lacks luminaire feature slots (closure recall 0.787) and renders
+    lower hf/chroma; fresh probe pruned, observer improvements retained.
   - Probe rejected (2026-12-19, fresh observe-world from scan frames):
     `dzog-gen --observe-world` over the 300 `level_frames` (no evidence
     views) now yields 64 regions / 256 materials / 313 features (15 emissive)

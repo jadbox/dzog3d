@@ -48,11 +48,27 @@ pub const ROOM_SECTION_VERSION: u32 = 2;
 pub const MAX_OBSERVED_ROOMS: usize = 64;
 
 const QUANT_BINS: usize = 512;
-/// Structural place tolerance for planar/film frames without observer poses.
-/// The descriptor is a mean/subtract normalised 4x4 luminance layout plus a
-/// 4x4 spatial edge-density layout (palette and brightness invariant).
-const PLACE_STRUCTURE_TOLERANCE: f32 = 0.005;
+/// Structural place merge tolerance for planar/film frames without observer
+/// poses. The descriptor is a palette/brightness-free spatial layout: per-cell
+/// mean-subtracted luminance, edge-magnitude and relative edge-density grids
+/// on an 8x8 grid (no separate horizontal/vertical normalisation).
+const PLACE_STRUCTURE_TOLERANCE: f32 = 0.01;
 const PLACE_GRID: usize = 8;
+/// Balance weights keeping the luminance layout, edge magnitude and edge
+/// density grids commensurate in the structural descriptor.
+const PLACE_LUMA_SCALE: f32 = 0.1;
+const PLACE_EDGE_MAG_SCALE: f32 = 0.25;
+const PLACE_EDGE_DENSITY_SCALE: f32 = 2.0;
+/// An edge pixel is structurally dense when its luma gradient exceeds this
+/// multiple of the frame's mean gradient.
+const PLACE_EDGE_DENSITY_FACTOR: f64 = 2.0;
+const PLACE_EDGE_GRADIENT_FLOOR: f64 = 1.0e-5;
+/// Fixed refinement iterations for deterministic bounded place clustering.
+const PLACE_KMEANS_ITERS: usize = 12;
+/// Temporal persistence fraction of the median nearest-neighbour descriptor
+/// distance: the previous place wins ties unless another centroid is closer
+/// by more than this fraction. Reset across refused/unknown frames.
+const PLACE_TEMPORAL_HYSTERESIS: f32 = 0.2;
 /// Screen border/background distance (max channel diff, 0..255).
 const BORDER_DISTANCE: u8 = 14;
 const MIN_MEAN: f32 = 2.0;
@@ -106,6 +122,10 @@ const FEATURE_STRUCTURED_MAX_SHARE: f32 = 0.35;
 /// Tracked object/feature cap per support. Feature materials are interned
 /// via `intern_observed_material`, so richer object lists stay deduplicated.
 const FEATURE_MAX_PER_SUPPORT: usize = 12;
+/// Residual feature anchors within this normalized screen distance in the same
+/// region/support p-set describe the same measured component; keep the
+/// strongest track and merge the duplicate instead of emitting two p-sets.
+const FEATURE_ANCHOR_DEDUP_RADIUS: f32 = 0.08;
 const FEATURE_COMPONENT_MIN_PIXELS: usize = 6;
 const FEATURE_TRACK_CANDIDATES_PER_FRAME: usize = 8;
 const FEATURE_TRACK_MAX_GAP: usize = 2;
@@ -547,8 +567,11 @@ fn pixel_excluded(mask: Option<&[bool]>, width: usize, x: usize, y: usize) -> bo
     mask.is_some_and(|mask| mask.get(y * width + x).copied().unwrap_or(false))
 }
 
-/// Palette-invariant spatial layout descriptor for planar/film frames with
-/// no observer pose: normalised 4x4 luminance and 4x4 edge-density grids.
+/// Palette/brightness-invariant spatial layout descriptor for planar/film
+/// frames with no observer pose: 8x8 mean-subtracted luminance layout, 8x8
+/// edge-magnitude layout and 8x8 relative edge-density grid. Gradients are
+/// measured in luma, never hue; edge magnitude is not separately renormalised
+/// per orientation, so edge density and strength stay in the descriptor.
 fn structural_feature(
     frame: &RoomFrame,
     x0: usize,
@@ -560,46 +583,94 @@ fn structural_feature(
     let w = (x1 - x0).max(1);
     let h = (y1 - y0).max(1);
     let cells = PLACE_GRID * PLACE_GRID;
-    let mut horizontal = [0.0f64; PLACE_GRID * PLACE_GRID];
-    let mut vertical = [0.0f64; PLACE_GRID * PLACE_GRID];
-    let mut h_total = 0.0f64;
-    let mut v_total = 0.0f64;
-    let luma = |x: usize, y: usize| pixel_luma(frame.at(x, y)) / 255.0;
+    let mut counts = vec![0u32; cells];
+    let mut luma_sum = vec![0.0f64; cells];
+    let mut mag_sum = vec![0.0f64; cells];
+    let mut luma = vec![0.0f32; w * h];
+    let mut visible = vec![false; w * h];
     for y in y0..y1 {
         for x in x0..x1 {
             if pixel_excluded(mask, frame.width, x, y) {
                 continue;
             }
+            let i = (y - y0) * w + (x - x0);
+            let l = (pixel_luma(frame.at(x, y)) / 255.0) as f32;
+            luma[i] = l;
+            visible[i] = true;
             let gx = ((x - x0) * PLACE_GRID / w).min(PLACE_GRID - 1);
             let gy = ((y - y0) * PLACE_GRID / h).min(PLACE_GRID - 1);
             let cell = gy * PLACE_GRID + gx;
-            let dx = if x > x0 && !pixel_excluded(mask, frame.width, x - 1, y) {
-                (luma(x, y) - luma(x - 1, y)).abs()
-            } else {
-                0.0
-            };
-            let dy = if y > y0 && !pixel_excluded(mask, frame.width, x, y - 1) {
-                (luma(x, y) - luma(x, y - 1)).abs()
-            } else {
-                0.0
-            };
-            if dx.max(dy) <= 1.0e-5 {
-                continue;
-            }
-            if dy > dx * 1.15 {
-                horizontal[cell] += 1.0;
-                h_total += 1.0;
-            } else if dx > dy * 1.15 {
-                vertical[cell] += 1.0;
-                v_total += 1.0;
-            }
+            counts[cell] += 1;
+            luma_sum[cell] += l as f64;
         }
     }
-    let mut out = Vec::with_capacity(cells * 2);
-    let hd = h_total.max(1.0);
-    let vd = v_total.max(1.0);
-    out.extend(horizontal[..cells].iter().map(|v| (*v / hd) as f32));
-    out.extend(vertical[..cells].iter().map(|v| (*v / vd) as f32));
+    let total_visible: u64 = counts.iter().map(|count| *count as u64).sum();
+    if total_visible == 0 {
+        return vec![0.0f32; cells * 3];
+    }
+    let mut mag = vec![0.0f32; w * h];
+    let mut total_mag = 0.0f64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y - y0) * w + (x - x0);
+            if !visible[i] {
+                continue;
+            }
+            let dx = if x > x0 && visible[i - 1] {
+                (luma[i] - luma[i - 1]).abs() as f64
+            } else {
+                0.0
+            };
+            let dy = if y > y0 && visible[i - w] {
+                (luma[i] - luma[i - w]).abs() as f64
+            } else {
+                0.0
+            };
+            let m = dx + dy;
+            mag[i] = m as f32;
+            total_mag += m;
+            let gx = ((x - x0) * PLACE_GRID / w).min(PLACE_GRID - 1);
+            let gy = ((y - y0) * PLACE_GRID / h).min(PLACE_GRID - 1);
+            mag_sum[gy * PLACE_GRID + gx] += m;
+        }
+    }
+    let mean_mag = total_mag / total_visible as f64;
+    let threshold = (mean_mag * PLACE_EDGE_DENSITY_FACTOR).max(PLACE_EDGE_GRADIENT_FLOOR);
+    let mut dense_counts = vec![0u32; cells];
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let i = (y - y0) * w + (x - x0);
+            if !visible[i] || (mag[i] as f64) <= threshold {
+                continue;
+            }
+            let gx = ((x - x0) * PLACE_GRID / w).min(PLACE_GRID - 1);
+            let gy = ((y - y0) * PLACE_GRID / h).min(PLACE_GRID - 1);
+            dense_counts[gy * PLACE_GRID + gx] += 1;
+        }
+    }
+    let mut luma_cells = vec![0.0f64; cells];
+    let mut edge_cells = vec![0.0f64; cells];
+    let mut density_cells = vec![0.0f64; cells];
+    for cell in 0..cells {
+        if counts[cell] == 0 {
+            continue;
+        }
+        let inv = 1.0 / counts[cell] as f64;
+        luma_cells[cell] = luma_sum[cell] * inv;
+        edge_cells[cell] = mag_sum[cell] * inv;
+        density_cells[cell] = dense_counts[cell] as f64 * inv;
+    }
+    let luma_mean = luma_cells.iter().sum::<f64>() / cells as f64;
+    let mut out = Vec::with_capacity(cells * 3);
+    for cell in 0..cells {
+        out.push(((luma_cells[cell] - luma_mean) * PLACE_LUMA_SCALE as f64) as f32);
+    }
+    for cell in 0..cells {
+        out.push((edge_cells[cell] * PLACE_EDGE_MAG_SCALE as f64) as f32);
+    }
+    for cell in 0..cells {
+        out.push((density_cells[cell] * PLACE_EDGE_DENSITY_SCALE as f64) as f32);
+    }
     out
 }
 
@@ -614,41 +685,423 @@ fn structural_distance(a: &[f32], b: &[f32]) -> f32 {
         / a.len() as f32
 }
 
-/// Planar/film spatial place segmentation: sequential whole-video structural
-/// places without colour, palette or observer pose.
+fn structural_place_features(
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+) -> Vec<Vec<f32>> {
+    valid
+        .iter()
+        .map(|item| {
+            let frame = &frames[item.index];
+            let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+            structural_feature(frame, item.x0, item.x1, item.y0, item.y1, mask)
+        })
+        .collect()
+}
+
+fn place_feature_centroid(features: &[Vec<f32>], slots: &[usize]) -> Vec<f32> {
+    let dim = features.first().map(Vec::len).unwrap_or(0);
+    if slots.is_empty() {
+        return vec![0.0f32; dim];
+    }
+    let mut sum = vec![0.0f64; dim];
+    let mut count = 0usize;
+    for &slot in slots {
+        let Some(feature) = features.get(slot) else {
+            continue;
+        };
+        for (value, v) in sum.iter_mut().zip(feature) {
+            *value += *v as f64;
+        }
+        count += 1;
+    }
+    if count == 0 {
+        return vec![0.0f32; dim];
+    }
+    let inv = 1.0 / count as f64;
+    sum.iter().map(|value| (*value * inv) as f32).collect()
+}
+
+fn nearest_place_center(feature: &[f32], centers: &[Vec<f32>]) -> usize {
+    let mut best = 0usize;
+    let mut best_d = f32::INFINITY;
+    for (index, center) in centers.iter().enumerate() {
+        let d = structural_distance(feature, center);
+        if d < best_d {
+            best_d = d;
+            best = index;
+        }
+    }
+    best
+}
+
+fn assign_place_labels(features: &[Vec<f32>], centers: &[Vec<f32>]) -> Vec<usize> {
+    features
+        .iter()
+        .map(|feature| nearest_place_center(feature, centers))
+        .collect()
+}
+
+/// Drop empty clusters, recompute non-empty centroids and remap labels. Keeps
+/// cluster indices in their previous relative order for deterministic ties.
+fn compact_place_clusters(
+    features: &[Vec<f32>],
+    centers: &mut Vec<Vec<f32>>,
+    labels: &mut Vec<usize>,
+) {
+    let dim = centers.first().map(Vec::len).unwrap_or(0);
+    let old_len = centers.len();
+    let mut sums = vec![vec![0.0f64; dim]; old_len];
+    let mut counts = vec![0usize; old_len];
+    for (index, &label) in labels.iter().enumerate() {
+        if label >= old_len {
+            continue;
+        }
+        counts[label] += 1;
+        let feature = &features[index];
+        for (sum, value) in sums[label].iter_mut().zip(feature) {
+            *sum += *value as f64;
+        }
+    }
+    let mut remap = vec![usize::MAX; old_len];
+    let mut next_centers = Vec::with_capacity(old_len);
+    for old in 0..old_len {
+        if counts[old] == 0 {
+            continue;
+        }
+        remap[old] = next_centers.len();
+        let inv = 1.0 / counts[old] as f64;
+        next_centers.push(
+            sums[old]
+                .iter()
+                .map(|sum| (*sum * inv) as f32)
+                .collect(),
+        );
+    }
+    if next_centers.is_empty() {
+        next_centers.push(
+            centers
+                .first()
+                .cloned()
+                .unwrap_or_else(|| vec![0.0f32; dim]),
+        );
+    }
+    for label in labels.iter_mut() {
+        *label = remap
+            .get(*label)
+            .copied()
+            .filter(|index| *index != usize::MAX)
+            .unwrap_or(0);
+    }
+    *centers = next_centers;
+}
+
+fn merge_undersized_places(
+    features: &[Vec<f32>],
+    centers: &mut Vec<Vec<f32>>,
+    labels: &mut Vec<usize>,
+    support_floor: usize,
+) {
+    loop {
+        if centers.len() <= 1 {
+            break;
+        }
+        let mut sizes = vec![0usize; centers.len()];
+        for &label in labels.iter() {
+            if label < sizes.len() {
+                sizes[label] += 1;
+            }
+        }
+        let mut victim = None;
+        let mut victim_size = usize::MAX;
+        for (index, &size) in sizes.iter().enumerate() {
+            if size < support_floor && size < victim_size {
+                victim_size = size;
+                victim = Some(index);
+            }
+        }
+        let Some(victim) = victim else {
+            break;
+        };
+        let mut kept: Vec<Vec<f32>> = centers
+            .iter()
+            .enumerate()
+            .filter(|(index, _)| *index != victim)
+            .map(|(_, center)| center.clone())
+            .collect();
+        let mut next_labels = assign_place_labels(features, &kept);
+        compact_place_clusters(features, &mut kept, &mut next_labels);
+        *centers = kept;
+        *labels = next_labels;
+    }
+}
+
+fn median_nearest_neighbor_distance(features: &[Vec<f32>]) -> f32 {
+    if features.len() < 2 {
+        return 0.0;
+    }
+    let mut nearest = Vec::with_capacity(features.len());
+    for i in 0..features.len() {
+        let mut best = f32::INFINITY;
+        for j in 0..features.len() {
+            if i == j {
+                continue;
+            }
+            let d = structural_distance(&features[i], &features[j]);
+            if d < best {
+                best = d;
+            }
+        }
+        if best.is_finite() {
+            nearest.push(best);
+        }
+    }
+    if nearest.is_empty() {
+        return 0.0;
+    }
+    nearest.sort_by(|a, b| a.total_cmp(b));
+    let mid = nearest.len() / 2;
+    if nearest.len() % 2 == 0 {
+        0.5 * (nearest[mid - 1] + nearest[mid])
+    } else {
+        nearest[mid]
+    }
+}
+
+/// Deterministically fold groups beyond `max_rooms` into their nearest kept
+/// centroid instead of truncating (which would orphan valid frames). Returns
+/// the old-group -> kept-group mapping.
+fn fold_overflow_groups(
+    groups: &mut Vec<Vec<usize>>,
+    features: &[Vec<f32>],
+    max_rooms: usize,
+) -> Vec<usize> {
+    let old_len = groups.len();
+    if old_len <= max_rooms {
+        return (0..old_len).collect();
+    }
+    let old_groups = std::mem::take(groups);
+    let mut kept: Vec<Vec<usize>> = old_groups[..max_rooms].to_vec();
+    let mut centroids: Vec<Vec<f32>> = kept
+        .iter()
+        .map(|group| place_feature_centroid(features, group))
+        .collect();
+    let mut mapping = vec![0usize; old_len];
+    for (index, slot) in mapping.iter_mut().enumerate().take(max_rooms) {
+        *slot = index;
+    }
+    for (old_index, slots) in old_groups.into_iter().enumerate().skip(max_rooms) {
+        if slots.is_empty() {
+            mapping[old_index] = 0;
+            continue;
+        }
+        let centroid = place_feature_centroid(features, &slots);
+        let mut target = 0usize;
+        let mut best = f32::INFINITY;
+        for (index, kept_centroid) in centroids.iter().enumerate() {
+            let d = structural_distance(&centroid, kept_centroid);
+            if d < best {
+                best = d;
+                target = index;
+            }
+        }
+        kept[target].extend(slots);
+        centroids[target] = place_feature_centroid(features, &kept[target]);
+        mapping[old_index] = target;
+    }
+    *groups = kept;
+    mapping
+}
+
+/// Planar/film spatial place segmentation: deterministic bounded structural
+/// clustering without colour, palette or observer pose. Farthest-first seeding
+/// fills at most `frames / ceil(sqrt(frames))` places; fixed-iteration centroid
+/// updates, close-centroid merges, a sqrt-derived support floor, overflow fold
+/// into nearest kept centroids and temporal hysteresis produce balanced,
+/// chronologically ordered places with every valid frame assigned.
 fn structural_place_groups(
     valid: &[ValidFrame],
     frames: &[RoomFrame],
     frame_masks: &[Option<Vec<bool>>],
 ) -> Vec<Vec<usize>> {
-    let mut features: Vec<Vec<f32>> = Vec::with_capacity(valid.len());
-    for item in valid {
-        let frame = &frames[item.index];
-        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
-        features.push(structural_feature(
-            frame, item.x0, item.x1, item.y0, item.y1, mask,
-        ));
+    let n = valid.len();
+    if n == 0 {
+        return Vec::new();
     }
-    let mut centers: Vec<Vec<f32>> = Vec::new();
-    let mut groups: Vec<Vec<usize>> = Vec::new();
-    for (slot, feature) in features.iter().enumerate() {
-        let mut best = None;
-        let mut best_d = f32::INFINITY;
-        for (ci, center) in centers.iter().enumerate() {
-            let d = structural_distance(feature, center);
-            if d < best_d {
-                best_d = d;
-                best = Some(ci);
+    let features = structural_place_features(valid, frames, frame_masks);
+    let dim = features.first().map(Vec::len).unwrap_or(0);
+    let support_floor = ((n as f64).sqrt().ceil() as usize).max(2);
+    let max_clusters = (n / support_floor).max(1);
+    let mut mean = vec![0.0f64; dim];
+    for feature in &features {
+        for (sum, value) in mean.iter_mut().zip(feature) {
+            *sum += *value as f64;
+        }
+    }
+    let inv_n = 1.0 / n as f64;
+    let mean: Vec<f32> = mean
+        .iter()
+        .map(|value| (*value * inv_n) as f32)
+        .collect();
+    let mut first = 0usize;
+    let mut first_d = structural_distance(&features[0], &mean);
+    for index in 1..n {
+        let d = structural_distance(&features[index], &mean);
+        if d < first_d {
+            first_d = d;
+            first = index;
+        }
+    }
+    let mut centers = vec![features[first].clone()];
+    let mut min_dist: Vec<f32> = features
+        .iter()
+        .map(|feature| structural_distance(feature, &centers[0]))
+        .collect();
+    while centers.len() < max_clusters {
+        let mut best = 0usize;
+        for index in 1..n {
+            if min_dist[index] > min_dist[best] {
+                best = index;
             }
         }
-        if let Some(ci) = best
-            && best_d <= PLACE_STRUCTURE_TOLERANCE
-        {
-            groups[ci].push(slot);
-        } else {
-            centers.push(feature.clone());
-            groups.push(vec![slot]);
+        if min_dist[best] <= 1.0e-7 {
+            break;
         }
+        let center = features[best].clone();
+        for index in 0..n {
+            let d = structural_distance(&features[index], &center);
+            if d < min_dist[index] {
+                min_dist[index] = d;
+            }
+        }
+        centers.push(center);
+    }
+    let mut labels = vec![0usize; n];
+    for _ in 0..PLACE_KMEANS_ITERS {
+        for index in 0..n {
+            labels[index] = nearest_place_center(&features[index], &centers);
+        }
+        let mut sums = vec![vec![0.0f64; dim]; centers.len()];
+        let mut counts = vec![0usize; centers.len()];
+        for (index, &label) in labels.iter().enumerate() {
+            counts[label] += 1;
+            let feature = &features[index];
+            for (sum, value) in sums[label].iter_mut().zip(feature) {
+                *sum += *value as f64;
+            }
+        }
+        let mut next_centers = centers.clone();
+        let mut changed = false;
+        for index in 0..centers.len() {
+            let count = counts[index];
+            if count == 0 {
+                continue;
+            }
+            let inv = 1.0 / count as f64;
+            for axis in 0..dim {
+                let value = (sums[index][axis] * inv) as f32;
+                if value != next_centers[index][axis] {
+                    next_centers[index][axis] = value;
+                    changed = true;
+                }
+            }
+        }
+        centers = next_centers;
+        if !changed {
+            break;
+        }
+    }
+    labels = assign_place_labels(&features, &centers);
+    compact_place_clusters(&features, &mut centers, &mut labels);
+    loop {
+        if centers.len() <= 1 {
+            break;
+        }
+        let mut pair = None;
+        let mut best = f32::INFINITY;
+        for i in 0..centers.len() {
+            for j in (i + 1)..centers.len() {
+                let d = structural_distance(&centers[i], &centers[j]);
+                if d < best {
+                    best = d;
+                    pair = Some((i, j));
+                }
+            }
+        }
+        let Some((keep, fold)) = pair else {
+            break;
+        };
+        if best > PLACE_STRUCTURE_TOLERANCE {
+            break;
+        }
+        let mut next_labels = labels.clone();
+        for label in &mut next_labels {
+            if *label == fold {
+                *label = keep;
+            }
+        }
+        let mut next_centers = centers.clone();
+        compact_place_clusters(&features, &mut next_centers, &mut next_labels);
+        centers = next_centers;
+        labels = next_labels;
+    }
+    merge_undersized_places(&features, &mut centers, &mut labels, support_floor);
+    let penalty = PLACE_TEMPORAL_HYSTERESIS * median_nearest_neighbor_distance(&features);
+    let mut assigned = vec![0usize; n];
+    let mut previous = None;
+    for slot in 0..n {
+        if slot > 0 && valid[slot].index != valid[slot - 1].index + 1 {
+            previous = None;
+        }
+        let mut best_index = 0usize;
+        let mut best_score = f32::INFINITY;
+        for (index, center) in centers.iter().enumerate() {
+            let d = structural_distance(&features[slot], center);
+            let score = if previous == Some(index) {
+                d - penalty
+            } else {
+                d
+            };
+            if score < best_score {
+                best_score = score;
+                best_index = index;
+            }
+        }
+        assigned[slot] = best_index;
+        previous = Some(best_index);
+    }
+    labels = assigned;
+    compact_place_clusters(&features, &mut centers, &mut labels);
+    merge_undersized_places(&features, &mut centers, &mut labels, support_floor);
+    let mut order: Vec<usize> = Vec::new();
+    let mut seen = vec![false; centers.len()];
+    for &label in labels.iter() {
+        if label < seen.len() && !seen[label] {
+            seen[label] = true;
+            order.push(label);
+        }
+    }
+    for index in 0..centers.len() {
+        if !seen[index] {
+            order.push(index);
+        }
+    }
+    let mut remap = vec![usize::MAX; centers.len()];
+    for (new_index, &old_index) in order.iter().enumerate() {
+        remap[old_index] = new_index;
+    }
+    let mut groups = vec![Vec::new(); order.len()];
+    for (slot, &label) in labels.iter().enumerate() {
+        let index = remap
+            .get(label)
+            .copied()
+            .filter(|index| *index != usize::MAX)
+            .unwrap_or(0);
+        groups[index].push(slot);
+    }
+    if groups.len() > MAX_OBSERVED_ROOMS {
+        fold_overflow_groups(&mut groups, &features, MAX_OBSERVED_ROOMS);
     }
     groups
 }
@@ -2655,6 +3108,55 @@ fn extract_mask_process_drafts(
     kept
 }
 
+fn feature_anchor_screen(draft: &FeatureDraft) -> (f32, f32) {
+    let x = draft.anchor[0] + 0.5;
+    let y = match draft.support {
+        0 => 0.88 + draft.anchor[1] * 0.12,
+        2 => draft.anchor[1] * 0.10,
+        _ => draft.anchor[1],
+    };
+    (x, y)
+}
+
+/// Deterministic same-support anchor dedup: tracks whose screen anchors fall
+/// within `FEATURE_ANCHOR_DEDUP_RADIUS` describe one component; keep the
+/// strongest by support-weighted confidence and preserve original order.
+fn dedup_feature_drafts(drafts: Vec<FeatureDraft>) -> Vec<FeatureDraft> {
+    let mut order: Vec<usize> = (0..drafts.len()).collect();
+    order.sort_by(|&a, &b| {
+        let sa = drafts[a].weight * (0.5 + drafts[a].confidence);
+        let sb = drafts[b].weight * (0.5 + drafts[b].confidence);
+        sb.total_cmp(&sa).then_with(|| a.cmp(&b))
+    });
+    let mut kept: Vec<usize> = Vec::with_capacity(drafts.len());
+    let mut kept_anchors: Vec<(usize, u16, bool, f32, f32)> = Vec::new();
+    let mut accepted = vec![false; drafts.len()];
+    for index in order {
+        let draft = &drafts[index];
+        let (x, y) = feature_anchor_screen(draft);
+        let observer = draft.object.observer_attached;
+        let duplicate = kept_anchors.iter().any(|&(region, support, obs, kx, ky)| {
+            region == draft.region_index
+                && support == draft.support
+                && obs == observer
+                && (x - kx).hypot(y - ky) <= FEATURE_ANCHOR_DEDUP_RADIUS
+        });
+        if duplicate {
+            continue;
+        }
+        accepted[index] = true;
+        kept.push(index);
+        kept_anchors.push((draft.region_index, draft.support, observer, x, y));
+    }
+    let mut output: Vec<FeatureDraft> = Vec::with_capacity(kept.len());
+    for (index, draft) in drafts.into_iter().enumerate() {
+        if accepted[index] {
+            output.push(draft);
+        }
+    }
+    output
+}
+
 struct ObservedRoomDraft {
     support_count: u32,
     confidence: f32,
@@ -2934,11 +3436,10 @@ pub fn observe_world_with_observer(
         }
     };
     if kept.len() > MAX_OBSERVED_ROOMS {
-        kept.truncate(MAX_OBSERVED_ROOMS);
+        let features = structural_place_features(&valid, frames, frame_masks);
+        let mapping = fold_overflow_groups(&mut kept, &features, MAX_OBSERVED_ROOMS);
         for region in &mut view_regions {
-            if *region >= kept.len() {
-                *region = 0;
-            }
+            *region = mapping.get(*region).copied().unwrap_or(0);
         }
     }
 
@@ -2971,6 +3472,19 @@ pub fn observe_world_with_observer(
         for &slot in cluster {
             slot_room[slot] = room_index;
         }
+    }
+    // Every valid frame is assigned to a kept region (refused frames are not
+    // in `valid` and remain explicit chronology unknowns).
+    for room in &mut slot_room {
+        if *room == usize::MAX {
+            *room = 0;
+        }
+    }
+    // Per-frame chronology: every valid frame is assigned to one observed
+    // region; refused frames remain explicit `u16::MAX` unknowns.
+    let mut chronology = vec![u16::MAX; frames.len()];
+    for (slot, &room) in slot_room.iter().enumerate() {
+        chronology[valid[slot].index] = room as u16;
     }
     for (room_index, cluster) in kept.iter().enumerate() {
         let mut wall_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
@@ -3508,12 +4022,18 @@ pub fn observe_world_with_observer(
             }
         }
     }
-    // Observed room adjacency from temporal transitions between room classes.
+    // Observed room adjacency from chronological transitions between
+    // consecutive frames; refused/unknown frames and self-stays create no
+    // contact and never bridge across a gap.
     let n_rooms = kept.len();
     let mut transitions = vec![vec![0u32; n_rooms]; n_rooms];
-    for pair in slot_room.windows(2) {
+    for pair in chronology.windows(2) {
         let (a, b) = (pair[0], pair[1]);
-        if a != usize::MAX && b != usize::MAX && a != b {
+        if a == u16::MAX || b == u16::MAX || a == b {
+            continue;
+        }
+        let (a, b) = (a as usize, b as usize);
+        if a < n_rooms && b < n_rooms {
             transitions[a][b] += 1;
         }
     }
@@ -3532,8 +4052,17 @@ pub fn observe_world_with_observer(
     // policy is explicit: feature candidates keep support-ranked slots and
     // overflow p-sets merge into the nearest retained albedo/form (never a
     // silent tail truncation).
+    let pending_features = dedup_feature_drafts(pending_features);
     let requested_materials = set.materials.len() + pending_features.len();
     let mut merged_features = 0u32;
+    // Deterministic per-place material budget: each observed place owns at
+    // most four support role p-sets plus two dedicated feature p-sets, so
+    // cross-place feature p-sets deduplicate into retained materials once a
+    // place reaches its measured budget (total <= 6 materials per place).
+    const MAX_FEATURE_MATERIALS_PER_ROOM: u8 = 2;
+    let mut feature_materials_by_room = vec![0u8; n_rooms];
+    let mut feature_materials_created = 0u32;
+    let feature_material_cap = (n_rooms as u32).saturating_mul(MAX_FEATURE_MATERIALS_PER_ROOM as u32);
     let mut feature_meta: Vec<FeatureDraft> = Vec::with_capacity(pending_features.len());
     for draft in pending_features {
         let mut candidate_material = material_from_radiance(draft.colour_raw, draft.weight);
@@ -3551,7 +4080,18 @@ pub fn observe_world_with_observer(
                 && (material_spatial[idx].edge_density - draft.spatial_form.edge_density).abs() <= 0.08
                 && (material_spatial[idx].contrast - draft.spatial_form.contrast).abs() <= 0.12
         });
-        let material = if matching_existing.is_some() || set.materials.len() < MAX_SEED_MATERIALS {
+        let room_slot = draft.region_index.min(n_rooms.saturating_sub(1));
+        let room_has_feature_material_capacity = feature_materials_by_room
+            .get(room_slot)
+            .copied()
+            .unwrap_or(MAX_FEATURE_MATERIALS_PER_ROOM)
+            < MAX_FEATURE_MATERIALS_PER_ROOM;
+        let global_has_feature_material_capacity = feature_materials_created < feature_material_cap;
+        let material = if matching_existing.is_some()
+            || (set.materials.len() < MAX_SEED_MATERIALS
+                && room_has_feature_material_capacity
+                && global_has_feature_material_capacity)
+        {
             let before = set.materials.len();
             let index = intern_observed_material(
                 &mut set,
@@ -3571,6 +4111,11 @@ pub fn observe_world_with_observer(
             );
             if set.materials.len() == before {
                 merged_features += 1;
+            } else {
+                if let Some(count) = feature_materials_by_room.get_mut(room_slot) {
+                    *count = count.saturating_add(1);
+                }
+                feature_materials_created = feature_materials_created.saturating_add(1);
             }
             index
         } else {
@@ -3619,14 +4164,6 @@ pub fn observe_world_with_observer(
         strategy: "support-ranked retain, nearest-albedo merge (deterministic)".into(),
     };
 
-    // Per-frame chronology: every valid frame is assigned to one observed
-    // region; refused frames remain explicit `u16::MAX` unknowns.
-    let mut chronology = vec![u16::MAX; frames.len()];
-    for (slot, &room) in slot_room.iter().enumerate() {
-        if room != usize::MAX {
-            chronology[valid[slot].index] = room as u16;
-        }
-    }
     // Mean observer camera center per spatial region for measured transit
     // motors along observed contacts.
     let mut region_cameras: Vec<Vec<[f32; 3]>> = vec![Vec::new(); n_rooms];
@@ -6502,6 +7039,209 @@ mod tests {
             refined_wall_form(crate::material::MaterialForm::WOOD, &panel_like),
             crate::material::MaterialForm::WOOD
         );
+    }
+
+    fn patterned_room(pattern: usize) -> RoomFrame {
+        let mut frame = synthetic_room([90, 100, 110], [112, 112, 112], [55, 55, 55]);
+        for y in 42..116 {
+            for x in 32..288 {
+                let dark = match pattern {
+                    0 => (x / 6) % 2 == 0,
+                    1 => y % 10 == 0 || (x + 8 * ((y / 10) % 2)) % 16 == 0,
+                    2 => x % 64 == 0 || y % 50 == 0,
+                    3 => (y / 4) % 2 == 0,
+                    4 => ((x / 16) + (y / 16)) % 2 == 0,
+                    _ => ((x + y) / 6) % 2 == 0,
+                };
+                frame.rgb[y * frame.width + x] = if dark {
+                    [70, 45, 20]
+                } else {
+                    [150, 100, 55]
+                };
+            }
+        }
+        frame
+    }
+
+    #[test]
+    fn structural_descriptor_is_palette_invariant_and_retains_edge_density() {
+        let feature = |frame: &RoomFrame| {
+            let (x0, x1, y0, y1) = world_bounds(frame).expect("world bounds");
+            structural_feature(frame, x0, x1, y0, y1, None)
+        };
+        let palette_a = synthetic_room([20, 30, 170], [112, 112, 112], [55, 55, 55]);
+        let palette_b = synthetic_room([140, 140, 140], [112, 112, 112], [55, 55, 55]);
+        let fa = feature(&palette_a);
+        let fb = feature(&palette_b);
+        let cells = PLACE_GRID * PLACE_GRID;
+        assert_eq!(fa.len(), cells * 3);
+        assert!(fa.iter().chain(fb.iter()).all(|v| v.is_finite()));
+        assert!(
+            structural_distance(&fa, &fb) <= PLACE_STRUCTURE_TOLERANCE,
+            "palette-only variants stay within the structural merge tolerance"
+        );
+        let mut wood = synthetic_room([150, 90, 30], [112, 112, 112], [55, 55, 55]);
+        for y in 42..116 {
+            for x in 32..288 {
+                wood.rgb[y * wood.width + x] = if (x / 6) % 2 == 0 {
+                    [150, 90, 30]
+                } else {
+                    [70, 40, 12]
+                };
+            }
+        }
+        let mut panel = synthetic_room([100, 110, 128], [112, 112, 112], [55, 55, 55]);
+        for y in 16..140 {
+            for x in 32..288 {
+                if x % 64 == 0 || y % 50 == 0 {
+                    panel.rgb[y * panel.width + x] = [52, 58, 68];
+                }
+            }
+        }
+        let fw = feature(&wood);
+        let fp = feature(&panel);
+        assert!(
+            structural_distance(&fw, &fp) > PLACE_STRUCTURE_TOLERANCE,
+            "spatial texture difference separates structural places"
+        );
+        let edge_energy = |f: &[f32]| -> f32 {
+            f[cells..2 * cells].iter().map(|v| v.abs()).sum()
+        };
+        assert!(
+            edge_energy(&fw) > edge_energy(&fp),
+            "descriptor retains edge-magnitude density"
+        );
+    }
+
+    #[test]
+    fn structural_place_groups_respect_support_floor_coverage_and_first_appearance() {
+        let frames: Vec<RoomFrame> = (0..42).map(|index| patterned_room(index % 6)).collect();
+        let masks = vec![None; frames.len()];
+        let valid: Vec<ValidFrame> = frames
+            .iter()
+            .enumerate()
+            .map(|(index, frame)| {
+                let (x0, x1, y0, y1) = world_bounds(frame).unwrap();
+                ValidFrame {
+                    index,
+                    x0,
+                    x1,
+                    y0,
+                    y1,
+                }
+            })
+            .collect();
+        let groups = structural_place_groups(&valid, &frames, &masks);
+        let support_floor = (valid.len() as f64).sqrt().ceil() as usize;
+        assert!(
+            groups.len() >= 2 && groups.len() <= 24,
+            "structural places stay bounded: {}",
+            groups.len()
+        );
+        let mut seen = vec![false; valid.len()];
+        let mut first_slots = Vec::new();
+        for group in &groups {
+            assert!(
+                !group.is_empty() && group.len() >= support_floor,
+                "every place meets the sqrt-derived support floor"
+            );
+            first_slots.push(*group.iter().min().unwrap());
+            for &slot in group {
+                assert!(!seen[slot], "each valid frame is assigned once");
+                seen[slot] = true;
+            }
+        }
+        assert!(seen.iter().all(|assigned| *assigned));
+        assert!(
+            first_slots.windows(2).all(|pair| pair[0] < pair[1]),
+            "places are ordered by first appearance"
+        );
+        let again = structural_place_groups(&valid, &frames, &masks);
+        assert_eq!(again, groups, "deterministic structural place groups");
+    }
+
+    #[test]
+    fn structural_contacts_ignore_refused_gaps_and_self_stays() {
+        let card = RoomFrame {
+            width: 320,
+            height: 200,
+            rgb: vec![[0, 56, 66]; 320 * 200],
+        };
+        let frames = vec![
+            patterned_room(0),
+            patterned_room(0),
+            card,
+            patterned_room(2),
+            patterned_room(2),
+        ];
+        let world = observe_world(&frames).expect("world with refused gap");
+        assert_eq!(world.regions.len(), 2);
+        assert_eq!(world.unknown_frames, 1);
+        assert_eq!(world.chronology[2], u16::MAX);
+        assert!(
+            world
+                .chronology
+                .iter()
+                .enumerate()
+                .all(|(index, slot)| index == 2 || *slot != u16::MAX),
+            "every valid frame has a region assignment"
+        );
+        assert!(
+            world.contacts.is_empty(),
+            "refused gaps bridge no room contact: {:?}",
+            world.contacts
+        );
+    }
+
+    #[test]
+    fn structural_contacts_form_connected_chronological_graph() {
+        let patterns = [0usize, 2, 3];
+        let frames: Vec<RoomFrame> = (0..12)
+            .map(|index| patterned_room(patterns[index % patterns.len()]))
+            .collect();
+        let world = observe_world(&frames).expect("cycled structural world");
+        assert_eq!(world.regions.len(), 3);
+        assert!(world.regions.iter().all(|region| region.support_count == 4));
+        assert!(world.chronology.iter().all(|slot| *slot != u16::MAX));
+        let first_occurrence: Vec<usize> = (0..world.regions.len())
+            .map(|region| {
+                world
+                    .chronology
+                    .iter()
+                    .position(|slot| *slot as usize == region)
+                    .unwrap()
+            })
+            .collect();
+        assert!(first_occurrence.windows(2).all(|pair| pair[0] < pair[1]));
+        let mut adjacency = vec![Vec::new(); world.regions.len()];
+        for contact in &world.contacts {
+            adjacency[contact.a as usize].push(contact.b as usize);
+            adjacency[contact.b as usize].push(contact.a as usize);
+        }
+        let mut seen = vec![false; world.regions.len()];
+        let mut stack = vec![0usize];
+        seen[0] = true;
+        while let Some(room) = stack.pop() {
+            for &neighbor in &adjacency[room] {
+                if !seen[neighbor] {
+                    seen[neighbor] = true;
+                    stack.push(neighbor);
+                }
+            }
+        }
+        assert!(seen.iter().all(|visited| *visited), "contact graph is connected");
+    }
+
+    #[test]
+    fn structural_overflow_folds_into_nearest_kept_centroid() {
+        let features: Vec<Vec<f32>> = (0..5).map(|i| vec![i as f32]).collect();
+        let mut groups = vec![vec![0], vec![1], vec![2], vec![3], vec![4]];
+        let mapping = fold_overflow_groups(&mut groups, &features, 3);
+        assert_eq!(groups.len(), 3);
+        assert_eq!(mapping, vec![0, 1, 2, 2, 2]);
+        let mut kept_slots: Vec<usize> = groups.iter().flatten().copied().collect();
+        kept_slots.sort_unstable();
+        assert_eq!(kept_slots, vec![0, 1, 2, 3, 4]);
     }
 
 }

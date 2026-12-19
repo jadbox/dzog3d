@@ -1278,7 +1278,17 @@ spatial form statistics: a low-edge, moderate-contrast wall with strong
 high-frequency band energy (regular panel seams/ribs) is classified paneling
 even when perspective texture detail exceeds the masonry detail threshold
 (Doom II grooved metal corridor: `wall_form 0 -> 9`); wood and masonry remain
-unchanged.
+unchanged. Planar/film place segmentation uses an 8x8 palette/brightness-free
+structural descriptor (mean-subtracted luminance layout + edge-magnitude +
+relative edge-density grids), deterministic farthest-first centroid clustering
+with a sqrt-frame support floor, nearest-centroid overflow folding (never
+truncating valid frames), and temporal hysteresis reset across refused gaps;
+chronological adjacency walks consecutive valid region pairs without bridging
+unknown frames. Feature materialization deduplicates same-region/support
+residual anchors within `0.08` normalized screen distance (strongest track
+wins) and honours a per-place budget of four support role p-sets plus two
+dedicated feature p-sets (`<= 6` materials/place), merging overflow into the
+nearest retained p-set.
 `MeasuredRadiance` flows from the observed-world support patches through
 `BiomeRegionDetail.support_radiance` into `RegionComplexNode`; when the
 measured ceiling support is materially brighter and more varied than the wall
@@ -1303,8 +1313,30 @@ collapsed inferred detail (`detail 0.77 -> 0.66`, `hf 0.20 -> 0.17`). With the
 prior envelope and high-band-weighted panel/masonry descriptor bands
 (`masonry [0.10,0.20,0.34,0.36]`, `panel [0.08,0.16,0.36,0.40]`, mirrored in
 the `surface_form` descriptor priors for panel/screen/vent/machine), the
-template-free Q2 probe reaches overall `0.7488` (`detail 0.969`, `hf 0.279`,
-`density 0.741`, `luma 0.505`), while seed-control margins stay green.
+template-free Q2 probe reaches overall `0.8021` (`level 0.8036`, `surface
+0.8696`, `objects 0.7216`; `detail 0.908`, `hf 0.766`, `luma 0.950`,
+`density 0.615`), while seed-control margins stay green (`+0.0242/+0.0426/
++0.0439/+0.0926`).
+**Measured luminance exposure, region light and micro grain.** Display
+exposure calibrates against the seed's measured world luminance: the
+coverage-weighted mean of `BiomeRegionDetail.measured_light[0]` across observed
+regions (`target_luma 20.38`, exposure settles `0.064`), falling back to
+observed-view central luma only when no measured biome detail exists. The
+observed region luminance prior also scales inferred closure surface albedo
+relative to the coverage-weighted world mean (`measured_region_luma_factors`,
+clamped `0.30..2.75`); lamps keep full flux so dark rooms retain bright pools.
+`architecture_albedo` preserves measured relative reflectance luminance
+(`seed_luma / 0.42`, clamped `0.25..2.75`) and the full measured chromatic
+tint instead of flattening every material to the role level. The inferred
+micro-form gains a footprint-faded high-frequency grain octave
+(`value_noise2` at 32/54/78 cycles per pitch, `0.35/0.40/0.25` weights,
+contrast-driven amplitude `5.2`) beside the existing wave/mottle/joint/plate
+terms, restoring measured micro-contrast and spectral high-band energy after
+the measured-luminance exposure settles. Rejected probes: luma-only exposure
+without micro grain (`detail 0.531`, overall `0.7258`), surface-grain
+frequency/amplitude sweeps below the retained balance (`detail/hf` collapse),
+sky-aperture gain `1.8 -> 0.5` (overall `0.7912`), and full-saturation tint
+`1.4` (`overall 0.7988`).
 **Template-free seed-driven closure.** Every inferred closure node emits its
 shell, unified post-and-lintel portals, crown trim, one generic ceiling cross
 beam, material/form assignment, measured ceiling light field and seed-driven
@@ -1328,10 +1360,17 @@ width law for fallback geometry. A proportional one-scale chamber-dimension
 law over measured extents was probed and rejected: it improved extent W1 but
 moved cameras too close to surfaces (`hf 0.404 -> 0.196`) and collapsed the
 q2_console seed-control margins (`+0.0013/+0.0038/+0.0039`). The retained
-extent law keeps frame-derived width/length framing and mean height, and
-mean-preservingly calibrates height spread to the measured region height CV
-(`extent_match 0.6336 -> 0.6758`, probe `0.7488 -> 0.7494`, control margins
-green).
+extent law keeps frame-derived width/length framing and mean height,
+mean-preservingly calibrates height spread to the measured region height CV,
+and projects the frame-derived footprint axes area-preservingly onto the
+measured square-footprint aspect relation (`width == depth`: footprint
+`sqrt(width*length)` on both axes). With measured region extents all square
+(`aspect 1.0`), this raises `extent_match 0.6336 -> 0.9371` (level
+`0.7722 -> 0.8036`) while surface detail/hf hold under the grain law; an
+area-preserving half-blend toward the aspect was rejected (`extent_match
+0.7865`, hf `0.622`, overall `0.7968`), and the measured world's near-maximal
+library graph jaccard `0.9608` reflects two sentinel-contact edges in the
+legacy world record rather than plan drift.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

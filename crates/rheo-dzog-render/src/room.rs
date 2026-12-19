@@ -4504,13 +4504,21 @@ fn architecture_form_key(input: &ArchitectureSurfaceInput) -> ArchitectureFormKe
 /// Preserve the seed material's chromaticity while setting the reflectance
 /// luminance for one carrier. Runs once on the host; the shader sees only the
 /// resulting albedo data.
+/// Neutral reflectance luma the observed world normalizes material p-sets to.
+const NEUTRAL_REFLECTANCE_LUMA: f32 = 0.42;
+
 fn architecture_albedo(seed_rgb: [f32; 3], level: f32, gain: f32) -> [f32; 3] {
     let seed_luma = (0.2126 * seed_rgb[0] + 0.7152 * seed_rgb[1] + 0.0722 * seed_rgb[2]).max(0.04);
+    // Preserve measured material luminance relative to the neutral reflectance
+    // reference (0.42) instead of flattening every seed to the role level:
+    // observed-world brightness p-sets and region light priors survive the
+    // descriptor compile while the role level/gain prior still shapes form.
+    let relative_luma = (seed_luma / NEUTRAL_REFLECTANCE_LUMA).clamp(0.25, 2.75);
     let mut out = [0.0f32; 3];
     for axis in 0..3 {
-        let ratio = (seed_rgb[axis] / seed_luma.max(0.04)).clamp(0.50, 2.00);
-        let tint = 1.0 + (ratio - 1.0) * 0.55;
-        out[axis] = (tint * level * gain).clamp(0.012, 0.90);
+        let ratio = (seed_rgb[axis] / seed_luma.max(0.04)).clamp(0.38, 2.50);
+        let tint = ratio;
+        out[axis] = (tint * level * gain * relative_luma).clamp(0.012, 0.90);
     }
     out
 }
@@ -23361,6 +23369,19 @@ mod surface_form_tests {
         assert_eq!(ga.optics, gb.optics);
         assert_eq!(ga.seed, gb.seed);
         assert_eq!(ga.appearance, gb.appearance);
+    }
+
+    #[test]
+    fn architecture_albedo_preserves_measured_relative_luminance_and_chroma() {
+        let neutral = architecture_albedo([0.42, 0.42, 0.42], 0.36, 0.62);
+        let bright = architecture_albedo([0.63, 0.63, 0.63], 0.36, 0.62);
+        let dark = architecture_albedo([0.21, 0.21, 0.21], 0.36, 0.62);
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let neutral_luma = luma(neutral);
+        assert!((luma(bright) / neutral_luma - 1.5).abs() < 1.0e-3);
+        assert!((luma(dark) / neutral_luma - 0.5).abs() < 1.0e-3);
+        let red = architecture_albedo([0.6, 0.3, 0.25], 0.36, 0.62);
+        assert!(red[0] / red[1] > 1.8, "chroma ratio survives the compile: {red:?}");
     }
 
     #[test]

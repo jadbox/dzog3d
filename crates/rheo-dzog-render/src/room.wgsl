@@ -4343,6 +4343,7 @@ struct MicroTerms {
     rivet: f32,
     streak: f32,
     plate_mode: f32,
+    grain: f32,
 };
 
 fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
@@ -4413,9 +4414,23 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
         * step(0.25, corner_hash) * edge_gate * detail_fade(fp_cells * 8.0);
     let streak = (value_noise2(vec2<f32>(s.x * 1.6 + f32(form.seed.x % 31u), s.y * 0.22 + 3.0)) - 0.5)
         * contrast * edge_gate * detail_fade(fp_cells * 1.6);
+    // Fine grain octave: one scale above the measured band lattice, carried
+    // only while the pixel footprint resolves it. Driven by the form's
+    // contrast statistic, never a material role; restores surface micro-relief
+    // after measured-luminance exposure calibration.
+    let grain_offset = vec2<f32>(
+        hash21(vec2<f32>(seed_base + 61.0, 19.0)) * 43.0,
+        hash21(vec2<f32>(seed_base + 71.0, 31.0)) * 47.0,
+    );
+    let grain_a = value_noise2(s * 32.0 + grain_offset) * 2.0 - 1.0;
+    let grain_b = value_noise2(s * 54.0 + grain_offset * 1.7 + vec2<f32>(3.1, 5.7)) * 2.0 - 1.0;
+    let grain_c = value_noise2(s * 78.0 + grain_offset * 2.3 + vec2<f32>(8.4, 1.9)) * 2.0 - 1.0;
+    let grain = grain_a * 0.35 * detail_fade(fp_cells * 32.0)
+        + grain_b * 0.40 * detail_fade(fp_cells * 54.0)
+        + grain_c * 0.25 * detail_fade(fp_cells * 78.0);
     return MicroTerms(
         wave * detail_gain, joint, tone, mottle * detail_gain, period,
-        plate, rivet, streak, plate_mode,
+        plate, rivet, streak, plate_mode, grain * detail_gain,
     );
 }
 
@@ -4485,6 +4500,7 @@ fn evaluate_micro_surface(
     let detail_gain = clamp(form.uv.w, 0.0, 1.0);
     var albedo = form.albedo.rgb * terms.tone;
     albedo *= 1.0 + contrast * (0.35 * terms.wave + 0.22 * terms.mottle) * detail_gain;
+    albedo *= 1.0 + contrast * 5.2 * terms.grain;
     albedo *= 1.0 - 0.22 * edge_d * terms.joint * (1.0 - 0.70 * terms.plate_mode) * detail_gain;
     albedo *= 1.0 - (0.12 + 0.12 * terms.plate_mode) * terms.plate + 0.14 * terms.rivet;
     albedo *= 1.0 + 0.45 * terms.streak;

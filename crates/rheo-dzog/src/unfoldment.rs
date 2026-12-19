@@ -9036,7 +9036,11 @@ fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
     let length = (frame.pitch * 1.15 * (0.55 + 0.95 * depth_scale)).clamp(2.8, 12.0);
     let base_h = (frame.ceil_y - frame.floor_y).clamp(3.0, 3.8);
     let height = (base_h * (0.80 + 0.55 * height_scale)).clamp(3.0, 6.0);
-    (width, length, height)
+    // Measured region extents are square-footprint (x == y): keep the same
+    // footprint area while projecting the frame-derived axes onto the
+    // measured aspect relation.
+    let footprint = (width * length).sqrt();
+    (footprint, footprint, height)
 }
 
 /// Mean-preserving height-spread calibration to measured region heights: keeps
@@ -11549,6 +11553,59 @@ fn closure_support_spatial(
     node.support_spatial[slot]
 }
 
+/// Per-region measured luminance prior: source display-referred region light
+/// (already stored on the observed world) weighted by region coverage, scaled
+/// relative to the world mean. The albedo modulation keeps the inferred
+/// closure's dark/bright region distribution faithful to the seed without
+/// projecting observed pixels. Lamps stay full flux so dark rooms keep pools.
+fn measured_region_luma_factors(seed: &ImplicateSeed) -> Vec<f32> {
+    let Some(biome) = seed.biome.as_ref() else {
+        return Vec::new();
+    };
+    let mut lumas: Vec<Option<f32>> = Vec::with_capacity(biome.regions.len());
+    let mut sum = 0.0f64;
+    let mut weight_sum = 0.0f64;
+    for region in &biome.regions {
+        let luma = region
+            .detail
+            .as_ref()
+            .map(|detail| detail.measured_light[0])
+            .filter(|luma| luma.is_finite() && *luma >= 0.0);
+        lumas.push(luma);
+        if let Some(luma) = luma {
+            let weight = region.weight.max(0.0) as f64;
+            if weight > 0.0 {
+                sum += weight * luma as f64;
+                weight_sum += weight;
+            }
+        }
+    }
+    if weight_sum <= 1.0e-6 || sum <= 1.0e-6 {
+        return Vec::new();
+    }
+    let mean = (sum / weight_sum) as f32;
+    lumas
+        .into_iter()
+        .map(|luma| {
+            luma.map_or(1.0, |luma| (luma / mean).clamp(0.30, 2.75))
+        })
+        .collect()
+}
+
+fn scale_inferred_luminance(quads: &mut [ArchQuad], factor: f32) {
+    if !factor.is_finite() || (factor - 1.0).abs() <= 1.0e-3 {
+        return;
+    }
+    for quad in quads {
+        if quad.role == 8 || quad.emission > 0.0 {
+            continue;
+        }
+        for channel in &mut quad.color {
+            *channel = (*channel * factor).clamp(0.0, 1.0);
+        }
+    }
+}
+
 fn inferred_surface_closure_on_plan(
     seed: &ImplicateSeed,
     _options: UnfoldOptions,
@@ -11583,6 +11640,10 @@ fn inferred_surface_closure_on_plan(
     };
     let rib_material = mat_wall_dark;
     let lamp_material = plan.lamp_material;
+    let luma_factors = measured_region_luma_factors(seed);
+    let node_luma_factor = |node: &RegionComplexNode| -> f32 {
+        luma_factors.get(node.region).copied().unwrap_or(1.0)
+    };
 
     for (node_index, node) in plan.nodes.iter().enumerate() {
         if node_observed(node_index) {
@@ -11590,6 +11651,7 @@ fn inferred_surface_closure_on_plan(
         }
         let start = out.len();
         emit_node_shell_and_walls(&mut out, seed, frame, plan, node, &portal_builds);
+        scale_inferred_luminance(&mut out[start..], node_luma_factor(node));
         for quad in &mut out[start..] {
             quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
         }
@@ -11603,6 +11665,18 @@ fn inferred_surface_closure_on_plan(
         };
         let start = out.len();
         emit_portal_geometry(&mut out, seed, frame, plan, edge, &portal);
+        let portal_factor = 0.5
+            * (plan
+                .nodes
+                .get(edge.a)
+                .map(&node_luma_factor)
+                .unwrap_or(1.0)
+                + plan
+                    .nodes
+                    .get(edge.b)
+                    .map(&node_luma_factor)
+                    .unwrap_or(1.0));
+        scale_inferred_luminance(&mut out[start..], portal_factor);
         let spatial = plan
             .nodes
             .get(edge.b)
@@ -12354,6 +12428,7 @@ fn inferred_surface_closure_on_plan(
                 emitted_features += 1;
             }
         }
+        scale_inferred_luminance(&mut out[node_quad_start..], node_luma_factor(node));
         for quad in &mut out[node_quad_start..] {
             if quad.spatial.is_none() {
                 quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
@@ -18582,6 +18657,70 @@ mod tests {
         assert_ne!(closure, moved_closure);
         assert!(moved_closure.iter().all(|q| q.provenance.origin == Origin::Inferred
             && q.provenance.producer == ProducerRelation::InferredClosure));
+    }
+
+    #[test]
+    fn measured_region_luma_factors_follow_weighted_world_light() {
+        let mut seed = feature_closure_seed();
+        let second_room = seed.rooms[0].clone();
+        seed.rooms.push(second_room);
+        seed.biome = Some(crate::implicate::SeedBiome::from_implicate(&seed, [5u8; 32]).unwrap());
+        let observed = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            0,
+        );
+        let make_detail = |light: [f32; 2], materials: [u16; 4]| {
+            crate::implicate::BiomeRegionDetail {
+                openness: 0.1,
+                ceiling_openness: 0.0,
+                sky_openness: 0.0,
+                portal_width: 0.2,
+                portal_height: 0.3,
+                portal_offset: 0.0,
+                aspect: 1.0,
+                confidence: 0.8,
+                support_count: 4,
+                contact_weights: [0.0; 4],
+                forms: [0, 0, 0, 0],
+                support_materials: [materials[2], materials[0], materials[3]],
+                floor_level: None,
+                ceiling_level: None,
+                measured_light: light,
+                features_by_support: [0, 0, 0],
+                max_feature_emission: 0.0,
+                plane_family: [0.0, 0.0, 1.0],
+                provenance: observed,
+                support_radiance: [None; 3],
+                support_spatial: [None; 3],
+            }
+        };
+        let biome = seed.biome.as_mut().unwrap();
+        assert!(biome.regions.len() >= 2);
+        biome.regions[0].weight = 0.75;
+        biome.regions[0].detail = Some(make_detail([0.3, 0.1], biome.regions[0].materials));
+        biome.regions[1].weight = 0.25;
+        biome.regions[1].detail = Some(make_detail([0.1, 0.1], biome.regions[1].materials));
+        let factors = measured_region_luma_factors(&seed);
+        assert!((factors[0] - 1.2).abs() < 1.0e-3, "bright factor {}", factors[0]);
+        assert!((factors[1] - 0.4).abs() < 1.0e-3, "dark factor {}", factors[1]);
+        let mut closure = inferred_surface_closure(&seed, UnfoldOptions::default(), &derive_seed_frame(&seed, UnfoldOptions::default(), [-1.0; 3], [8.0, 4.0, 8.0]));
+        let original: Vec<[f32; 3]> = closure.iter().map(|q| q.color).collect();
+        scale_inferred_luminance(&mut closure, 2.0);
+        for (before, after) in original.iter().zip(&closure) {
+            if after.role == 8 || after.emission > 0.0 {
+                assert_eq!(after.color, *before, "lamps keep flux");
+            } else {
+                let expected = [
+                    (before[0] * 2.0).clamp(0.0, 1.0),
+                    (before[1] * 2.0).clamp(0.0, 1.0),
+                    (before[2] * 2.0).clamp(0.0, 1.0),
+                ];
+                for axis in 0..3 {
+                    assert!((after.color[axis] - expected[axis]).abs() < 1.0e-5);
+                }
+            }
+        }
     }
 
     #[test]

@@ -9230,6 +9230,31 @@ fn observed_view_central_luma(
 /// observed views. Exposure is one observation-domain property of the bundle,
 /// not a pose-local nearest-frame lookup; a single dark or bright capture
 /// view must not swing the entire inferred world's display exposure.
+/// Measured world luminance from the seed's observed biome detail: coverage-
+/// weighted region wall-band light, converted to the 0..255 display scale the
+/// calibration probe reads. Falls back to observed views when no biome detail.
+fn seed_world_luma(seed: Option<&ImplicateSeed>) -> Option<f32> {
+    let biome = seed?.biome.as_ref()?;
+    let mut sum = 0.0f64;
+    let mut weight_sum = 0.0f64;
+    for region in &biome.regions {
+        let Some(detail) = region.detail.as_ref() else {
+            continue;
+        };
+        let luma = detail.measured_light[0];
+        if !luma.is_finite() || luma <= 0.0 {
+            continue;
+        }
+        let weight = region.weight.max(0.0) as f64;
+        if weight <= 0.0 {
+            continue;
+        }
+        sum += weight * luma as f64;
+        weight_sum += weight;
+    }
+    (weight_sum > 1.0e-6 && sum > 1.0e-6).then(|| (sum / weight_sum) as f32 * 255.0)
+}
+
 fn observed_bundle_world_luma(views: &[ObservedView]) -> Option<f32> {
     let mut lumas: Vec<f32> = views
         .iter()
@@ -12576,7 +12601,8 @@ fn record(
         && config.config.fit.ambient_b.is_none()
         && !still_exposures.iter().any(Option::is_some);
     if calibration_allowed
-        && let Some(target) = observed_bundle_world_luma(&observed_field.views)
+        && let Some(target) = seed_world_luma(runtime_seed.as_ref())
+            .or_else(|| observed_bundle_world_luma(&observed_field.views))
     {
         let base_ambient = scene.options.ambient;
         let base_light = bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST;
@@ -15605,6 +15631,80 @@ mod lighting_closure_tests {
         }
         assert!(display_luma_radiance(46.0) > 0.0);
         assert!(display_luma_radiance(71.0) > display_luma_radiance(46.0));
+    }
+
+    #[test]
+    fn seed_world_luma_weights_measured_region_detail_light() {
+        use rheo_dzog::implicate::{SeedBounds, SeedMaterial, SeedRoom, SeedBiome};
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds { min: [-1.0; 3], max: [1.0; 3] },
+            1,
+            [0u8; 32],
+        )
+        .unwrap();
+        seed.materials.push(SeedMaterial {
+            albedo: [0.5; 3],
+            roughness: 0.5,
+            form: 0,
+            weight: 1.0,
+        });
+        let room = SeedRoom {
+            wall: 0,
+            accent: 0,
+            floor: 0,
+            ceiling: 0,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.1,
+            neighbors: [u16::MAX; 4],
+        };
+        seed.rooms.push(room.clone());
+        seed.rooms.push(room);
+        seed.biome = Some(SeedBiome::from_implicate(&seed, [7u8; 32]).unwrap());
+        let biome = seed.biome.as_mut().unwrap();
+        assert!(biome.regions.len() >= 2);
+        let observed = rheo_dzog::provenance::ProvenanceRecord::new(
+            rheo_dzog::provenance::Origin::Observed,
+            rheo_dzog::provenance::ProducerRelation::ObservedEvidence,
+            0,
+        );
+        let make_detail = |light: [f32; 2], materials: [u16; 4]| {
+            rheo_dzog::implicate::BiomeRegionDetail {
+                openness: 0.1,
+                ceiling_openness: 0.0,
+                sky_openness: 0.0,
+                portal_width: 0.2,
+                portal_height: 0.3,
+                portal_offset: 0.0,
+                aspect: 1.0,
+                confidence: 0.8,
+                support_count: 4,
+                contact_weights: [0.0; 4],
+                forms: [0, 0, 0, 0],
+                support_materials: [materials[2], materials[0], materials[3]],
+                floor_level: None,
+                ceiling_level: None,
+                measured_light: light,
+                features_by_support: [0, 0, 0],
+                max_feature_emission: 0.0,
+                plane_family: [0.0, 0.0, 1.0],
+                provenance: observed,
+                support_radiance: [None; 3],
+                support_spatial: [None; 3],
+            }
+        };
+        biome.regions[0].weight = 0.75;
+        biome.regions[0].detail = Some(make_detail([0.3, 0.1], biome.regions[0].materials));
+        biome.regions[1].weight = 0.25;
+        biome.regions[1].detail = Some(make_detail([0.1, 0.1], biome.regions[1].materials));
+        let luma = seed_world_luma(Some(&seed)).expect("weighted world luma");
+        assert!((luma - 0.25 * 255.0).abs() < 1.0e-2, "luma {luma}");
+        assert!(seed_world_luma(None).is_none());
+        seed.biome = None;
+        assert!(seed_world_luma(Some(&seed)).is_none());
     }
 
     #[test]
