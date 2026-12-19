@@ -304,7 +304,10 @@ impl LightingClosure {
         let luma = material.material_luma.clamp(0.0, 1.0);
         let peak = material.emission_peak.clamp(0.0, 1.0);
         let fill = (0.03 + 0.06 * luma).clamp(0.025, 0.09);
-        let ambient = [fill * 0.80, fill, fill * 0.70];
+        // Ambient fill is neutral: measured material albedo already carries
+        // the scene's hue, and a fixed warm/green ambient tint would double-
+        // tint every measured palette and desaturate gray supports.
+        let ambient = [fill, fill, fill];
         let light_gain = (0.35 + 0.20 * luma + 0.35 * peak).clamp(0.35, 1.10);
         let bounce_gain = (0.75 + 0.55 * luma).clamp(0.70, 1.20);
         let sky_gain = (0.85 + 0.35 * luma).clamp(0.80, 1.20);

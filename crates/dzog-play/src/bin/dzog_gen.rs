@@ -1357,48 +1357,20 @@ fn unfold_field_scene(
         obj.insert("sectors".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("lights".into(), serde_json::Value::Array(Vec::new()));
         obj.insert("room".into(), serde_json::json!({ "min": lo, "max": hi }));
-        // Derive open-courtyard sky from the seed's brightest observed material
-        // so outdoor apertures show the video's sky rather than black void.
-        // Reflectance materials are not sky radiance: scale the coolest/brighter
-        // seed material up to a display-referred hazy sky so open courtyard
-        // apertures read as daylight, not flat navy.
-        let sky_base = seed
-            .materials
-            .iter()
-            .max_by(|a, b| {
-                let cool = |m: &rheo_dzog::implicate::SeedMaterial| {
-                    0.5 - (m.albedo[0] - m.albedo[2]) * 0.5 + 0.5 * (m.albedo[0] + m.albedo[1] + m.albedo[2]) / 3.0
-                };
-                cool(a).total_cmp(&cool(b))
-            })
-            .map(|m| m.albedo)
-            .unwrap_or([0.45, 0.52, 0.62]);
-        let sky_rgb = [
-            (sky_base[0] * 1.45 + 0.22).clamp(0.55, 0.92),
-            (sky_base[1] * 1.40 + 0.24).clamp(0.62, 0.94),
-            (sky_base[2] * 1.35 + 0.24).clamp(0.70, 0.97),
-        ];
-        // Hazy daylight: cool bright zenith fading to a warm pale horizon, the
-        // outdoor atmosphere read from the seed's bright sky material.
-        let zenith = [
-            (sky_rgb[0] * 0.86 + 0.06).clamp(0.55, 0.94),
-            (sky_rgb[1] * 0.92 + 0.06).clamp(0.62, 0.96),
-            (sky_rgb[2] * 1.00 + 0.04).clamp(0.70, 0.99),
-        ];
-        let horizon = [
-            (sky_rgb[0] * 0.85 + 0.20).clamp(0.72, 0.98),
-            (sky_rgb[1] * 0.84 + 0.18).clamp(0.74, 0.97),
-            (sky_rgb[2] * 0.78 + 0.15).clamp(0.72, 0.95),
-        ];
-        obj.insert(
-            "sky".into(),
-            serde_json::json!({
-                "zenith_color": zenith,
-                "horizon_color": horizon,
-                "ground_color": [0.18, 0.15, 0.12],
-                "radiance_scale": 1.0,
-            }),
+        let measured_open_sky = rheo_dzog::unfoldment::measured_open_sky_share(&seed);
+        let open_sky = measured_open_sky.unwrap_or(1.0);
+        eprintln!(
+            "dzog-gen unfold: measured open-sky share {:.3} ({})",
+            open_sky,
+            if measured_open_sky.is_some() {
+                "observed region detail"
+            } else {
+                "legacy no observed detail"
+            }
         );
+        // Measured open-sky evidence owns whether a display sky exists; a
+        // closed interior keeps a zero-radiance boundary (no invented daylight).
+        obj.insert("sky".into(), unfolded_sky_json(&seed, measured_open_sky));
         if let Some(opts) = obj.get_mut("options").and_then(|v| v.as_object_mut()) {
             opts.insert("no_shell".into(), serde_json::json!(true));
             opts.insert("textures".into(), serde_json::json!(true));
@@ -3446,6 +3418,84 @@ fn quantile(sorted: &[f32], q: f32) -> f32 {
 #[allow(dead_code)]
 fn _path_unused(p: &Path) -> bool {
     p.exists()
+}
+
+fn unfolded_sky_json(
+    seed: &rheo_dzog::implicate::ImplicateSeed,
+    measured_open_sky: Option<f32>,
+) -> serde_json::Value {
+    if measured_open_sky.is_some_and(|share| share <= 0.01) {
+        return serde_json::json!({
+            "zenith_color": [0.0, 0.0, 0.0],
+            "horizon_color": [0.0, 0.0, 0.0],
+            "ground_color": [0.0, 0.0, 0.0],
+            "sun_color": [0.0, 0.0, 0.0],
+            "sun_intensity": 0.0,
+            "haze": 0.0,
+            "radiance_scale": 0.0,
+        });
+    }
+    // Derive open-courtyard sky from the seed's brightest observed material
+    // so outdoor apertures show the video's sky rather than black void.
+    // Reflectance materials are not sky radiance: scale the coolest/brighter
+    // seed material up to a display-referred hazy sky so open courtyard
+    // apertures read as daylight, not flat navy.
+    let sky_base = seed
+        .materials
+        .iter()
+        .max_by(|a, b| {
+            let cool = |m: &rheo_dzog::implicate::SeedMaterial| {
+                0.5 - (m.albedo[0] - m.albedo[2]) * 0.5
+                    + 0.5 * (m.albedo[0] + m.albedo[1] + m.albedo[2]) / 3.0
+            };
+            cool(a).total_cmp(&cool(b))
+        })
+        .map(|m| m.albedo)
+        .unwrap_or([0.45, 0.52, 0.62]);
+    let sky_rgb = [
+        (sky_base[0] * 1.45 + 0.22).clamp(0.55, 0.92),
+        (sky_base[1] * 1.40 + 0.24).clamp(0.62, 0.94),
+        (sky_base[2] * 1.35 + 0.24).clamp(0.70, 0.97),
+    ];
+    // Hazy daylight: cool bright zenith fading to a warm pale horizon, the
+    // outdoor atmosphere read from the seed's bright sky material.
+    let zenith = [
+        (sky_rgb[0] * 0.86 + 0.06).clamp(0.55, 0.94),
+        (sky_rgb[1] * 0.92 + 0.06).clamp(0.62, 0.96),
+        (sky_rgb[2] * 1.00 + 0.04).clamp(0.70, 0.99),
+    ];
+    let horizon = [
+        (sky_rgb[0] * 0.85 + 0.20).clamp(0.72, 0.98),
+        (sky_rgb[1] * 0.84 + 0.18).clamp(0.74, 0.97),
+        (sky_rgb[2] * 0.78 + 0.15).clamp(0.72, 0.95),
+    ];
+    serde_json::json!({
+        "zenith_color": zenith,
+        "horizon_color": horizon,
+        "ground_color": [0.18, 0.15, 0.12],
+        "radiance_scale": 1.0,
+    })
+}
+
+#[cfg(test)]
+mod sky_tests {
+    use super::*;
+    use rheo_dzog::implicate::{ImplicateSeed, SeedBounds};
+
+    #[test]
+    fn closed_measured_sky_is_zero_and_open_or_legacy_keeps_derived_daylight() {
+        let bounds = SeedBounds::new([-1.0; 3], [1.0; 3]).expect("bounds");
+        let seed = ImplicateSeed::new(0.25, bounds, 4, [0u8; 32]).expect("seed");
+        let closed = unfolded_sky_json(&seed, Some(0.0));
+        assert_eq!(closed["sun_intensity"], 0.0);
+        assert_eq!(closed["zenith_color"][0], 0.0);
+        for share in [Some(0.5), None] {
+            let open = unfolded_sky_json(&seed, share);
+            assert!(open["zenith_color"][0].as_f64().unwrap() > 0.5);
+            assert!(open["horizon_color"][2].as_f64().unwrap() > 0.7);
+            assert!(open.get("sun_intensity").is_none());
+        }
+    }
 }
 
 #[cfg(test)]

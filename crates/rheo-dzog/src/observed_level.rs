@@ -99,6 +99,9 @@ const OVERLAY_NEIGHBOR_LIMIT: f32 = 0.35;
 const SUPPORT_COLOUR_DISTANCE: f32 = 28.0;
 /// A secondary wall p-set needs this share of wall pixels to be the accent.
 const ACCENT_MIN_SHARE: f32 = 0.02;
+/// Minimum chromaticity-direction separation between the modal wall colour and
+/// a distinct accent p-set (normalized RGB L2 distance).
+const ACCENT_CHROMA_DISTANCE: f32 = 0.20;
 /// Observed feature emission is a normalized cue, capped so an isolated
 /// bright pixel cluster from one room cannot dominate the global light rig
 /// (the closure applies `OBSERVED_LUMINAIRE_EMISSION_GAIN` to lamp cues).
@@ -1267,6 +1270,21 @@ fn add_band(
 
 fn colour_close(a: [f32; 3], b: [f32; 3]) -> bool {
     (0..3).map(|c| (a[c] - b[c]).abs()).fold(0.0f32, f32::max) <= SUPPORT_COLOUR_DISTANCE
+}
+
+/// Unit-sum chromaticity direction of a measured colour; equal-energy
+/// neutral for a zero-sum colour.
+fn chroma_direction(colour: [f32; 3]) -> [f32; 3] {
+    let sum = colour.iter().map(|v| v.max(0.0)).sum::<f32>();
+    if sum <= 1.0e-4 {
+        [1.0 / 3.0; 3]
+    } else {
+        [
+            colour[0].max(0.0) / sum,
+            colour[1].max(0.0) / sum,
+            colour[2].max(0.0) / sum,
+        ]
+    }
 }
 
 fn sorted_bins(bins: &[BinStat; QUANT_BINS]) -> Vec<usize> {
@@ -4563,16 +4581,32 @@ pub fn observe_world_with_observer_config(
             .first()
             .map(|index| wall_bins[*index].mean())
             .unwrap_or(wall_colour);
+        // Accent is a distinct wall p-set, not another quantized brightness
+        // shade of the modal wall. Prefer the largest eligible bin whose
+        // chromaticity direction differs from the wall p-set; a rare cyan
+        // door/trim then survives beside a dominant blue/stone wall instead of
+        // splitting the wall's own hue into two accent p-sets.
+        let wall_chroma = chroma_direction(wall_colour);
+        let eligible = |i: &usize| {
+            let colour = wall_bins[*i].mean();
+            *i != wall_bin
+                && !colour_close(colour, global_floor_colour)
+                && !colour_close(colour, global_ceil_colour)
+                && wall_bins[*i].count as f32 >= ACCENT_MIN_SHARE * wall_total as f32
+        };
         let accent_bin = wall_order
             .iter()
             .copied()
-            .filter(|i| *i != wall_bin)
+            .filter(eligible)
             .find(|i| {
-                let colour = wall_bins[*i].mean();
-                !colour_close(colour, global_floor_colour)
-                    && !colour_close(colour, global_ceil_colour)
-                    && wall_bins[*i].count as f32 >= ACCENT_MIN_SHARE * wall_total as f32
+                let chroma = chroma_direction(wall_bins[*i].mean());
+                (0..3)
+                    .map(|c| (chroma[c] - wall_chroma[c]).powi(2))
+                    .sum::<f32>()
+                    .sqrt()
+                    > ACCENT_CHROMA_DISTANCE
             })
+            .or_else(|| wall_order.iter().copied().filter(eligible).next())
             .unwrap_or(wall_bin);
         let accent_colour = wall_bins[accent_bin].mean();
         let floor_bin = sorted_bins(&floor_bins).first().copied().unwrap_or(0);

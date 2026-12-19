@@ -895,6 +895,27 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     before promoting any new canonical clip. Start with Wolf: blue block
     walls, cyan doors, gray floor/ceiling, black sky, real-3D GI closure and
     visited blue regions visible in the clip.
+    *Progress 2026-12-19:* Closed-interior sky is now gated on measured
+    area-weighted `BiomeRegionDetail.sky_openness` (zero-radiance boundary;
+    fresh Q2/Wolf scan worlds measure 0.000, removing invented daylight
+    desaturation); ambient fill is neutral; accent wall p-set selection now
+    uses chromaticity separation so cyan door/trim survives beside blue
+    walls; synthesized masonry narrows joints and adds a signed bevel rim.
+    Fresh 10-region scan probes (isolated `RHEO_SCRATCH`, current order +
+    rebuilt clips): Q2 surface `0.756` overall `0.7625`, identity palette
+    `.576`/motif `.440`/organic `.778`/landmark `.814` (only palette below
+    `.58` by `.004`); Wolf surface `0.589` overall `0.7275`, identity palette
+    `.439`/motif `.408`/organic `.616`/landmark `.484` (palette and motif
+    below floor). Direct wall comparison (`/tmp/opencode/wall_compare`):
+    gray stone render improved to smaller blocks, thin dark mortar and
+    top-left bevel rim (`style.cell_scale 3.0`), but brick aspect remains too
+    regular vs hand-cut source blocks; Wolf blue wall source is tall vertical
+    panels/cyan door while render is horizontal blue brick with cyan crown
+    trim; wood-wall region still resolves as gray stone (region material
+    mismatch). Gate floors remain red; promotion stays blocked. Tests:
+    `measured_open_sky_share_weights_observed_region_details_only`,
+    `closed_measured_sky_is_zero_and_open_or_legacy_keeps_derived_daylight`,
+    `transport_moment` 5/5, appearance order 6/6, workspace check green.
   - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan
     Workstream 0).** Render measured viewport HUD/crosshair/status bars and
     the held weapon/pistol as camera-local observer substructures with their

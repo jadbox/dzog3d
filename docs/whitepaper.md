@@ -804,10 +804,13 @@ Role-tagged exact planes bypass PCA FormSpec regularization (`build_forms`
 excludes them and the appearance pass does not snap them), preventing cell-
 centre-fit planes from tilting diagonal walls. Contact AO is the plane-wedge relation `|P_i ∧ P_j|` (open
 planes 1.0, corners down to 0.55); warm lamps also add a clustered inverse-
-square received-light lift to the Holon distinction itself. The seed sky is
-scaled to cool hazy zenith / warm pale horizon daylight. No game name or
-hand-authored template enters the law; a second video uses the same code
-path. Seed `SeedAppearanceBand`s remain uploaded at `holon_bands` (binding 63)
+square received-light lift to the Holon distinction itself. A seed sky exists
+only when measured region detail reports open-sky support (area-weighted
+`BiomeRegionDetail.sky_openness > 0.01`); it is then scaled to cool hazy zenith /
+warm pale horizon daylight. A closed interior keeps a zero-radiance sky
+boundary (no invented daylight, sun or sky flux), so measured surface palettes
+are not desaturated by a guessed outdoor dome. No game name or hand-authored
+template enters the law; a second video uses the same code path. Seed `SeedAppearanceBand`s remain uploaded at `holon_bands` (binding 63)
 and evaluated per pixel on inferred Holon hits. `MAX_HOLON_REGIONS` and
 `MAX_HOLON_PLANES` are raised to 131,072 (renderer and stream window gate,
 512-step DDA) so the 0.125 m unfolded window (82,959 regions / 2,191
@@ -1411,7 +1414,14 @@ measured from dark gaps, block-width and course-height variation, and
 within-block tone/texture contrast and organic mortar-gap/edge irregularity;
 organic synthesis domain-warps courses, rounds/chips block corners, cuts
 non-rectangular face occupancy and displaces micro-relief by the measured
-irregularity (`style.organic_scale`, zero = rectangular control). Where
+irregularity (`style.organic_scale`, zero = rectangular control). The wall
+accent p-set is selected by chromaticity-direction separation from the modal
+wall p-set (not another brightness quantile of the same hue), so a measured
+cyan door/trim survives beside a dominant blue or stone wall. Synthesized
+masonry narrows the measured dark gap to the true mortar width and adds a
+crisp top-left-lit / lower-right-shaded inner bevel rim, matching pixel-stone
+relief instead of a flat wallpaper grid; the style exposes `cell_scale` for
+measured-density calibration. Where
 pose/depth supports a metric plane, the observer rectifies sampled support
 pixels into the patch tangent frame and measures one 8x8 symbolic motif grid
 (void/mortar/face/edge class + 4-bit relative tone) plus a low-order harmonic
@@ -1440,13 +1450,19 @@ fixed: the
 weighted low-frequency order-field std divided by within-face texture contrast
 (flat fullbright sources score low, sources with real light pools score high)
 selects ambient-dominant or direct-contrast lighting, while explicit `fit`
-overrides still win. Ceilings and portals are closed from measured evidence:
+overrides still win. The seed-derived ambient fill is neutral (no fixed
+warm/green channel tint): measured material albedo already carries scene hue,
+so a tinted ambient would double-tint every measured palette and desaturate
+gray supports. Ceilings and portals are closed from measured evidence:
 observed roofs survive the screen top-band heuristic, open sky requires
 measured unbounded overhead depth (portal sky share requires both sides open),
 inferred side-wall luminaires are open/underdetermined fallback only, and
 luminaire role owns a dark emitter body plus lamp closure independent of the
 owning material form; sky-miss display exposure clamps at unit so interior
-exposure calibration cannot clip an open-sky aperture white.
+exposure calibration cannot clip an open-sky aperture white, and the unfolded
+scene sky itself is gated on the area-weighted measured `sky_openness` from
+biome region detail (closed interiors use a zero-radiance boundary, never a
+guessed daylight dome).
 Inferred closure unfolds surfaces and carriers from this measured order with
 `InferredClosure` provenance; stochastic hash grain/lattice and generic box
 shells are fallback only, and no inferred carrier may sample an observed page. Observed pages stay

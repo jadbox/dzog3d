@@ -4409,6 +4409,7 @@ struct MicroTerms {
     order_edge: f32,
     order_mortar: f32,
     order_organic: f32,
+    order_bevel: f32,
     order_grid: vec4<f32>,
 };
 
@@ -4424,6 +4425,7 @@ struct OrderLayout {
     variation: f32,
     tone_var: f32,
     tex_var: f32,
+    bevel: f32,
     grid: vec4<f32>, // class, tone, present, harmonic field
 };
 
@@ -4441,7 +4443,7 @@ fn order_block_hash(seed: u32, a: f32, b: f32) -> f32 {
 fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> OrderLayout {
     let flat = measured_order_single_cluster(form);
     if (flat > 0.5) {
-        return OrderLayout(1.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
+        return OrderLayout(1.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
     }
     let motif_grid_present = measured_grid_active(form);
     var aspect = form.order_structure.x;
@@ -4466,7 +4468,9 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     // warp, running-bond stagger or block-size jitter on top of it.
     let grid_regular = motif_grid_present;
     stagger = clamp(stagger * (1.0 - 0.9 * grid_regular), 0.0, 1.0);
-    mortar_w = clamp(mortar_w, 0.0, 0.35);
+    // Measured joint half-width includes the dark bevel rim; render the true
+    // mortar gap narrower so block faces dominate like the source pixel wall.
+    mortar_w = clamp(mortar_w * 0.55, 0.0, 0.12);
     width_var = clamp(width_var * mix(1.0, 0.35, grid_regular), 0.0, 0.60);
     tone_var = clamp(tone_var, 0.0, 1.0);
     tex_var = clamp(tex_var, 0.0, 1.0);
@@ -4600,10 +4604,23 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
         mix(base_tone, 0.70 + 0.60 * grid_info.y, 0.65),
         grid_info.z > 0.5,
     );
+    // Carved pixel-stone bevel: a crisp inner rim just inside the mortar,
+    // lit on the upper/left edge and shaded on the lower/right edge. This is
+    // the relief cue that makes block faces read as seated masonry rather
+    // than flat wallpaper.
+    let inner = max(edge - mortar_w, 0.0);
+    let rim_w = clamp(mortar_w * 1.6 + 0.035, 0.03, 0.14);
+    let rim = smoothstep(0.0, rim_w * 0.35, inner)
+        * (1.0 - smoothstep(rim_w * 0.55, rim_w, inner));
+    let lit_u = select(0.0, 1.0, u_local < 0.5);
+    let lit_v = select(0.0, 1.0, v_local < 0.5);
+    let lit_side = select(lit_v, lit_u, du < dv);
+    let bevel = rim * (lit_side * 2.0 - 1.0) * select(0.0, 1.0, base_joint < 0.5)
+        * mix(1.0, 0.45, grid_regular);
     return OrderLayout(
         0.0, block_hash, joint, edge, tone,
         aspect, stagger, mortar_w, width_var, tone_var, tex_var,
-        grid_info,
+        bevel, grid_info,
     );
 }
 
@@ -4616,7 +4633,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     let energy_sum = max(dot(form.bands, vec4<f32>(1.0)), 1.0e-4);
     let detail_gain = clamp(form.uv.w, 0.0, 1.0);
     let seed_base = f32(form.seed.x % 8191u);
-    var order = OrderLayout(0.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
+    var order = OrderLayout(0.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
     if (order_active) {
         let style_scale = max(0.5 * (form.order_style.x + form.order_style.y), 0.25);
         order = measured_order_shape(form, s, fp_cells * style_scale);
@@ -4709,7 +4726,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
         wave * detail_gain, joint, tone, mottle * detail_gain, lattice,
         plate, rivet, streak, select(plate_mode, 0.0, order_active), grain * detail_gain,
         order.hash, order.flat, order.tex_var, order.edge, order.mortar, order_organic,
-        order.grid,
+        order.bevel, order.grid,
     );
 }
 
@@ -4936,6 +4953,7 @@ fn evaluate_micro_surface(
             let bevel_band = max(terms.order_mortar * 0.85, 0.015);
             let bevel = smoothstep(0.0, bevel_band, terms.order_edge - terms.order_mortar);
             pattern *= mix(0.68, 1.0, bevel);
+            pattern *= 1.0 + 0.34 * terms.order_bevel;
             if (form.order_style2.z > 0.0) {
                 let tex_keep = detail_fade(footprint * 5.0 / max(pitch, 0.02));
                 if (tex_keep > 0.0) {
