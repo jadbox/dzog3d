@@ -128,6 +128,7 @@ def parse_support_map(log_text: str) -> dict:
     min_x, min_z, cell = float(origin.group(1)), float(origin.group(2)), float(origin.group(3))
     spawn = (float(origin.group(6)), float(origin.group(7)))
     cells = {(x, z) for z, row in enumerate(rows) for x, c in enumerate(row) if c == "#"}
+    void_ground = sum(row.count("+") for row in rows)
     sx = int(round((spawn[0] - min_x) / cell - 0.5))
     sz = int(round((spawn[1] - min_z) / cell - 0.5))
     # Spawn falls on a walkable cell; start from nearest # if rounding moved it.
@@ -150,6 +151,7 @@ def parse_support_map(log_text: str) -> dict:
         "reachable_cells": reachable,
         "reachable_fraction": (reachable / len(cells)) if cells else 0.0,
         "components": 1 if cells and reachable == len(cells) else None,
+        "void_ground_cells": void_ground,
         "spawn": list(spawn),
         "min_x": min_x,
         "min_z": min_z,

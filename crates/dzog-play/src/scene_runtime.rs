@@ -53,6 +53,8 @@ pub fn observed_handoff_afterglow_weight(remaining: u8) -> f32 {
     }
 }
 
+
+
 /// Shared observed→inferred handoff state for headless and window adapters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObservedHandoff {

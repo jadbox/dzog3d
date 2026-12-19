@@ -43,7 +43,10 @@ frozen negative controls; no scalar override:**
    IoU, observer separation). Matched observed projection must beat closure,
    frame-shuffle, static-source, tile-shuffle and other-game controls. If a
    frame cannot reconstruct its own source seed at the observed pose, it is
-   not a projection of the seed.
+   not a projection of the seed. Observed-pose playback maps each recorded
+   frame to its own certified view index when the run renders one frame per
+   OBSV view, so duplicate near-static camera poses still present each
+   observation's own source frame.
 2. **I2 — Held-out projection and p-set conservation.** The observed seed is
    built from one whole-video scan field plus the evidence fit split only;
    holdout cameras remain unseen truth, never source pages/geometry/closure
@@ -99,11 +102,16 @@ frozen negative controls; no scalar override:**
    actions/interventions with a deterministic introduced light placed in the
    hidden pose's own view frame (0.8 m ahead, 0.15 m below the eye) against a
    zero-intensity repeat control on the same source/world digest (threshold
-   >=0.5 mean abs delta, control <=0.05). When a fast planar walk steps across
-   the whole distance-transition band in one frame, the recorded loop extends
-   the handoff with a bounded four-shared-clock-frame fade of the last plain
-   observed frame (weights 0.75/0.5/0.25/0.0) into the inferred carrier so the
-   observed->inferred change cannot pop.
+   >=0.5 mean abs delta, control <=0.05). When a walk ends the distance
+   transition in fewer than four frames (including a fast planar walk that
+   skips the band), the recorded loop continues from the observed weight
+   already shown (`1 - previous_transition`) scaled by the four shared-clock
+   steps 0.75/0.5/0.25/0.0 so the observed->inferred change cannot pop. The
+   merged Holon support reads each column's own floor base (raised chambers
+   and stairs are not dropped against a single modal floor), then keeps only
+   the spawn-connected walkable support; disconnected ground fragments remain
+   rendered but are marked void in the walk map (`+`, counted as
+   `void_ground_cells` in the gate report) with one walkable component.
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
@@ -908,10 +916,11 @@ off, and observed witness/depth slots are withheld. Over the final 0.30 m
 before the boundary the aligned observed and inferred carriers cross-dissolve
 using the inferred carrier's calibrated exposure and the observed-start-room
 material grounding; the transition value is emitted per frame in the
-`handoff` trace event and recorded in the run manifest. A fast planar walk that
-steps over the entire transition band between two frames continues the handoff
-with a four-frame fade of the last plain observed frame (0.75/0.5/0.25/0.0) on
-the same frame clock. Inferred continuation
+`handoff` trace event and recorded in the run manifest. When the distance
+transition ends in fewer than four frames (including a fast planar walk that
+skips the band), the recorded loop continues from the observed weight already
+shown (`1 - previous_transition`) scaled by the four steps 0.75/0.5/0.25/0.0,
+bounded to four frames on the same clock. Inferred continuation
 triangles inherit the observed-start room's wall/accent/floor/ceiling
 material p-sets by role so remote whole-video regions cannot import an
 unrelated palette into the immediate continuation; remote observed decal

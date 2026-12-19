@@ -1400,6 +1400,19 @@ impl ObservedView {
     }
 }
 
+/// Evidence-pose playback maps recorded frame `frame - warmup` to its own
+/// OBSV view when the run renders one frame per observed view, so duplicate
+/// near-static poses still show each observation's own source frame.
+pub(crate) fn evidence_playback_view_index(
+    sequence: bool,
+    frame: usize,
+    warmup: usize,
+    views: usize,
+) -> Option<usize> {
+    (sequence && views > 0)
+        .then(|| frame.saturating_sub(warmup).min(views - 1))
+}
+
 pub fn nearest_matching_view(
     views: &[ObservedView],
     camera: &rheo_dzog_render::room::RoomCamera,
@@ -8604,11 +8617,10 @@ pub(crate) fn apply_holon_support_with_observed(
     // corridor away; the one support is read at its native cell.
     let width = dims[0];
     let height = dims[2];
-    // The pack's floor datum comes from the seed plan; the runtime walk floor
-    // comes from measured depth. They can differ by a room height on scanned
-    // worlds, so derive the pack floor from the modal lowest solid cell per
-    // column instead of assuming the measured datum matches the pack.
-    let mut floor_counts = vec![0usize; dims[1]];
+    // Each column carries its own floor base: a seed may have raised
+    // chambers or stairs at different floor heights. A single modal floor
+    // dropped every raised room from the support, disconnecting its portal.
+    // The headroom band starts above that column's own floor slab.
     let mut column_base = vec![None::<usize>; width * height];
     for iz in 0..height {
         for ix in 0..width {
@@ -8617,27 +8629,11 @@ pub(crate) fn apply_holon_support_with_observed(
                 let at = (iz * dims[1] + py) * width + ix;
                 if open[at] == 0 {
                     column_base[index] = Some(py);
-                    floor_counts[py] += 1;
                     break;
                 }
             }
         }
     }
-    let floor_py = floor_counts
-        .iter()
-        .enumerate()
-        .max_by_key(|(py, count)| (**count, std::cmp::Reverse(*py)))
-        .map(|(py, _)| py)
-        .unwrap_or_else(|| {
-            (((floor_y - pack.support_origin[1]) / pack.support_cell).floor().max(0.0) as usize)
-                .min(dims[1] - 1)
-        });
-    let pack_floor_y =
-        pack.support_origin[1] + (floor_py as f32 + 0.5) * pack.support_cell;
-    // Headroom band starts above the pack's own floor slab while walls and
-    // props still block.
-    let iy0 = ((pack_floor_y + 0.5 - pack.support_origin[1]) / pack.support_cell).ceil() as i32;
-    let iy1 = iy0 + 3;
     // Keep observed-density obstacles already measured in the incoming
     // support: the pack's observed projection can omit sparse/contactless
     // colliders (Q2 pack was 152x152 fully open), so replacing it let the
@@ -8700,13 +8696,17 @@ pub(crate) fn apply_holon_support_with_observed(
                     .is_some_and(|oi| observed.walkable[oi] && !observed_obstacle);
             let mut blocked = false;
             if !observed_open_floor {
-                for py in iy0..=iy1 {
-                    if py < 0 || py >= dims[1] as i32 {
-                        continue;
-                    }
-                    let at = (iz * dims[1] + py as usize) * dims[0] + ix;
-                    if open[at] == 0 {
-                        blocked = true;
+                if let Some(base) = column_base[index] {
+                    let iy0 = base as i32 + 5;
+                    let iy1 = iy0 + 3;
+                    for py in iy0..=iy1 {
+                        if py < 0 || py >= dims[1] as i32 {
+                            continue;
+                        }
+                        let at = (iz * dims[1] + py as usize) * dims[0] + ix;
+                        if open[at] == 0 {
+                            blocked = true;
+                        }
                     }
                 }
                 if !blocked && observed_obstacle {
@@ -8714,14 +8714,16 @@ pub(crate) fn apply_holon_support_with_observed(
                 }
             }
             next.blocked[index] = blocked;
-            let has_floor = observed_open_floor
-                || column_base[index].is_some_and(|base| base.abs_diff(floor_py) <= 1);
-            if !blocked && has_floor {
-                next.ground[index] = Some(floor_y);
+            let base_ground = column_base[index]
+                .map(|py| pack.support_origin[1] + (py as f32 + 0.5) * pack.support_cell);
+            if !blocked && (observed_open_floor || base_ground.is_some()) {
+                next.ground[index] =
+                    Some(if observed_open_floor { floor_y } else { base_ground.unwrap() });
             }
         }
     }
     next.recompute_walkable();
+    let _ = next.keep_spawn_connected();
     *support = next;
     Ok(())
 }
@@ -12117,7 +12119,9 @@ fn record(
     let mut last_handoff = crate::scene_runtime::ObservedHandoff::default();
     let mut handoff_observed_hold: Option<Vec<u8>> = None;
     let mut handoff_afterglow_remaining: u8 = 0;
-    let mut previous_observed_plain = false;
+    let mut handoff_afterglow_start_weight = 1.0f32;
+    let mut previous_handoff_hidden = false;
+    let mut previous_handoff_transition = 0.0f32;
     let mut observed_frames = 0usize;
     let mut inferred_frames = 0usize;
     for frame in 0..total_frames {
@@ -13325,7 +13329,19 @@ fn record(
             }),
         );
     }
-    let observed_idx = crate::play::nearest_matching_view(observed_views, &scene.camera);
+    let evidence_sequence = options
+        .poses
+        .as_deref()
+        == Some(std::path::Path::new("evidence"))
+        && options.frames.max(1) as usize == observed_views.len();
+    let observed_idx = crate::play::evidence_playback_view_index(
+        evidence_sequence,
+        frame as usize,
+        warmup as usize,
+        observed_views.len(),
+    )
+    .filter(|&index| observed_views[index].matches(&scene.camera))
+    .or_else(|| crate::play::nearest_matching_view(observed_views, &scene.camera));
     let observed = observed_idx.map(|index| &observed_views[index]);
         let (hp, hp_max, enemy, enemy_max, ammo, weapon) = if let Some(combat) = combat.as_ref() {
             (
@@ -13877,11 +13893,13 @@ fn record(
             && observed_hidden
             && !observed_playback
             && handoff.transition <= 0.0
-            && previous_observed_plain
+            && !previous_handoff_hidden
             && handoff_observed_hold.is_some()
         {
             handoff_afterglow_remaining =
                 crate::scene_runtime::OBSERVED_HANDOFF_AFTERGLOW_FRAMES;
+            handoff_afterglow_start_weight =
+                1.0 - previous_handoff_transition.clamp(0.0, 1.0);
         }
         if handoff_afterglow_remaining > 0
             && observed_hidden
@@ -13891,7 +13909,7 @@ fn record(
         {
             let weight = crate::scene_runtime::observed_handoff_afterglow_weight(
                 handoff_afterglow_remaining,
-            );
+            ) * handoff_afterglow_start_weight;
             if weight > 0.0 {
                 for (out, observed) in rgba.iter_mut().zip(hold.iter()) {
                     *out = ((*out as f32) * (1.0 - weight)
@@ -13905,7 +13923,8 @@ fn record(
                 handoff_observed_hold = None;
             }
         }
-        previous_observed_plain = observed_plain;
+        previous_handoff_hidden = observed_hidden;
+        previous_handoff_transition = handoff.transition;
         if let (Some(dir), true) = (record_dir.as_ref(), frame >= warmup) {
             let path = dir.join(format!("frame_{:04}.png", frame - warmup));
             image::save_buffer(
@@ -16191,6 +16210,17 @@ mod overlay_tests {
     }
 
     #[test]
+    fn evidence_playback_maps_each_recorded_frame_to_its_own_view() {
+        assert_eq!(crate::play::evidence_playback_view_index(true, 0, 4, 3), Some(0));
+        assert_eq!(crate::play::evidence_playback_view_index(true, 4, 4, 3), Some(0));
+        assert_eq!(crate::play::evidence_playback_view_index(true, 5, 4, 3), Some(1));
+        assert_eq!(crate::play::evidence_playback_view_index(true, 6, 4, 3), Some(2));
+        assert_eq!(crate::play::evidence_playback_view_index(true, 7, 4, 3), Some(2));
+        assert_eq!(crate::play::evidence_playback_view_index(false, 5, 4, 3), None);
+        assert_eq!(crate::play::evidence_playback_view_index(true, 5, 4, 0), None);
+    }
+
+    #[test]
     fn nearest_observed_view_tie_prefers_latest_shared_pose() {
         let view = |name: &str| crate::play::ObservedView {
             name: name.to_string(),
@@ -16220,6 +16250,30 @@ mod overlay_tests {
             crate::play::nearest_matching_view(&views, &camera),
             Some(1)
         );
+    }
+
+    #[test]
+    fn spawn_support_prunes_disconnected_ground_islands() {
+        let mut support = crate::nav::FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 1.0,
+            width: 5,
+            height: 1,
+            ground: vec![Some(0.0); 5],
+            walkable: vec![true, false, false, false, true],
+            blocked: vec![false; 5],
+            floor_y: 0.0,
+            down_y: -1.0,
+            spawn: [0.5, 0.0, 0.5],
+            spawn_yaw: 0.0,
+            capture: Vec::new(),
+        };
+        let pruned = support.keep_spawn_connected();
+        assert_eq!(pruned, 1);
+        assert!(support.walkable[0]);
+        assert!(!support.walkable[4]);
+        assert_eq!(support.ground[4], Some(0.0), "island remains labelled ground");
     }
 
     #[test]

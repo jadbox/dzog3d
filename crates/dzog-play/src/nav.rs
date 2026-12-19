@@ -1136,6 +1136,53 @@ impl FieldSupport {
         self.walkable = walkable;
     }
 
+    /// One support means one player-accessible connected floor from spawn.
+    /// Disconnected surface fragments stay rendered as ground (+ in the walk
+    /// map) but are marked void in the walkable support; returns the pruned
+    /// cell count so the caller can report the evidence.
+    pub fn keep_spawn_connected(&mut self) -> usize {
+        let Some((x, z)) = self.nearest_walkable(self.spawn[0], self.spawn[2]) else {
+            return 0;
+        };
+        let w = self.width;
+        let h = self.height;
+        if w == 0 || h == 0 {
+            return 0;
+        }
+        let sx = ((x - self.min_x) / self.cell)
+            .floor()
+            .clamp(0.0, (w - 1) as f32) as usize;
+        let sz = ((z - self.min_z) / self.cell)
+            .floor()
+            .clamp(0.0, (h - 1) as f32) as usize;
+        let mut keep = vec![false; w * h];
+        let mut queue = std::collections::VecDeque::new();
+        keep[sz * w + sx] = true;
+        queue.push_back((sx, sz));
+        while let Some((ix, iz)) = queue.pop_front() {
+            for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                let nx = ix as i32 + dx;
+                let nz = iz as i32 + dz;
+                if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+                    continue;
+                }
+                let ni = nz as usize * w + nx as usize;
+                if self.walkable[ni] && !keep[ni] {
+                    keep[ni] = true;
+                    queue.push_back((nx as usize, nz as usize));
+                }
+            }
+        }
+        let mut pruned = 0usize;
+        for (cell, kept) in self.walkable.iter_mut().zip(keep) {
+            if *cell && !kept {
+                *cell = false;
+                pruned += 1;
+            }
+        }
+        pruned
+    }
+
     pub fn extent(&self) -> ([f32; 3], [f32; 3]) {
         (
             [self.min_x, 0.0, self.min_z],
