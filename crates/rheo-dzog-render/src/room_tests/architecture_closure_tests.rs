@@ -380,4 +380,13 @@
         lamp.closure[1] = 1.4;
         let form = compile_architecture_surface_form(&lamp).expect("lamp form");
         assert!(form.optics[1] >= 1.4);
+        // A luminaire fixture whose owning seed material is door-form (10) is
+        // still a lamp: role 8 owns the lamp closure independent of form.
+        let mut door_lamp = lamp;
+        door_lamp.material_form = rheo_dzog::observed_level::MATERIAL_FORM_DOOR;
+        door_lamp.albedo = [0.15, 0.15, 0.55];
+        let door_lamp_form =
+            compile_architecture_surface_form(&door_lamp).expect("door-form lamp form");
+        assert!(door_lamp_form.optics[1] >= 1.4);
+        assert!(source.contains("let sky_exposure = min(camera.up_pad.w, 1.0);"));
     }

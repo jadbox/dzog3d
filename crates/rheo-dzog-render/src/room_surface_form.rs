@@ -1536,10 +1536,31 @@ pub(crate) const ROLE_FALLBACK_PROFILES: &[(u32, LevelRule, MixRule, NeutralTone
     (5, LevelRule::Fixed(0.30), MixRule::Zero, NeutralTone::Trim, 7, false),
     (6, LevelRule::Fixed(0.22), MixRule::Zero, NeutralTone::Trim, 5, false),
     (7, LevelRule::Fixed(0.085), MixRule::Zero, NeutralTone::Trim, 5, false),
-    (8, LevelRule::Fixed(0.70), MixRule::Closure0, NeutralTone::White, 0, true),
+    // Luminaires are emitters, not white diffuse cards: keep the fixture
+    // body dark/measured while lamp_closure drives emission.
+    (8, LevelRule::Fixed(0.16), MixRule::Zero, NeutralTone::Trim, 0, true),
 ];
 
 pub(crate) fn descriptor_profile(material_form: u32, role: u32) -> DescriptorProfile {
+    // Luminaire role carries one optical closure independent of the material
+    // form that owns its fixture geometry (a door-form lamp is still a lamp).
+    if role == 8 {
+        if let Some(&(_, level, mix, neutral, spatial_form, lamp_closure)) =
+            ROLE_FALLBACK_PROFILES
+                .iter()
+                .find(|(candidate, ..)| *candidate == role)
+        {
+            return DescriptorProfile {
+                material_form,
+                level,
+                gain: 0.62,
+                mix,
+                neutral,
+                spatial_form,
+                lamp_closure,
+            };
+        }
+    }
     if let Some(profile) = DESCRIPTOR_PROFILES
         .iter()
         .find(|profile| profile.material_form == material_form)

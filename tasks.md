@@ -29,10 +29,16 @@
 - **X6.7g complete:** measured mortar-gap irregularity (`texture[3]`), organic
   domain warp/chipped rounded corners/displaced micro-relief with
   `style.organic_scale` control; clean-grid control stays rectangular.
+- **X6.7j complete:** roofed nodes preserve observed ceilings, planar captures
+  no longer promote ceiling-band heuristics into sky/portal apertures,
+  roofed inferred closure uses ceiling fixtures instead of invented wall
+  lamps, luminaire role owns its emitter closure independent of material
+  form, and sky display exposure clamps at unit; Wolf preview has no white
+  blank portals/ceiling gaps/wall panels.
 - **Open identity gaps:** exact symbolic motif/occupancy layout, organic
-  feature silhouettes and doors/lamps, portals/ceiling/exposure closure,
-  exact observed start and proportions, HUD/viewmodel support, public-scale
-  throughput, visual gate and re-promotion.
+  feature silhouettes and doors/lamps, exact observed start and proportions,
+  HUD/viewmodel support, public-scale throughput, visual gate and
+  re-promotion.
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
@@ -804,12 +810,24 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     benchmarks (Wolf/Q2/Doom/Raptor/film): observed surfaces/materials, order
     memory footprint, generation time, free-roam walkability and identity
     checks; no game-name branches or template rooms.
-  - [ ] **X6.7j — Portal, ceiling and exposure closure.** Close bright blank
+  - [x] **X6.7j — Portal, ceiling and exposure closure.** Close bright blank
     portals, overexposed ceiling/sky apertures and white/default feature
     panels: measure and occlude apertures from observed geometry/depth, carry
     portal/ceiling/sky radiance through the one field lighting, calibrate
     per-route/source-room luma distributions, and ensure every carrier uses
     measured colour/silhouette/material order (no default white fallbacks).
+    *Progress:* planar fallback no longer reuses top-band `ceiling_openness`
+    as portal `open_sky_share`/`sky_openness`; depth-gated observer support
+    measures unbounded overhead sky and updates contact sky shares; region
+    complexes keep observed ceilings unless measured `sky_openness >= 0.5`;
+    inferred side-wall luminaires are open/unroofed fallback only (roofed
+    nodes use observed or ceiling fixtures); role-8 luminaire descriptor uses
+    a dark emitter body + lamp closure independent of material form; sky miss
+    exposure clamps at unit. Tests: planar portal/sky zero assertions,
+    ceiling-band heuristic override control, roofed ceiling-fixture law,
+    door-form lamp closure, sky clamp source pin. Wolf preview: no white
+    blank portals/ceiling gaps/wall panels; Rheo image review confirms none
+    remain.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

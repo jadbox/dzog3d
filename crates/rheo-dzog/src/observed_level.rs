@@ -4790,7 +4790,10 @@ pub fn observe_world_with_observer_config(
                     / columns_hit.len() as f32
                     - 0.5)
                     .clamp(-0.5, 0.5),
-                open_sky_share: ceiling_openness.clamp(0.0, 1.0),
+                // Screen-space upper-band non-ceiling pixels are not a sky
+                // aperture. Depth-gated observer support fills this from
+                // unbounded overhead rays; planar captures keep it closed.
+                open_sky_share: 0.0,
             })
         } else {
             None
@@ -5263,7 +5266,9 @@ pub fn observe_world_with_observer_config(
                 feature_refs,
                 floor_level: None,
                 ceiling_level: None,
-                sky_openness: draft.ceiling_openness.clamp(0.0, 1.0),
+                // No pose/depth evidence in the planar fallback: do not
+                // promote the top-band ceiling heuristic into open sky.
+                sky_openness: 0.0,
                 portal,
                 plane_family: [0.0, 0.0, 1.0],
                 provenance: observed_evidence_provenance(),
@@ -5933,6 +5938,10 @@ fn attach_observer_support(
                         let bounded_openness = (unbounded / SKY_MIN_UNBOUNDED_FRACTION) * 0.45;
                         support.sky_openness = support.sky_openness.min(bounded_openness);
                         bounded_sky_cap = Some(bounded_openness);
+                    } else {
+                        // Actual unbounded overhead depth: measure the sky
+                        // aperture share instead of inheriting screen heuristics.
+                        support.sky_openness = unbounded.clamp(0.0, 1.0);
                     }
                 }
                 support.provenance = observed_evidence_provenance();
@@ -5960,6 +5969,17 @@ fn attach_observer_support(
                 _ => None,
             })
             .collect();
+        let skies: Vec<f32> = world
+            .regions
+            .iter()
+            .map(|region| {
+                region
+                    .support
+                    .as_ref()
+                    .map(|support| support.sky_openness.clamp(0.0, 1.0))
+                    .unwrap_or(0.0)
+            })
+            .collect();
         for contact in &mut world.contacts {
             let (a, b) = (contact.a as usize, contact.b as usize);
             if a >= levels.len() || b >= levels.len() {
@@ -5972,6 +5992,18 @@ fn attach_observer_support(
                 }
                 if let (Some(la), Some(lb)) = (levels[a], levels[b]) {
                     relation.level_delta = Some(lb - la);
+                }
+                if let Some(portal) = relation.portal.as_mut() {
+                    // A portal is open-sky only when both sides have measured
+                    // unbounded overhead depth; ceiling-band heuristics never
+                    // open a portal.
+                    let sky_a = skies.get(a).copied().unwrap_or(0.0);
+                    let sky_b = skies.get(b).copied().unwrap_or(0.0);
+                    portal.open_sky_share = if sky_a >= 0.5 && sky_b >= 0.5 {
+                        0.5 * (sky_a + sky_b)
+                    } else {
+                        0.0
+                    };
                 }
             }
         }
@@ -7437,7 +7469,18 @@ mod tests {
                 && (0.0..=1.0).contains(&portal.height_share)
                 && portal.offset_share.abs() <= 0.5
                 && (0.0..=1.0).contains(&portal.open_sky_share)
+                && portal.open_sky_share == 0.0
         }));
+        assert!(
+            world
+                .regions
+                .iter()
+                .all(|region| region
+                    .support
+                    .as_ref()
+                    .is_some_and(|support| support.sky_openness == 0.0)),
+            "planar fallback must not turn top-band heuristic into open sky"
+        );
         for contact in &world.contacts {
             let relation = contact.relation.as_ref().expect("contact relation detail");
             assert_eq!(relation.provenance.origin, Origin::Observed);

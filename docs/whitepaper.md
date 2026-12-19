@@ -1418,7 +1418,13 @@ fixed: the
 weighted low-frequency order-field std divided by within-face texture contrast
 (flat fullbright sources score low, sources with real light pools score high)
 selects ambient-dominant or direct-contrast lighting, while explicit `fit`
-overrides still win.
+overrides still win. Ceilings and portals are closed from measured evidence:
+observed roofs survive the screen top-band heuristic, open sky requires
+measured unbounded overhead depth (portal sky share requires both sides open),
+inferred side-wall luminaires are open/underdetermined fallback only, and
+luminaire role owns a dark emitter body plus lamp closure independent of the
+owning material form; sky-miss display exposure clamps at unit so interior
+exposure calibration cannot clip an open-sky aperture white.
 Inferred closure unfolds surfaces and carriers from this measured order with
 `InferredClosure` provenance; stochastic hash grain/lattice and generic box
 shells are fallback only, and no inferred carrier may sample an observed page. Observed pages stay

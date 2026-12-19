@@ -7093,8 +7093,11 @@ fn sky_miss_out(ro: vec3<f32>, dir: vec3<f32>) -> FsOut {
     let air = pulse_air(ro, dir, 14.0);
     if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
         let sky = sky_color(dir);
+        // A unit-exposure sky model must not overexpose when interior
+        // calibration raises exposure above 1 for dark ambient rooms.
+        let sky_exposure = min(camera.up_pad.w, 1.0);
         return FsOut(
-            vec4<f32>((sky * camera.up_pad.w) + air, 1.0),
+            vec4<f32>((sky * sky_exposure) + air, 1.0),
             vec4<u32>(
                 1u,
                 0u,
@@ -7790,8 +7793,9 @@ fn fs_base(@builtin(position) frag: vec4<f32>) -> FsOut {
         let air = pulse_air(ro, dir, 14.0);
         if (camera.sky_sun.w > 0.5 && camera.field_params.x > 0.0) {
             let sky = sky_color(dir);
+            let sky_exposure = min(camera.up_pad.w, 1.0);
             return FsOut(
-                vec4<f32>((sky * camera.up_pad.w) + air, 1.0),
+                vec4<f32>((sky * sky_exposure) + air, 1.0),
                 vec4<u32>(
                     1u,
                     0u,

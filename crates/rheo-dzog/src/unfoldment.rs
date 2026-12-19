@@ -9519,9 +9519,11 @@ pub fn region_complex_plan_for_frame(
             .iter()
             .position(|key| *key == (placed_region.floor_y * 20.0).round() as i32)
             .unwrap_or(0) as i32;
-        let sky = input.sky_openness >= 0.5 || input.ceiling_openness >= 0.5 || !frame.has_ceiling;
-        let has_ceiling =
-            frame.has_ceiling && input.sky_openness < 0.5 && input.ceiling_openness < 0.5;
+        // Only measured unbounded overhead depth (sky_openness) or a truly
+        // open frame can remove an observed roof; the screen top-band
+        // ceiling_openness heuristic never overrides observed ceiling evidence.
+        let sky = input.sky_openness >= 0.5 || !frame.has_ceiling;
+        let has_ceiling = frame.has_ceiling && !sky;
         let features = features_by_region[*region].clone();
         let observed_luminaire = features
             .iter()
@@ -12198,7 +12200,11 @@ fn inferred_surface_closure_on_plan(
                 feature_is_luminaire(feature) && (feature.support != 2 || has_ceiling)
             })
         });
-        if !(room_observed_luminaire && observed_luminaire_projected) {
+        let suppress_for_observed = room_observed_luminaire
+            && (observed_luminaire_projected
+                || !include_features
+                || !options.feature_carriers);
+        if !suppress_for_observed {
             let lamp_half_w = (room_len * INFERRED_LUMINAIRE_WIDTH_FRAC).clamp(0.14, 0.34);
             let lamp_half_h = (room_h * INFERRED_LUMINAIRE_HEIGHT_FRAC).clamp(0.14, 0.34);
             let lamp_y = floor_y + room_h * 0.58;
@@ -12206,10 +12212,13 @@ fn inferred_surface_closure_on_plan(
             let v_side = f0 + room_len * 0.80;
             let portal_spans =
                 console_bank_portal_spans(plan, &portal_builds, node_index, node);
-            for (wall_u, inward, wall_side) in [
-                (u_lo, 1.0f32, -1.0f32),
-                (u_hi, -1.0f32, 1.0f32),
-            ] {
+            // Generic side-wall luminaires are an open/underdetermined-space
+            // fallback; roofed rooms use observed luminaires or ceiling fixtures.
+            for (wall_u, inward, wall_side) in if !has_ceiling {
+                vec![(u_lo, 1.0f32, -1.0f32), (u_hi, -1.0f32, 1.0f32)]
+            } else {
+                Vec::new()
+            } {
                 let mut obstacles: Vec<(f32, f32)> = Vec::new();
                 for &(portal_side, o0, o1) in &portal_spans {
                     if portal_side * wall_side > 0.0 {
@@ -17490,6 +17499,40 @@ mod tests {
         assert_ne!(closure, changed_closure);
     }
     #[test]
+    fn roofed_closure_uses_ceiling_fixtures_not_invented_wall_lamps() {
+        let mut seed = test_seed();
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 2,
+            anchor: [0.0, 0.5],
+            half_extent: [0.1, 0.1],
+            material: 0,
+            weight: 0.5,
+            emission: 0.0,
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::ObservedEvidence,
+                0,
+            ),
+        });
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        assert!(frame.has_ceiling);
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        let lamps: Vec<&ArchQuad> = closure.iter().filter(|q| q.role == 8).collect();
+        assert!(!lamps.is_empty(), "roofed node keeps ceiling fixture");
+        assert!(
+            lamps.iter().all(|q| q.normal[1].abs() > 0.5),
+            "roofed rooms must not emit invented vertical wall-lamp panels"
+        );
+    }
+
+    #[test]
     fn inferred_closure_adds_inferred_side_luminaires_when_rooms_features_absent() {
         let seed = test_seed();
         assert!(seed.rooms.is_empty() && seed.features.is_empty());
@@ -18783,6 +18826,52 @@ mod tests {
         assert_ne!(closure, moved_closure);
         assert!(moved_closure.iter().all(|q| q.provenance.origin == Origin::Inferred
             && q.provenance.producer == ProducerRelation::InferredClosure));
+    }
+
+    #[test]
+    fn ceiling_band_heuristic_never_overrides_observed_ceiling() {
+        let mut seed = topology_seed();
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 2,
+            anchor: [0.0, 0.5],
+            half_extent: [0.1, 0.1],
+            material: 0,
+            weight: 0.5,
+            emission: 0.0,
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::ObservedEvidence,
+                0,
+            ),
+        });
+        if let Some(biome) = seed.biome.as_mut() {
+            for region in &mut biome.regions {
+                if let Some(detail) = region.detail.as_mut() {
+                    detail.ceiling_openness = 1.0;
+                    detail.sky_openness = 0.0;
+                }
+            }
+            for contact in &mut biome.contacts {
+                if let Some(detail) = contact.detail.as_mut() {
+                    detail.open_sky_share = 0.0;
+                }
+            }
+        }
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        assert!(frame.has_ceiling, "fixture frame has an observed ceiling");
+        let plan = region_complex_plan_for_frame(&seed, &frame).expect("plan");
+        assert!(
+            plan.nodes.iter().all(|node| node.has_ceiling && !node.sky),
+            "screen-space ceiling heuristic must not remove observed roofs"
+        );
+        assert!(plan.edges.iter().all(|edge| edge.portal_kind != 1));
     }
 
     #[test]
