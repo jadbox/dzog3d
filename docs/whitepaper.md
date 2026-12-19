@@ -1297,17 +1297,25 @@ support). Inferred architecture `SurfaceForm` rows consume the measured
 spatial basis and periodicity scale directly when present, and the renderer
 form key includes the spatial bits so two measured forms never alias; the named
 descriptor prior fills only unmeasured fields.
-**Template-free measured closure.** A region node carrying measured support
-radiance emits only its shell, portals, material/form assignment, measured
-ceiling light field and seed-driven feature/object carriers (re-labelled
-`InferredClosure`); fixed columns, ducts, racks, pipes, vents and pilasters are
-descriptor-template fallback for legacy seeds without measured support.
-Seed-feature-driven console banks, monitor stacks, banners and floor features
-remain active on measured nodes because their anchors, extents and materials
-come from the seed; with no such features no template machinery is fabricated.
-This is the first cut of generic seed-driven continuation: one closure law
-serves every capture subspace, and measured worlds no longer receive hardcoded
-corridor dressing.
+**Template-free seed-driven closure.** Every inferred closure node emits its
+shell, unified post-and-lintel portals, crown trim, one generic ceiling cross
+beam, material/form assignment, measured ceiling light field and seed-driven
+feature/object carriers (re-labelled `InferredClosure` on measured worlds).
+The legacy panel/stone template branches are deleted: fixed columns, ducts,
+vents, pipes, struts, pilasters, fallback banks/stacks/banners and route
+column detours no longer exist. Floor features drive wall-attached console
+banks and wall features drive banner/emblem dressing for every material form,
+because anchors, extents and materials come from the seed; with no such
+features no furniture or dressing is fabricated. One closure law serves every
+capture subspace.
+**Measured shape and portal law.** Chamber dimensions are one global scale
+over each region's measured extent/aspect/height shape (plane area and measured
+aspect reconciled), raised only enough to preserve portal headroom and shared
+boundary overlap, so chamber extent/aspect/height distributions preserve the
+source. Portal relations derive their opening width from measured aperture via
+one shared `opening_width_share` law when no direct width exists; portal kinds
+follow from measured aperture/height/width (`open`, `wide`, or door), and
+`portal_build` uses the same width law.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

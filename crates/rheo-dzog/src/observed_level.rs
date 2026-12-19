@@ -3541,8 +3541,9 @@ pub fn observe_world_with_observer(
             index
         } else {
             // Keep the world contract consistent under overflow: merge into
-            // the nearest retained material by lifted albedo (preferring
-            // matching emission sign so non-emissive walls stay dark).
+            // the nearest retained material by normalized reflectance albedo
+            // (preferring matching emission sign so non-emissive walls stay
+            // dark).
             let mut best = 0u16;
             let mut best_d = f32::INFINITY;
             let want_em = draft.emission > 0.0;
@@ -3554,7 +3555,7 @@ pub fn observe_world_with_observer(
                 };
                 let d = penalty
                     + (0..3)
-                        .map(|c| (m.albedo[c] - draft.colour_raw[c] / 255.0).powi(2))
+                        .map(|c| (m.albedo[c] - candidate_material.albedo[c]).powi(2))
                         .sum::<f32>();
                 if d < best_d {
                     best_d = d;

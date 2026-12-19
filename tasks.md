@@ -1561,6 +1561,16 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `out/1377_doom2_x61_spatialform_sheet.png`). Remaining: delete legacy
     `panel_here`/stone-bay branches entirely for non-radiance seeds, plus
     generic vent/lamp placement from measured features.
+  - Progress (2026-12-18, template branches deleted): removed fixed
+    columns/LEDs, ducts, vents, pipes/struts, pilasters, fallback console
+    banks/monitor stacks/banner, stone-bay floor boxes and route column
+    detours; unified portal law to post-and-lintel with role-10 reveals and
+    unified crown trim. Floor features drive console banks and wall features
+    drive banner/emblem dressing for all material forms; no features ⇒ no
+    fabricated machinery (`inferred_closure_builds_seed_feature_driven_machinery_forms`,
+    `inferred_closure_dressing_uses_seed_materials_and_inferred_provenance`,
+    `inferred_wall_lamps_clear_pilasters`, `console_banks_choose_one_per_side_and_clamp_to_room_width`);
+    `rheo-dzog` 567/567, `rheo-dzog-render` 283/283, `dzog-seed` 50/50.
 - [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
   and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
   on held-out source statistics, no observed pixels on inferred geometry),
@@ -1578,6 +1588,16 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `render_density_similarity 0.673->0.613` regressed. Not promoted;
     canonical Q2 artifacts unchanged (`0.7368`, heldout `0.1793`). Doom II
     spatial clip reviewed and recorded (`out/1376`, `out/1377`).
+  - Progress (2026-12-18, measured chamber shape + portal law):
+    `plan_region_dims` uses one global scale over measured extent/aspect/height
+    shapes (no per-region clamp distortion), `opening_width_share` derives
+    opening width from measured aperture when no direct width exists, and
+    `edge_portal_kind`/`portal_build` share it; `node.extent` order fixed in
+    toroidal splices. Test
+    `region_complex_dims_preserve_measured_shape_and_portal_kind_law`; full
+    `rheo-dzog` 567/567. Also fixed feature-material overflow fallback to
+    compare normalized reflectance albedo (`candidate_material.albedo`), and
+    feature raw chroma test `feature_materials_preserve_un_lifted_chroma_ratio`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
