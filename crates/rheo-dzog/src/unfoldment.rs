@@ -11665,26 +11665,32 @@ fn inferred_surface_closure_on_plan(
                 margin,
             )
         };
+        let mut placed_wall_spans: Vec<(f32, f32, f32)> = Vec::new();
+        let portal_spans =
+            console_bank_portal_spans(plan, &portal_builds, node_index, node);
         // Floor features drive wall-attached console banks for every material
-        // form. With no floor feature the seed fabricates no bank.
-        if !floor_features.is_empty() {
-            let bank_sites: Vec<(f32, f32, f32, u16, i32)> =
-                console_bank_features_by_side(&floor_features, bank_side)
-                    .into_iter()
-                    .enumerate()
-                    .map(|(slot, (side, f))| {
-                        let bank_len = max_bank_len(f);
-                        let v = bank_v_for(f, bank_len);
-                        let accent = if (f.material as usize) < seed.materials.len() {
-                            f.material
-                        } else {
-                            theme.accent
-                        };
-                        (v, bank_len, side, accent, k * 97 + 3 + slot as i32 * 7)
-                    })
-                    .collect();
-            let portal_spans =
-                console_bank_portal_spans(plan, &portal_builds, node_index, node);
+        // form. Remaining floor features on the same side drive low feature
+        // plinths; with no floor feature the seed fabricates no furniture.
+        let bank_features = console_bank_features_by_side(&floor_features, bank_side);
+        let bank_ids: Vec<usize> = bank_features
+            .iter()
+            .map(|(_, f)| (*f as *const SeedFeature) as usize)
+            .collect();
+        if !bank_features.is_empty() {
+            let bank_sites: Vec<(f32, f32, f32, u16, i32)> = bank_features
+                .into_iter()
+                .enumerate()
+                .map(|(slot, (side, f))| {
+                    let bank_len = max_bank_len(f);
+                    let v = bank_v_for(f, bank_len);
+                    let accent = if (f.material as usize) < seed.materials.len() {
+                        f.material
+                    } else {
+                        theme.accent
+                    };
+                    (v, bank_len, side, accent, k * 97 + 3 + slot as i32 * 7)
+                })
+                .collect();
             for (bank_v, bank_len, side, accent_mat, ordinal) in bank_sites {
                 let Some((bank_v, bank_len)) = console_bank_site_with_portals(
                     f0,
@@ -11715,23 +11721,111 @@ fn inferred_surface_closure_on_plan(
                     ordinal,
                     depth_scale,
                 );
+                placed_wall_spans.push((
+                    side,
+                    bank_v - 0.5 * bank_len,
+                    bank_v + 0.5 * bank_len,
+                ));
             }
         }
-        let mut placed_wall_spans: Vec<(f32, f32, f32)> = Vec::new();
+        for feature in &floor_features {
+            let id = (*feature as *const SeedFeature) as usize;
+            if bank_ids.contains(&id) {
+                continue;
+            }
+            let side = if feature.anchor[0].abs() > 0.05 {
+                feature.anchor[0].signum()
+            } else {
+                bank_side
+            };
+            let wall_u = if side > 0.0 { u_hi } else { u_lo };
+            let inward = -side;
+            let desired_v = f0 + feature.anchor[1].clamp(0.22, 0.78) * room_len;
+            let requested_half_v = (room_len * 0.10).clamp(0.26, 0.44);
+            let mut obstacles: Vec<(f32, f32)> = Vec::new();
+            for &(portal_side, o0, o1) in &portal_spans {
+                if portal_side * side > 0.0 {
+                    obstacles.push((o0 - 0.06, o1 + 0.06));
+                }
+            }
+            for &(placed_side, b0, b1) in &placed_wall_spans {
+                if placed_side * side > 0.0 {
+                    obstacles.push((b0 - 0.06, b1 + 0.06));
+                }
+            }
+            let Some((pv, fitted_len)) = wall_clear_site(
+                f0 + 0.11,
+                f1 - 0.11,
+                desired_v,
+                requested_half_v * 2.0,
+                &obstacles,
+            ) else {
+                continue;
+            };
+            if fitted_len < requested_half_v * 2.0 - 1.0e-4 {
+                continue;
+            }
+            let half_v = 0.5 * fitted_len;
+            let depth = (hw * 0.22).clamp(0.32, 0.55);
+            let u0 = wall_u;
+            let u1 = wall_u + inward * depth;
+            let (umin, umax) = if u0 <= u1 { (u0, u1) } else { (u1, u0) };
+            let wall_face = if inward > 0.0 {
+                CLOSURE_BOX_FACE_NEG_U
+            } else {
+                CLOSURE_BOX_FACE_POS_U
+            };
+            let faces = CLOSURE_BOX_FACES_ALL & !wall_face & !CLOSURE_BOX_FACE_BOTTOM;
+            closure_box_masked(
+                &mut out,
+                seed,
+                frame,
+                umin,
+                umax,
+                pv - half_v,
+                pv + half_v,
+                floor_y,
+                floor_y + 0.72,
+                theme.wall,
+                10,
+                0.0,
+                faces,
+            );
+            let front_u = wall_u + inward * (depth + 0.004);
+            let bn = closure_scale(n_u, inward);
+            push(
+                &mut out,
+                [
+                    wp(front_u, pv - half_v * 0.65, floor_y + 0.12),
+                    wp(front_u, pv + half_v * 0.65, floor_y + 0.12),
+                    wp(front_u, pv + half_v * 0.65, floor_y + 0.62),
+                    wp(front_u, pv - half_v * 0.65, floor_y + 0.62),
+                ],
+                bn,
+                15,
+                feature.material,
+                0.0,
+            );
+            placed_wall_spans.push((side, pv - half_v, pv + half_v));
+        }
         // Wall features drive banner + emblem dressing for every material form;
         // only portals and already placed spans are obstacles.
         if !wall_features.is_empty() {
-            let portal_spans =
-                console_bank_portal_spans(plan, &portal_builds, node_index, node);
-            let obstacles_for_side = |side: f32, pad: f32| -> Vec<(f32, f32)> {
-                let mut obstacles: Vec<(f32, f32)> = Vec::new();
-                for &(portal_side, o0, o1) in &portal_spans {
-                    if portal_side * side > 0.0 {
-                        obstacles.push((o0 - pad, o1 + pad));
+            let obstacles_for_side =
+                |side: f32, pad: f32, placed: &[(f32, f32, f32)]| -> Vec<(f32, f32)> {
+                    let mut obstacles: Vec<(f32, f32)> = Vec::new();
+                    for &(portal_side, o0, o1) in &portal_spans {
+                        if portal_side * side > 0.0 {
+                            obstacles.push((o0 - pad, o1 + pad));
+                        }
                     }
-                }
-                obstacles
-            };
+                    for &(placed_side, b0, b1) in placed {
+                        if placed_side * side > 0.0 {
+                            obstacles.push((b0 - pad, b1 + pad));
+                        }
+                    }
+                    obstacles
+                };
             let is_screen_feature = |f: &SeedFeature| -> bool {
                 seed.materials
                     .get(f.material as usize)
@@ -11749,13 +11843,7 @@ fn inferred_surface_closure_on_plan(
                 let side = if feature.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
                 let desired_v =
                     f0 + (0.5 + feature.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len;
-                let obstacles = obstacles_for_side(side, 0.06);
-                let mut obstacles = obstacles;
-                for &(placed_side, b0, b1) in &placed_wall_spans {
-                    if placed_side * side > 0.0 {
-                        obstacles.push((b0 - 0.06, b1 + 0.06));
-                    }
-                }
+                let obstacles = obstacles_for_side(side, 0.06, &placed_wall_spans);
                 let Some((stack_v, stack_len)) =
                     wall_clear_site(f0 + 0.30, f1 - 0.30, desired_v, 1.06, &obstacles)
                 else {
@@ -11801,7 +11889,7 @@ fn inferred_surface_closure_on_plan(
                 let banner_y = floor_y + room_h * 0.45;
                 let bu = wall_u + inward * 0.020;
                 let bn = closure_scale(n_u, inward);
-                let obstacles = obstacles_for_side(side, 0.06);
+                let obstacles = obstacles_for_side(side, 0.06, &placed_wall_spans);
                 let Some((banner_v, banner_len)) = wall_clear_site(
                     f0 + 0.28,
                     f1 - 0.28,
@@ -11846,6 +11934,97 @@ fn inferred_surface_closure_on_plan(
                         0.0,
                     );
                 }
+            }
+        }
+        // Ceiling features drive shallow recessed bezel frames at their
+        // measured anchors; frames sit just below the ceiling and never
+        // extend beyond the chamber interior.
+        if has_ceiling {
+            for &index in &node.features {
+                let Some(feature) = seed.features.get(index) else {
+                    continue;
+                };
+                if feature.support != 2 {
+                    continue;
+                }
+                let width = (u_hi - u_lo).max(0.2);
+                let u = node.u_center
+                    + feature.anchor[0].clamp(-0.45, 0.45) * width * 0.80;
+                let v = room_span_clamp(
+                    f0 + feature.anchor[1].clamp(0.05, 0.95) * room_len,
+                    f0,
+                    f1,
+                    0.12,
+                );
+                let max_hu = (u - (u_lo + 0.06))
+                    .min((u_hi - 0.06) - u)
+                    .max(0.0);
+                let max_hv = (v - (f0 + 0.06))
+                    .min((f1 - 0.06) - v)
+                    .max(0.0);
+                let hu = (feature.half_extent[0].clamp(0.02, 0.45) * width)
+                    .max(0.06)
+                    .min(max_hu);
+                let hv = (feature.half_extent[1].clamp(0.02, 0.45) * room_len)
+                    .max(0.06)
+                    .min(max_hv);
+                if hu < 0.04 || hv < 0.04 {
+                    continue;
+                }
+                let bw = (hu.min(hv) * 0.12).clamp(0.025, 0.06);
+                let y = cy - 0.025;
+                push(
+                    &mut out,
+                    [
+                        wp(u - hu, v - hv, y),
+                        wp(u - hu + bw, v - hv, y),
+                        wp(u - hu + bw, v + hv, y),
+                        wp(u - hu, v + hv, y),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    14,
+                    rib_material,
+                    0.0,
+                );
+                push(
+                    &mut out,
+                    [
+                        wp(u + hu - bw, v - hv, y),
+                        wp(u + hu, v - hv, y),
+                        wp(u + hu, v + hv, y),
+                        wp(u + hu - bw, v + hv, y),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    14,
+                    rib_material,
+                    0.0,
+                );
+                push(
+                    &mut out,
+                    [
+                        wp(u - hu + bw, v - hv, y),
+                        wp(u + hu - bw, v - hv, y),
+                        wp(u + hu - bw, v - hv + bw, y),
+                        wp(u - hu + bw, v - hv + bw, y),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    14,
+                    rib_material,
+                    0.0,
+                );
+                push(
+                    &mut out,
+                    [
+                        wp(u - hu + bw, v + hv - bw, y),
+                        wp(u + hu - bw, v + hv - bw, y),
+                        wp(u + hu - bw, v + hv, y),
+                        wp(u - hu + bw, v + hv, y),
+                    ],
+                    [0.0, -1.0, 0.0],
+                    14,
+                    rib_material,
+                    0.0,
+                );
             }
         }
         // An observed ceiling luminaire only suppresses the inferred lamp when

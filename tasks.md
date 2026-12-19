@@ -1599,7 +1599,13 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `out/1381_doom2_x61_seeddressing_sheet.png`, settled exposure `0.260`;
     Rheo f120: coherent reception desk/console, wall monitor stack with
     light stripes, ceiling light grid, no holes/z-fighting/ghosting/floating
-    geometry (detail richness recovered vs clean clip).
+    geometry (detail richness recovered vs clean clip). Added seed-driven floor
+    plinths for non-bank floor features and recessed ceiling feature bezel
+    frames (all material forms): clip
+    `out/1382_doom2_x61_seeddressing_v2_6s.mp4` + sheet
+    `out/1383_doom2_x61_seeddressing_v2_sheet.png`; Rheo f120 coherent
+    corridor/reception desk, monitor stack/display unit, ceiling grid frame,
+    no defects reported.
 - [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
   and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
   on held-out source statistics, no observed pixels on inferred geometry),
@@ -1630,11 +1636,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     collapsed (`0.821->0.614`, `0.404->0.079`) and matched control gap rose
     `0.6017 -> 0.6243` (margins `+0.0013/+0.0038/+0.0039` FAIL). Current
     template-free probe `world_build/q2_x6_cur_probe2` (frame dims, safe
-    portal kind, template deletion + seed monitor stacks): heldout
-    pass=True, Q2 gap `0.17929`, controls margins
-    `+0.0224/+0.0356/+0.0363/+0.0956`; source fidelity Q2 `0.7179`
-    (level `0.7671`, surface `0.6730`, objects `0.7127`, `hf 0.204`,
-    portal_non_cyclic `0.6923`) vs canonical `0.7368`, not promoted;
+    portal kind, template deletion + seed monitor stacks + floor plinths +
+    ceiling feature bezels): heldout pass=True, Q2 gap `0.17929`, controls
+    margins `+0.0234/+0.0350/+0.0357/+0.0966`; source fidelity Q2 `0.7222`
+    (level `0.7671`, surface `0.6764`, objects `0.7232`, detail `0.771`,
+    `density 0.621`, `hf 0.199`, portal_non_cyclic `0.6923`) vs canonical
+    `0.7368` (template-free probe recovered `0.7179 -> 0.7222`), not promoted;
     canonical artifacts unchanged. Feature-material overflow fallback compares
     normalized reflectance albedo (`candidate_material.albedo`).
 

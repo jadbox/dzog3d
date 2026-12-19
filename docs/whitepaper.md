@@ -1305,12 +1305,13 @@ feature/object carriers (re-labelled `InferredClosure` on measured worlds).
 The legacy panel/stone template branches are deleted: fixed columns, ducts,
 vents, pipes, struts, pilasters, fallback banks/stacks/banners and route
 column detours no longer exist. Floor features drive wall-attached console
-banks for every material form; wall features drive stacked monitor displays
-when their material form is unmeasured or paneling, and portal-safe
-banner/emblem dressing when it is a measured door/timber/other form. Anchors,
-extents and materials all come from the seed; with no such features no
-furniture or dressing is fabricated. One closure law serves every capture
-subspace.
+banks for every material form; remaining floor features on the same side drive
+low feature plinths; wall features drive stacked monitor displays when their
+material form is unmeasured or paneling, and portal-safe banner/emblem dressing
+when it is a measured door/timber/other form; ceiling features drive shallow
+recessed bezel frames at their measured anchors. Anchors, extents and materials
+all come from the seed; with no such features no furniture or dressing is
+fabricated. One closure law serves every capture subspace.
 **Portal width and kind law.** Portal kind classification derives effective
 opening width from measured aperture via one shared `opening_width_share` law
 when no direct width exists (wide vs door); only direct measured width/height
