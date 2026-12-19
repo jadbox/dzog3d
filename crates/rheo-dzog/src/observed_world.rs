@@ -1918,6 +1918,14 @@ mod tests {
         assert!((detail.openness - world.regions[0].openness).abs() < 1e-6);
         assert!((detail.measured_light[0] - world.regions[0].light[0]).abs() < 1e-6);
         assert_eq!(detail.support_materials.len(), 3);
+        let support = world.regions[0].support.as_ref().expect("metric support");
+        for slot in 0..3 {
+            let expected = world.materials[support.support_materials[slot] as usize]
+                .appearance
+                .as_ref()
+                .map(|appearance| appearance.spatial_form);
+            assert_eq!(detail.support_spatial[slot], expected);
+        }
         assert!(biome.contacts[0].detail.is_some());
         assert_eq!(biome.world_merge.is_some(), true);
         seed.biome = Some(biome.clone());

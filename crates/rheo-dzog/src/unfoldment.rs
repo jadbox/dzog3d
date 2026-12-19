@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::capture::{ProjectionSubspace, ProjectionSubspaceKind};
 use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
 use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane, SeedRoom};
-use crate::observed_world::MeasuredRadiance;
+use crate::observed_world::{MeasuredRadiance, SpatialFormStats};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// One macro brick in world space.
@@ -1821,6 +1821,9 @@ pub struct ArchTriangle {
     /// Observed wall micro-form kind (MaterialForm::WOOD etc.); 0 falls back
     /// to the running-bond masonry law.
     pub form: u32,
+    /// Measured support spatial form carried from the observed material
+    /// p-set; `None` keeps the named descriptor prior.
+    pub spatial: Option<SpatialFormStats>,
     /// Explicit producer provenance of this carrier primitive. Grammar-built
     /// geometry is labelled `Inferred`; an observed-contact projection must
     /// carry `Observed` from its seed records.
@@ -1959,6 +1962,9 @@ pub struct ArchQuad {
     pub form_scale: f32,
     /// Observed wall micro-form kind; 0 falls back to the masonry wall law.
     pub form: u32,
+    /// Measured support spatial form carried from the observed material
+    /// p-set; `None` keeps the named descriptor prior.
+    pub spatial: Option<SpatialFormStats>,
     /// Explicit producer provenance on the common projection primitive.
     pub provenance: ProvenanceRecord,
 }
@@ -2005,6 +2011,35 @@ fn arch_surface_form(
     form_scale: f32,
     provenance: ProvenanceRecord,
 ) -> crate::surface_form::SurfaceForm {
+    arch_surface_form_spatial(
+        material,
+        role,
+        material_form,
+        descriptor,
+        albedo,
+        roughness,
+        metallic,
+        emission,
+        form_scale,
+        None,
+        provenance,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn arch_surface_form_spatial(
+    material: u16,
+    role: u32,
+    material_form: u32,
+    descriptor: Option<u32>,
+    albedo: [f32; 3],
+    roughness: f32,
+    metallic: f32,
+    emission: f32,
+    form_scale: f32,
+    spatial: Option<SpatialFormStats>,
+    provenance: ProvenanceRecord,
+) -> crate::surface_form::SurfaceForm {
     crate::surface_form::SurfaceForm::from_carrier(&crate::surface_form::SurfaceCarrierSample {
         slot: material,
         role,
@@ -2015,7 +2050,7 @@ fn arch_surface_form(
         metallic,
         emission,
         form_scale,
-        spatial: None,
+        spatial,
         appearance: None,
         coverage: None,
         confidence: None,
@@ -2034,7 +2069,7 @@ impl ArchTriangle {
     /// carrier fields; unmeasured spatial basis comes from the named prior.
     pub fn surface_form(&self) -> crate::surface_form::SurfaceForm {
         let material_form = descriptor_material_form(self.form);
-        arch_surface_form(
+        arch_surface_form_spatial(
             self.form.min(u16::MAX as u32) as u16,
             self.role,
             material_form,
@@ -2044,6 +2079,7 @@ impl ArchTriangle {
             self.metallic,
             self.emission,
             self.form_scale,
+            self.spatial,
             self.provenance,
         )
     }
@@ -2054,7 +2090,7 @@ impl ArchTriangle {
         &self,
         material: &SeedMaterial,
     ) -> crate::surface_form::SurfaceForm {
-        arch_surface_form(
+        arch_surface_form_spatial(
             self.form.min(u16::MAX as u32) as u16,
             self.role,
             material.form,
@@ -2064,6 +2100,7 @@ impl ArchTriangle {
             self.metallic,
             self.emission,
             self.form_scale,
+            self.spatial,
             self.provenance,
         )
     }
@@ -2073,7 +2110,7 @@ impl ArchQuad {
     /// Compile the unified `SurfaceForm` this carrier carries.
     pub fn surface_form(&self) -> crate::surface_form::SurfaceForm {
         let material_form = descriptor_material_form(self.form);
-        arch_surface_form(
+        arch_surface_form_spatial(
             self.material,
             self.role,
             material_form,
@@ -2083,6 +2120,7 @@ impl ArchQuad {
             self.metallic,
             self.emission,
             self.form_scale,
+            self.spatial,
             self.provenance,
         )
     }
@@ -2093,7 +2131,7 @@ impl ArchQuad {
         &self,
         material: &SeedMaterial,
     ) -> crate::surface_form::SurfaceForm {
-        arch_surface_form(
+        arch_surface_form_spatial(
             self.material,
             self.role,
             material.form,
@@ -2103,6 +2141,7 @@ impl ArchQuad {
             self.metallic,
             self.emission,
             self.form_scale,
+            self.spatial,
             self.provenance,
         )
     }
@@ -2372,6 +2411,7 @@ fn triangulate_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
                     metallic: quad.metallic,
                     form_scale: quad.form_scale,
                     form: quad.form,
+                    spatial: quad.spatial,
                     provenance: quad.provenance,
                 });
             }
@@ -2805,6 +2845,7 @@ fn plan_masonry(
             metallic: surface.metallic,
             form_scale: surface.form_scale,
             form: surface.form,
+            spatial: None,
             provenance: surface.provenance,
         });
     };
@@ -3795,6 +3836,7 @@ fn plan_corridor(
             metallic: surface.metallic,
             form_scale: surface.form_scale,
             form: surface.form,
+            spatial: None,
             provenance: surface.provenance,
         });
     };
@@ -4707,6 +4749,7 @@ fn observed_contact_projection_plan_filtered(
             metallic: surface.metallic,
             form_scale: surface.form_scale,
             form: surface.form,
+            spatial: None,
             provenance: surface.provenance,
         });
     }
@@ -4852,6 +4895,7 @@ fn observed_atom_microquad(
         metallic: surface.metallic,
         form_scale: surface.form_scale,
         form: surface.form,
+        spatial: None,
         provenance: surface.provenance,
     })
 }
@@ -6024,6 +6068,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
                 metallic: surface.metallic,
                 form_scale: surface.form_scale,
                 form: surface.form,
+                spatial: None,
                 provenance: surface.provenance,
             });
         }
@@ -6662,6 +6707,7 @@ fn feature_object_quads(
             metallic: surface.metallic,
             form_scale: surface.form_scale,
             form: surface.form,
+            spatial: None,
             provenance: surface.provenance,
         });
     };
@@ -6998,6 +7044,7 @@ fn observed_feature_projection_plan_in_frame(
             metallic: surface.metallic,
             form_scale: surface.form_scale,
             form: surface.form,
+            spatial: None,
             provenance: surface.provenance,
         });
     }
@@ -7463,6 +7510,7 @@ fn closure_emit(
         metallic: surface.metallic,
         form_scale: surface.form_scale,
         form: surface.form,
+        spatial: None,
         provenance: surface.provenance,
     });
 }
@@ -8467,9 +8515,16 @@ pub struct RegionComplexNode {
     /// Measured world-space support radiance (floor, wall, ceiling).
     #[serde(default, skip_serializing_if = "support_radiance_absent")]
     pub support_radiance: [Option<MeasuredRadiance>; 3],
+    /// Measured support spatial form statistics (floor, wall, ceiling).
+    #[serde(default, skip_serializing_if = "support_spatial_absent")]
+    pub support_spatial: [Option<SpatialFormStats>; 3],
 }
 
 fn support_radiance_absent(value: &[Option<MeasuredRadiance>; 3]) -> bool {
+    value.iter().all(Option::is_none)
+}
+
+fn support_spatial_absent(value: &[Option<SpatialFormStats>; 3]) -> bool {
     value.iter().all(Option::is_none)
 }
 
@@ -8594,6 +8649,7 @@ struct RegionInput {
     neighbors: Vec<usize>,
     contact_weights: [f32; 4],
     support_radiance: [Option<MeasuredRadiance>; 3],
+    support_spatial: [Option<SpatialFormStats>; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -8711,6 +8767,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
                 neighbors,
                 contact_weights: detail.map(|detail| detail.contact_weights).unwrap_or([0.0; 4]),
                 support_radiance: detail.map(|detail| detail.support_radiance).unwrap_or([None; 3]),
+                support_spatial: detail.map(|detail| detail.support_spatial).unwrap_or([None; 3]),
             });
         }
         return inputs;
@@ -8766,6 +8823,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
                 neighbors,
                 contact_weights: [0.0; 4],
                 support_radiance: [None; 3],
+                support_spatial: [None; 3],
             });
         }
         return inputs;
@@ -8793,6 +8851,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
         neighbors: Vec::new(),
         contact_weights: [0.0; 4],
         support_radiance: [None; 3],
+        support_spatial: [None; 3],
     }]
 }
 
@@ -9541,6 +9600,7 @@ pub fn region_complex_plan_for_frame(
             measured: input.measured,
             provenance: input.provenance,
             support_radiance: input.support_radiance,
+            support_spatial: input.support_spatial,
         });
     }
     let mut edges = Vec::with_capacity(drafts.len());
@@ -11406,7 +11466,8 @@ pub fn observed_node_shell_quads(
                 weight: 1.0,
             });
         let provenance = ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
-        let surface = arch_surface_form(
+        let spatial = closure_support_spatial(node, role, normal);
+        let surface = arch_surface_form_spatial(
             material,
             role,
             mat_rec.form,
@@ -11416,6 +11477,7 @@ pub fn observed_node_shell_quads(
             0.0,
             0.0,
             0.0,
+            spatial,
             provenance,
         );
         out.push(ArchQuad {
@@ -11429,6 +11491,7 @@ pub fn observed_node_shell_quads(
             metallic: surface.metallic,
             form_scale: surface.form_scale,
             form: surface.form,
+            spatial,
             provenance: surface.provenance,
         });
     }
@@ -11634,6 +11697,23 @@ fn inferred_surface_closure_impl(
     )
 }
 
+/// Support slot spatial form for a closure carrier role: floor/ceiling roles
+/// take their own support, lamp quads take the ceiling when downward-facing
+/// and the wall otherwise, and walls/trim/portals/dressing use the wall slot.
+fn closure_support_spatial(
+    node: &RegionComplexNode,
+    role: u32,
+    normal: [f32; 3],
+) -> Option<SpatialFormStats> {
+    let slot = match role {
+        1 | 9 => 0,
+        3 => 2,
+        8 if normal[1] < -0.5 => 2,
+        _ => 1,
+    };
+    node.support_spatial[slot]
+}
+
 fn inferred_surface_closure_on_plan(
     seed: &ImplicateSeed,
     _options: UnfoldOptions,
@@ -11674,7 +11754,11 @@ fn inferred_surface_closure_on_plan(
         if node_observed(node_index) {
             continue;
         }
+        let start = out.len();
         emit_node_shell_and_walls(&mut out, seed, frame, plan, node, &portal_builds);
+        for quad in &mut out[start..] {
+            quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
+        }
     }
     for edge in &plan.edges {
         if !edge.physical || node_observed(edge.a) || node_observed(edge.b) {
@@ -11683,7 +11767,16 @@ fn inferred_surface_closure_on_plan(
         let Some(portal) = portal_builds.get(edge.id).copied().flatten() else {
             continue;
         };
+        let start = out.len();
         emit_portal_geometry(&mut out, seed, frame, plan, edge, &portal);
+        let spatial = plan
+            .nodes
+            .get(edge.b)
+            .or_else(|| plan.nodes.get(edge.a))
+            .and_then(|node| node.support_spatial[1]);
+        for quad in &mut out[start..] {
+            quad.spatial = spatial;
+        }
     }
 
     let mut emitted_features = 0usize;
@@ -11691,6 +11784,7 @@ fn inferred_surface_closure_on_plan(
         if node_observed(node_index) {
             continue;
         }
+        let node_quad_start = out.len();
         let theme = SeedRoom {
             wall: node.wall,
             accent: node.accent,
@@ -11847,7 +11941,10 @@ fn inferred_surface_closure_on_plan(
                 margin,
             )
         };
-        if template_dressing && panel_here {
+        // Seed-feature-driven banks/stacks dress measured worlds too; only the
+        // no-feature fallback placement is legacy template dressing.
+        let emit_console_banks = panel_here && (template_dressing || !floor_features.is_empty());
+        if emit_console_banks {
             let bank_sites: Vec<(f32, f32, f32, u16, i32)> = if floor_features.is_empty() {
                 let bank_len = max_bank_len(None);
                 vec![(v_mid, bank_len, bank_side, theme.accent, k * 97 + 3)]
@@ -11913,7 +12010,8 @@ fn inferred_surface_closure_on_plan(
                 );
             }
         }
-        if template_dressing && panel_here {
+        let emit_monitor_stacks = panel_here && (template_dressing || !wall_features.is_empty());
+        if emit_monitor_stacks {
             let stack_sites: Vec<(f32, f32, i32)> = if wall_features.is_empty() {
                 vec![(v_mid, -bank_side, k * 101 + 7)]
             } else {
@@ -12015,10 +12113,14 @@ fn inferred_surface_closure_on_plan(
             }
         }
         let mut placed_wall_spans: Vec<(f32, f32, f32)> = Vec::new();
-        if template_dressing && !panel_here {
+        // Masonry bays keep seed wall/floor feature dressing on measured
+        // worlds; pilasters and the empty-feature banner are template-only.
+        let emit_masonry_features = !panel_here
+            && (template_dressing || !wall_features.is_empty() || !floor_features.is_empty());
+        if emit_masonry_features {
             let pil_v = f0 + (room_len * 0.20);
             let pil_v2 = f1 - (room_len * 0.20);
-            let pilaster_spans: Vec<(f32, f32)> = if room_len > 2.6 {
+            let pilaster_spans: Vec<(f32, f32)> = if template_dressing && room_len > 2.6 {
                 vec![
                     (pil_v - 0.20, pil_v + 0.20),
                     (pil_v2 - 0.20, pil_v2 + 0.20),
@@ -12041,7 +12143,11 @@ fn inferred_surface_closure_on_plan(
                 obstacles
             };
             let banner_sites: Vec<(f32, f32, u16)> = if wall_features.is_empty() {
-                vec![(v_mid, bank_side, theme.accent)]
+                if template_dressing {
+                    vec![(v_mid, bank_side, theme.accent)]
+                } else {
+                    Vec::new()
+                }
             } else {
                 wall_features
                     .iter()
@@ -12503,7 +12609,7 @@ fn inferred_surface_closure_on_plan(
                         )
                     }
                 };
-                let carrier = feature_object_quads(
+                let mut carrier = feature_object_quads(
                     seed,
                     &feature,
                     object,
@@ -12518,8 +12624,21 @@ fn inferred_surface_closure_on_plan(
                     projected_feature_emission(&feature),
                     Some(carrier_bounds),
                 );
+                let feature_spatial = node
+                    .support_spatial
+                    .get(feature.support as usize)
+                    .copied()
+                    .flatten();
+                for quad in &mut carrier {
+                    quad.spatial = feature_spatial;
+                }
                 out.extend(carrier);
                 emitted_features += 1;
+            }
+        }
+        for quad in &mut out[node_quad_start..] {
+            if quad.spatial.is_none() {
+                quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
             }
         }
     }
@@ -17714,6 +17833,7 @@ mod tests {
             metallic: 0.0,
             form_scale: 0.0,
             form: 0,
+            spatial: None,
             provenance: ProvenanceRecord::new(Origin::Inferred, ProducerRelation::InferredClosure, 1),
         };
         let base_quad = mk(0.0, 1.0);
@@ -17992,6 +18112,7 @@ mod tests {
             metallic: 0.0,
             form_scale: 0.0,
             form: surface_form_descriptor(role, 1),
+            spatial: None,
             provenance: ProvenanceRecord::new(
                 Origin::Observed,
                 ProducerRelation::SeedContact,
@@ -18844,6 +18965,118 @@ mod tests {
     }
 
     #[test]
+    fn measured_node_closure_keeps_seed_feature_driven_dressing() {
+        let mut seed = feature_closure_seed();
+        for material in &mut seed.materials {
+            material.form = crate::observed_level::MATERIAL_FORM_PANEL;
+        }
+        // Add a floor feature so the panel console-bank law is driven by the
+        // seed's own feature anchors rather than the legacy template fallback.
+        seed.features.push(SeedFeature {
+            room: 0,
+            support: 0,
+            material: 0,
+            anchor: [0.15, 0.32],
+            half_extent: [0.08, 0.06],
+            emission: 0.0,
+            weight: 1.0,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        seed.biome = Some(crate::implicate::SeedBiome::from_implicate(&seed, [9u8; 32]).unwrap());
+        let measured = MeasuredRadiance {
+            mean_rgb: [0.41, 0.43, 0.31],
+            luma_mean: 0.42,
+            luma_std: 0.14,
+            samples: 256,
+        };
+        let measured_spatial = SpatialFormStats {
+            band_energy: [0.13, 0.21, 0.30, 0.36],
+            orientation_anisotropy: 0.03,
+            edge_density: 0.024,
+            contrast: 0.098,
+            periodicity_scale: 0.62,
+            component_size_mean: 0.02,
+            relief: 0.25,
+            roughness: 0.44,
+        };
+        let observed = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            0,
+        );
+        if let Some(biome) = seed.biome.as_mut() {
+            for region in &mut biome.regions {
+                let materials = region.materials;
+                region.detail = Some(crate::implicate::BiomeRegionDetail {
+                    openness: region.aperture.clamp(0.0, 1.0),
+                    ceiling_openness: 0.0,
+                    sky_openness: 0.0,
+                    portal_width: 0.2,
+                    portal_height: 0.3,
+                    portal_offset: 0.0,
+                    aspect: 1.0,
+                    confidence: 0.8,
+                    support_count: 4,
+                    contact_weights: [0.5; 4],
+                    forms: [0, 9, 0, 0],
+                    support_materials: [materials[2], materials[0], materials[3]],
+                    floor_level: None,
+                    ceiling_level: None,
+                    measured_light: [0.3, 0.5],
+                    features_by_support: [1, 1, 0],
+                    max_feature_emission: 0.2,
+                    plane_family: [0.0, 0.0, 1.0],
+                    provenance: observed,
+                    support_radiance: [Some(measured), Some(measured), Some(measured)],
+                    support_spatial: [Some(measured_spatial); 3],
+                });
+            }
+        }
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let plan = region_complex_plan_for_frame(&seed, &frame).expect("plan");
+        assert!(
+            plan.nodes
+                .iter()
+                .all(|node| node.support_radiance.iter().any(Option::is_some)),
+            "plan nodes must carry measured support radiance"
+        );
+        assert!(
+            plan.nodes
+                .iter()
+                .all(|node| node.support_spatial.iter().all(|s| *s == Some(measured_spatial))),
+            "plan nodes must carry measured support spatial form"
+        );
+        let closure = inferred_surface_closure(&seed, options, &frame);
+        assert!(
+            closure
+                .iter()
+                .all(|quad| quad.spatial == Some(measured_spatial)),
+            "inferred closure carriers must inherit measured support spatial form"
+        );
+        assert!(
+            closure.iter().any(|q| q.role == 17 && q.form == ARCH_FORM_MACHINE),
+            "measured node closure must keep seed-feature-driven machinery"
+        );
+        assert!(
+            closure.iter().any(|q| q.role == 13),
+            "measured node wall/floor features drive console screens"
+        );
+        let mut bare = seed.clone();
+        bare.features.retain(|feature| feature.support == 2);
+        let bare_closure = inferred_surface_closure(&bare, options, &frame);
+        assert!(
+            !bare_closure.iter().any(|q| q.role == 13 || q.role == 17),
+            "measured node without wall/floor features must not fabricate template machinery"
+        );
+    }
+
+    #[test]
     fn inferred_closure_dressing_uses_seed_materials_and_inferred_provenance() {
         let mut seed = feature_closure_seed();
         for material in &mut seed.materials {
@@ -19151,6 +19384,7 @@ mod tests {
                 plane_family: [0.0, 0.0, 1.0],
                 provenance: observed,
                 support_radiance: [None; 3],
+                support_spatial: [None; 3],
             }
         };
         let region = |id: u16,

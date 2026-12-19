@@ -8874,6 +8874,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 .map_or(t.form, |prior| prior.material_form);
             let spatial = pset
                 .and_then(|pset| pset.spatial)
+                .or(t.spatial)
                 .or_else(|| {
                     rheo_dzog::surface_form::surface_form_prior(t.form).map(|prior| prior.spatial)
                 });
@@ -8927,6 +8928,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 generation: t.provenance.generation,
                 closure,
                 field_atlas: None,
+                spatial: t.spatial,
             };
             forms.push(rheo_dzog_render::room::architecture_surface_form(&input)?);
         }
@@ -14869,6 +14871,7 @@ mod overlay_tests {
             metallic: 0.0,
             form_scale: 0.0,
             form: rheo_dzog::unfoldment::surface_form_descriptor(10, material.form),
+            spatial: None,
             provenance,
         };
         let field = FieldTextureUpload {
@@ -15013,6 +15016,7 @@ mod overlay_tests {
             metallic: 0.1,
             form_scale: 0.0,
             form: rheo_dzog::unfoldment::surface_form_descriptor(10, 3),
+            spatial: None,
             provenance,
         };
         let observed = make(
@@ -15068,6 +15072,7 @@ mod overlay_tests {
             metallic: 0.0,
             form_scale: 0.0,
             form: 0,
+            spatial: None,
             provenance,
         };
         let inferred = make(ProvenanceRecord::template_grammar(0));
@@ -15393,6 +15398,7 @@ mod architecture_carrier_tests {
                 metallic: 0.0,
                 form_scale: 0.0,
                 form,
+                spatial: None,
                 provenance,
             }
         };

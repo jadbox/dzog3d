@@ -3786,6 +3786,9 @@ pub struct ArchitectureSurfaceInput {
     pub closure: [f32; 4],
     /// Per-material field atlas tile granted only to observed provenance.
     pub field_atlas: Option<u32>,
+    /// Measured support spatial form propagated from the observed material
+    /// p-set; `None` keeps the named descriptor prior.
+    pub spatial: Option<rheo_dzog::observed_world::SpatialFormStats>,
 }
 
 /// One exact-architecture/object carrier triangle paired with a direct CPU
@@ -4034,6 +4037,7 @@ fn prepare_legacy_architecture_carriers(
             } else {
                 None
             },
+            spatial: None,
         };
         let form = architecture_surface_form(&input)
             .map_err(|error| format!("legacy architecture carrier {tri_index}: {error}"))?;
@@ -4451,6 +4455,23 @@ struct ArchitectureFormKey {
     generation: u32,
     closure: [u32; 4],
     field_atlas: u32,
+    spatial: Option<[u32; 11]>,
+}
+
+fn spatial_form_bits(spatial: Option<rheo_dzog::observed_world::SpatialFormStats>) -> Option<[u32; 11]> {
+    spatial.map(|s| [
+        s.band_energy[0].to_bits(),
+        s.band_energy[1].to_bits(),
+        s.band_energy[2].to_bits(),
+        s.band_energy[3].to_bits(),
+        s.orientation_anisotropy.to_bits(),
+        s.edge_density.to_bits(),
+        s.contrast.to_bits(),
+        s.periodicity_scale.to_bits(),
+        s.component_size_mean.to_bits(),
+        s.relief.to_bits(),
+        s.roughness.to_bits(),
+    ])
 }
 
 fn architecture_form_key(input: &ArchitectureSurfaceInput) -> ArchitectureFormKey {
@@ -4476,6 +4497,7 @@ fn architecture_form_key(input: &ArchitectureSurfaceInput) -> ArchitectureFormKe
             input.closure[3].to_bits(),
         ],
         field_atlas: input.field_atlas.unwrap_or(SURFACE_ATLAS_NONE),
+        spatial: spatial_form_bits(input.spatial),
     }
 }
 
@@ -4843,6 +4865,9 @@ pub fn architecture_surface_form(
     {
         return Err("architecture surface form optics out of range".into());
     }
+    if let Some(spatial) = input.spatial {
+        spatial.validate()?;
+    }
     let closure = [
         clamp01(input.closure[0]),
         input.closure[1].max(0.0),
@@ -4918,23 +4943,31 @@ pub fn architecture_surface_form(
         mip_owner: 0,
         sample_before_form: writes_evidence,
     };
+    let prior_spatial = SpatialFormStats {
+        band_energy: spatial.bands,
+        orientation_anisotropy: spatial.anisotropy,
+        edge_density: spatial.edge_density,
+        contrast: spatial.contrast,
+        periodicity_scale: spatial.periodicity_scale,
+        component_size_mean: spatial.component_size_mean,
+        relief: spatial.relief,
+        roughness: spatial.spatial_roughness,
+    };
+    let measured_spatial = input.spatial.unwrap_or(prior_spatial);
+    let form_scale = match input.spatial {
+        Some(measured) if measured.periodicity_scale > 0.0 => {
+            measured.periodicity_scale.clamp(0.02, 8.0)
+        }
+        _ => spatial.form_scale,
+    };
     let form = rheo_dzog::surface_form::SurfaceForm {
         albedo,
         roughness: clamp01(input.roughness),
         metallic: clamp01(input.metallic),
         emission,
         form: input.material_form,
-        form_scale: spatial.form_scale,
-        spatial: SpatialFormStats {
-            band_energy: spatial.bands,
-            orientation_anisotropy: spatial.anisotropy,
-            edge_density: spatial.edge_density,
-            contrast: spatial.contrast,
-            periodicity_scale: spatial.periodicity_scale,
-            component_size_mean: spatial.component_size_mean,
-            relief: spatial.relief,
-            roughness: spatial.spatial_roughness,
-        },
+        form_scale,
+        spatial: measured_spatial,
         appearance,
         coverage: 1.0,
         confidence: 1.0,
@@ -23257,6 +23290,7 @@ mod architecture_closure_tests {
             generation: 0,
             closure: [0.12, 0.88, 1.0, 0.38],
             field_atlas: None,
+            spatial: None,
         };
         let a = compile_architecture_surface_form(&base).expect("trim form");
         let mut b_in = base;
@@ -23302,6 +23336,7 @@ mod surface_form_tests {
             generation: 0,
             closure: [0.12, 0.88, 1.0, 0.38],
             field_atlas: None,
+            spatial: None,
         }
     }
 
@@ -23318,6 +23353,32 @@ mod surface_form_tests {
         assert_eq!(ga.optics, gb.optics);
         assert_eq!(ga.seed, gb.seed);
         assert_eq!(ga.appearance, gb.appearance);
+    }
+
+    #[test]
+    fn architecture_surface_form_preserves_measured_spatial_form() {
+        use rheo_dzog::observed_world::SpatialFormStats;
+        let measured = SpatialFormStats {
+            band_energy: [0.13, 0.21, 0.30, 0.36],
+            orientation_anisotropy: 0.03,
+            edge_density: 0.024,
+            contrast: 0.098,
+            periodicity_scale: 0.62,
+            component_size_mean: 0.02,
+            relief: 0.25,
+            roughness: 0.44,
+        };
+        let mut input = arch(10, ARCH_FORM_WALL_PANEL);
+        let prior = architecture_surface_form(&input).expect("prior form");
+        input.spatial = Some(measured);
+        let form = architecture_surface_form(&input).expect("measured form");
+        assert_eq!(form.spatial, measured);
+        assert!(form.spatial != prior.spatial);
+        assert!((form.form_scale - measured.periodicity_scale).abs() < 1.0e-6);
+        assert_ne!(
+            architecture_form_key(&input),
+            architecture_form_key(&arch(10, ARCH_FORM_WALL_PANEL))
+        );
     }
 
     #[test]

@@ -1288,13 +1288,25 @@ instead of only a fixed pendant lamp. The field atlas samples on the
 world-projected plane frame at the physical swatch period; inferred carriers
 never claim a field tile or observed page, and the provenance gate precedes
 every observed atlas read.
+**Measured spatial form into inferred carriers.** Each region's measured
+floor/wall/ceiling spatial form statistics propagate from the observed material
+p-sets through `BiomeRegionDetail.support_spatial` and
+`RegionComplexNode.support_spatial` onto every inferred closure carrier
+(`ArchQuad.spatial`/`ArchTriangle.spatial`, selected by carrier role or feature
+support). Inferred architecture `SurfaceForm` rows consume the measured
+spatial basis and periodicity scale directly when present, and the renderer
+form key includes the spatial bits so two measured forms never alias; the named
+descriptor prior fills only unmeasured fields.
 **Template-free measured closure.** A region node carrying measured support
 radiance emits only its shell, portals, material/form assignment, measured
 ceiling light field and seed-driven feature/object carriers (re-labelled
 `InferredClosure`); fixed columns, ducts, racks, pipes, vents and pilasters are
-descriptor-template fallback for legacy seeds without measured support. This
-is the first cut of generic seed-driven continuation: one closure law serves
-every capture subspace, and measured worlds no longer receive hardcoded
+descriptor-template fallback for legacy seeds without measured support.
+Seed-feature-driven console banks, monitor stacks, banners and floor features
+remain active on measured nodes because their anchors, extents and materials
+come from the seed; with no such features no template machinery is fabricated.
+This is the first cut of generic seed-driven continuation: one closure law
+serves every capture subspace, and measured worlds no longer receive hardcoded
 corridor dressing.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots

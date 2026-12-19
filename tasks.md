@@ -1489,6 +1489,22 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `rheo-dzog` 564/564, `dzog-seed` 50/50, `x5_biome_place_gate` 7/7
     (`q2_console` 18/40, `wolf3d_f6` 12/69, `raptor_2d_f6` 4/17),
     `source_fidelity_gate` pass=True (`0.7368` Q2, `0.7174` Wolf).
+  - Progress (2026-12-18, measured spatial form into inferred SurfaceForm):
+    `BiomeRegionDetail.support_spatial` (additive serde field) is populated
+    from observed material appearances and flows to
+    `RegionComplexNode.support_spatial`, `ArchQuad.spatial`/`ArchTriangle.spatial`
+    (role/feature-support selected), `ArchitectureSurfaceInput.spatial`, and
+    rendered `SurfaceForm` rows. `architecture_surface_form` preserves measured
+    spatial basis + periodicity scale, and `ArchitectureFormKey` hashes spatial
+    bits. Tests: `measured_node_closure_keeps_seed_feature_driven_dressing`,
+    `architecture_surface_form_preserves_measured_spatial_form`, and
+    `support_spatial` assertion in `observed_world` biome round-trip. Doom II
+    x61 `doom2_x61_spatial` probe: 6 s clip
+    `out/1376_doom2_x61_spatialform_6s.mp4` + sheet
+    `out/1377_doom2_x61_spatialform_sheet.png`; walls now render measured
+    olive-green pixel-grid panels with console banks and ceiling light panels
+    (Rheo f120: coherent, no holes/z-fighting/ghosting/floating geometry,
+    "olive-drab and grey palette", seated console and glowing ceiling panels).
 - [ ] **X6.4c — Emissive/feature/object p-sets across domains.** Promote large
   structured bright residuals (ceiling light grids, wall strips, windows, 2D
   glow cards) into measured emissive/object records with deterministic budget
@@ -1496,6 +1512,15 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   ratio form classifier with measured multi-statistic form classification
   (band energies, orientation, periodicity, component scale). Observer
   masks/actor separation stay enforced; no HUD/page leakage.
+  - Progress (2026-12-18): raised tracked residual cap
+    `FEATURE_MAX_PER_SUPPORT` `6 -> 12` (materials stay interned under the
+    256-material budget); `x5_biome_place_gate` 7/7 with
+    `q2_console` 18/43, `wolf3d_f6` 12/72, `raptor_2d_f6` 4/17;
+    `rheo-dzog` 565/565, `rheo-dzog-render` 283/283, `dzog-seed` 50/50,
+    `dzog-play --lib` 174/175 (one pre-existing
+    `feature_object_carriers_enter_support_and_walk_geometry` failure). Remaining:
+    structured emissive/object p-set promotion and chronology/extents/portal
+    fidelity for the source-fidelity 0.85 target.
 - [ ] **X6.5 — Generic seed-driven inferred continuation.** Rewrite
   `inferred_surface_closure_on_plan` to emit shells, apertures, per-support
   materials/lighting and fixture placements strictly from seed invariants
@@ -1518,6 +1543,18 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     feature-driven bank/stack dressing is skipped on measured nodes; source
     green panel pattern/colour still differs from inferred light-grey tech
     panels (fidelity mismatch named by Rheo).
+  - Progress (2026-12-18, seed-feature dressing retained): measured nodes now
+    keep seed-feature-driven console banks, monitor stacks/screens, banners and
+    floor feature boxes (`emit_console_banks`, `emit_monitor_stacks`,
+    `emit_masonry_features`) while template pilasters/columns/ducts/pipes/vents
+    stay legacy-only; a measured node with no wall/floor features fabricates no
+    template machinery (asserted in
+    `measured_node_closure_keeps_seed_feature_driven_dressing`). Doom II
+    `spatial` probe shows console banks + monitor screens in the inferred
+    continuation with measured spatial forms (sheet
+    `out/1377_doom2_x61_spatialform_sheet.png`). Remaining: delete legacy
+    `panel_here`/stone-bay branches entirely for non-radiance seeds, plus
+    generic vent/lamp placement from measured features.
 - [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
   and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
   on held-out source statistics, no observed pixels on inferred geometry),

@@ -100,7 +100,7 @@ const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
 /// Tracked object/feature cap per support. Feature materials are interned
 /// via `intern_observed_material`, so richer object lists stay deduplicated.
-const FEATURE_MAX_PER_SUPPORT: usize = 6;
+const FEATURE_MAX_PER_SUPPORT: usize = 12;
 const FEATURE_COMPONENT_MIN_PIXELS: usize = 6;
 const FEATURE_TRACK_CANDIDATES_PER_FRAME: usize = 8;
 const FEATURE_TRACK_MAX_GAP: usize = 2;

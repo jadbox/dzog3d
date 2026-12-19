@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::observed_world::{MeasuredRadiance, ObjectAttachment, TemporalMode};
+use crate::observed_world::{MeasuredRadiance, ObjectAttachment, SpatialFormStats, TemporalMode};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Seed container magic.
@@ -536,9 +536,17 @@ pub struct BiomeRegionDetail {
     /// (order matches `support_materials`). Absent on legacy records.
     #[serde(default, skip_serializing_if = "support_radiance_absent")]
     pub support_radiance: [Option<MeasuredRadiance>; 3],
+    /// Measured spatial form statistics for floor/wall/ceiling support
+    /// materials (order matches `support_materials`). Absent on legacy records.
+    #[serde(default, skip_serializing_if = "support_spatial_absent")]
+    pub support_spatial: [Option<SpatialFormStats>; 3],
 }
 
 fn support_radiance_absent(value: &[Option<MeasuredRadiance>; 3]) -> bool {
+    value.iter().all(Option::is_none)
+}
+
+fn support_spatial_absent(value: &[Option<SpatialFormStats>; 3]) -> bool {
     value.iter().all(Option::is_none)
 }
 
@@ -546,6 +554,9 @@ impl BiomeRegionDetail {
     pub fn validate(&self, materials: usize) -> Result<(), String> {
         for radiance in self.support_radiance.iter().flatten() {
             radiance.validate()?;
+        }
+        for spatial in self.support_spatial.iter().flatten() {
+            spatial.validate()?;
         }
         if [
             self.openness,
@@ -1069,6 +1080,10 @@ impl SeedBiome {
             } else {
                 [0.0, 0.0, 1.0]
             };
+            let world_support_materials = match support {
+                Some(s) => s.support_materials,
+                None => [region.materials[2], region.materials[0], region.materials[3]],
+            };
             let support_materials = match support {
                 Some(s) => [
                     map_mat(s.support_materials[0])?,
@@ -1077,6 +1092,18 @@ impl SeedBiome {
                 ],
                 None => [materials[2], materials[0], materials[3]],
             };
+            let world_material_spatial = |world_index: u16| -> Option<SpatialFormStats> {
+                world
+                    .materials
+                    .get(world_index as usize)
+                    .and_then(|material| material.appearance.as_ref())
+                    .map(|appearance| appearance.spatial_form)
+            };
+            let support_spatial = [
+                world_material_spatial(world_support_materials[0]),
+                world_material_spatial(world_support_materials[1]),
+                world_material_spatial(world_support_materials[2]),
+            ];
             let mut total_feature_weight = 0.0f32;
             let mut weighted_emission = 0.0f32;
             let mut features_by_support = [0u32; 3];
@@ -1136,6 +1163,7 @@ impl SeedBiome {
                     .map(|s| s.provenance)
                     .unwrap_or_else(crate::observed_world::observed_evidence_provenance),
                 support_radiance,
+                support_spatial,
             };
             regions.push(BiomeRegion {
                 id: index as u16,
