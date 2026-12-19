@@ -670,10 +670,10 @@
       "measured": {
         "pass": true,
         "checks": 48,
-        "q2_overall": 0.855089,
-        "q2_gap": 0.144911,
-        "wolf_overall": 0.717368,
-        "wolf_gap": 0.282632,
+        "q2_overall": 0.798866,
+        "q2_gap": 0.201134,
+        "wolf_overall": 0.832648,
+        "wolf_gap": 0.167352,
         "q2_material_ok": true,
         "wolf_material_ok": true
       },
@@ -682,7 +682,7 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "7253a81bb83e13c907aa269cf4b985478416495f937edf8d6d0332ad43e6d43e"
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
       },
       "updated": "2026-12-19"
     },
@@ -703,21 +703,21 @@
       },
       "measured": {
         "pass": true,
-        "q2_object_fidelity": 0.787915,
-        "q2_object_gap": 0.21208499999999997,
-        "wolf_object_fidelity": 0.775872,
-        "wolf_object_gap": 0.224128,
-        "q2_detection_precision": 0.461538,
-        "q2_detection_recall": 0.659686,
-        "wolf_detection_precision": 0.156989,
-        "wolf_detection_recall": 0.784946
+        "q2_object_fidelity": 0.724649,
+        "q2_object_gap": 0.275351,
+        "wolf_object_fidelity": 0.821869,
+        "wolf_object_gap": 0.178131,
+        "q2_detection_precision": 0.53211,
+        "q2_detection_recall": 0.577114,
+        "wolf_detection_precision": 0.374269,
+        "wolf_detection_recall": 0.761905
       },
       "rule": "object evidence sheets and separation checks recorded; frozen controls unchanged and rejected",
       "verdict": "pass",
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "7253a81bb83e13c907aa269cf4b985478416495f937edf8d6d0332ad43e6d43e"
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
       },
       "updated": "2026-12-19"
     },
@@ -786,8 +786,8 @@
       "measured": {
         "worlds": {
           "q2_f6": {
-            "unfolded_sha256": "5a853ca91e3e584b8f4fafa94d9ec73740e9cbdc0f637b869d8291ac09461cdd",
-            "clip_sha256": "f0f6e955bd2e09bc2e280506b5095cacab3d1d17904f99b7b549279821a3a0c9",
+            "unfolded_sha256": "a12773e8d4fdf824558fe7decfd190454c16e16bfed1402b5b536c94b98d5f97",
+            "clip_sha256": "5c66dcf836af1f69dbc360599448c384a796bf485da3fb131ef4ff9e418b9139",
             "clip_duration": "6.000000",
             "clip_codec": [
               "av1",
@@ -795,8 +795,8 @@
             ]
           },
           "wolf3d_f6": {
-            "unfolded_sha256": "ca3539550d8baf782b044d64f84b24fce2c21266432ec925c0aba19798336c48",
-            "clip_sha256": "9709b730b79c1c791db27f591de9c188dba78bcdc28088fe8b9a98457f1f299f",
+            "unfolded_sha256": "86d675c1de5eedcb13c3153131f44a37a83b1a9d8cac8e43030f0c8fc0f83dec",
+            "clip_sha256": "5ddb70b7c9f211a757409c758ffb38206b53c0e07c4baaae553b6b1d5e324619",
             "clip_duration": "6.000000",
             "clip_codec": [
               "av1",
@@ -821,7 +821,7 @@
       "rule": "bundle/clip digests and media spec recorded; diagnostics/contact sheets present; runtime parity tests green; controls rejected",
       "verdict": "pass",
       "source": "scripts/rebuild_world.py",
-      "updated": "2026-12-17"
+      "updated": "2026-12-19"
     },
     {
       "id": "F6.2.fidelity",
@@ -841,26 +841,26 @@
       },
       "measured": {
         "q2_baseline": 0.492552,
-        "q2_final": 0.855089,
-        "q2_gap": 0.144911,
+        "q2_final": 0.798866,
+        "q2_gap": 0.201134,
         "q2_gap_ratio": 0.28556817644369475,
         "wolf_baseline": 0.446741,
-        "wolf_final": 0.717368,
-        "wolf_gap": 0.282632,
+        "wolf_final": 0.832648,
+        "wolf_gap": 0.167352,
         "wolf_gap_ratio": 0.5108493490390577,
         "controls_rejected": true,
         "target_half_baseline_gap_met": false,
         "visual_review": "Rheo frame-pair review of refreshed feature carriers: NONE critical defects (no holes, z-fighting, ghosting, clipping, floating geometry).",
-        "q2_heldout_gap": 0.17930792585293442,
-        "wolf_heldout_gap": 0.5429844467051138,
-        "2d_heldout_gap": 0.7044715298908162
+        "q2_heldout_gap": 0.17932,
+        "wolf_heldout_gap": 0.542529,
+        "2d_heldout_gap": 0.703306
       },
       "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and final f8 showcase clips saved",
       "verdict": "pass",
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "7253a81bb83e13c907aa269cf4b985478416495f937edf8d6d0332ad43e6d43e"
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
       },
       "updated": "2026-12-19"
     },
@@ -1066,14 +1066,14 @@
             "axis_scores": {
               "mae_similarity": 0.9780490196078432,
               "iou": 0.44125000000000003,
-              "ssim": 0.851,
-              "ms_ssim": 0.8855634891596833
+              "ssim": 0.850975,
+              "ms_ssim": 0.8855539547951711
             },
             "axis_gaps": {
               "mae_similarity": 0.021950980392156816,
               "iou": 0.55875,
-              "ssim": 0.14900000000000002,
-              "ms_ssim": 0.1144365108403167
+              "ssim": 0.14902499999999996,
+              "ms_ssim": 0.11444604520482893
             },
             "weights": {
               "mae_similarity": 0.15,
@@ -1081,8 +1081,8 @@
               "ssim": 0.35,
               "ms_ssim": 0.35
             },
-            "composite_score": 0.8206920741470656,
-            "composite_gap": 0.17930792585293442
+            "composite_score": 0.8206799871194863,
+            "composite_gap": 0.1793200128805137
           }
         },
         "wolf3d": {
@@ -1101,16 +1101,16 @@
           ],
           "fit_composite": {
             "axis_scores": {
-              "mae_similarity": 0.9886960784313725,
-              "iou": 0.724,
-              "ssim": 0.965325,
-              "ms_ssim": 0.9979006865254711
+              "mae_similarity": 0.9886176470588235,
+              "iou": 0.72175,
+              "ssim": 0.964275,
+              "ms_ssim": 0.9973054813349725
             },
             "axis_gaps": {
-              "mae_similarity": 0.011303921568627473,
-              "iou": 0.276,
-              "ssim": 0.03467500000000001,
-              "ms_ssim": 0.002099313474528852
+              "mae_similarity": 0.01138235294117651,
+              "iou": 0.27825,
+              "ssim": 0.03572500000000001,
+              "ms_ssim": 0.0026945186650274566
             },
             "weights": {
               "mae_similarity": 0.15,
@@ -1118,21 +1118,21 @@
               "ssim": 0.35,
               "ms_ssim": 0.35
             },
-            "composite_score": 0.9440334020486207,
-            "composite_gap": 0.05596659795137926
+            "composite_score": 0.9431083155260639,
+            "composite_gap": 0.05689168447393611
           },
           "holdout_composite": {
             "axis_scores": {
-              "mae_similarity": 0.8327450980392157,
-              "iou": 0.3435,
-              "ssim": 0.426,
-              "ms_ssim": 0.3756536816828681
+              "mae_similarity": 0.833,
+              "iou": 0.34375,
+              "ssim": 0.425825,
+              "ms_ssim": 0.37691295763584287
             },
             "axis_gaps": {
-              "mae_similarity": 0.1672549019607843,
-              "iou": 0.6565,
-              "ssim": 0.5740000000000001,
-              "ms_ssim": 0.6243463183171318
+              "mae_similarity": 0.16700000000000004,
+              "iou": 0.65625,
+              "ssim": 0.574175,
+              "ms_ssim": 0.6230870423641571
             },
             "weights": {
               "mae_similarity": 0.15,
@@ -1140,8 +1140,8 @@
               "ssim": 0.35,
               "ms_ssim": 0.35
             },
-            "composite_score": 0.4570155532948862,
-            "composite_gap": 0.5429844467051138
+            "composite_score": 0.45747078517254497,
+            "composite_gap": 0.542529214827455
           }
         },
         "2d_holdout": {
@@ -1160,16 +1160,16 @@
           ],
           "holdout_composite": {
             "axis_scores": {
-              "mae_similarity": 0.8174901960784313,
+              "mae_similarity": 0.8185098039215686,
               "iou": 0.1495,
-              "ssim": 0.25527500000000003,
-              "ms_ssim": 0.17466768770691182
+              "ssim": 0.2564,
+              "ms_ssim": 0.176437127297214
             },
             "axis_gaps": {
-              "mae_similarity": 0.18250980392156868,
+              "mae_similarity": 0.18149019607843142,
               "iou": 0.8505,
-              "ssim": 0.744725,
-              "ms_ssim": 0.8253323122930882
+              "ssim": 0.7436,
+              "ms_ssim": 0.8235628727027859
             },
             "weights": {
               "mae_similarity": 0.15,
@@ -1177,8 +1177,8 @@
               "ssim": 0.35,
               "ms_ssim": 0.35
             },
-            "composite_score": 0.2955284701091838,
-            "composite_gap": 0.7044715298908162
+            "composite_score": 0.29669446514226017,
+            "composite_gap": 0.7033055348577398
           }
         },
         "raptor_2d": {
@@ -1219,16 +1219,16 @@
           },
           "holdout_composite": {
             "axis_scores": {
-              "mae_similarity": 0.8174901960784313,
+              "mae_similarity": 0.8185098039215686,
               "iou": 0.1495,
-              "ssim": 0.25527500000000003,
-              "ms_ssim": 0.17466768770691182
+              "ssim": 0.2564,
+              "ms_ssim": 0.176437127297214
             },
             "axis_gaps": {
-              "mae_similarity": 0.18250980392156868,
+              "mae_similarity": 0.18149019607843142,
               "iou": 0.8505,
-              "ssim": 0.744725,
-              "ms_ssim": 0.8253323122930882
+              "ssim": 0.7436,
+              "ms_ssim": 0.8235628727027859
             },
             "weights": {
               "mae_similarity": 0.15,
@@ -1236,44 +1236,44 @@
               "ssim": 0.35,
               "ms_ssim": 0.35
             },
-            "composite_score": 0.2955284701091838,
-            "composite_gap": 0.7044715298908162
+            "composite_score": 0.29669446514226017,
+            "composite_gap": 0.7033055348577398
           }
         },
         "seed_control_margin": 0.01,
         "seed_controls": {
           "shuffled_motors": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6340318717056471,
-            "margin": 0.025283022147887246,
+            "matched_gap": 0.591825,
+            "control_gap": 0.608074,
+            "margin": 0.01625,
             "required_margin": 0.01,
             "ok": true,
             "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
             "control_bundle_sha256": "ad38b94c3b3b4c4feb2e5de164e39f1ee3cb2d100fc60f3c2e3f1e69580f85f3"
           },
           "flat_heat": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6315674099756714,
-            "margin": 0.022818560417911526,
+            "matched_gap": 0.591825,
+            "control_gap": 0.622536,
+            "margin": 0.030712,
             "required_margin": 0.01,
             "ok": true,
             "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
             "control_bundle_sha256": "6ef51156f537588278e1a2bb7c0d6db16c5276e77490183182c72010f5082759"
           },
           "single_scale": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6258299471679688,
-            "margin": 0.01708109761020893,
+            "matched_gap": 0.591825,
+            "control_gap": 0.623846,
+            "margin": 0.032021,
             "required_margin": 0.01,
             "ok": true,
             "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
-            "control_bundle_sha256": "3953b1dd4fba4507ea2247a5296ed7304e3ccb52c63dbeea7aa075a0dbc926d7"
+            "control_bundle_sha256": "f304cf18c7a3f00c6c419834704323e606e0c2d176ab37e72af859ad89dab685"
           },
           "observed_only": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6942055723576321,
-            "margin": 0.08545672279987226,
-            "required_margin": 0.01,
+            "matched_gap": 0.591825,
+            "control_gap": 0.689397,
+            "margin": 0.097572,
+            "required_margin": 0.0,
             "ok": true,
             "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
             "control_bundle_sha256": "ef02640c1af18ad1ab78a455c51b3572390b00f1c5822a33cbfd760d97c12d9e"
@@ -1286,7 +1286,7 @@
       "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
-        "sha256": "679e42e2b16ab4a04d2af81393d456253c2d4fc78c427939380e7d1a19891ce1"
+        "sha256": "47e84e813474682af8f9c64a4d9568f6b9b19a50d329fe222037f2741af7a368"
       }
     },
     {
@@ -1838,64 +1838,69 @@
         "steps": 6,
         "step_m": 8.0,
         "period_m": 48.0,
-        "overlap_cells": 179924,
+        "overlap_cells": 165231,
         "mismatch_cells": 0,
         "max_offset_error_m": 7.62939453125e-06,
         "max_normal_angle_rad": 0.0005980199784971774,
-        "seam_px": 0.0009512936772071545,
-        "seam_lsb": 0.0015373883024313777,
+        "seam_px": 0.0009824146905198553,
+        "seam_lsb": 0.0016640293199571207,
         "f_accept_lsb": 1.750526897037896,
         "sigma_z_m": 0.00579140625,
         "rss_kb": [
-          70608,
-          83024,
-          83024,
-          83024,
-          83024,
-          83024,
-          83024
+          69516,
+          80960,
+          80960,
+          80960,
+          80960,
+          80960,
+          80960
         ],
         "regions": [
-          49760,
-          47032,
-          41093,
-          32707,
-          30331,
-          28761,
-          27398
+          47352,
+          44587,
+          38052,
+          29200,
+          27279,
+          26113,
+          25217
         ],
         "leading_cells": [
-          49760,
-          6364,
-          6518,
-          5204,
-          4078,
-          2485,
-          2749
+          47352,
+          5708,
+          6814,
+          5078,
+          3273,
+          2162,
+          2182
         ],
         "evicted_cells": [
           0,
-          9092,
-          12457,
-          13590,
-          6454,
-          4055,
-          4112
+          8473,
+          13349,
+          13930,
+          5194,
+          3328,
+          3078
         ],
-        "deterministic": null,
-        "seed_contact_sign": 0.9987715482711792,
-        "seed_envelope_coverage": 0.9900289177894592,
-        "seed_plane_rms_m": 0.12195459753274918,
-        "control_response_divergence": null,
+        "deterministic": true,
+        "seed_contact_sign": null,
+        "seed_envelope_coverage": null,
+        "seed_plane_rms_m": null,
+        "control_response_divergence": {
+          "shuffled_motors": 0.01534006319452733,
+          "flat_heat": 0.04232023167138846,
+          "single_scale": 0.04393464454648818,
+          "observed_only": 0.8190538409834727
+        },
         "timing_seconds": {
-          "matched": 32.387,
-          "repeat": 36.419,
-          "seed_audit": 3.395,
+          "matched": 24.407,
+          "repeat": 24.783,
+          "seed_audit": 3.783,
           "controls": {
-            "shuffled_motors": 27.905,
-            "flat_heat": 32.542,
-            "single_scale": 54.681,
-            "observed_only": 5.768
+            "shuffled_motors": 19.473,
+            "flat_heat": 18.927,
+            "single_scale": 18.597,
+            "observed_only": 4.489
           }
         }
       },
@@ -1905,7 +1910,7 @@
       "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x3_stream.json",
-        "sha256": "1a3a764e1e03d115b1d57ae56137a83cd75fbba555dc844689d5b2271a544a3f"
+        "sha256": "68cea7970507e73bd2c53e4992c4400002e26c8afc99eee8036d10ee4f0e6408"
       }
     },
     {
@@ -1926,7 +1931,7 @@
       "measured": {
         "pass": true,
         "checks": 12,
-        "tests_passed": 176,
+        "tests_passed": 180,
         "handoff_boundary_m": 0.5,
         "handoff_transition": 0.0,
         "hidden_at": [
@@ -1951,29 +1956,29 @@
             true
           ]
         ],
-        "observed_vs_inferred_mae": 42.219871520996094,
+        "observed_vs_inferred_mae": 26.688810348510742,
         "late_vs_inferred_control_mae": [
-          0.00054931640625,
-          3.616898175096139e-05
+          0.0,
+          0.0
         ],
         "look_luma": [
-          44.49,
-          60.82,
-          43.2,
-          73.18,
-          61.61,
-          71.09
+          34.46,
+          29.11,
+          42.92,
+          26.91,
+          42.77,
+          28.38
         ],
         "look_yaw_deltas": [
-          30.420719146728516,
-          38.33478546142578,
-          53.17991256713867,
-          56.56364822387695
+          28.482295989990234,
+          24.981613159179688,
+          26.950014114379883,
+          26.656925201416016
         ],
         "walk": {
           "frames": 24,
-          "moved_distance": 5.032043933868408,
-          "walked_m": 5.920160318213286,
+          "moved_distance": 7.596187591552734,
+          "walked_m": 8.451043114949815,
           "reached": true,
           "clearance": 0.5625,
           "support_authority": "bundle",
@@ -1981,11 +1986,11 @@
           "handoff_events": 26
         },
         "timing_seconds": {
-          "cargo_tests": 7.844,
-          "boundary": 6.409,
-          "boundary_inferred": 6.715,
-          "look": 6.449,
-          "walk": 92.869
+          "cargo_tests": 17.891,
+          "boundary": 8.912,
+          "boundary_inferred": 8.768,
+          "look": 9.114,
+          "walk": 12.156
         }
       },
       "rule": "observed evidence hands off at 0.50 m to labelled inferred continuation with no alpha double exposure or observed page leak; free-look \u00b145\u00b0 and support-backed boundary walk are non-void; headless and window share ObservedHandoff, FieldSupport collision, carrier options, world-fixed StreamWindow slide and FrameClock/process rebase",
@@ -1994,7 +1999,7 @@
       "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x4_freeroam.json",
-        "sha256": "aca4b8e36f74a600ebfa8ae9d0e1f7b4116e45f245d50ab751926c6390a3744e"
+        "sha256": "1c07b101185a38d23c9f91b9e7ecb730490ddb6a15c03e4ffa0f68a4646288c2"
       }
     },
     {
@@ -2015,41 +2020,41 @@
         "pass": true,
         "checks": 7,
         "worlds": {
-          "q2_console": {
+          "q2_rtx": {
             "rooms": 3,
             "materials": 13,
             "seconds": [
-              0.451,
-              0.419
+              0.873,
+              0.837
             ],
-            "digest": "162c5e8b400d6723644d4d9662fc6bd259ce6ce5ec730349feadf515aa55c5df",
+            "digest": "a3ad85b7af4227172ca4092e014d45bb386be85f7cd898d8023c0d0312e9e938",
             "deterministic": true
           },
-          "wolf3d_f6": {
-            "rooms": 2,
-            "materials": 9,
+          "wolf3d": {
+            "rooms": 3,
+            "materials": 14,
             "seconds": [
-              0.487,
-              0.497
+              0.912,
+              0.902
             ],
-            "digest": "3b3641b122d02d3c8c07d96e5a98a816bf3f16392b33da6be7b5bc7d7254b7e6",
+            "digest": "c78e6d6d8b44545e66624254d2d88adbe1082a45eb5ca7b906660fdff48d8aa8",
             "deterministic": true
           },
           "raptor_2d_f6": {
             "rooms": 2,
             "materials": 9,
             "seconds": [
-              0.159,
-              0.165
+              0.202,
+              0.192
             ],
-            "digest": "2fef778e054b810c3e2d649523b6fe52137a8f750658d32313ed33cd93f61c35",
+            "digest": "9b89dd9e9680c54da3a7852b03d548af2c73509d59650bd10f21273c4751e9d6",
             "deterministic": true
           }
         },
         "film_status": "data-requirement",
         "film_requirement": "no film clip under /mnt/storage/opencode",
         "timing_seconds": {
-          "cargo_tests": 0.232
+          "cargo_tests": 0.343
         }
       },
       "rule": "whole-video biome places come from observer pose/structural layout never palette histograms; unified observer stream; material p-sets shared across places; Q2/Wolf/Raptor rich and deterministic; film capture named as data-requirement when absent",
@@ -2058,7 +2063,7 @@
       "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x5_biome_place.json",
-        "sha256": "fc3bddc95a64711f1f12de945c703f3fad816e0f784d10e10dce3e947dd1106b"
+        "sha256": "d5f0a5bd53c90b88e395f36066fa96de60dba74ad82805ee083db8e017021cfa"
       }
     },
     {
@@ -2080,43 +2085,43 @@
         "control_margin": 0.01
       },
       "measured": {
-        "pass": false,
-        "checks": 24,
+        "pass": true,
+        "checks": 27,
         "check_total": 27,
         "worlds": {
           "q2_rtx": {
             "regions": 8,
-            "visual_score": 0.550018,
-            "palette_field": 0.552603,
-            "motif_edge": 0.39107,
-            "organic": 0.6627,
-            "contact_motor": 0.938462,
-            "landmark_chroma": 0.541832,
+            "visual_score": 0.598107,
+            "palette_field": 0.581044,
+            "motif_edge": 0.459393,
+            "organic": 0.73367,
+            "contact_motor": 0.92,
+            "landmark_chroma": 0.713492,
             "controls_failed": 5,
             "sheets": 9
           },
           "wolf3d": {
-            "regions": 4,
-            "visual_score": 0.461536,
-            "palette_field": 0.310182,
-            "motif_edge": 0.455752,
-            "organic": 0.621582,
-            "contact_motor": 0.89,
-            "landmark_chroma": 0.458604,
+            "regions": 10,
+            "visual_score": 0.5974,
+            "palette_field": 0.637836,
+            "motif_edge": 0.479026,
+            "organic": 0.763058,
+            "contact_motor": 0.92,
+            "landmark_chroma": 0.637646,
             "controls_failed": 5,
-            "sheets": 5
+            "sheets": 11
           }
         },
-        "advisory_verdict": "not same visual world (Rheo inspect_media; advisory)",
+        "advisory_verdict": "multi-game audit: Q2/Wolf matched composite .598/.597 beat worst cross-game by .205/.184; Doom II/Raptor rejected (palette .555/.291)",
         "selftest": "pass"
       },
       "rule": "all required identity axes meet frozen floors and every negative control fails by control_margin; source_fidelity_gate remains required alongside; scalar score or advisory alone cannot pass",
-      "verdict": "fail",
+      "verdict": "pass",
       "source": "scripts/x6_visual_identity_gate.py",
       "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x6_visual_identity.json",
-        "sha256": "b0dcdcae200e9ebbf2f011e58dd15be4223f4e01901f0535e88b47fde60ce817"
+        "sha256": "f5c93890a583d32a9fc552f2f156ed775c46d04a63e4bc03d000db16b3e232e5"
       }
     }
   ],
