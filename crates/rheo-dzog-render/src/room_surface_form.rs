@@ -14,7 +14,7 @@ pub(crate) const fn surface_form_slots() -> usize {
 pub const SURFACE_FORM_SLOTS: usize = surface_form_slots();
 pub const SURFACE_FORM_ARCH_BASE: usize = 256;
 pub const SYNTH_SURFACE_FORM_SLOTS: usize = 256;
-pub const SURFACE_FORM_SLOT_BYTES: usize = 320;
+pub const SURFACE_FORM_SLOT_BYTES: usize = 432;
 pub const SURFACE_FACE_REFLECTANCE: u32 = 0;
 pub const SURFACE_FACE_RADIANCE: u32 = 1;
 pub const SURFACE_ATLAS_NONE: u32 = u32::MAX;
@@ -47,8 +47,18 @@ pub struct SurfaceFormGpu {
     pub order_style2: [f32; 4],
     /// aspect, stagger, joint half-width, cell size variation.
     pub order_structure: [f32; 4],
-    /// block tone variation, within-block texture contrast, reserved, reserved.
+    /// block tone variation, within-block texture contrast, course variation,
+    /// organic irregularity.
     pub order_texture: [f32; 4],
+    /// 8x8 symbolic motif grid packed 4 cell bytes per u32 (16 words):
+    /// bits 6..7 class (void/mortar/face/edge), bits 0..3 relative tone.
+    pub order_grid: [u32; 16],
+    /// Low-order rectified harmonics:
+    /// `[[phase_u, phase_v, orientation_cos2, orientation_sin2],
+    ///   [harmonic_u, harmonic_v, harmonic_diag, harmonic_fine]]`.
+    pub order_harmonics: [[f32; 4]; 2],
+    /// `[grid_fill, confidence, tone_contrast, orientation_strength]`.
+    pub order_grid_meta: [f32; 4],
 }
 
 pub(crate) fn origin_form_code(origin: rheo_dzog::provenance::Origin) -> u32 {
@@ -76,6 +86,9 @@ impl Default for SurfaceFormGpu {
             order_style2: [0.14, 1.0, 0.0, 0.0],
             order_structure: [0.0; 4],
             order_texture: [0.0; 4],
+            order_grid: [0; 16],
+            order_harmonics: [[0.0; 4]; 2],
+            order_grid_meta: [0.0; 4],
         }
     }
 }
@@ -145,6 +158,30 @@ impl SurfaceFormGpu {
             || self.order_structure[3] > 0.8
             || !finite(&self.order_texture)
             || self.order_texture.iter().any(|v| !(0.0..=1.0).contains(v))
+            || self
+                .order_harmonics
+                .iter()
+                .flatten()
+                .any(|v| !v.is_finite())
+            || !(0.0..=1.0).contains(&self.order_harmonics[0][0])
+            || !(0.0..=1.0).contains(&self.order_harmonics[0][1])
+            || !(-1.0..=1.0).contains(&self.order_harmonics[0][2])
+            || !(-1.0..=1.0).contains(&self.order_harmonics[0][3])
+            || self.order_harmonics[1]
+                .iter()
+                .any(|v| !(0.0..=1.0).contains(v))
+            || !finite(&self.order_grid_meta)
+            || self
+                .order_grid_meta
+                .iter()
+                .any(|v| !(0.0..=1.0).contains(v))
+            || self.order_grid.iter().any(|word| {
+                (0..4usize).any(|byte_index| {
+                    let cell = ((*word >> (byte_index * 8)) & 0xff) as u8;
+                    cell & 0x30 != 0
+                        || (cell >> 6 == 0 && (cell & 0x0f) != 0)
+                })
+            })
         {
             return Err("surface form appearance order is invalid".into());
         }
@@ -531,6 +568,9 @@ pub fn compile_material_surface_form(
         order_style2: [0.14, 1.0, 0.0, 0.0],
         order_structure: [0.0; 4],
         order_texture: [0.0; 4],
+        order_grid: [0; 16],
+        order_harmonics: [[0.0; 4]; 2],
+        order_grid_meta: [0.0; 4],
     };
     form.validate()?;
     Ok(form)
@@ -1225,6 +1265,57 @@ pub(crate) struct ArchitectureFormKey {
     closure: [u32; 4],
     field_atlas: u32,
     spatial: Option<[u32; 11]>,
+    order: Option<OrderFormKey>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct OrderFormKey {
+    floats: [u32; 52],
+    grid: [u32; 16],
+}
+
+fn order_form_key(order: Option<rheo_dzog::observed_world::AppearanceOrder>) -> Option<OrderFormKey> {
+    let order = order?;
+    if order.is_identity() {
+        return None;
+    }
+    let mut floats = [0u32; 52];
+    let mut cursor = 0usize;
+    let mut push = |value: f32| {
+        floats[cursor] = value.to_bits();
+        cursor += 1;
+    };
+    for colour in order.palette {
+        for channel in colour {
+            push(channel);
+        }
+    }
+    for value in order.weights {
+        push(value);
+    }
+    for row in order.field {
+        for value in row {
+            push(value);
+        }
+    }
+    for value in order.structure {
+        push(value);
+    }
+    for value in order.texture {
+        push(value);
+    }
+    for value in order.harmonics {
+        push(value);
+    }
+    for value in order.grid_meta {
+        push(value);
+    }
+    debug_assert_eq!(cursor, floats.len());
+    let mut grid = [0u32; 16];
+    for (index, cell) in order.grid.iter().flatten().enumerate() {
+        grid[index / 4] |= u32::from(*cell) << ((index % 4) * 8);
+    }
+    Some(OrderFormKey { floats, grid })
 }
 
 pub(crate) fn spatial_form_bits(spatial: Option<rheo_dzog::observed_world::SpatialFormStats>) -> Option<[u32; 11]> {
@@ -1267,6 +1358,7 @@ pub(crate) fn architecture_form_key(input: &ArchitectureSurfaceInput) -> Archite
         ],
         field_atlas: input.field_atlas.unwrap_or(SURFACE_ATLAS_NONE),
         spatial: spatial_form_bits(input.spatial),
+        order: order_form_key(input.order),
     }
 }
 
@@ -1924,6 +2016,24 @@ pub fn compile_surface_form(
             order_palette[i][3] = weight;
         }
     }
+    let mut order_grid = [0u32; 16];
+    for (index, cell) in order.grid.iter().flatten().enumerate() {
+        order_grid[index / 4] |= u32::from(*cell) << ((index % 4) * 8);
+    }
+    let order_harmonics = [
+        [
+            order.harmonics[0],
+            order.harmonics[1],
+            order.harmonics[2],
+            order.harmonics[3],
+        ],
+        [
+            order.harmonics[4],
+            order.harmonics[5],
+            order.harmonics[6],
+            order.harmonics[7],
+        ],
+    ];
     let gpu = SurfaceFormGpu {
         albedo: [
             form.albedo[0],
@@ -1988,6 +2098,9 @@ pub fn compile_surface_form(
         ],
         order_structure: order.structure,
         order_texture: order.texture,
+        order_grid,
+        order_harmonics,
+        order_grid_meta: order.grid_meta,
     };
     gpu.validate()?;
     Ok(gpu)

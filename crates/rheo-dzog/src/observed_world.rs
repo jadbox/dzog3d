@@ -137,13 +137,50 @@ impl SpatialFormStats {
     }
 }
 
-/// Compact measured appearance order over a support region (X6.7a).
+/// Symbolic motif cell classes stored in the 8x8 rectified order grid.
+pub const APPEARANCE_ORDER_GRID_SIDE: usize = 8;
+pub const APPEARANCE_ORDER_CLASS_VOID: u8 = 0;
+pub const APPEARANCE_ORDER_CLASS_MORTAR: u8 = 1;
+pub const APPEARANCE_ORDER_CLASS_FACE: u8 = 2;
+pub const APPEARANCE_ORDER_CLASS_EDGE: u8 = 3;
+
+/// Pack a symbolic motif class (bits 6..7) and relative tone (bits 0..3) into
+/// one order-grid cell; bits 4..5 stay reserved zero.
+pub fn appearance_order_grid_cell(class: u8, tone: u8) -> u8 {
+    (class.min(3) << 6) | (tone.min(15) & 0x0f)
+}
+
+/// Symbolic class of one packed order-grid cell.
+pub fn appearance_order_grid_class(cell: u8) -> u8 {
+    cell >> 6
+}
+
+/// Relative tone (0..15) of one packed order-grid cell.
+pub fn appearance_order_grid_tone(cell: u8) -> u8 {
+    cell & 0x0f
+}
+
+fn appearance_order_harmonics_identity(value: &[f32; 8]) -> bool {
+    value.iter().all(|v| v.abs() <= 1.0e-6)
+}
+
+fn appearance_order_grid_identity(value: &[[u8; 8]; 8]) -> bool {
+    value.iter().flatten().all(|cell| *cell == 0)
+}
+
+fn appearance_order_grid_meta_identity(value: &[f32; 4]) -> bool {
+    value.iter().all(|v| v.abs() <= 1.0e-6)
+}
+
+/// Compact measured appearance order over a support region (X6.7a/X6.7h).
 ///
 /// This is a field/order invariant, not a source page: four deterministic
-/// colour clusters (absolute de-lit reflectance albedo + area share), plus a
-/// 4x4 relative-luminance field measured over the support band. Inferred
-/// carriers synthesize their pattern from this order; no observed page or
-/// tile is sampled. `weights` all zero marks an unmeasured/identity order.
+/// colour clusters (absolute de-lit reflectance albedo + area share), a 4x4
+/// relative-luminance field over the support band, and (where pose/depth
+/// exists) a compact rectified 8x8 symbolic motif grid plus low-order
+/// harmonic basis. Inferred carriers synthesize their pattern from this order;
+/// no observed page, tile or source pixel is sampled. `weights` all zero marks
+/// an unmeasured/identity order.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AppearanceOrder {
     /// Absolute reflectance palette colours (same normalization as albedo).
@@ -162,6 +199,24 @@ pub struct AppearanceOrder {
     /// variation, organic contour/edge irregularity]`.
     #[serde(default)]
     pub texture: [f32; 4],
+    /// Low-order rectified motif harmonic basis:
+    /// `[phase_u, phase_v, orientation_cos2, orientation_sin2,
+    ///   harmonic_u, harmonic_v, harmonic_diag, harmonic_fine]`.
+    /// All zero when no rectified support frame was measured.
+    #[serde(
+        default,
+        skip_serializing_if = "appearance_order_harmonics_identity"
+    )]
+    pub harmonics: [f32; 8],
+    /// Compact 8x8 rectified symbolic motif grid. Each cell packs class in
+    /// bits 6..7 (void/mortar/face/edge) and relative tone in bits 0..3;
+    /// bits 4..5 are reserved zero. Symbolic order only, never source pixels.
+    #[serde(default, skip_serializing_if = "appearance_order_grid_identity")]
+    pub grid: [[u8; 8]; 8],
+    /// Rectified motif grid metadata:
+    /// `[fill, confidence, tone_contrast, orientation_strength]`.
+    #[serde(default, skip_serializing_if = "appearance_order_grid_meta_identity")]
+    pub grid_meta: [f32; 4],
 }
 
 impl Default for AppearanceOrder {
@@ -172,6 +227,9 @@ impl Default for AppearanceOrder {
             field: [[1.0; 4]; 4],
             structure: [0.0; 4],
             texture: [0.0; 4],
+            harmonics: [0.0; 8],
+            grid: [[0; 8]; 8],
+            grid_meta: [0.0; 4],
         }
     }
 }
@@ -186,6 +244,23 @@ impl AppearanceOrder {
                 .all(|value| (*value - 1.0).abs() <= 1.0e-4)
             && self.structure.iter().all(|value| value.abs() <= 1.0e-6)
             && self.texture.iter().all(|value| value.abs() <= 1.0e-6)
+            && self.harmonics.iter().all(|value| value.abs() <= 1.0e-6)
+            && self.grid.iter().flatten().all(|cell| *cell == 0)
+            && self.grid_meta.iter().all(|value| value.abs() <= 1.0e-6)
+    }
+
+    /// One packed symbolic cell from the measured rectified 8x8 motif grid.
+    pub fn grid_cell(&self, x: usize, y: usize) -> u8 {
+        self.grid
+            .get(y.min(APPEARANCE_ORDER_GRID_SIDE - 1))
+            .and_then(|row| row.get(x.min(APPEARANCE_ORDER_GRID_SIDE - 1)))
+            .copied()
+            .unwrap_or(0)
+    }
+
+    /// Whether any symbolic grid cell was measured.
+    pub fn has_grid(&self) -> bool {
+        self.grid.iter().flatten().any(|cell| *cell != 0)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -229,6 +304,35 @@ impl AppearanceOrder {
         }
         if self.texture.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value)) {
             return Err("appearance order texture is invalid".into());
+        }
+        if self.harmonics.iter().any(|value| !value.is_finite())
+            || !(0.0..=1.0).contains(&self.harmonics[0])
+            || !(0.0..=1.0).contains(&self.harmonics[1])
+            || !(-1.0..=1.0).contains(&self.harmonics[2])
+            || !(-1.0..=1.0).contains(&self.harmonics[3])
+            || self.harmonics[4..].iter().any(|value| !(0.0..=1.0).contains(value))
+        {
+            return Err("appearance order harmonics are invalid".into());
+        }
+        for row in &self.grid {
+            for &cell in row {
+                if cell & 0x30 != 0
+                    || (appearance_order_grid_class(cell) == APPEARANCE_ORDER_CLASS_VOID
+                        && appearance_order_grid_tone(cell) != 0)
+                {
+                    return Err("appearance order grid symbol is invalid".into());
+                }
+            }
+        }
+        if self
+            .grid_meta
+            .iter()
+            .any(|value| !value.is_finite() || !(0.0..=1.0).contains(value))
+        {
+            return Err("appearance order grid metadata is invalid".into());
+        }
+        if self.has_grid() && self.grid_meta[0] <= 0.0 {
+            return Err("appearance order grid must carry measured fill".into());
         }
         Ok(())
     }
@@ -2883,4 +2987,5 @@ mod tests {
             document.digest().unwrap()
         );
     }
+
 }

@@ -94,7 +94,7 @@
                 continue;
             };
             if members.first().and_then(|m| m.name.as_deref()) != Some("albedo")
-                || members.len() != 14
+                || members.len() != 17
             {
                 continue;
             }
@@ -120,11 +120,14 @@
             assert_eq!(offset("order_style2"), 272);
             assert_eq!(offset("order_structure"), 288);
             assert_eq!(offset("order_texture"), 304);
-            assert_eq!(*span, 320);
+            assert_eq!(offset("order_grid"), 320);
+            assert_eq!(offset("order_harmonics"), 384);
+            assert_eq!(offset("order_grid_meta"), 416);
+            assert_eq!(*span, 432);
         }
         assert!(found, "SurfaceForm struct not found");
         assert_eq!(std::mem::size_of::<SurfaceFormGpu>(), SURFACE_FORM_SLOT_BYTES);
-        assert_eq!(SURFACE_FORM_SLOT_BYTES, 320);
+        assert_eq!(SURFACE_FORM_SLOT_BYTES, 432);
         let shader = room_shader_source();
         assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 4096u;"));
         assert!(shader.contains("const SURFACE_FORM_ARCH_BASE: u32 = 256u;"));
@@ -325,6 +328,7 @@
             field: [[1.0; 4]; 4],
             structure: [1.3, 0.5, 0.12, 0.4],
             texture: [0.2, 0.5, 0.2, 0.72],
+            ..AppearanceOrder::default()
         };
         let mut input = arch(10, 0);
         input.order = Some(order);

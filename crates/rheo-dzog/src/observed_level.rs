@@ -27,13 +27,15 @@ use crate::implicate::{
     feature_provenance_code, feature_provenance_from,
 };
 use crate::observed_world::{
+    APPEARANCE_ORDER_CLASS_EDGE, APPEARANCE_ORDER_CLASS_FACE,
+    APPEARANCE_ORDER_CLASS_MORTAR, APPEARANCE_ORDER_GRID_SIDE,
     MeasuredRadiance, AppearanceOrder,
     AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy,
     MAX_TRACK_SAMPLES, OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact,
     ObservedFeature, ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry,
     ProcessTrack, RegionSupport, SpatialFormStats, SupportSpace, SurfacePatch, TemporalMode,
     TrackEvent, TrackEventKind, TrackSample, TrackTrajectory, TransitionMotor,
-    observed_evidence_provenance,
+    appearance_order_grid_cell, observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
 use crate::tuning::AppearanceConfig;
@@ -4010,6 +4012,7 @@ fn measure_cluster_order(
         field,
         structure: [0.0; 4],
         texture: [0.0; 4],
+        ..AppearanceOrder::default()
     };
     let (structure, texture) = measure_order_structure(
         cluster,
@@ -4051,6 +4054,9 @@ fn flatten_order(mut order: AppearanceOrder) -> AppearanceOrder {
     }
     order.structure = [0.0; 4];
     order.texture = [0.0; 4];
+    order.harmonics = [0.0; 8];
+    order.grid = [[0; 8]; 8];
+    order.grid_meta = [0.0; 4];
     order
 }
 
@@ -5617,6 +5623,234 @@ pub fn refresh_observed_world_features(
     Ok(world.features.len())
 }
 
+const RECTIFIED_MOTIF_MIN_FILL: f32 = 0.25;
+const RECTIFIED_MOTIF_MIN_CONTRAST: f32 = 0.06;
+
+/// Measure one compact symbolic motif order from pose/depth-rectified support
+/// samples. The grid stores classes (void/mortar/face/edge) and quantized
+/// relative tone; the harmonic basis stores phase/orientation plus low-order
+/// amplitudes. No source pixels are retained.
+#[allow(clippy::too_many_arguments)]
+fn measure_rectified_motif_order(
+    samples: &[[f32; 3]],
+    colors: &[[u8; 3]],
+    centroid: [f32; 3],
+    tu: [f32; 3],
+    tv: [f32; 3],
+    u_lo: f32,
+    u_hi: f32,
+    v_lo: f32,
+    v_hi: f32,
+    plane_confidence: f32,
+) -> Option<([f32; 8], [[u8; 8]; 8], [f32; 4])> {
+    if samples.len() < 32 || samples.len() != colors.len() {
+        return None;
+    }
+    let du = u_hi - u_lo;
+    let dv = v_hi - v_lo;
+    if !du.is_finite() || !dv.is_finite() || du <= 1.0e-4 || dv <= 1.0e-4 {
+        return None;
+    }
+    let mut sums = [[[0.0f64; 3]; 8]; 8];
+    let mut counts = [[0u32; 8]; 8];
+    for (p, rgb) in samples.iter().zip(colors.iter()) {
+        let d = [
+            p[0] - centroid[0],
+            p[1] - centroid[1],
+            p[2] - centroid[2],
+        ];
+        let u = d[0] * tu[0] + d[1] * tu[1] + d[2] * tu[2];
+        let v = d[0] * tv[0] + d[1] * tv[1] + d[2] * tv[2];
+        if !u.is_finite() || !v.is_finite() {
+            continue;
+        }
+        let fx = ((u - u_lo) / du).clamp(0.0, 1.0 - 1.0e-6);
+        let fy = ((v - v_lo) / dv).clamp(0.0, 1.0 - 1.0e-6);
+        let x = ((fx * APPEARANCE_ORDER_GRID_SIDE as f32) as usize)
+            .min(APPEARANCE_ORDER_GRID_SIDE - 1);
+        let y = ((fy * APPEARANCE_ORDER_GRID_SIDE as f32) as usize)
+            .min(APPEARANCE_ORDER_GRID_SIDE - 1);
+        for channel in 0..3 {
+            sums[y][x][channel] += rgb[channel] as f64 / 255.0;
+        }
+        counts[y][x] += 1;
+    }
+    let filled_count = counts.iter().flatten().filter(|count| **count > 0).count();
+    let fill = filled_count as f32 / (APPEARANCE_ORDER_GRID_SIDE * APPEARANCE_ORDER_GRID_SIDE) as f32;
+    if fill < RECTIFIED_MOTIF_MIN_FILL {
+        return None;
+    }
+    let mut luma = [[-1.0f32; 8]; 8];
+    let mut values = Vec::with_capacity(filled_count);
+    let mut mean_luma = 0.0f64;
+    for y in 0..8 {
+        for x in 0..8 {
+            let count = counts[y][x];
+            if count == 0 {
+                continue;
+            }
+            let inv = 1.0 / count as f64;
+            let r = sums[y][x][0] * inv;
+            let g = sums[y][x][1] * inv;
+            let b = sums[y][x][2] * inv;
+            let l = (0.2126 * r + 0.7152 * g + 0.0722 * b) as f32;
+            luma[y][x] = l;
+            values.push(l);
+            mean_luma += l as f64;
+        }
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let quantile = |q: f32| -> f32 {
+        let index = ((values.len().saturating_sub(1) as f32) * q).round() as usize;
+        values[index.min(values.len() - 1)]
+    };
+    let lo = quantile(0.05);
+    let hi = quantile(0.95);
+    let span = (hi - lo).max(1.0e-4);
+    let mean = (mean_luma / values.len() as f64) as f32;
+    let tone_contrast = ((hi - lo) / mean.max(1.0e-3)).clamp(0.0, 1.0);
+    if tone_contrast < RECTIFIED_MOTIF_MIN_CONTRAST {
+        return None;
+    }
+    let mut norm = [[-1.0f32; 8]; 8];
+    for y in 0..8 {
+        for x in 0..8 {
+            if counts[y][x] > 0 {
+                norm[y][x] = ((luma[y][x] - lo) / span).clamp(0.0, 1.0);
+            }
+        }
+    }
+    let dark_cut = quantile(0.18);
+    let mut gradient = [[0.0f32; 8]; 8];
+    let mut grad_values = Vec::with_capacity(filled_count);
+    for y in 0..8 {
+        for x in 0..8 {
+            if counts[y][x] == 0 {
+                continue;
+            }
+            let mut sum = 0.0f32;
+            let mut n = 0u32;
+            let neighbors = [
+                (x.wrapping_sub(1), y),
+                (x + 1, y),
+                (x, y.wrapping_sub(1)),
+                (x, y + 1),
+            ];
+            for (nx, ny) in neighbors {
+                if nx < 8 && ny < 8 && counts[ny][nx] > 0 {
+                    sum += (norm[y][x] - norm[ny][nx]).abs();
+                    n += 1;
+                }
+            }
+            let g = if n > 0 { sum / n as f32 } else { 0.0 };
+            gradient[y][x] = g;
+            grad_values.push(g);
+        }
+    }
+    grad_values.sort_by(|a, b| a.total_cmp(b));
+    let grad_cut = if grad_values.is_empty() {
+        0.0
+    } else {
+        grad_values[((grad_values.len() - 1) as f32 * 0.75).round() as usize]
+    };
+    let mut grid = [[0u8; 8]; 8];
+    let mut mean_norm = 0.0f64;
+    for y in 0..8 {
+        for x in 0..8 {
+            if counts[y][x] == 0 {
+                continue;
+            }
+            mean_norm += norm[y][x] as f64;
+            let class = if luma[y][x] <= dark_cut {
+                APPEARANCE_ORDER_CLASS_MORTAR
+            } else if gradient[y][x] > grad_cut.max(0.02) {
+                APPEARANCE_ORDER_CLASS_EDGE
+            } else {
+                APPEARANCE_ORDER_CLASS_FACE
+            };
+            let tone = (norm[y][x] * 15.0).round().clamp(0.0, 15.0) as u8;
+            grid[y][x] = appearance_order_grid_cell(class, tone);
+        }
+    }
+    mean_norm /= values.len() as f64;
+    let tau = std::f64::consts::TAU;
+    let (mut cu, mut su, mut cv, mut sv) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut cd, mut sd, mut cf, mut sf) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
+    let (mut jxx, mut jyy, mut jxy) = (0.0f64, 0.0f64, 0.0f64);
+    for y in 0..8 {
+        for x in 0..8 {
+            if counts[y][x] == 0 {
+                continue;
+            }
+            let u = (x as f64 + 0.5) / 8.0;
+            let v = (y as f64 + 0.5) / 8.0;
+            let d = norm[y][x] as f64 - mean_norm;
+            cu += d * (tau * u).cos();
+            su += d * (tau * u).sin();
+            cv += d * (tau * v).cos();
+            sv += d * (tau * v).sin();
+            cd += d * (tau * (u + v)).cos();
+            sd += d * (tau * (u + v)).sin();
+            let fine_u = 2.0 * tau * u;
+            let fine_v = 2.0 * tau * v;
+            cf += d * 0.5 * (fine_u.cos() + fine_v.cos());
+            sf += d * 0.5 * (fine_u.sin() + fine_v.sin());
+            let mut gx = 0.0f64;
+            let mut gy = 0.0f64;
+            if x > 0 && x + 1 < 8 && counts[y][x - 1] > 0 && counts[y][x + 1] > 0 {
+                gx = (norm[y][x + 1] - norm[y][x - 1]) as f64 * 0.5;
+            }
+            if y > 0 && y + 1 < 8 && counts[y - 1][x] > 0 && counts[y + 1][x] > 0 {
+                gy = (norm[y + 1][x] - norm[y - 1][x]) as f64 * 0.5;
+            }
+            jxx += gx * gx;
+            jyy += gy * gy;
+            jxy += gx * gy;
+        }
+    }
+    let n = values.len() as f64;
+    let amp_u = (cu * cu + su * su).sqrt() / n;
+    let amp_v = (cv * cv + sv * sv).sqrt() / n;
+    let amp_d = (cd * cd + sd * sd).sqrt() / n;
+    let amp_f = (cf * cf + sf * sf).sqrt() / n;
+    let phase = |sin: f64, cos: f64, amp: f64| -> f32 {
+        if amp < 0.02 {
+            0.0
+        } else {
+            (sin.atan2(cos).rem_euclid(tau) / tau) as f32
+        }
+    };
+    let trace = jxx + jyy;
+    let anisotropy = ((jxx - jyy).powi(2) + 4.0 * jxy * jxy).sqrt();
+    let (cos2, sin2, orientation_strength) =
+        if trace > 1.0e-12 && anisotropy > 1.0e-12 {
+            (
+                ((jxx - jyy) / anisotropy) as f32,
+                ((2.0 * jxy) / anisotropy) as f32,
+                (anisotropy / trace).clamp(0.0, 1.0) as f32,
+            )
+        } else {
+            (0.0, 0.0, 0.0)
+        };
+    let harmonics = [
+        phase(su, cu, amp_u),
+        phase(sv, cv, amp_v),
+        cos2.clamp(-1.0, 1.0),
+        sin2.clamp(-1.0, 1.0),
+        amp_u.clamp(0.0, 1.0) as f32,
+        amp_v.clamp(0.0, 1.0) as f32,
+        amp_d.clamp(0.0, 1.0) as f32,
+        amp_f.clamp(0.0, 1.0) as f32,
+    ];
+    let grid_meta = [
+        fill.clamp(0.0, 1.0),
+        plane_confidence.clamp(0.0, 1.0),
+        tone_contrast.clamp(0.0, 1.0),
+        orientation_strength.clamp(0.0, 1.0),
+    ];
+    Some((harmonics, grid, grid_meta))
+}
+
 fn attach_observer_support(
     world: &mut ObservedWorld,
     view_regions: &[usize],
@@ -5627,6 +5861,9 @@ fn attach_observer_support(
     }
     let region_count = world.regions.len();
     let mut points: Vec<[Vec<[f32; 3]>; 3]> = (0..region_count)
+        .map(|_| [Vec::new(), Vec::new(), Vec::new()])
+        .collect();
+    let mut colors: Vec<[Vec<[u8; 3]>; 3]> = (0..region_count)
         .map(|_| [Vec::new(), Vec::new(), Vec::new()])
         .collect();
     let mut camera_centers: Vec<Vec<[f64; 3]>> = vec![Vec::new(); region_count];
@@ -5753,6 +5990,7 @@ fn attach_observer_support(
                 radiance_count[region_index][support] += 1;
                 if points[region_index][support].len() < 4096 {
                     points[region_index][support].push(p);
+                    colors[region_index][support].push(rgb);
                 }
                 if camera_centers[region_index].len() < 64 {
                     camera_centers[region_index].push([
@@ -5765,6 +6003,7 @@ fn attach_observer_support(
         }
     }
     let mut patched = 0usize;
+    let mut rectified_updates: Vec<(usize, [f32; 8], [[u8; 8]; 8], [f32; 4])> = Vec::new();
     for region_index in 0..region_count {
         let support_materials = world.regions[region_index]
             .support
@@ -5873,6 +6112,25 @@ fn attach_observer_support(
             let confidence = ((samples.len() as f32 / (samples.len() as f32 + 32.0))
                 * (1.0 / (1.0 + rms * 4.0)))
                 .clamp(0.0, 1.0);
+            if let Some((harmonics, grid, grid_meta)) = measure_rectified_motif_order(
+                samples,
+                &colors[region_index][support],
+                centroid,
+                tu,
+                tv,
+                u_lo,
+                u_hi,
+                v_lo,
+                v_hi,
+                confidence,
+            ) {
+                rectified_updates.push((
+                    support_materials[support] as usize,
+                    harmonics,
+                    grid,
+                    grid_meta,
+                ));
+            }
             let measured_radiance = if radiance_count[region_index][support] > 0 {
                 let n = radiance_count[region_index][support] as f64;
                 let rgb = radiance_rgb[region_index][support];
@@ -5951,6 +6209,25 @@ fn attach_observer_support(
                 }
             }
             patched += 1;
+        }
+    }
+    for (material_index, harmonics, grid, grid_meta) in rectified_updates {
+        let Some(material) = world.materials.get_mut(material_index) else {
+            continue;
+        };
+        let Some(appearance) = material.appearance.as_mut() else {
+            continue;
+        };
+        if appearance.order.is_identity() || appearance.order.structure[0] <= 0.0 {
+            continue;
+        }
+        let existing_score =
+            appearance.order.grid_meta[0] * appearance.order.grid_meta[1];
+        let incoming_score = grid_meta[0] * grid_meta[1];
+        if !appearance.order.has_grid() || incoming_score > existing_score + 1.0e-6 {
+            appearance.order.harmonics = harmonics;
+            appearance.order.grid = grid;
+            appearance.order.grid_meta = grid_meta;
         }
     }
     if patched > 0 {
@@ -7261,6 +7538,137 @@ mod tests {
         assert!(
             (wall_luma - 0.347).abs() < 0.08 && (floor_luma - 0.353).abs() < 0.08,
             "world-space wall/floor radiance must track measured pixel colour: {wall_luma}/{floor_luma}"
+        );
+    }
+
+    #[test]
+    fn rectified_observer_support_measures_symbolic_motif_grid() {
+        let appearance = AppearanceConfig {
+            order_contrast_min: 0.0,
+            order_nonbase_min: 0.0,
+            ..AppearanceConfig::default()
+        };
+        let brick_frame = || {
+            let mut frame = synthetic_room([90, 90, 105], [110, 110, 110], [55, 55, 55]);
+            let tones = [[24, 24, 140], [56, 56, 220], [12, 12, 70]];
+            for y in 52..105 {
+                for x in 32..288 {
+                    let row = y / 8;
+                    let col = (x + 4 * (row % 2)) / 12;
+                    let mortar = y % 8 == 0 || (x + 4 * (row % 2)) % 12 == 0;
+                    frame.rgb[y * frame.width + x] = if mortar {
+                        [4, 4, 16]
+                    } else {
+                        tones[((row * 5 + col * 3) % 3) as usize]
+                    };
+                }
+            }
+            frame
+        };
+        let frames: Vec<RoomFrame> = (0..4).map(|_| brick_frame()).collect();
+        let view_frame = frames[0].clone();
+        let width = view_frame.width;
+        let height = view_frame.height;
+        let (x0, x1, y0, y1) = world_bounds(&view_frame).expect("world bounds");
+        let h = y1 - y0;
+        let ceil_max = y0 + (h * 10) / 100;
+        let floor_y0 = y0 + (h * 88) / 100;
+        let fx = 160.0f32;
+        let fy = 160.0f32;
+        let cx = width as f32 * 0.5;
+        let cy = height as f32 * 0.5;
+        let center_y = 1.5f32;
+        let wall_z = 4.0f32;
+        let ceiling_y = 3.0f32;
+        let mut depth = vec![wall_z; width * height];
+        for y in 0..height {
+            let yc = (y as f32 + 0.5 - cy) / fy;
+            for x in 0..width {
+                if x < x0 || x >= x1 {
+                    depth[y * width + x] = 0.0;
+                } else if y < ceil_max && yc < -1.0e-4 {
+                    depth[y * width + x] = (ceiling_y - center_y) / (-yc);
+                } else if y >= floor_y0 && yc > 1.0e-4 {
+                    depth[y * width + x] = center_y / yc;
+                } else {
+                    depth[y * width + x] = wall_z;
+                }
+            }
+        }
+        let view = ObserverView {
+            frame: view_frame,
+            mask: None,
+            pose: Some(ObserverViewPose {
+                center: [0.0, center_y, 0.0],
+                world_to_camera: [[1.0, 0.0, 0.0], [0.0, -1.0, 0.0], [0.0, 0.0, 1.0]],
+                fx,
+                fy,
+                cx,
+                cy,
+            }),
+            depth: Some(depth),
+        };
+        let masks = vec![None; frames.len()];
+        let world = observe_world_with_observer_config(&frames, &masks, &[view], &appearance)
+            .expect("rectified motif world");
+        assert_eq!(world.regions.len(), 1);
+        let support = world.regions[0].support.as_ref().expect("support");
+        assert_eq!(support.support_space, SupportSpace::Metric3D);
+        let wall_material = support.support_materials[1] as usize;
+        let wall_order = world
+            .materials
+            .get(wall_material)
+            .and_then(|material| material.appearance.as_ref())
+            .map(|appearance| appearance.order)
+            .expect("wall order");
+        let order_json = serde_json::to_value(wall_order).expect("order json");
+        let grid = order_json
+            .get("grid")
+            .and_then(|value| value.as_array())
+            .expect("rectified wall must measure a symbolic grid");
+        assert_eq!(grid.len(), 8);
+        let mut faces = 0usize;
+        let mut mortar = 0usize;
+        for row in grid {
+            let row = row.as_array().expect("grid row");
+            assert_eq!(row.len(), 8);
+            for cell in row {
+                let cell = cell.as_u64().expect("grid cell") as u8;
+                assert_eq!(cell & 0x30, 0, "reserved grid bits must stay zero");
+                match cell >> 6 {
+                    1 => mortar += 1,
+                    2 | 3 => faces += 1,
+                    _ => {}
+                }
+            }
+        }
+        assert!(faces > 0 && mortar > 0, "grid separates faces ({faces}) and mortar ({mortar})");
+        let meta = order_json
+            .get("grid_meta")
+            .and_then(|value| value.as_array())
+            .expect("grid metadata");
+        assert_eq!(meta.len(), 4);
+        let meta = |index: usize| meta[index].as_f64().expect("meta number");
+        assert!(meta(0) > 0.5, "grid fill {}", meta(0));
+        assert!(meta(1) > 0.0, "grid confidence {}", meta(1));
+        assert!(meta(2) > 0.05, "grid contrast {}", meta(2));
+        let harmonics = order_json
+            .get("harmonics")
+            .and_then(|value| value.as_array())
+            .expect("harmonic basis");
+        assert_eq!(harmonics.len(), 8);
+        assert!(harmonics.iter().all(|value| value.as_f64().is_some()));
+        let planar = observe_world_with_observer_config(&frames, &masks, &[], &appearance)
+            .expect("planar fallback world");
+        assert!(
+            planar.materials.iter().all(|material| material
+                .appearance
+                .as_ref()
+                .map_or(true, |appearance| serde_json::to_value(appearance.order)
+                    .ok()
+                    .and_then(|value| value.get("grid").cloned())
+                    .is_none())),
+            "planar pose/depth-free capture must keep periodic-statistics fallback only"
         );
     }
 

@@ -16126,6 +16126,7 @@ mod lighting_closure_tests {
             field,
             structure: [1.3, 0.5, 0.1, 0.2],
             texture: [0.15, 0.2, 0.05, 0.0],
+            ..AppearanceOrder::default()
         };
         let pset = |order| ObservedMaterialPset {
             albedo: [0.4; 3],

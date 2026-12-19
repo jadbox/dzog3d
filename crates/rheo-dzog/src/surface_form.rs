@@ -1711,6 +1711,7 @@ mod tests {
             field: [[1.0; 4]; 4],
             structure: [1.5, 0.5, 0.08, 0.2],
             texture: [0.2, 0.3, 0.0, 0.0],
+            ..Default::default()
         };
         let mut material = observed_material(9, 0.4, 0.5, [0.05, 0.05, 0.7], 0.2, 7, 0.9);
         material.appearance.as_mut().unwrap().order = order;

@@ -393,9 +393,12 @@ struct SurfaceForm {
     order_palette: array<vec4<f32>, 4>, // measured palette rgb + area weight
     order_field: array<vec4<f32>, 4>,   // 4x4 measured relative-luminance field
     order_style: vec4<f32>,             // cell_scale x/y, seam_darkening, field_strength
-    order_style2: vec4<f32>,            // tone_mix, pattern_gain, texel_mix, reserved
+    order_style2: vec4<f32>,            // tone_mix, pattern_gain, texel_mix, organic_scale
     order_structure: vec4<f32>,         // aspect, stagger, joint half-width, cell size variation
-    order_texture: vec4<f32>,           // block tone variation, texture contrast, reserved, reserved
+    order_texture: vec4<f32>,           // block tone variation, texture contrast, course variation, organic irregularity
+    order_grid: array<u32, 16>,         // 8x8 symbolic motif cells, 4 packed bytes per u32
+    order_harmonics: array<vec4<f32>, 2>, // phase/orientation + low-order harmonic amplitudes
+    order_grid_meta: vec4<f32>,         // grid fill, confidence, tone contrast, orientation strength
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
 
@@ -3411,6 +3414,15 @@ fn surface_form_default() -> SurfaceForm {
         vec4<f32>(0.14, 1.0, 0.0, 0.0),
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        array<u32, 16>(
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        ),
+        array<vec4<f32>, 2>(
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        ),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
     );
 }
 
@@ -3686,6 +3698,15 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
         vec4<f32>(1.0, 1.0, 0.72, 1.0),
         vec4<f32>(0.14, 1.0, 0.0, 0.0),
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        array<u32, 16>(
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+            0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u,
+        ),
+        array<vec4<f32>, 2>(
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+            vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        ),
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
     );
 }
@@ -4388,6 +4409,7 @@ struct MicroTerms {
     order_edge: f32,
     order_mortar: f32,
     order_organic: f32,
+    order_grid: vec4<f32>,
 };
 
 struct OrderLayout {
@@ -4402,6 +4424,7 @@ struct OrderLayout {
     variation: f32,
     tone_var: f32,
     tex_var: f32,
+    grid: vec4<f32>, // class, tone, present, harmonic field
 };
 
 fn order_block_hash(seed: u32, a: f32, b: f32) -> f32 {
@@ -4418,7 +4441,7 @@ fn order_block_hash(seed: u32, a: f32, b: f32) -> f32 {
 fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> OrderLayout {
     let flat = measured_order_single_cluster(form);
     if (flat > 0.5) {
-        return OrderLayout(1.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        return OrderLayout(1.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
     }
     var aspect = form.order_structure.x;
     var stagger = form.order_structure.y;
@@ -4540,15 +4563,41 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
         min(du, dv) - corner_w * corner_r * 1.5 + edge_noise * organic * 0.085,
     );
     let aa = clamp(fp_cells * 0.75, 0.002, 0.30);
-    let joint = 1.0 - smoothstep(max(mortar_w - aa, 0.0), mortar_w + aa, edge);
+    let base_joint = 1.0 - smoothstep(max(mortar_w - aa, 0.0), mortar_w + aa, edge);
     let block_hash = hash21(
         vec2<f32>(col * 17.0 + gx * 131.0, row * 31.0 + gy * 59.0)
             + vec2<f32>(f32(form.seed.x % 251u), f32(form.seed.x % 53u)),
     );
-    let tone = mix(1.0, 0.68 + 0.64 * block_hash, tone_var);
+    let base_tone = mix(1.0, 0.68 + 0.64 * block_hash, tone_var);
+    // Measured symbolic motif grid: sample one 8x8 rectified cell tile over
+    // block coordinates with measured phase and orientation. Grid mortar/void
+    // cells widen joints, face/edge tones select palette and relief, and the
+    // low-order harmonic basis gently modulates the measured field.
+    var grid_info = vec4<f32>(0.0, 0.5, 0.0, 0.0);
+    if (measured_grid_active(form) > 0.5) {
+        let hp = form.order_harmonics[0];
+        let uv = fract(vec2<f32>(bx, row) * 0.125 + vec2<f32>(hp.x, hp.y));
+        let grid_cell = vec2<u32>(
+            u32(min(uv.x * 8.0, 7.0)),
+            u32(min(uv.y * 8.0, 7.0)),
+        );
+        let cell_word = measured_grid_cell_byte(form, grid_cell);
+        let gclass = f32(cell_word >> 6u);
+        let gtone = f32(cell_word & 15u) / 15.0;
+        let harmonic = measured_grid_harmonic(form, uv);
+        grid_info = vec4<f32>(gclass, gtone, 1.0, harmonic);
+    }
+    let grid_mortar = select(0.0, 1.0, grid_info.z > 0.5 && grid_info.x < 1.5);
+    let joint = max(base_joint, grid_mortar * 0.62);
+    let tone = select(
+        base_tone,
+        mix(base_tone, 0.70 + 0.60 * grid_info.y, 0.65),
+        grid_info.z > 0.5,
+    );
     return OrderLayout(
         0.0, block_hash, joint, edge, tone,
         aspect, stagger, mortar_w, width_var, tone_var, tex_var,
+        grid_info,
     );
 }
 
@@ -4561,7 +4610,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     let energy_sum = max(dot(form.bands, vec4<f32>(1.0)), 1.0e-4);
     let detail_gain = clamp(form.uv.w, 0.0, 1.0);
     let seed_base = f32(form.seed.x % 8191u);
-    var order = OrderLayout(0.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    var order = OrderLayout(0.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
     if (order_active) {
         let style_scale = max(0.5 * (form.order_style.x + form.order_style.y), 0.25);
         order = measured_order_shape(form, s, fp_cells * style_scale);
@@ -4654,6 +4703,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
         wave * detail_gain, joint, tone, mottle * detail_gain, lattice,
         plate, rivet, streak, select(plate_mode, 0.0, order_active), grain * detail_gain,
         order.hash, order.flat, order.tex_var, order.edge, order.mortar, order_organic,
+        order.grid,
     );
 }
 
@@ -4710,6 +4760,45 @@ fn measured_field_luma(form: SurfaceForm, s: vec2<f32>) -> f32 {
     if (ix == 1u) { return row.y; }
     if (ix == 2u) { return row.z; }
     return row.w;
+}
+
+/// Whether a measured rectified 8x8 symbolic motif grid is populated and
+/// non-flat. Legacy/planar orders keep zero metadata and use ashlar fallback.
+fn measured_grid_active(form: SurfaceForm) -> f32 {
+    let grid_meta = form.order_grid_meta;
+    let enabled = grid_meta.x > 0.15
+        && grid_meta.z > 0.02
+        && measured_order_single_cluster(form) < 0.5;
+    return select(0.0, 1.0, enabled);
+}
+
+/// One packed symbolic cell byte from the 8x8 measured order grid.
+fn measured_grid_cell_byte(form: SurfaceForm, cell: vec2<u32>) -> u32 {
+    let ix = min(cell.x, 7u);
+    let iy = min(cell.y, 7u);
+    let index = iy * 8u + ix;
+    let word = form.order_grid[index >> 2u];
+    let shift = (index & 3u) * 8u;
+    return (word >> shift) & 255u;
+}
+
+/// Evaluate the low-order rectified harmonic basis at motif coordinates,
+/// oriented by the measured dominant gradient axis and phase offset.
+fn measured_grid_harmonic(form: SurfaceForm, uv: vec2<f32>) -> f32 {
+    let hp = form.order_harmonics[0];
+    let ha = form.order_harmonics[1];
+    let theta = 0.5 * atan2(hp.w, hp.z);
+    let cs = vec2<f32>(cos(theta), sin(theta));
+    let centered = uv - vec2<f32>(0.5);
+    let q = vec2<f32>(
+        centered.x * cs.x + centered.y * cs.y,
+        -centered.x * cs.y + centered.y * cs.x,
+    ) + vec2<f32>(0.5);
+    let tau = 6.283185307179586;
+    return ha.x * cos(tau * q.x)
+        + ha.y * cos(tau * q.y)
+        + ha.z * cos(tau * (q.x + q.y))
+        + ha.w * cos(2.0 * tau * q.x);
 }
 
 struct MicroSurface {
@@ -4791,9 +4880,37 @@ fn evaluate_micro_surface(
         var pattern = form.order_palette[0].rgb;
         if (flat < 0.5) {
             let block_hash = terms.order_hash;
-            pattern = measured_palette_block_pick(form, block_hash);
+            let grid_present = terms.order_grid.z;
+            let grid_class = terms.order_grid.x;
+            let grid_tone = terms.order_grid.y;
+            let grid_harmonic = terms.order_grid.w;
+            var pick = block_hash;
+            if (grid_present > 0.5) {
+                pick = clamp(grid_tone * 0.85 + block_hash * 0.15, 0.0, 0.9999);
+            }
+            pattern = measured_palette_block_pick(form, pick);
             let tone_amt = clamp(form.order_texture.x, 0.0, 1.0);
-            pattern *= 1.0 + tone_amt * (block_hash * 2.0 - 1.0);
+            let tone_delta = select(
+                block_hash * 2.0 - 1.0,
+                (grid_tone - 0.5) * 1.7,
+                grid_present > 0.5,
+            );
+            pattern *= 1.0 + tone_amt * tone_delta;
+            if (grid_present > 0.5) {
+                if (grid_class < 0.5) {
+                    pattern = mix(pattern, form.order_palette[3].rgb * 0.55, 0.65);
+                } else if (grid_class < 1.5) {
+                    pattern = mix(pattern, form.order_palette[3].rgb * 0.85, 0.55);
+                } else if (grid_class > 2.5) {
+                    let trim = measured_palette_block_pick(form, 0.9999);
+                    pattern = mix(pattern, trim, 0.45);
+                    pattern *= 1.08;
+                }
+                let harmonic_gain = 0.30
+                    * clamp(form.order_grid_meta.z, 0.0, 1.0)
+                    * mix(0.5, 1.0, clamp(form.order_grid_meta.w, 0.0, 1.0));
+                pattern *= 1.0 + harmonic_gain * grid_harmonic;
+            }
             // Measured within-block texture: broad band noise + fine grain +
             // sub-cell palette texels, all band-limited by the pixel footprint.
             let tex_amt = terms.order_tex;
