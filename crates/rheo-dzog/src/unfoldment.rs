@@ -8765,6 +8765,40 @@ fn region_observed_provenance(origin: Origin, measured: bool) -> ProvenanceRecor
     }
 }
 
+/// Area-weighted measured open-sky share from observed biome region details.
+/// Returns None when the seed carries no measured region details (legacy
+/// worlds); closing the sky is then left to the legacy fallback.
+pub fn measured_open_sky_share(seed: &ImplicateSeed) -> Option<f32> {
+    let biome = seed.biome.as_ref()?;
+    let mut weighted = 0.0f32;
+    let mut total = 0.0f32;
+    let mut count = 0usize;
+    for region in &biome.regions {
+        let Some(detail) = region.detail.as_ref() else {
+            continue;
+        };
+        let sky = detail.sky_openness.clamp(0.0, 1.0);
+        let weight = region.weight.max(0.0);
+        weighted += sky * weight;
+        total += weight;
+        count += 1;
+    }
+    if count == 0 {
+        return None;
+    }
+    if total > 1.0e-6 {
+        Some((weighted / total).clamp(0.0, 1.0))
+    } else {
+        let mean: f32 = biome
+            .regions
+            .iter()
+            .filter_map(|region| region.detail.as_ref())
+            .map(|detail| detail.sky_openness.clamp(0.0, 1.0))
+            .sum();
+        Some((mean / count as f32).clamp(0.0, 1.0))
+    }
+}
+
 fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInput> {
     let mat_form = |material: u16| -> u32 {
         seed.materials
@@ -21065,6 +21099,76 @@ mod tests {
             let area = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
             assert!(area >= 1.0, "expected full-face watertight quad, got {area}");
         }
+    }
+
+    #[test]
+    fn measured_open_sky_share_weights_observed_region_details_only() {
+        use crate::implicate::{BiomeRegion, BiomeRegionDetail, SeedBiome};
+        use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+        let mut seed = test_seed();
+        assert_eq!(measured_open_sky_share(&seed), None);
+        let detail = |sky_openness: f32| BiomeRegionDetail {
+            openness: 0.2,
+            ceiling_openness: 0.1,
+            sky_openness,
+            portal_width: 0.0,
+            portal_height: 0.0,
+            portal_offset: 0.0,
+            aspect: 1.0,
+            confidence: 0.8,
+            support_count: 4,
+            contact_weights: [0.0; 4],
+            forms: [0; 4],
+            support_materials: [0; 3],
+            floor_level: None,
+            ceiling_level: None,
+            measured_light: [0.0, 0.0],
+            features_by_support: [0; 3],
+            max_feature_emission: 0.0,
+            plane_family: [0.0, 0.0, 1.0],
+            provenance: ProvenanceRecord::new(
+                Origin::Observed,
+                ProducerRelation::ObservedEvidence,
+                0,
+            ),
+            support_radiance: [None; 3],
+            support_spatial: [None; 3],
+        };
+        let region = |id: u16, weight: f32, sky_openness: Option<f32>| BiomeRegion {
+            id,
+            materials: [0; 4],
+            plane_family: [0.0, 0.0, 1.0],
+            extent: [1.0, 1.0, 1.0],
+            contact: [u16::MAX; 4],
+            form: 0,
+            aperture: 0.1,
+            light: [0.0, 0.0],
+            weight,
+            provenance: Origin::Observed,
+            detail: sky_openness.map(detail),
+        };
+        seed.biome = Some(SeedBiome {
+            source_digest: [0; 32],
+            observer_digest: [0; 32],
+            regions: vec![
+                region(0, 0.75, Some(0.8)),
+                region(1, 0.25, Some(0.0)),
+                region(2, 0.0, None),
+            ],
+            contacts: Vec::new(),
+            motors: Vec::new(),
+            objects: Vec::new(),
+            world_merge: None,
+        });
+        let share = measured_open_sky_share(&seed).expect("measured share");
+        assert!((share - 0.6).abs() < 1.0e-6, "weighted share {share}");
+        seed.biome.as_mut().unwrap().regions[0]
+            .detail
+            .as_mut()
+            .unwrap()
+            .sky_openness = 0.0;
+        assert_eq!(measured_open_sky_share(&seed), Some(0.0));
     }
 
 }
