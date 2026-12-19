@@ -845,7 +845,9 @@ pub fn mask_frame_file(path: &Path, mask: &[bool], width: usize, height: usize) 
     if mask.len() != width * height {
         return Err(format!("{}: mask size", path.display()));
     }
-    let image = image::open(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let image = image::load_from_memory(&bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
     if image.width() as usize != width || image.height() as usize != height {
         return Err(format!("{}: frame size", path.display()));
     }
