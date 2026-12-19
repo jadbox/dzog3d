@@ -1649,6 +1649,9 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `architecture_surface_form_preserves_measured_spatial_form` updated.
     Probe still fails only its build-manifest source-digest check (`report=None`)
     and target 0.85 is unmet, so canonical artifacts were not promoted.
+    Doom II blend-envelope visual: `out/1384_doom2_x61_blendform_6s.mp4` +
+    sheet `out/1385_doom2_x61_blendform_sheet.png`; Rheo f120 coherent
+    corridor/counter/pillar/ceiling grid, no critical defects reported.
     Feature-material overflow fallback compares normalized reflectance albedo
     (`candidate_material.albedo`).
 
