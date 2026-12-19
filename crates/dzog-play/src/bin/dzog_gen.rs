@@ -2379,39 +2379,23 @@ fn observe_video_world(
     scan_width: usize,
     appearance: &rheo_dzog::tuning::AppearanceConfig,
 ) -> Result<rheo_dzog::observed_world::ObservedWorld, String> {
+    // One undivided seed: the whole source video scan supplies the full
+    // appearance/place field, while the fit-split observer views supply the
+    // pose/depth scaffold for geometry/support. Holdout views remain unseen
+    // truth (load_observer_views filters to the fit split).
     let views = load_observer_views(work);
-    if !views.is_empty() {
-        // One unified observer stream: the evidence frames carry pose/depth
-        // and masks, so spatial place assignment, support lifting and feature
-        // regions read the same frame set (scan frames are only the no-pose
-        // film/2D fallback).
-        let frames: Vec<rheo_dzog::observed_level::RoomFrame> =
-            views.iter().map(|view| view.frame.clone()).collect();
-        let masks: Vec<Option<Vec<bool>>> =
-            views.iter().map(|view| view.mask.clone()).collect();
-        eprintln!(
-            "dzog-gen: unified observer pass {} evidence frames ({} masked) with pose/depth",
-            frames.len(),
-            masks.iter().filter(|mask| mask.is_some()).count()
-        );
-        return rheo_dzog::observed_level::observe_world_with_observer_config(
-            &frames,
-            &masks,
-            &views,
-            appearance,
-        );
-    }
     let frames = load_video_scan_frames(video, work, scan_width)?;
     let masks = scan_observer_masks(&frames);
     eprintln!(
-        "dzog-gen: planar observer pass {} scan frames ({} masked), no pose/depth",
+        "dzog-gen: unified observer pass {} scan frames ({} masked) + {} fitted pose/depth views",
         frames.len(),
-        masks.iter().filter(|mask| mask.is_some()).count()
+        masks.iter().filter(|mask| mask.is_some()).count(),
+        views.len()
     );
     rheo_dzog::observed_level::observe_world_with_observer_config(
         &frames,
         &masks,
-        &[],
+        &views,
         appearance,
     )
 }

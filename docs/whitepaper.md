@@ -44,7 +44,9 @@ frozen negative controls; no scalar override:**
    frame-shuffle, static-source, tile-shuffle and other-game controls. If a
    frame cannot reconstruct its own source seed at the observed pose, it is
    not a projection of the seed.
-2. **I2 — Held-out projection and p-set conservation.** Hold out whole
+2. **I2 — Held-out projection and p-set conservation.** The observed seed is
+   built from the evidence fit split only; holdout cameras remain unseen
+   truth, never source pages/geometry/closure inputs. Hold out whole
    chronological blocks/regions; project/predict them from the learned seed
    and compare paired pixels and region p-sets: geometry/contact area,
    normals, apertures/sky, luma/chroma/spectral bands, measured order/palette/

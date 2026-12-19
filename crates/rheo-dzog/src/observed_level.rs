@@ -1135,6 +1135,53 @@ fn structural_place_groups(
     groups
 }
 
+/// Whole-video structural place assignment plus observer-view attachment.
+/// Scan frames define the places; each observer view attaches to the region of
+/// the valid scan frame with the closest structural feature. Used when the
+/// observer pose track covers only a short window of a long source video, so a
+/// sparse fit snippet cannot collapse the whole-video biome to one place.
+fn structural_place_assignment(
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    views: &[ObserverView],
+) -> (Vec<Vec<usize>>, Vec<usize>) {
+    let groups = structural_place_groups(valid, frames, frame_masks);
+    if views.is_empty() || groups.is_empty() {
+        return (groups, vec![0; views.len()]);
+    }
+    let mut slot_region = vec![0usize; valid.len()];
+    for (region_index, group) in groups.iter().enumerate() {
+        for &slot in group {
+            if slot < slot_region.len() {
+                slot_region[slot] = region_index;
+            }
+        }
+    }
+    let features = structural_place_features(valid, frames, frame_masks);
+    let assignment = views
+        .iter()
+        .map(|view| {
+            let Some((x0, x1, y0, y1)) = world_bounds(&view.frame) else {
+                return 0;
+            };
+            let feature =
+                structural_feature(&view.frame, x0, x1, y0, y1, view.mask.as_deref());
+            let mut best = 0usize;
+            let mut best_d = f32::INFINITY;
+            for (slot, candidate) in features.iter().enumerate() {
+                let d = structural_distance(&feature, candidate);
+                if d < best_d {
+                    best_d = d;
+                    best = slot;
+                }
+            }
+            slot_region.get(best).copied().unwrap_or(0)
+        })
+        .collect();
+    (groups, assignment)
+}
+
 /// Whole-video spatial place assignment from observer camera poses. Valid scan
 /// frames map onto the chronological pose track and inherit the place of the
 /// nearest posed view; views themselves are assigned to places by spatial
@@ -4393,33 +4440,20 @@ pub fn observe_world_with_observer_config(
         .map(|i| global_ceil[*i].mean())
         .unwrap_or([55.0; 3]);
 
-    // Whole-video spatial places from the observer pose track; planar/film
-    // captures without poses use palette-invariant structural place layout,
-    // never the coarse appearance histogram.
-    let (mut kept, mut view_regions) = match spatial_place_assignment(&valid, views) {
-        Some((groups, assignment)) => (groups, assignment),
-        None => {
-            let groups = structural_place_groups(&valid, frames, frame_masks);
-            let mut slot_region = vec![0usize; valid.len()];
-            for (region_index, group) in groups.iter().enumerate() {
-                for &slot in group {
-                    slot_region[slot] = region_index;
-                }
+    // Whole-video places are primary. A fit-split observer pose track is used
+    // for place assignment only when it covers the frame timeline; a short
+    // snippet cannot collapse a whole-video source seed to one place. In that
+    // sparse case structural scan places hold and each view attaches to the
+    // nearest structural place (the field/region dual is preserved).
+    let (mut kept, mut view_regions) =
+        if !views.is_empty() && views.len() * 4 >= valid.len() {
+            match spatial_place_assignment(&valid, views) {
+                Some(result) => result,
+                None => structural_place_assignment(&valid, frames, frame_masks, views),
             }
-            let last = valid.len().saturating_sub(1);
-            let assignment: Vec<usize> = (0..views.len())
-                .map(|view_index| {
-                    let slot = if last == 0 || views.len() <= 1 {
-                        0
-                    } else {
-                        (view_index * last / (views.len() - 1)).min(last)
-                    };
-                    slot_region.get(slot).copied().unwrap_or(0)
-                })
-                .collect();
-            (groups, assignment)
-        }
-    };
+        } else {
+            structural_place_assignment(&valid, frames, frame_masks, views)
+        };
     if kept.len() > MAX_OBSERVED_ROOMS {
         let features = structural_place_features(&valid, frames, frame_masks);
         let mapping = fold_overflow_groups(&mut kept, &features, MAX_OBSERVED_ROOMS);
