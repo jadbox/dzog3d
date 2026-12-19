@@ -9039,6 +9039,36 @@ fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
     (width, length, height)
 }
 
+/// Mean-preserving height-spread calibration to measured region heights: keeps
+/// width/length/framing and mean height unchanged while matching measured
+/// height coefficient of variation (seed-control-safe extent refinement).
+fn plan_region_dims(inputs: &[RegionInput], frame: &SeedFrame) -> Vec<(f32, f32, f32)> {
+    let mut dims: Vec<(f32, f32, f32)> = inputs
+        .iter()
+        .map(|input| region_dims(input, frame))
+        .collect();
+    let n = dims.len().max(1) as f32;
+    let mean_h0 = dims.iter().map(|d| d.2).sum::<f32>() / n;
+    let cv_h0 = (dims.iter().map(|d| (d.2 - mean_h0).powi(2)).sum::<f32>() / n).sqrt()
+        / mean_h0.max(1.0e-4);
+    let h_m: Vec<f32> = inputs
+        .iter()
+        .map(|input| input.extent[2].max(1.0e-4))
+        .collect();
+    let mean_hm = h_m.iter().sum::<f32>() / n;
+    let cv_hm =
+        (h_m.iter().map(|h| (h - mean_hm).powi(2)).sum::<f32>() / n).sqrt() / mean_hm.max(1.0e-4);
+    let k = if cv_h0 > 1.0e-4 && cv_hm > 1.0e-4 {
+        (cv_hm / cv_h0).clamp(0.70, 1.30)
+    } else {
+        1.0
+    };
+    for dim in &mut dims {
+        dim.2 = (mean_h0 + k * (dim.2 - mean_h0)).clamp(3.0, 6.0);
+    }
+    dims
+}
+
 fn rect_overlaps(
     a: (f32, f32, f32, f32),
     b: (f32, f32, f32, f32),
@@ -9209,10 +9239,7 @@ pub fn region_complex_plan_for_frame(
     }
     let drafts = plan_edge_drafts(seed, &inputs);
     let adjacency = plan_adjacency(&inputs, &drafts);
-    let dims: Vec<(f32, f32, f32)> = inputs
-        .iter()
-        .map(|input| region_dims(input, frame))
-        .collect();
+    let dims: Vec<(f32, f32, f32)> = plan_region_dims(&inputs, frame);
     let wall_thickness = (frame.pitch * 0.065).clamp(0.34, 0.48);
     let mut placed: Vec<Option<PlacedRegion>> = vec![None; inputs.len()];
     let n = inputs.len();
@@ -19119,6 +19146,43 @@ mod tests {
             });
         }
         seed
+    }
+
+    #[test]
+    fn plan_region_dims_calibrates_height_cv_without_moving_framing() {
+        let seed = topology_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let inputs = plan_region_inputs(&seed, &frame);
+        let base: Vec<(f32, f32, f32)> = inputs
+            .iter()
+            .map(|input| region_dims(input, &frame))
+            .collect();
+        let tuned = plan_region_dims(&inputs, &frame);
+        assert_eq!(base.len(), tuned.len());
+        let mean = |values: &[f32]| values.iter().sum::<f32>() / values.len().max(1) as f32;
+        let cv = |values: &[f32]| {
+            let m = mean(values);
+            (values.iter().map(|v| (v - m).powi(2)).sum::<f32>() / values.len().max(1) as f32)
+                .sqrt()
+                / m.max(1.0e-6)
+        };
+        let base_h: Vec<f32> = base.iter().map(|d| d.2).collect();
+        let tuned_h: Vec<f32> = tuned.iter().map(|d| d.2).collect();
+        let measured_h: Vec<f32> = inputs.iter().map(|i| i.extent[2].max(1.0e-4)).collect();
+        for (a, b) in base.iter().zip(&tuned) {
+            assert_eq!(a.0, b.0, "width framing stays fixed");
+            assert_eq!(a.1, b.1, "length framing stays fixed");
+            assert!((3.0..=6.0).contains(&b.2));
+        }
+        assert!((mean(&base_h) - mean(&tuned_h)).abs() < 1.0e-3);
+        let expected_cv = cv(&base_h) * (cv(&measured_h) / cv(&base_h)).clamp(0.70, 1.30);
+        assert!((cv(&tuned_h) - expected_cv).abs() < 1.0e-3);
     }
 
     #[test]

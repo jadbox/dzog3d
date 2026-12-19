@@ -1327,8 +1327,11 @@ and portal geometry stays control-compatible. `portal_build` uses the same
 width law for fallback geometry. A proportional one-scale chamber-dimension
 law over measured extents was probed and rejected: it improved extent W1 but
 moved cameras too close to surfaces (`hf 0.404 -> 0.196`) and collapsed the
-q2_console seed-control margins (`+0.0013/+0.0038/+0.0039`); chamber dimensions
-stay on the frame-derived extent law.
+q2_console seed-control margins (`+0.0013/+0.0038/+0.0039`). The retained
+extent law keeps frame-derived width/length framing and mean height, and
+mean-preservingly calibrates height spread to the measured region height CV
+(`extent_match 0.6336 -> 0.6758`, probe `0.7488 -> 0.7494`, control margins
+green).
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no
