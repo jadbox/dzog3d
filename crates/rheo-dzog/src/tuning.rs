@@ -92,6 +92,10 @@ pub struct AppearanceConfig {
     /// Use measured material albedo directly for order-carrying carriers
     /// instead of descriptor level/gain shaping.
     pub measured_order_direct_albedo: bool,
+    /// Flat/fullbright captures carry display-referred order palettes; keep
+    /// their absolute measured brightness/chroma instead of rescaling the
+    /// palette to a de-lit scalar material albedo.
+    pub order_palette_absolute: bool,
     /// Shared renderer synthesis style for measured order (copied onto forms).
     pub style: AppearanceOrderStyle,
     /// Normalized vertical band fractions [start, end] inside the world window
@@ -123,6 +127,7 @@ impl Default for AppearanceConfig {
             order_contrast_min: 0.05,
             order_nonbase_min: 0.10,
             measured_order_direct_albedo: true,
+            order_palette_absolute: false,
             style: AppearanceOrderStyle::default(),
             wall_band: [0.30, 0.70],
             floor_band: [0.88, 1.00],

@@ -1426,10 +1426,17 @@ corner chips driven by measured order invariants; a rectified 8x8 symbolic
 grid modulates cell classes/tone through its measured phase/orientation. The
 motif partition is a generic texture/pattern impression, not a brick
 simulator; the style exposes `cell_scale` (default 2.0) for measured-density
-calibration. Measured accent material is carried on wall accent panels placed
-on the longest portal-free solid wall span of each region plus direct crown
-trim without neutral wash, so cyan/rusted/timber accent p-sets survive as
-themselves. Where
+calibration. Flat/fullbright captures (measured shading flatness >= 0.99)
+keep the measured palette's absolute source brightness and chroma instead of
+rescaling it to a de-lit scalar material albedo, so saturated blue/cyan walls
+stop rendering electric and room-to-room luminance contrast survives; lit
+captures with real light pools keep the reflectance-normalized mapping.
+Rectified 8x8 symbolic grids own synthesis only at measured confidence > 0.50
+and are tiled spatially with measured phase/orientation; low-confidence grids
+fall back to the measured motif partition. Measured accent material is carried on wall accent panels
+placed on the longest portal-free solid wall span of each region plus direct
+crown trim without neutral wash, so cyan/rusted/timber accent p-sets survive
+as themselves. Where
 pose/depth supports a metric plane, the observer rectifies sampled support
 pixels into the patch tangent frame and measures one 8x8 symbolic motif grid
 (void/mortar/face/edge class + 4-bit relative tone) plus a low-order harmonic

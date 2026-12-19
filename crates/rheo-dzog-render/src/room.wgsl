@@ -4569,6 +4569,78 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     let warp_b = value_noise2(s * 1.35 + org_seed + vec2<f32>(11.7, 5.3)) - 0.5;
     let s_org = s + vec2<f32>(warp_a, warp_b) * organic * 0.08;
     let q = vec2<f32>(s_org.x / max(aspect, 0.25), s_org.y);
+    // Rectified symbolic motif: the measured 8x8 cell grid is a generic
+    // texture/pattern order (panels, vents, lights, seams) and is tiled
+    // spatially with measured phase/orientation rather than regenerated from
+    // structural prior cells.
+    if (motif_grid_present > 0.5) {
+        let hp = form.order_harmonics[0];
+        let theta = 0.5 * atan2(hp.w, hp.z);
+        let cs = vec2<f32>(cos(theta), sin(theta));
+        let qr = vec2<f32>(
+            q.x * cs.x + q.y * cs.y,
+            -q.x * cs.y + q.y * cs.x,
+        );
+        let uv = fract(qr * 0.125 + vec2<f32>(hp.x, hp.y));
+        let cell_f = uv * 8.0;
+        let ix_u = min(u32(cell_f.x), 7u);
+        let iy_u = min(u32(cell_f.y), 7u);
+        let cell_idx = vec2<u32>(ix_u, iy_u);
+        let cell_word = measured_grid_cell_byte(form, cell_idx);
+        let gclass = f32(cell_word >> 6u);
+        let gtone = f32(cell_word & 15u) / 15.0;
+        let harmonic = measured_grid_harmonic(form, uv);
+        let grid_info = vec4<f32>(gclass, gtone, 1.0, harmonic);
+        let lu = fract(cell_f.x);
+        let lv = fract(cell_f.y);
+        let du = min(lu, 1.0 - lu);
+        let dv = min(lv, 1.0 - lv);
+        let cx = i32(ix_u);
+        let cy = i32(iy_u);
+        let left_word = measured_grid_cell_byte(
+            form,
+            vec2<u32>(u32((cx + 7) % 8), iy_u),
+        );
+        let right_word = measured_grid_cell_byte(
+            form,
+            vec2<u32>(u32((cx + 1) % 8), iy_u),
+        );
+        let up_word = measured_grid_cell_byte(
+            form,
+            vec2<u32>(ix_u, u32((cy + 7) % 8)),
+        );
+        let down_word = measured_grid_cell_byte(
+            form,
+            vec2<u32>(ix_u, u32((cy + 1) % 8)),
+        );
+        let neighbor_mortar = (left_word >> 6u) < 1u
+            || (right_word >> 6u) < 1u
+            || (up_word >> 6u) < 1u
+            || (down_word >> 6u) < 1u;
+        let is_mortar = gclass < 1.5;
+        let cell_edge = min(du, dv);
+        let edge = select(1.0, cell_edge, neighbor_mortar || is_mortar);
+        let joint = select(0.0, 1.0, is_mortar);
+        let tone = 0.70 + 0.60 * gtone;
+        let rim_w = 0.14;
+        let rim = smoothstep(0.0, rim_w * 0.35, cell_edge)
+            * (1.0 - smoothstep(rim_w * 0.55, rim_w, cell_edge));
+        let lit_x = select(0.0, 1.0, lu < 0.5);
+        let lit_y = select(0.0, 1.0, lv < 0.5);
+        let lit_side = select(lit_y, lit_x, du < dv);
+        let bevel = rim * (lit_side * 2.0 - 1.0)
+            * select(0.0, 1.0, neighbor_mortar && !is_mortar);
+        let block_hash = order_block_hash(
+            form.seed.x,
+            f32(ix_u) * 17.0 + f32(iy_u) * 31.0,
+            53.0,
+        );
+        return OrderLayout(
+            0.0, block_hash, joint, edge, tone,
+            aspect, stagger, mortar_w, width_var, tone_var, tex_var,
+            bevel, grid_info,
+        );
+    }
     let cell = measured_motif_cell(form, q, width_var, row_var, aspect);
     let local = vec2<f32>(
         clamp((q.x - cell.origin.x) / cell.size.x, 0.0, 0.9999),
@@ -4797,6 +4869,7 @@ fn measured_field_luma(form: SurfaceForm, s: vec2<f32>) -> f32 {
 fn measured_grid_active(form: SurfaceForm) -> f32 {
     let grid_meta = form.order_grid_meta;
     let enabled = grid_meta.x > 0.15
+        && grid_meta.y > 0.50
         && grid_meta.z > 0.02
         && measured_order_single_cluster(form) < 0.5;
     return select(0.0, 1.0, enabled);

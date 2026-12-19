@@ -10020,10 +10020,12 @@ fn record(
     }
     let mut adaptive_ambient_contrast = ARCH_AMBIENT_CONTRAST;
     let mut adaptive_light_contrast = ARCH_LIGHT_CONTRAST;
+    let mut measured_flatness = 0.0f32;
     if let Some((ratio, flatness)) = runtime_seed
         .as_ref()
         .and_then(|seed| measured_shading_flatness(seed, field_texture_upload.as_ref()))
     {
+        measured_flatness = flatness;
         adaptive_ambient_contrast = ARCH_AMBIENT_CONTRAST - 0.5 * flatness;
         let direct_remnant = (1.0 - flatness).powi(3);
         adaptive_light_contrast = (ARCH_LIGHT_CONTRAST * direct_remnant).max(0.001);
@@ -10031,6 +10033,11 @@ fn record(
             "measured shading: field/texture ratio {ratio:.2} -> flatness {flatness:.2}; architecture ambient contrast {adaptive_ambient_contrast:.2}, light contrast {adaptive_light_contrast:.2}"
         );
     }
+    // Flat/fullbright captures carry display-referred order palettes; keep
+    // measured absolute palette brightness there, normalized reflectance for
+    // lit captures with real light pools.
+    let mut appearance_runtime = config.config.appearance.clone();
+    appearance_runtime.order_palette_absolute = measured_flatness >= 0.99;
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
@@ -10313,7 +10320,7 @@ fn record(
             &arch,
             Some(&seed),
             field_texture_upload.as_ref(),
-            &config.config.appearance,
+            &appearance_runtime,
         )?;
         profile("architecture carriers", phase);
         eprintln!(
@@ -12215,7 +12222,7 @@ fn record(
                                 &arch,
                                 Some(&stream.seed),
                                 field_texture_upload.as_ref(),
-                                &config.config.appearance,
+                                &appearance_runtime,
                             )?;
                         let next_exact =
                             crate::carriers::replace_exact_architecture_records(

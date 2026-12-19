@@ -901,17 +901,19 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     desaturation); ambient fill is neutral; accent wall p-set selection now
     uses chromaticity separation so cyan door/trim survives beside blue
     walls; measured motif synthesis narrows joints and adds a signed bevel rim.
-    Fresh 10-region scan probe (`wolf_x67e_motif` / `q2_x67e_motif`, isolated
-    `RHEO_SCRATCH`, rebuilt clips): Q2 overall `0.7820` surface `0.8055`,
-    identity palette `.581`/motif `.459`/organic `.730`/landmark `.734` (all
-    axes pass); Wolf overall `0.7542` surface `0.6541`, identity palette
-    `.439`/motif `.427`/organic `.674`/landmark `.486` (only palette below
-    `.58`). `x6_visual_identity_gate.py` on the probes: **26/27 checks pass**,
-    sole failure `wolf3d: palette_field >= 0.58` (`0.439`); all five controls
-    fail by margin. Probe source-fidelity report has two expected held-out
-    failures because `heldout_truth.json` still binds the canonical old
-    bundles; canonical promotion + held-out/start/x3/x4/x5 refresh remains
-    blocked. Direct wall comparison
+    Fresh 10-region scan probe (`wolf_x67e_motif4` / `q2_x67e_motif`,
+    isolated `RHEO_SCRATCH`, rebuilt clips): Q2 overall `.782` surface
+    `.806`, identity palette `.581`/motif `.446`/organic `.717`/landmark
+    `.767` (all axes pass); Wolf overall `.750` surface `.646`, identity
+    palette `.499`/motif `.430`/organic `.688`/landmark `.485` (palette below
+    `.58`, improved from `.439` via flat-capture absolute palette).
+    `x6_visual_identity_gate.py` on the probes: **26/27 checks pass**, sole
+    failure `wolf3d: palette_field >= 0.58` (`0.499`); all five identity
+    controls fail by margin. Probe source-fidelity controls still fail
+    frame-shuffle margins (Q2 `.008`, Wolf `.001` vs `.01`), held-out binds
+    canonical old bundles, and probe clip-manifest discovery conflicts, so
+    canonical promotion + held-out/start/x3/x4/x5 refresh remains blocked.
+    Direct wall comparison
     (`/mnt/storage/opencode/x6_identity/wall_compare`): gray stone render
     improved to thin dark mortar and top-left bevel rim, but fixed brick rows
     stayed too geometric vs organic Wolf3D blocks (some tall, some small).
@@ -922,8 +924,21 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     8x8 grid/harmonic modulation when pose/depth exists; default
     `style.cell_scale` calibrated to 2.0. Measured accent p-set now also emits
     wall accent panels clear of portals and crown trim keeps accent without
-    neutral wash. Tests: `rheo-dzog` lib 599; `dzog-play` lib 180; `dzog-gen`
-    8; renderer surface_form 20; `x6_visual_identity_gate --self-test` pass.
+    neutral wash. **Doom II stress probe** (`doom2_x67e`, 3 regions / 10
+    materials / 14 features from 20 evidence views; pair sheet
+    `/mnt/storage/opencode/x6_identity/doom2_compare/paired_sheet.png` and
+    sheet under `/tmp/opencode/doom2_bspprev/`): source is a green riveted
+    metal corridor with ceiling light grid and floor tiles; rectified grids
+    measured only `confidence .15-.48` (low) and sampling them spatially
+    produced a blocky checkerboard, while the ungridded motif partition
+    produced a busy concrete-tile mosaic instead of smooth panels. Doom II
+    exposes that the measured motif partition is still a generic stone/brick
+    impression; panel/linear textures need measured form-band synthesis
+    (seams/rivets/grain) rather than more brick tuning. Current quant metrics
+    Q2/Wolf probe: palette `.581/.499`, motif `.446/.430`, organic
+    `.717/.688`, landmark `.767/.485`. Tests: `rheo-dzog` lib 599;
+    `dzog-play` lib 180; `dzog-gen` 8; renderer surface_form 20; renderer
+    budget tests pass solo; `x6_visual_identity_gate --self-test` pass.
   - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan
     Workstream 0).** Render measured viewport HUD/crosshair/status bars and
     the held weapon/pistol as camera-local observer substructures with their

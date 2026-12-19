@@ -1803,11 +1803,29 @@ pub fn architecture_surface_form_with_appearance(
     } else {
         architecture_albedo(seed, level, gain)
     };
-    let albedo = [
+    let mut albedo = [
         clamp01(base[0] + (neutral_color[0] - base[0]) * neutral_mix),
         clamp01(base[1] + (neutral_color[1] - base[1]) * neutral_mix),
         clamp01(base[2] + (neutral_color[2] - base[2]) * neutral_mix),
     ];
+    // Flat/fullbright measured captures carry display-referred palettes:
+    // align the carrier albedo with the measured palette channel mean so the
+    // order palette keeps its absolute source brightness/chroma.
+    if measured_order
+        && appearance_config.order_palette_absolute
+        && let Some(order) = input.order.as_ref()
+    {
+        let weight_sum: f32 = order.weights.iter().sum();
+        if weight_sum > 1.0e-5 {
+            let mut mean = [0.0f32; 3];
+            for (colour, weight) in order.palette.iter().zip(order.weights.iter()) {
+                for channel in 0..3 {
+                    mean[channel] += colour[channel] * (*weight / weight_sum);
+                }
+            }
+            albedo = [clamp01(mean[0]), clamp01(mean[1]), clamp01(mean[2])];
+        }
+    }
     let writes_evidence = input.origin.writes_evidence();
     let producer = if writes_evidence {
         ProducerRelation::ObservedEvidence
