@@ -1440,6 +1440,21 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     radiance `< 0.65 ×` wall/floor on the synthetic room and wall/floor luma
     tracks measured pixel colour (`rheo-dzog` 561/561, `dzog-seed` 50/50).
     Next: consume `MeasuredRadiance` in material/form split + closure lighting.
+  - Progress (2026-12-18, radiance consumption): `BiomeRegionDetail.support_radiance`
+    -> `RegionComplexNode.support_radiance` propagates measured floor/wall/
+    ceiling radiance into the plan (`implicate.rs`, `unfoldment.rs`);
+    `measured_ceiling_emission` drives an inferred ceiling light-panel field
+    when measured ceiling luma ratio `>1.15`, luma `>0.25`, std `>0.03`.
+    Doom II x61 (`work/doom2_x61_rad`, start 6.3 s / 0.5 s / 40 fps):
+    measured ceiling/wall luma ratios `0.390/0.327`, `0.440/0.314`,
+    `0.502/0.306` (std `0.12–0.23`); inferred closure `197 -> 210` quads
+    (`+13` ceiling panels), settled exposure `0.571 -> 0.317`, ceiling now a
+    bright white grid panel field (Rheo f48: black-framed skylight/ceiling
+    panel, no holes/z-fighting/ghosting). New test
+    `measured_ceiling_radiance_drives_inferred_ceiling_light_field`
+    (`rheo-dzog` 562/562 pass); `source_fidelity_gate` pass=True (`0.7368`),
+    `x5_biome_place_gate` 7/7. Remaining: walls still grey stone vs Doom II
+    green panels; material/form split has not yet consumed radiance.
 - [ ] **X6.4c — Emissive/feature/object p-sets across domains.** Promote large
   structured bright residuals (ceiling light grids, wall strips, windows, 2D
   glow cards) into measured emissive/object records with deterministic budget

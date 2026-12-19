@@ -18,6 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::capture::{ProjectionSubspace, ProjectionSubspaceKind};
 use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, HolonSupport};
 use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane, SeedRoom};
+use crate::observed_world::MeasuredRadiance;
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// One macro brick in world space.
@@ -8463,6 +8464,13 @@ pub struct RegionComplexNode {
     pub sky: bool,
     pub measured: bool,
     pub provenance: ProvenanceRecord,
+    /// Measured world-space support radiance (floor, wall, ceiling).
+    #[serde(default, skip_serializing_if = "support_radiance_absent")]
+    pub support_radiance: [Option<MeasuredRadiance>; 3],
+}
+
+fn support_radiance_absent(value: &[Option<MeasuredRadiance>; 3]) -> bool {
+    value.iter().all(Option::is_none)
 }
 
 impl RegionComplexNode {
@@ -8585,6 +8593,7 @@ struct RegionInput {
     measured: bool,
     neighbors: Vec<usize>,
     contact_weights: [f32; 4],
+    support_radiance: [Option<MeasuredRadiance>; 3],
 }
 
 #[derive(Clone, Debug)]
@@ -8701,6 +8710,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
                 measured: detail.is_some(),
                 neighbors,
                 contact_weights: detail.map(|detail| detail.contact_weights).unwrap_or([0.0; 4]),
+                support_radiance: detail.map(|detail| detail.support_radiance).unwrap_or([None; 3]),
             });
         }
         return inputs;
@@ -8755,6 +8765,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
                 measured: false,
                 neighbors,
                 contact_weights: [0.0; 4],
+                support_radiance: [None; 3],
             });
         }
         return inputs;
@@ -8781,6 +8792,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
         measured: false,
         neighbors: Vec::new(),
         contact_weights: [0.0; 4],
+        support_radiance: [None; 3],
     }]
 }
 
@@ -9528,6 +9540,7 @@ pub fn region_complex_plan_for_frame(
             sky,
             measured: input.measured,
             provenance: input.provenance,
+            support_radiance: input.support_radiance,
         });
     }
     let mut edges = Vec::with_capacity(drafts.len());
@@ -10024,6 +10037,17 @@ pub fn open_sky_aperture_lights(
             }
         })
         .collect()
+}
+
+/// Measured ceiling luminance field law: a ceiling support materially brighter
+/// and more varied than the wall support implies a luminous/reflective ceiling
+/// field (light grids, skylit panels, bright coffers). Returns the inferred
+/// panel emission when the measured contrast warrants it.
+fn measured_ceiling_emission(ceil: MeasuredRadiance, wall: MeasuredRadiance) -> Option<f32> {
+    let ratio = ceil.luma_mean / wall.luma_mean.max(1.0e-3);
+    (ratio > 1.15 && ceil.luma_mean > 0.25 && ceil.luma_std > 0.03).then(|| {
+        ((ratio - 1.0) * 0.42 + ceil.luma_std * 0.35).clamp(0.06, 0.50)
+    })
 }
 
 /// Pure chamber specs projected from the region-complex plan for the current
@@ -12283,6 +12307,55 @@ fn inferred_surface_closure_on_plan(
                     push(&mut out, [wp(su0, sv1, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su0, sv1, sy1)], n_v, 14, rib_material, 0.0);
                     push(&mut out, [wp(su0, sv0, sy0), wp(su0, sv1, sy0), wp(su0, sv1, sy1), wp(su0, sv0, sy1)], neg_u, 14, rib_material, 0.0);
                     push(&mut out, [wp(su1, sv0, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su1, sv0, sy1)], n_u, 14, rib_material, 0.0);
+                }
+            }
+        }
+        // Measured support-radiance law (X6.4b): when the observed ceiling is
+        // materially brighter and more varied than the observed wall, the
+        // source scene has a luminous/reflective ceiling field (light grids,
+        // skylit panels, bright coffers). Emit inferred ceiling light panels
+        // whose layout and emission follow measured ceiling/wall contrast
+        // instead of only one fixed pendant.
+        if has_ceiling {
+            if let (Some(ceil), Some(wall)) = (node.support_radiance[2], node.support_radiance[1])
+            {
+                if let Some(emission) = measured_ceiling_emission(ceil, wall) {
+                    let cols = (((u_hi - u_lo) / 2.2).round() as i32).clamp(1, 3) as usize;
+                    let rows = ((f1 - f0) / 1.8).round().clamp(1.0, 4.0) as usize;
+                    let margin_u = (u_hi - u_lo) * 0.12;
+                    let margin_v = (f1 - f0) * 0.08;
+                    let span_u = (u_hi - u_lo - 2.0 * margin_u).max(0.2);
+                    let span_v = (f1 - f0 - 2.0 * margin_v).max(0.2);
+                    let cell_u = span_u / cols as f32;
+                    let cell_v = span_v / rows as f32;
+                    let gap_u = (cell_u * 0.18).clamp(0.04, 0.20);
+                    let gap_v = (cell_v * 0.18).clamp(0.04, 0.20);
+                    let panel_y = cy - 0.02;
+                    for row in 0..rows {
+                        for col in 0..cols {
+                            let pu0 = u_lo + margin_u + col as f32 * cell_u + gap_u * 0.5;
+                            let pu1 =
+                                u_lo + margin_u + (col + 1) as f32 * cell_u - gap_u * 0.5;
+                            let pv0 = f0 + margin_v + row as f32 * cell_v + gap_v * 0.5;
+                            let pv1 =
+                                f0 + margin_v + (row + 1) as f32 * cell_v - gap_v * 0.5;
+                            if pu1 > pu0 + 0.05 && pv1 > pv0 + 0.05 {
+                                push(
+                                    &mut out,
+                                    [
+                                        wp(pu0, pv0, panel_y),
+                                        wp(pu1, pv0, panel_y),
+                                        wp(pu1, pv1, panel_y),
+                                        wp(pu0, pv1, panel_y),
+                                    ],
+                                    [0.0, -1.0, 0.0],
+                                    8,
+                                    lamp_material,
+                                    emission,
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -19052,6 +19125,7 @@ mod tests {
                 max_feature_emission: 0.2,
                 plane_family: [0.0, 0.0, 1.0],
                 provenance: observed,
+                support_radiance: [None; 3],
             }
         };
         let region = |id: u16,
@@ -20033,6 +20107,29 @@ mod tests {
                 assert!(!overlap, "feature panel {qlo:?}..{qhi:?} intersects pilaster {plo:?}..{phi:?}");
             }
         }
+    }
+
+    #[test]
+    fn measured_ceiling_radiance_drives_inferred_ceiling_light_field() {
+        let mk = |mean: f32, std: f32| MeasuredRadiance {
+            mean_rgb: [mean, mean, mean],
+            luma_mean: mean,
+            luma_std: std,
+            samples: 64,
+        };
+        let wall = mk(0.31, 0.10);
+        let bright_ceiling = mk(0.46, 0.18);
+        let emission = measured_ceiling_emission(bright_ceiling, wall)
+            .expect("bright varied ceiling must emit inferred light field");
+        assert!((0.06..=0.50).contains(&emission), "emission {emission}");
+        assert!(
+            measured_ceiling_emission(mk(0.33, 0.05), wall).is_none(),
+            "ceiling near wall brightness must keep the plain ceiling"
+        );
+        assert!(
+            measured_ceiling_emission(mk(0.46, 0.01), wall).is_none(),
+            "uniform bright ceiling without measured variation is not a light grid"
+        );
     }
 
     #[test]

@@ -14,7 +14,7 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::observed_world::{ObjectAttachment, TemporalMode};
+use crate::observed_world::{MeasuredRadiance, ObjectAttachment, TemporalMode};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Seed container magic.
@@ -532,10 +532,21 @@ pub struct BiomeRegionDetail {
     pub max_feature_emission: f32,
     pub plane_family: [f32; 3],
     pub provenance: ProvenanceRecord,
+    /// Measured world-space radiance for floor/wall/ceiling support patches
+    /// (order matches `support_materials`). Absent on legacy records.
+    #[serde(default, skip_serializing_if = "support_radiance_absent")]
+    pub support_radiance: [Option<MeasuredRadiance>; 3],
+}
+
+fn support_radiance_absent(value: &[Option<MeasuredRadiance>; 3]) -> bool {
+    value.iter().all(Option::is_none)
 }
 
 impl BiomeRegionDetail {
     pub fn validate(&self, materials: usize) -> Result<(), String> {
+        for radiance in self.support_radiance.iter().flatten() {
+            radiance.validate()?;
+        }
         if [
             self.openness,
             self.ceiling_openness,
@@ -1089,6 +1100,19 @@ impl SeedBiome {
                 0.0
             };
             let portal = support.and_then(|s| s.portal);
+            let mut support_radiance: [Option<MeasuredRadiance>; 3] = [None; 3];
+            if let Some(s) = support {
+                for patch in &s.surface_patches {
+                    let slot = patch.support as usize;
+                    if slot < 3
+                        && let Some(radiance) = patch.measured_radiance
+                        && support_radiance[slot]
+                            .is_none_or(|existing| radiance.samples > existing.samples)
+                    {
+                        support_radiance[slot] = Some(radiance);
+                    }
+                }
+            }
             let detail = BiomeRegionDetail {
                 openness: region.openness,
                 ceiling_openness: region.ceiling_openness,
@@ -1111,6 +1135,7 @@ impl SeedBiome {
                 provenance: support
                     .map(|s| s.provenance)
                     .unwrap_or_else(crate::observed_world::observed_evidence_provenance),
+                support_radiance,
             };
             regions.push(BiomeRegion {
                 id: index as u16,

@@ -1265,7 +1265,14 @@ Metric support patches sampled from pose/depth observer views additionally
 carry `MeasuredRadiance` (display-referred mean RGB, luma mean/std, sample
 count) beside their de-lit reflectance p-set, so world-space brightness and
 emission contrast (e.g. a lit ceiling grid versus wall panels) survives
-reflectance normalization and remains available to closure/lighting laws. The field atlas samples on the
+reflectance normalization and remains available to closure/lighting laws.
+`MeasuredRadiance` flows from the observed-world support patches through
+`BiomeRegionDetail.support_radiance` into `RegionComplexNode`; when the
+measured ceiling support is materially brighter and more varied than the wall
+support (`luma ratio > 1.15`, ceiling luma `> 0.25`, std `> 0.03`), inferred
+closure emits a ceiling light-panel field whose layout follows room dimensions
+and whose emission follows the measured ceiling/wall contrast (`0.06..0.50`),
+instead of only a fixed pendant lamp. The field atlas samples on the
 world-projected plane frame at the physical swatch period; inferred carriers
 never claim a field tile or observed page, and the provenance gate precedes
 every observed atlas read.
