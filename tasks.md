@@ -1004,6 +1004,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     fresh surface fine-band/coherence fidelity (`.415` hf, `.886`
     coherence). Tests: observed_level 42 + new emission test, unfoldment 94.
     Probe not yet promoted to canonical pending surface recovery.
+    Surface probes rejected: `OBSERVED_DETAIL_GAIN` `0.8 -> 1.8/4.0` and
+    shader detail_only contrast stretch changed render bands by <=`.001`
+    (surface `.7908/.7905`, hf `.415`), and forcing observed architecture page
+    support produced zero frame diff — the fresh clip's low fine-band energy
+    is dominated by the shared DMESH4 observed vertex-colour mesh / holon
+    shading path, not field-atlas page sampling.
     X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the
