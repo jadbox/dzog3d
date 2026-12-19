@@ -968,6 +968,14 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     (`truth_closure/x6_visual_identity.json`), x5 **7/7** on promoted clips.
     Note X6 showcase scalar target `>= .85` regressed on Q2 (old canonical
     `.8551` -> `.7989`); X6.6 cross-domain fidelity remains open.
+    Footprint gating keeps metric captures unscaled (mixed metric/planar
+    worlds like legacy `q2_console` stay gauge-free) while planar masonry
+    uses its wall-height footprint; X3 re-gated **21/21 pass=True**
+    (`shuffled_motors` divergence `.0153 >= .01`). X4 boundary sweep now
+    follows the certified route progression axis (toward route centroid from
+    `diagnostics.json`) rather than assuming observed-start yaw equals the
+    world axis; re-gated on promoted Q2 canonical **12/12 pass=True**
+    (boundary luma `32.29..5.27`, walk support authority, handoff binary).
     Multi-game identity audit (`scripts/x6_identity_multigame_audit.py`,
     report `truth_closure/x6_identity_multigame.json`) on Q2/Wolf3D/Doom II/
     Raptor 2D: matched visual `.598/.597/.541/.436` vs worst cross-game source

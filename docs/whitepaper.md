@@ -1521,10 +1521,13 @@ identity checks (Q2 palette `.581`, motif `.459`, organic `.734`, landmark
 with all five controls failing by margin; the promoted Q2/Wolf canonical
 bundles and clips (`out/1391`, `out/1392`) bind fresh source-fidelity and
 held-out passes (controls margins `.0227/.0343`, held-out gaps
-`.1793/.5425`), observed-start binds the promoted Q2 bundle, and x5 passes
-7/7 on the promoted clips. Q2 scalar source fidelity is `.7989` (down from
-the pre-identity `.8551` tradeoff), so cross-domain `.85` recovery remains
-open under X6.6. A multi-game critical audit
+`.1793/.5425`), observed-start binds the promoted Q2 bundle, x3 passes 21/21 (metric-capture
+rooms stay unscaled so the shuffled-motor control remains load-bearing),
+x4 passes 12/12 (the boundary pose sweep follows the certified route
+progression axis instead of assuming the observed-start yaw aligns with the
+world), and x5 passes 7/7 on the promoted clips. Q2 scalar source fidelity is
+`.7989` (down from the pre-identity `.8551` tradeoff), so cross-domain `.85`
+recovery remains open under X6.6. A multi-game critical audit
 (`scripts/x6_identity_multigame_audit.py`) measures the scorer across four
 independent source videos (Q2, Wolf3D, Doom II, Raptor 2D): region-matched
 composites `.598/.597/.541/.436` beat the worst cross-game source by

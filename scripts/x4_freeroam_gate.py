@@ -21,6 +21,9 @@ from pathlib import Path
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import source_fidelity_gate as sf
+
 ROOT = Path(__file__).resolve().parent.parent
 PLAY = ROOT / "target/fast/dzog-play"
 BUNDLE = Path(
@@ -127,6 +130,36 @@ def trace_handoffs(path: Path) -> list[dict]:
     return events
 
 
+def progression_axis(bundle: Path, pose: list[float], fallback_yaw: float) -> list[float]:
+    """Certified world progression direction (toward the route centroid).
+
+    The observed-start camera yaw is not guaranteed to align with the seed
+    route; the boundary sweep must follow the world's progression axis so it
+    crosses observed -> inferred support instead of walking through a side
+    wall into the closed void.
+    """
+    try:
+        sha = hashlib.sha256(bundle.read_bytes()).hexdigest()
+        build_dir, _manifest, _candidates = sf.discover_build_dir(bundle, sha)
+        if build_dir is not None:
+            diag = json.loads((build_dir / "diagnostics.json").read_text())
+            centers = [
+                s["center"]
+                for s in (diag.get("route") or {}).get("stops", [])
+                if isinstance(s.get("center"), list) and len(s["center"]) >= 3
+            ]
+            if centers:
+                cx = sum(float(c[0]) for c in centers) / len(centers)
+                cz = sum(float(c[2]) for c in centers) / len(centers)
+                dx, dz = cx - pose[0], cz - pose[2]
+                length = math.hypot(dx, dz)
+                if length > 0.5:
+                    return [dx / length, 0.0, dz / length]
+    except Exception:
+        pass
+    return [math.sin(fallback_yaw), 0.0, math.cos(fallback_yaw)]
+
+
 def main() -> int:
     TMP.mkdir(parents=True, exist_ok=True)
     OUT.parent.mkdir(parents=True, exist_ok=True)
@@ -140,6 +173,8 @@ def main() -> int:
     pitch = float(ref["pitch"])
     fov = float(ref["fov_deg"])
     axis = [math.sin(yaw0), 0.0, math.cos(yaw0)]
+    sweep_axis = progression_axis(BUNDLE, pose0, yaw0)
+    sweep_yaw = math.atan2(sweep_axis[0], sweep_axis[2])
     checks: list[dict] = []
 
     def check(label: str, ok: bool, detail: str = "") -> None:
@@ -196,8 +231,12 @@ def main() -> int:
     distances = [0.0, 0.3, 0.49, 0.5, 0.51, 0.95, 2.0, 10.0]
     boundary_poses = [
         {
-            "position": [pose0[0] + axis[0] * d, pose0[1], pose0[2] + axis[2] * d],
-            "yaw": yaw0,
+            "position": [
+                pose0[0] + sweep_axis[0] * d,
+                pose0[1],
+                pose0[2] + sweep_axis[2] * d,
+            ],
+            "yaw": sweep_yaw,
             "pitch": pitch,
             "roll": 0.0,
             "fov_deg": fov,
