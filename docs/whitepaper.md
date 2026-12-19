@@ -1266,6 +1266,12 @@ carry `MeasuredRadiance` (display-referred mean RGB, luma mean/std, sample
 count) beside their de-lit reflectance p-set, so world-space brightness and
 emission contrast (e.g. a lit ceiling grid versus wall panels) survives
 reflectance normalization and remains available to closure/lighting laws.
+Wall-form classification refines the single detail-ratio prior with measured
+spatial form statistics: a low-edge, moderate-contrast wall with strong
+high-frequency band energy (regular panel seams/ribs) is classified paneling
+even when perspective texture detail exceeds the masonry detail threshold
+(Doom II grooved metal corridor: `wall_form 0 -> 9`); wood and masonry remain
+unchanged.
 `MeasuredRadiance` flows from the observed-world support patches through
 `BiomeRegionDetail.support_radiance` into `RegionComplexNode`; when the
 measured ceiling support is materially brighter and more varied than the wall

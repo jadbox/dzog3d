@@ -765,6 +765,23 @@ fn sorted_bins(bins: &[BinStat; QUANT_BINS]) -> Vec<usize> {
     order
 }
 
+/// Measured multi-statistic wall-form refinement: a fine low-edge wall with
+/// strong high-frequency band energy (regular panel seams/ribs) is paneling
+/// even when perspective texture detail exceeds the single detail-ratio
+/// masonry prior (e.g. grooved metal corridors). Wood and existing panel
+/// classifications are preserved.
+fn refined_wall_form(initial: u32, stats: &SpatialFormStats) -> u32 {
+    if initial == 0
+        && stats.edge_density < 0.045
+        && stats.contrast < 0.18
+        && stats.band_energy[3] >= 0.35
+    {
+        MATERIAL_FORM_PANEL
+    } else {
+        initial
+    }
+}
+
 fn material_from_radiance(color: [f32; 3], weight: f32) -> SeedMaterial {
     // Same reflectance law as `dzog-seed::enfold`: the OBSV page is lit
     // radiance, so normalise to mid reflectance while preserving chromatic
@@ -2994,7 +3011,7 @@ pub fn observe_world_with_observer(
         } else {
             1.0
         };
-        let wall_form = [0u32, crate::material::MaterialForm::WOOD, MATERIAL_FORM_PANEL]
+        let mut wall_form = [0u32, crate::material::MaterialForm::WOOD, MATERIAL_FORM_PANEL]
             .into_iter()
             .max_by(|a, b| {
                 let count = |value: u32| wall_classes.iter().filter(|v| **v == value).count();
@@ -3138,6 +3155,7 @@ pub fn observe_world_with_observer(
                 mask,
             );
         }
+        wall_form = refined_wall_form(wall_form, &wall_stats);
         let holdout_from = |stat: &BandStat, base: &SpatialFormStats| -> Option<SpatialFormStats> {
             if stat.pixels == 0 {
                 return None;
@@ -6161,6 +6179,31 @@ mod tests {
             "distinct measured spatial forms with equal albedo keep separate material p-sets"
         );
         assert_eq!(set.materials.len(), 2);
+    }
+
+    #[test]
+    fn measured_spatial_form_refines_panel_versus_masonry() {
+        let flat = SpatialFormStats::default();
+        let panel_like = SpatialFormStats {
+            band_energy: [0.13, 0.21, 0.30, 0.36],
+            edge_density: 0.024,
+            contrast: 0.098,
+            orientation_anisotropy: 0.03,
+            ..flat
+        };
+        let masonry_like = SpatialFormStats {
+            band_energy: [0.14, 0.23, 0.29, 0.34],
+            edge_density: 0.063,
+            contrast: 0.192,
+            orientation_anisotropy: 0.02,
+            ..flat
+        };
+        assert_eq!(refined_wall_form(0, &panel_like), MATERIAL_FORM_PANEL);
+        assert_eq!(refined_wall_form(0, &masonry_like), 0);
+        assert_eq!(
+            refined_wall_form(crate::material::MaterialForm::WOOD, &panel_like),
+            crate::material::MaterialForm::WOOD
+        );
     }
 
 }

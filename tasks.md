@@ -1455,6 +1455,19 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     (`rheo-dzog` 562/562 pass); `source_fidelity_gate` pass=True (`0.7368`),
     `x5_biome_place_gate` 7/7. Remaining: walls still grey stone vs Doom II
     green panels; material/form split has not yet consumed radiance.
+  - Progress (2026-12-18, measured wall-form refinement, X6.4c): `observed_level.rs`
+    `refined_wall_form` overrides `wall_form=0` to `MATERIAL_FORM_PANEL` when
+    measured spatial form has `edge_density < 0.045`, `contrast < 0.18`,
+    `band_energy[3] >= 0.35` (wood/masonry preserved). Doom II x61 observed
+    world `wall_form 0 -> 9` (3 regions, 14 materials) and inferred closure
+    selects panel bays with ceiling light-panel grid; test
+    `measured_spatial_form_refines_panel_versus_masonry` (`rheo-dzog`
+    563/563, `dzog-seed` 50/50); `source_fidelity_gate` pass (`0.7368`),
+    `x5_biome_place_gate` 7/7 (18/24, 12/54, 4/14). Probe
+    `/tmp/opencode/doom2/sheet12_rad2.png`; Rheo f48: coherent industrial
+    corridor with white tiled wall, cylindrical pillars and ceiling grid, no
+    holes/ghosting/z-fighting; remaining mismatch: source green panels vs
+    light grey panels and heavy columns (still template geometry).
 - [ ] **X6.4c — Emissive/feature/object p-sets across domains.** Promote large
   structured bright residuals (ceiling light grids, wall strips, windows, 2D
   glow cards) into measured emissive/object records with deterministic budget
