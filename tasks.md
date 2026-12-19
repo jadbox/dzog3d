@@ -288,6 +288,27 @@
   (6 s clip max adjacent MAE 29.2) remains, continuation probe uses basic
   black/luma envelope not full p-set scoring, and cross-domain I1–I5 re-gate
   (Wolf/Doom/Raptor/corpus) is not run.
+  *Source-grounded continuation materials + handoff dissolve (2026-12-19):*
+  inferred continuation triangles now inherit the observed-start room's
+  wall/accent/floor/ceiling material p-sets by role
+  (`ground_inferred_materials_in_observed_start`, test
+  `inferred_materials_inherit_observed_start_room_psets`); golden-yellow
+  block/grid walls in the portal corridor become blue-gray industrial
+  materials. On the 6 s clip, inferred f63–143 RGB settles to ~[30,38,45]
+  matching observed f62 [32.9,36.9,43.0], black ≤0.2%, mean luma 35–38. Added
+  a bounded 0.30 m aligned cross-dissolve before the envelope boundary
+  (`OBSERVED_HANDOFF_TRANSITION_M`, trace `handoff.transition`, holon
+  reference rendered with inferred exposure); handoff adjacent MAE dropped
+  **29.2 → 20.6 (materials) → 8.29 (dissolve)** vs median 3.77.
+  `free_roam_gate.py` rerun: **pass=true**, all nine checks true, temporal max
+  adjacent MAE 14.51 vs median 7.63, portal continuation 74 frames max black
+  **.0198**, mean luma **37.26**, free-action delta **1.7308**, max 115, zero
+  control 0.0. Coherence ledger remains **pass=true** I1–I5, digest
+  `6a0b30b4f7d5…`. Rheo review of dissolve f61 vs inferred f63: transition
+  coherent, no black void, industrial grey/blue palette; still reports blocky
+  yellow/orange accent panels and flatter geometry than source. Remaining
+  before C4: reduce accent panel blockiness, full p-set continuation scoring,
+  cross-domain re-gate Wolf/Doom/Raptor/corpus.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
