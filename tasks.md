@@ -79,6 +79,25 @@
   observed pages/geometry/light from the seed with masked pixel-aligned
   metrics; beat closure/shuffle/other-game controls; fix any path that
   displaces observed provenance or material/lighting linearity.
+  *Progress (2026-12-19):* Q2 clean rebuild `world_build/q2_clean` from
+  source seed succeeded (observe 100.6 s, unfold 8.9 s, clip 43.6 s; source
+  digest `ec95d448a15d…`, world observer `1d4878af249a…`, closure
+  `303eb28d3e9c…`; only 2 observed regions/11 materials/17 features from
+  the retained 4 s snippet evidence). New `scripts/observed_span_capture.py`
+  extracted all 16 OBSV views + masks and rendered at every certified pose.
+  Coherence ledger `coherence/q2_rtx/observed_span/ledger.json`: **I1 pass**
+  (16/16 pairs, matched MAE `.0054`, luma corr `.9986`, SSIM `.9877`,
+  edge IoU `.8555`, I1 score `.9534`, pset `.9969`; all frame-shuffle/
+  grain/unsharp/palette/closure/grid controls rejected; grain I1 margin
+  `.024`, unsharp `.051`; source-vs-render view sheet
+  `coherence/q2_rtx/observed_span/source_vs_render_00.png`; Rheo
+  `inspect_media` verdict: clean, layout/materials/lighting/objects/HUD
+  match). I2 honestly reports `pending_true_seed_holdout` (`seed_heldout
+  false`; observed-span metrics .9693/.9992 are not held-out proof yet); I3
+  axes .992 visual but other-game control pending Wolf rebuild; I4/I5
+  pending reports. Critical negative evidence: free-walk clip frame 0 of
+  `q2_clean` reviewed by Rheo is an abstract blocky wall with no coherent
+  interior (the 2-region observed snippet seed is not a playable world yet).
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
