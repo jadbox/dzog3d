@@ -904,7 +904,9 @@ material grounding; the transition value is emitted per frame in the
 `handoff` trace event and recorded in the run manifest. Inferred continuation
 triangles inherit the observed-start room's wall/accent/floor/ceiling
 material p-sets by role so remote whole-video regions cannot import an
-unrelated palette into the immediate continuation. Registered evidence
+unrelated palette into the immediate continuation; remote observed decal
+carriers whose material p-set is outside the observed-start room are withheld
+from the continuation (they belong to another structural place). Registered evidence
 playback keeps observed traffic at recorded views; custom free-roam poses and
 walk obey the distance handoff. Headless and the window adapter call the same
 function; the window observed GPU/CPU passes and witness slots are gated by its
