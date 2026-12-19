@@ -724,11 +724,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     contrast (Wolf ratio `0.14` -> flatness 1.0, ambient 1.0, light ~0;
     Q2 observer probe ratio `2.52` -> flatness 0.0, retained 1.5/4.63).
     Wolf adaptive preview luma: gray `.30` vs source `.30`, blue `.14-.16`
-    vs source `.15-.20`; flat gray floor/ceiling now measured flat. Remaining:
-    symbolic motif layout/harmonic grid (X6.7h), organic surface/shape
-    synthesis (X6.7g), feature silhouettes (X6.7b), portal/exposure closure
-    (X6.7j), public-scale capture (X6.7i), exact observed start/proportions
-    (X6.7c), visual identity gate (X6.7d) and re-promotion (X6.7e).
+    vs source `.15-.20`; flat gray floor/ceiling now measured flat. Landed
+    under X6.7h (symbolic motif grid + harmonic basis), X6.7g (organic
+    surface/relief) and X6.7j (portal/ceiling/exposure closure). Remaining:
+    feature silhouettes (X6.7b), public-scale capture (X6.7i), exact observed
+    start/proportions (X6.7c), visual identity gate (X6.7d) and re-promotion
+    (X6.7e).
     Extend the material p-set / `SurfaceForm` from scalar moments to preserve
     the measured field order over the support: harmonic appearance bands /
     low-order field basis (`α(h_i, P_i)`), dominant palette clusters with area
