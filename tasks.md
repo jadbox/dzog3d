@@ -9,13 +9,99 @@
 > Read `AGENTS.md`, the book, the whitepaper and the spirit document before a
 > slice. Every landed law updates the whitepaper in the same work.
 
+## Governing reset (2026-12-19) — source-seed coherence instruments first
+
+**Authoritative plan:**
+[`docs/brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md`](docs/brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md).
+
+- **Decision:** the source seed video is the scientific ground truth. No
+  shader/grain/palette/sharpening tweak is accepted on aggregate scalar
+  metrics again. `source_fidelity_gate.py` becomes a diagnostic; promotion
+  requires the frozen source-seed coherence vector and controls (e.g.
+  `scripts/coherence_gate.py`, schema `rheo-coherence-ledger/1`).
+- **Rejected by this reset:** scalar probes `lum4`, `hf1`–`hf6`, and
+  sharpening/grain simulations that raised aggregate surface/hf scores while
+  the render still looked nothing like the source; old X6.7e scalar progress
+  below is historical evidence, not promotion authority.
+- **Instruments:** I1 observed-pose source-seed reconstruction over the whole
+  certified span; I2 held-out source-seed projection + p-set conservation
+  (`e_i^p = ∫_{R_i} φ^p dμ`, contact `C_ij`, motors/order/light/flow);
+  I3 identity/order axes + adversarial gaming controls (unmeasured grain,
+  unsharp, palette-only, generic closure, shuffled/other game); I4 100%
+  free-roam capability/exploration gate (one support/clock/provenance,
+  reachable coverage, portals, free-look/actions, window/headless parity,
+  continuation coherence); I5 holomovement conformance (one seed/complex,
+  field-region duality, groupoid motor closure, idempotent observer,
+  maximum-entropy closure only in underdetermined slots, no game branches).
+- **Clean start (2026-12-19):** `cargo clean`; old generated videos and `.lvl`
+  level bundles removed; raw `sources/*.mp4` and source seed frames retained.
+- **Work order:** C0 freeze source-seed manifests + coherence ledger baseline
+  (current canonical and rejected probes must fail I1/I2 if scalar rises);
+  C1 truthful observed-span seed projection; C2 held-out/p-set coherence +
+  seed-driven closure/HUD-viewmodel; C3 100% free-roam gate + free-roam clip
+  from observed start; C4 cross-domain re-gate and promotion only when the
+  whole vector improves with controls and free roam passes.
+
+### C0–C4 — Source-seed coherence slices (open)
+
+- [ ] **C0 — Coherence instrument panel + baseline ledger.** Implement
+  `scripts/coherence_gate.py` and source-seed manifest builder; freeze Q2 /
+  Wolf / Doom / Raptor manifests; record baseline and known-bad probes;
+  publish vector/CIs/controls (no scalar override).
+  *Progress (2026-12-19):* clean start landed — `cargo clean` removed 28,770
+  files / 10.2 GiB; deleted 61 generated `out/*.mp4` clips, 197 `.lvl`
+  bundles under `/mnt/storage/opencode`, and all generated probe videos
+  (raw `sources/*.mp4` seeds and source seed frames retained). Added
+  `scripts/coherence_gate.py` (`freeze`/`eval`/`selftest`, schema
+  `rheo-source-seed/1` + `rheo-coherence-ledger/1`; I1 masked observed-pose
+  reconstruction, I2 held-out projection + p-set similarity, I3 identity
+  axes + adversarial grain/unsharp/palette/closure/grid controls, I4
+  free-roam report validator, I5 holomovement conformance validator; bootstrap
+  CIs, frozen threshold digest, deterministic digests). `selftest` passes
+  10/10, proving synthetic true candidate passes all instruments while grain,
+  unsharp, palette-only, generic closure, rectangular grid, and shuffled
+  render controls never beat matched I1; held-out split and ledger digest
+  deterministic. Frozen manifests: `q2_rtx` (300 frames, 75 heldout, source
+  video sha `dcccb8418fe6…`, manifest digest `cf5c73c8…`), `wolf3d`
+  (300/75, source `d82db504438c…`, digest `dd461dea…`), `doom2` (20 frames,
+  5 heldout fallback, source `5a003312cdc7…`, digest `54507e10…`).
+  Raptor source seed video is not present in `sources/`; recover from corpus
+  before freezing. Cold build started after clean for C1 rebuild.
+- [ ] **C1 — Observed-span source-seed reconstruction (I1).** Extend
+  `observed_start_gate` to every certified observed pose/clock; render
+  observed pages/geometry/light from the seed with masked pixel-aligned
+  metrics; beat closure/shuffle/other-game controls; fix any path that
+  displaces observed provenance or material/lighting linearity.
+- [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
+  continuation (I2/I3/I5).** Held-out chronological/regional projection;
+  symmetric distribution distances for source-seed p-sets; frozen identity
+  axes + adversarial controls; maximum-entropy closure from seed invariants
+  only; observer-attached HUD/viewmodel (X6.7f) from measured attachments.
+- [ ] **C3 — 100% free-roam capability gate (I4).** One support/clock/
+  provenance across walk/collision/visibility/GI/streaming/window/headless;
+  explorer/bot reaches 100% of player-accessible support, portals and return
+  loop; free-look/free actions/interventions; sampled free-roam poses pass
+  I1–I3 and temporal stability; produce free-roam clip from observed start.
+- [ ] **C4 — Cross-domain re-gate + promotion.** Re-run I1–I5 across Q2,
+  Wolf3D, Doom II, Raptor 2D and corpus controls; promote only when the
+  source-seed coherence vector improves with controls and all free-roam/
+  holomovement conformance gates pass; update whitepaper/tasks with evidence.
+
 ## Current status (2026-12-19)
 
-- **Top priority: X6.7 visual identity** — measured surface order, organic
-  surfaces/shapes, motif layout, feature silhouettes, observed span/start and
-  the visual identity gate. Public-use bar is far above the current ~6%:
-  thousands of surfaces and world biomes must reproduce source likeness
-  generically.
+- **Priority reset (2026-12-19):** the governing plan above (`C0`–`C4`)
+  supersedes scalar X6.7e source-fidelity chasing. Old videos/`.lvl` bundles
+  were cleared for a clean seed-driven rebuild; the next action is C0/C1.
+- **Top priority: source-seed coherence + true free roam** — one holomovement
+  seed, observed-projection truth, held-out p-set conservation, 100%
+  free-roam playability, and cross-domain generality. Public-use bar is far
+  above the prior ~6% likeness: thousands of surfaces and world biomes must
+  reproduce source likeness generically without game branches/templates.
+- **Historical X6.7 status (kept for evidence):** measured surface order,
+  organic surfaces/shapes, motif layout, feature silhouettes, observed
+  span/start and the visual identity gate were developed before the reset;
+  see the slices below and the archive. The current canonical artifacts were
+  removed by the clean-start reset; do not promote old scalar probe clips.
 - **X0–X6.1 closed and archived**; **F0–F6 closed and archived**; **G0/G1/G2/
   G4/G7 closed**; secondary truth closure leaves **G3 `[ ]`**, **G5/G6/G8/G9
   `[~]`**.

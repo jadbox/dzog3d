@@ -13,6 +13,81 @@
 
 ---
 
+## Source-seed coherence instruments (2026-12-19) — governing projection law
+
+**Status: authoritative reset.** Full plan:
+[`docs/brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md`](brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md).
+
+The source seed video is the scientific ground truth for every render. The
+prior scalar source-fidelity diagnostic (`source_fidelity_gate.py`) is
+explicitly demoted to a secondary diagnostic: its aggregated FFT/histogram
+components can improve under unmeasured grain, sharpening, or palette-block
+synthesis while the frame looks nothing like the source. Those probes
+(`lum4`, `hf1`–`hf6`, sharpened clips) are rejected by this law.
+
+The engine is one undivided holomovement seed: p-set field integrals
+`e_i^p = ∫_{R_i} φ^p dμ`, contact matrix `C_ij`, groupoid/PGA motors,
+idempotent observers/cameras, and active-information order. Explicate
+geometry, light, materials, objects, HUD/viewmodel attachments and free-roam
+motion are lawful projections of that one seed; closure only fills
+underdetermined slots by maximum-entropy invariants, labelled by provenance.
+No game branches, templates, or second procedural renderer paths.
+
+**Promotion requires the frozen source-seed coherence instrument panel (CIP),
+reported as a multi-axis vector with bootstrap confidence intervals and
+frozen negative controls; no scalar override:**
+
+1. **I1 — Observed-pose source-seed reconstruction.** Render every certified
+   observed camera motor/clock and compare masked pixels directly to the
+   source seed frame (masked MAE/PSNR, luma correlation, SSIM/MS-SSIM, edge
+   IoU, observer separation). Matched observed projection must beat closure,
+   frame-shuffle, static-source, tile-shuffle and other-game controls. If a
+   frame cannot reconstruct its own source seed at the observed pose, it is
+   not a projection of the seed.
+2. **I2 — Held-out projection and p-set conservation.** Hold out whole
+   chronological blocks/regions; project/predict them from the learned seed
+   and compare paired pixels and region p-sets: geometry/contact area,
+   normals, apertures/sky, luma/chroma/spectral bands, measured order/palette/
+   motif invariants, light moments, motor/route/flow statistics. Inferred
+   free-roam continuation must stay inside the source-seed p-set envelope
+   within uncertainty; symmetric distribution distances and controls are
+   reported per axis.
+3. **I3 — Order identity and adversarial controls.** Freeze region/frame
+   manifests from the source seed; report palette/field, motif/edge, organic/
+   relief, landmark/chroma, contact/motor, observed-start and provenance
+   separation. Positive gaming controls — unmeasured grain/noise, unsharp/
+   contrast, palette-only/flat blocks, generic closure, checkerboard, blurred
+   source — must fail; if a control raises the score without improving I1/I2,
+   the instrument is miscalibrated.
+4. **I4 — 100% free-roam capability.** One support/clock/provenance authority
+   for walk, collision, visibility, GI, streaming, window and headless modes.
+   An explorer/bot from the observed start must reach 100% of player-accessible
+   connected support, traverse portals, free-look, take free actions and close
+   a return loop; no rail-only route or invisible wall/void. Sampled free-roam
+   poses must pass I1–I3 coherence and temporal stability.
+5. **I5 — Holomovement conformance.** One seed/Field–Region Complex;
+   field-region duality round-trip; contact matrix consistency; partial
+   groupoid motor composition/closure; idempotent camera/observer projection;
+   provenance joins (`Observed` never upgrades, observed pages never on
+   inferred geometry); active-information/maximum-entropy closure over seed
+   invariants only; refusal when unobservable instead of templates or noise.
+
+**Coherence ledger.** Every change records its commit, source-seed manifest
+SHA, bundle/clip SHAs, full I1–I5 vector with CIs and control margins, paired
+effect size against the prior ledger, and pass/fail per instrument under
+`/mnt/storage/opencode/coherence/`. Thresholds and weights are frozen with a
+digest. Promotion is allowed only if the vector improves or holds with
+confidence, adversarial controls remain rejected, free-roam coverage is 100%,
+and holomovement conformance passes; visual review is advisory only.
+
+**Clean-start reset (2026-12-19).** `cargo clean` and removal of old generated
+videos and `.lvl` bundles; raw `sources/*.mp4` source seeds and source seed
+frames are retained. Rebuild begins from the source seed through C0→C4
+(coherence instruments → truthful observed-span projection → held-out/p-set
+coherence + closure/HUD → 100% free-roam gate → cross-domain re-gate).
+
+---
+
 ## Dzog v3 (2026-12-07) — Field Dynamics as the Primary Ontology
 
 *Status: current design. Branch `v3` from `v2-rheo`. Assessment by Rheo
