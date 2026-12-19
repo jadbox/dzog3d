@@ -51,7 +51,11 @@ frozen negative controls; no scalar override:**
    collapses whole-video structural places; observed pages/geometry attach to
    the matching structural place. Recorded and free-roam showcase clips start
    at the observed seed pose and hand off by distance, never at an inferred
-   legacy start. Hold out whole
+   legacy start; route-fallback walks blend from the certified first observed
+   view over the shared intro window. Held-out evidence cameras are bound
+   through fit-only OBSV anchors and exposure calibrated on fit poses only, so
+   `seed_heldout` is true only when the bundle OBSV names are a subset of the
+   evidence fit split. Hold out whole
    chronological blocks/regions; project/predict them from the learned seed
    and compare paired pixels and region p-sets: geometry/contact area,
    normals, apertures/sky, luma/chroma/spectral bands, measured order/palette/
