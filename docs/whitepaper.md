@@ -1041,6 +1041,11 @@ selecting a hand-authored grammar, a square-grid/hash room template, or an RGB
 hue heuristic assigning semantic material roles is inadmissible. The same law
 must unfold Q2's open corridor/courtyard and a saturated-palette enclosed
 masonry seed by their seed invariants, not by different builders.
+When `Metric3D` depth exists, sky/ceiling classification is gated by unbounded
+overhead depth (`d > 40 m`, fraction `>= 0.05`) rather than top-band
+brightness (*form, not magnitude*), and correspondence matching in `motor_chain`
+excludes observer-masked HUD/viewmodel pixels so static UI cannot collapse
+camera baselines.
 
 **Unified PGA capture assessment (2026-12-15).** Every capture family is
 represented in the one projective algebra `Cℓ(3,0,1)` (`rheo-algebra::pga`)
