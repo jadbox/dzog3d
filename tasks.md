@@ -931,12 +931,17 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     metal corridor with ceiling light grid and floor tiles; rectified grids
     measured only `confidence .15-.48` (low) and sampling them spatially
     produced a blocky checkerboard, while the ungridded motif partition
-    produced a busy concrete-tile mosaic instead of smooth panels. Doom II
-    exposes that the measured motif partition is still a generic stone/brick
-    impression; panel/linear textures need measured form-band synthesis
-    (seams/rivets/grain) rather than more brick tuning. Current quant metrics
-    Q2/Wolf probe: palette `.581/.499`, motif `.446/.430`, organic
-    `.717/.688`, landmark `.767/.485`. Tests: `rheo-dzog` lib 599;
+    produced a busy concrete-tile mosaic instead of smooth panels. Added
+    measured flat-tone gate (`order_smooth` from order block-tone spread):
+    smooth supports fade the discrete motif partition out and use the weighted
+    measured palette/field as a tint over form-band plate seams/rivets/grain.
+    Doom II preview now reads as green paneled metal (`/mnt/storage/opencode/
+    x6_identity/doom2_compare/smooth_panel_compare.png`; Rheo advisory:
+    “modern smooth-shaded reconstruction of the same space”); remaining
+    mismatch is corridor perspective/lighting and sparse seam/rivet scale.
+    Current quant metrics Q2/Wolf probe: palette `.581/.499`, motif
+    `.446/.430`, organic `.717/.688`, landmark `.767/.485`. Tests:
+    `rheo-dzog` lib 599;
     `dzog-play` lib 180; `dzog-gen` 8; renderer surface_form 20; renderer
     budget tests pass solo; `x6_visual_identity_gate --self-test` pass.
   - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan

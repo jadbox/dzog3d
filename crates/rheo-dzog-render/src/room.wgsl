@@ -4410,6 +4410,7 @@ struct MicroTerms {
     order_mortar: f32,
     order_organic: f32,
     order_bevel: f32,
+    order_smooth: f32,
     order_grid: vec4<f32>,
 };
 
@@ -4793,11 +4794,23 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     // Measured order owns the lattice: keep the measured brick joint, block
     // tone and texture; suppress the unmeasured square lattice, plates and
     // rivets. A flat measured order suppresses the lattice completely.
-    let joint = select(generic_joint, order.joint, order_active);
+    // Smooth/low-tone-variation supports (panels, smooth metal, flat paint)
+    // use their measured palette/field as a tint over form-band microrelief
+    // (plate seams, rivets, grain) instead of a discrete motif partition.
+    let order_smooth = select(
+        0.0,
+        1.0 - smoothstep(0.13, 0.27, form.order_texture.x),
+        order_active && form.order_structure.x > 0.0,
+    );
+    let joint = select(
+        generic_joint,
+        max(order.joint * (1.0 - order_smooth), generic_joint * order_smooth),
+        order_active,
+    );
     let tone = select(generic_tone, mix(1.0, order.tone, detail_fade(fp_cells)), order_active);
     let lattice = select(period, 1.0 - order.flat, order_active);
-    let plate = select(generic_plate, 0.0, order_active);
-    let rivet = select(generic_rivet, 0.0, order_active);
+    let plate = select(generic_plate, generic_plate * order_smooth, order_active);
+    let rivet = select(generic_rivet, generic_rivet * order_smooth, order_active);
     let order_org_base = select(0.16, clamp(form.order_texture.w, 0.0, 1.0), form.order_structure.x > 0.0);
     let order_organic = select(0.0, clamp(order_org_base * clamp(form.order_style2.w, 0.0, 4.0), 0.0, 1.6), order_active)
         * (1.0 - order.flat);
@@ -4805,7 +4818,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
         wave * detail_gain, joint, tone, mottle * detail_gain, lattice,
         plate, rivet, streak, select(plate_mode, 0.0, order_active), grain * detail_gain,
         order.hash, order.flat, order.tex_var, order.edge, order.mortar, order_organic,
-        order.bevel, order.grid,
+        order.bevel, order_smooth, order.grid,
     );
 }
 
@@ -4979,7 +4992,11 @@ fn evaluate_micro_surface(
     // and the measured 4x4 luminance field. Observed evidence keeps its page
     // path; unmeasured legacy forms have zero palette weights and are untouched.
     if (order_active) {
-        let flat = terms.order_flat;
+        let flat = max(terms.order_flat, terms.order_smooth * 0.75);
+        var smooth_color = vec3<f32>(0.0);
+        for (var si = 0u; si < 4u; si = si + 1u) {
+            smooth_color += form.order_palette[si].rgb * form.order_palette[si].a;
+        }
         var pattern = form.order_palette[0].rgb;
         if (flat < 0.5) {
             let block_hash = terms.order_hash;
@@ -5051,8 +5068,9 @@ fn evaluate_micro_surface(
             pattern *= 1.0 - 0.28 * seam_amt;
             pattern *= mix(1.0, 0.78 + 0.22 * smoothstep(0.0, 0.55, terms.joint), clamp(form.order_style.z, 0.0, 1.0) * 0.5);
         }
+        pattern = mix(pattern, smooth_color, clamp(terms.order_smooth * 1.35, 0.0, 1.0));
         pattern *= mix(1.0, measured_field_luma(form, s), clamp(form.order_style.w, 0.0, 2.0));
-        let order_mix = select(
+        let order_mix_base = select(
             clamp(
                 detail_fade(fp_cells_base) * clamp(form.order_style2.y, 0.0, 2.0),
                 0.0,
@@ -5061,6 +5079,7 @@ fn evaluate_micro_surface(
             1.0,
             flat > 0.5,
         );
+        let order_mix = mix(order_mix_base, 0.12, terms.order_smooth);
         albedo = mix(albedo, pattern, order_mix);
     }
 

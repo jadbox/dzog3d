@@ -1433,7 +1433,13 @@ stop rendering electric and room-to-room luminance contrast survives; lit
 captures with real light pools keep the reflectance-normalized mapping.
 Rectified 8x8 symbolic grids own synthesis only at measured confidence > 0.50
 and are tiled spatially with measured phase/orientation; low-confidence grids
-fall back to the measured motif partition. Measured accent material is carried on wall accent panels
+fall back to the measured motif partition. Low-tone-variation supports
+(measured block-tone spread below ~0.27: smooth panels, painted metal, flat
+walls) fade the discrete motif partition out: their weighted measured palette
+and field act as a tint over form-band microrelief (plate seams, rivets,
+grain) instead of forcing stone/brick cells, so Doom II's paneled corridors
+read as paneled metal while masonry worlds keep the cellular motif.
+Measured accent material is carried on wall accent panels
 placed on the longest portal-free solid wall span of each region plus direct
 crown trim without neutral wash, so cyan/rusted/timber accent p-sets survive
 as themselves. Where
