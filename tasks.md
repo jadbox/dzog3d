@@ -1009,7 +1009,10 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     (surface `.7908/.7905`, hf `.415`), and forcing observed architecture page
     support produced zero frame diff — the fresh clip's low fine-band energy
     is dominated by the shared DMESH4 observed vertex-colour mesh / holon
-    shading path, not field-atlas page sampling.
+    shading path, not field-atlas page sampling. Direct lighting probe
+    (`RHEO_FIT_AMBIENT_CONTRAST=1.5 RHEO_FIT_LIGHT_CONTRAST=4.63`) dropped
+    source to `.8084` (surface `.7769`, palette `.554`), so the flat-shading
+    classification is not the fine-band lever.
     X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the
