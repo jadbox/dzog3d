@@ -182,6 +182,26 @@
   Next C2/C3 work: align continuation geometry/lighting to the observed room
   and remove the handoff pop; wire headless actions/portal traversal and
   continuation p-set scoring into the I4 gate.
+  *Lighting closure follow-up (2026-12-19):* inferred display exposure now
+  calibrates to the first observed view's masked central luma instead of the
+  whole-video biome median (Q2 target 35.55, settled exposure 1.018 vs old
+  0.619 at target 21.99), and ambient fill chromaticity is tinted toward the
+  first view's central RGB mean with energy preserved
+  (observed [30.49,36.51,40.92] → ambient [0.0383,0.0458,0.0514] from gray
+  base). At the 6 s clip handoff, frame mean luma now stays continuous:
+  f97 observed mean 31.0 (RGB [26.3,31.5,35.3]) → f98 inferred mean 31.1
+  (RGB [33.1,32.6,27.5]); previous old exposure dropped to mean 19.2. This
+  removes the brightness pop but **not** the geometry/palette pop: inferred
+  f98+ still shows warm vertical bars/close walls and frames 125–143 still
+  enter mismatched geometry/noise (frame mean jumps 22.95→49.19 in the
+  24-frame I4 temporal probe; max adjacent MAE 30.55). Re-ran free-roam gate:
+  reachable_fraction 1.0, support walk authority support, one_support/clock/
+  provenance/free-look/window parity true, **temporal_stability/free_actions/
+  portal_traversal/continuation_coherence false**; coherence ledger digest
+  unchanged `69f45610153a…`, I1/I2/I3/I5 pass, I4 measured false. Next work:
+  align/cull inferred chamber walls and feature carriers where observed room
+  is open (or add a lawful portal connecting observed support to the seed
+  chamber), then re-run I4 temporal/continuation checks.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
