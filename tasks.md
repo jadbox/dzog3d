@@ -1345,6 +1345,27 @@ contact sign, seam, memory and controls.
         `Observed` quads only (`whitepaper.md` §3.1.4), eliminating the
         `0.50 m` leaf-vs-box cliff and `f=12` cutout tear without any alpha
         crossfade.
+        - Progress (`X6.2a`, 2026-12-18, commit `5eb0c9b9`): added
+          `observed_node_shell_quads` + `observed_shell_quads_for_world` in
+          `unfoldment.rs` — fits observed planes, assigns node-local inlier
+          support, clips inward floor/wall/ceiling faces against node
+          boundaries, majority inlier material, `Observed + SeedContact`
+          provenance; unit test `observed_node_shell_clips_six_watertight_inward_quads`
+          pins 6 inward full-face quads (`rheo-dzog` 560/560 pass).
+        - Coherence audit of `out/1372` (`t>1 s` switches from source Doom II
+          leaf to inferred room): naive shell activation (replacing contact
+          quads with node-box-clipped shells before page projection) was
+          rejected — it produced a crude green stone box (node 0 box
+          `4.1 × 10.7 × 5.1 m` clipped shell, 5 faces, 219 m²) with a white sky
+          gap and occluded the observed leaf at frame 0; reverted. Temporary
+          `OBSERVED_HANDOFF_END_M = 100` probe kept the source corridor coherent
+          for all 6 s but exposed the raw HUD/weapon (observer-attached leaf),
+          confirming the `0.50 m` handoff law stays and the true fix is
+          page-projected observed shells + coherent inferred materials/lighting.
+          Doom II x61 `observed_world`: all 3 regions measured `wall_form = 0`,
+          material 0 grey-green `[0.41,0.43,0.36]` (`edge 0.02`,
+          `aniso 0.03`), so inferred closure falls into generic stone bays
+          instead of panel corridor + ceiling lights (`X6.4`).
       - [ ] **X6.3 — Multi-window certified `motor_chain` chaining:** run
         overlapping observer-masked certified windows (`170ca99d`) stitched into
         one pose graph / `RegionComplexPlan` seed so worlds enfold multi-room
