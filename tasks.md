@@ -358,6 +358,40 @@
   .7687, max black .018, mean luma 37.75, temporal max 13.62/median 7.06;
   `free_roam_gate.py` remains pass=true all nine checks; Q2 ledger remains
   pass=true I1–I5 digest `6a0b30b4f7d5…`.
+  *C4 clean source-window closure (2026-12-19):* rebuilt contiguous, certified
+  windows from the raw seed videos, with evidence fit 16 + unseen holdout 4
+  and final engine (identity evidence playback, spawn-connected support,
+  scaled afterglow, pose-relative intervention light). **All three domains now
+  pass I1–I5.**
+  **Q2** (`world_build/q2_clean3/unfolded.lvl`, manifest
+  `coherence/q2_rtx/manifest.json`): I1 MAE .0027, corr .9928, SSIM .9764,
+  edge .9479, I1 .9754, pset .9970; I2 4 holdout MAE .0137, corr .9641, SSIM
+  .8822, edge .7393, I1 .8770, pset .9852; I3 pass; I4 pass all nine checks,
+  support 2221/2221 reachable (void ground 928), temporal 13.615/7.095, action
+  delta 38.6979 (max 138, zero 0), continuation pset .7687 / black .018 / luma
+  37.75; I5 pass; ledger digest `544884513b12d0e5…`.
+  **Wolf 3D** (`world_build/wolf30_501/unfolded.lvl`, source 501.0 s, 0.65 s
+  @ 30 fps; manifest `coherence/wolf30_501/manifest.json`): I1 MAE .0077, corr
+  .9562, SSIM .9625, edge .9408, I1 .9475, pset .9987; I2 4 holdout MAE .0385,
+  corr .7808, SSIM .8127, edge .7041, I1 .7376, pset .9936; I3 visual .9980;
+  I4 pass all nine, support 14716/14716 reachable (void 3933), temporal
+  16.278/8.74, action delta 50.6908 (max 162, zero 0), continuation pset .7811
+  / black .0001 / luma 93.43; I5 pass; ledger digest `d6360fd7d00b27f4…`.
+  **Doom II** (`world_build/doom2_238/unfolded.lvl`, source 238.2 s, 0.325 s
+  @ 60 fps; manifest `coherence/doom2_238/manifest.json`): I1 MAE .0036, corr
+  .9745, SSIM .9579, edge .8737, I1 .9540, pset .9994; I2 4 holdout MAE .0178,
+  corr .8726, SSIM .7893, edge .3685, I1 .7700, pset .9971; I3 visual .9957;
+  I4 pass all nine, support 5260/5260 reachable (void 4301), temporal
+  9.794/5.174, action delta 17.2651 (max 105, zero 0), continuation pset .8609
+  / black .3759 / luma 52.36; I5 pass; ledger digest `70b4c666f1aa14e3…`.
+  Engine fixes landed: `prune_far_points` near-quartile scene scale for
+  rotation-only/2D captures (`ccf710d4`); identity evidence playback for
+  duplicate near-static poses; pose-relative intervention light; continuous
+  partial-transition afterglow; spawn-connected support with disconnected
+  ground marked void (`02f8854b`). `coherence_gate.py` explicit pose-map
+  heldout flags precedence. `/mnt/storage/opencode` pruned to 2.7 GB.
+  **Raptor 2D remains blocked:** `sources/raptor_320x240.mp4` is absent; the
+  exact source video must be supplied/identified before manifest/capture.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
