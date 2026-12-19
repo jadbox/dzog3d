@@ -1560,6 +1560,18 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   on held-out source statistics, no observed pixels on inferred geometry),
   `x3_stream`, `x4_freeroam`, `x5_biome_place`, plus shuffled-motors/
   flat-heat/single-scale/observed-only controls and Rheo clip review.
+  - Progress (2026-12-18, non-destructive Q2 probe): rebuilt
+    `world_build/q2_x6_cur_probe` from `q2_x6_f6w_probe/fixed_base.lvl` with
+    current code (`rebuild_world.py --clip`), isolated heldout
+    (`heldout_q2_x6_cur_probe.json`, pass=True; Q2 holdout gap `0.17936`,
+    controls margins `+0.0134/+0.0438/+0.0457/+0.0924`) and isolated
+    source-fidelity probe: Q2 overall **0.7309** vs canonical **0.7368**
+    (surface `0.7091` vs `0.7132`, objects `0.7211` vs `0.7361`); detail
+    `0.821->0.859`, luma `0.526->0.584`, chroma `0.551->0.558`, coherence
+    `0.848->0.884` improved, but `hf 0.404->0.292` and
+    `render_density_similarity 0.673->0.613` regressed. Not promoted;
+    canonical Q2 artifacts unchanged (`0.7368`, heldout `0.1793`). Doom II
+    spatial clip reviewed and recorded (`out/1376`, `out/1377`).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
