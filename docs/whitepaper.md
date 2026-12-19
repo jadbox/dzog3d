@@ -81,10 +81,14 @@ frozen negative controls; no scalar override:**
    measured observed walk support remains authoritative inside that envelope
    when merged with the seed Holon support, and the support walk is the default
    whenever a non-trivial support path exists (route spine is a near-zero-path
-   fallback only). Until a lawful continuation joins the observed support
-   to the seed chamber, the default observed-start showcase walk stays inside
-   the measured observed view envelope inset by the body radius; free-roam
-   probes with an explicit goal/distance still exercise the continuation.
+   fallback only). The default observed-start walk follows the seed route's
+   first chamber portal (stop 1) with the measured observed envelope inset by
+   the body radius, and the calibrated ambient tint persists across frames.
+   Inferred continuation display exposure closes by damped per-frame feedback
+   on the inferred carrier's masked central luma toward the observed start
+   view target (clamped 0.02..8), preventing dark corridor poses from
+   collapsing to black while preserving the observed-start exposure. Explicit
+   free-roam goal/distance overrides still exercise arbitrary continuation.
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
