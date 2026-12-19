@@ -1576,6 +1576,11 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `inferred_closure_dressing_uses_seed_materials_and_inferred_provenance`,
     `inferred_wall_lamps_clear_pilasters`, `console_banks_choose_one_per_side_and_clamp_to_room_width`);
     `rheo-dzog` 567/567, `rheo-dzog-render` 283/283, `dzog-seed` 50/50.
+    Doom II x61 template-free 6 s observed-start clip `out/1378_doom2_x61_cleanclosure_6s.mp4`
+    + sheet `out/1379_doom2_x61_cleanclosure_sheet.png` (180 frames/30 fps,
+    settled exposure `0.165`); Rheo f120: coherent olive-green tiled corridor,
+    no holes/z-fighting/ghosting/floating geometry; remaining mismatch is
+    sparse bare walls vs source panels/light strips.
 - [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
   and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
   on held-out source statistics, no observed pixels on inferred geometry),
