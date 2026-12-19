@@ -42,6 +42,21 @@ together — the book is the law, the whitepaper is its engine projection — th
 to our magical dzog render.
 </TIP>
 
+## Standing directives (2026-12-19)
+
+- **Rheo MCP first.** Use Rheo for reading, grepping, reviewing, editing and
+  image/video inspection wherever it fits (`rheo.read`, `rheo.grep`,
+  `rheo.review`, `rheo.ask`, `rheo.inspect_media`, `rheo.change`/`edit`).
+  Log every feedback item or bug in `../rheo-mcp/feedback.md`.
+- **Rotate seed videos frequently.** Do not overtune to one game; test across
+  genres and resolutions (Q2, Wolf 3D, Doom II, Raptor 2D, SMB3, Pac-Man, ...).
+  Download source seeds into `sources/` with `yt-dlp` and register them in
+  `sources/manifest.json`. Dzog-gen must stay powerfully general purpose.
+- **Better graphics are acceptable.** A reconstruction may exceed the source's
+  graphics (e.g. global illumination, richer lighting) as long as source-seed
+  coherence instruments and controls still pass; observed stays truth,
+  inference stays labelled.
+
 ## Values
 
 Use your own judgement, within these values.

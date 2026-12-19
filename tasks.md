@@ -35,6 +35,16 @@
   maximum-entropy closure only in underdetermined slots, no game branches).
 - **Clean start (2026-12-19):** `cargo clean`; old generated videos and `.lvl`
   level bundles removed; raw `sources/*.mp4` and source seed frames retained.
+- **Standing directives (2026-12-19):** use Rheo MCP as primary read/review/
+  image tool and log feedback in `../rheo-mcp/feedback.md`; rotate source seed
+  videos frequently (never overtune to one game); seeds downloaded with
+  `yt-dlp` live in `sources/` and are listed in `sources/manifest.json`;
+  reconstructions may add better graphics (e.g. global illumination) when
+  source-seed coherence controls still pass. **New seeds:** Raptor: Call of
+  the Shadows (`sources/raptor_call_of_the_shadows.mp4`, 320x200, 30 fps),
+  Super Mario Bros. 3 (`sources/smb3_gameplay.mp4`), Pac-Man
+  (`sources/pacman_arcade.mp4`). Raptor 2D is no longer blocked; canonical
+  clean window `raptor_124` (start 124.0 s, 0.65 s @ 30 fps) enters C1–C4.
 - **Work order:** C0 freeze source-seed manifests + coherence ledger baseline
   (current canonical and rejected probes must fail I1/I2 if scalar rises);
   C1 truthful observed-span seed projection; C2 held-out/p-set coherence +
