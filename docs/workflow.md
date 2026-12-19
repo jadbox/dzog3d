@@ -23,7 +23,9 @@ target/fast/dzog-play --bundle <unfolded.lvl> --play --walk \
 
 - `--preview <dir>` renders `--frames` stills into `<dir>` with default warm-up
   8 frames and **no AV1 encode**.
-- `scripts/preview_world.py --bundle <unfolded.lvl> --frames 4 --size 640x360`
+- `--preview-samples N` keeps the full `--frames` timeline (route/walk span
+  decisions unchanged) but renders only N evenly spaced poses into `<dir>`.
+- `scripts/preview_world.py --bundle <unfolded.lvl> --frames 144 --samples 6`
   adds a contact sheet and `preview.json`.
 
 ## Runtime appearance overlay
@@ -71,11 +73,38 @@ accept a validated `RunConfig` JSON. Generic appearance-order knobs live under
 `"appearance"`:
 
 ```json
-{"appearance":{"order_filter_tolerance":55.0,"order_normalize_gain":[0.25,4.0],
- "order_contrast_min":0.05,"order_nonbase_min":0.10}}
+{"appearance":{
+  "order_filter_tolerance":55.0,
+  "order_normalize_gain":[0.25,4.0],
+  "order_contrast_min":0.05,
+  "order_nonbase_min":0.10,
+  "measured_order_direct_albedo":true,
+  "wall_band":[0.30,0.70],
+  "floor_band":[0.88,1.00],
+  "ceiling_band":[0.00,0.10],
+  "closure_dressing":true,
+  "feature_wall_depth":0.06,
+  "measured_spatial_blend":0.0,
+  "roughness_min":0.0,
+  "style":{
+    "cell_scale":[1.0,1.0],
+    "seam_darkening":0.72,
+    "field_strength":1.0,
+    "tone_mix":0.14,
+    "pattern_gain":1.0,
+    "texel_mix":0.0
+  }
+}}
 ```
 
-Defaults are pinned in Rust tests; values are recorded in manifests.
+Defaults preserve the compiled behavior and are pinned in Rust tests. Values
+are recorded in manifests with per-field provenance. Iteration examples:
+- `closure_dressing:false` + `feature_wall_depth:0.012` isolates measured
+  feature carriers (no generated console banks/monitor stacks).
+- `style.cell_scale`/`seam_darkening`/`texel_mix` tune measured order synthesis
+  without recompiling or rebuilding the world.
+- `wall_band`/`floor_band`/`ceiling_band` tune support-band segmentation in
+  `dzog-gen --observe-world --params <file>`.
 
 ## Measured clip cost (1280x720, ssaa2, 6 s, 144 frames)
 

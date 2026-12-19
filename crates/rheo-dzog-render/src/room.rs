@@ -3303,7 +3303,7 @@ pub use room_surface_form::{
     SURFACE_FORM_SLOTS, SURFACE_FORM_ARCH_BASE, SYNTH_SURFACE_FORM_SLOTS, SURFACE_FORM_SLOT_BYTES, SURFACE_FACE_REFLECTANCE, SURFACE_FACE_RADIANCE,
     SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM, SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT, SURFACE_APPEARANCE_ATLAS_OWNER_MASK, SURFACE_APPEARANCE_MIP_OWNER_SHIFT, SurfaceFormGpu,
     compile_material_surface_form, ArchitectureSurfaceInput, SurfaceFormCarrierTriangle, select_room_surface_carrier, RoomSurfaceDispatch, upload_surface_carrier_table,
-    upload_process_metadata_table, architecture_surface_form, compile_architecture_surface_form, compile_surface_form, OBSERVED_DETAIL_GAIN, OBSERVED_DETAIL_FOOTPRINT_FULL,
+    upload_process_metadata_table, architecture_surface_form, architecture_surface_form_with_appearance, compile_architecture_surface_form, compile_surface_form, OBSERVED_DETAIL_GAIN, OBSERVED_DETAIL_FOOTPRINT_FULL,
     OBSERVED_DETAIL_FOOTPRINT_ZERO, observed_detail_keep, observed_detail_residual,
 };
 use room_surface_form::*;

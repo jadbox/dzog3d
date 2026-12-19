@@ -125,7 +125,8 @@ def main() -> int:
     parser.add_argument("--bundle", required=True, help="unfolded bundle (.lvl) to play")
     parser.add_argument("--out-dir", default="", help="preview dir (default /tmp/opencode/world_preview/<name>)")
     parser.add_argument("--name", default="", help="preview name (default bundle stem)")
-    parser.add_argument("--frames", type=int, default=6, help="recorded frames (default 6)")
+    parser.add_argument("--frames", type=int, default=144, help="timeline frames (default 144 = 6 s @ 24 fps)")
+    parser.add_argument("--samples", type=int, default=6, help="evenly sampled stills across the timeline (0 = all frames)")
     parser.add_argument("--size", type=parse_size, default=(640, 360), help="WxH (default 640x360)")
     parser.add_argument("--width", type=int, default=0, help="override --size width")
     parser.add_argument("--height", type=int, default=0, help="override --size height")
@@ -146,6 +147,10 @@ def main() -> int:
     if args.frames < 1:
         print("preview_world: --frames must be >= 1", file=sys.stderr)
         return 2
+    if args.samples < 0:
+        print("preview_world: --samples must be >= 0", file=sys.stderr)
+        return 2
+    expected_frames = args.samples if args.samples > 0 else args.frames
     if args.warmup < 0:
         print("preview_world: --warmup must be >= 0", file=sys.stderr)
         return 2
@@ -184,6 +189,8 @@ def main() -> int:
         "--preview",
         str(frames_dir),
     ]
+    if args.samples > 0:
+        cmd += ["--preview-samples", str(args.samples)]
     if args.params:
         cmd += ["--params", str(Path(args.params).resolve())]
     env = os.environ.copy()
@@ -217,9 +224,9 @@ def main() -> int:
     if not frames:
         print("preview_world: dzog-play recorded no frames", file=sys.stderr)
         return 1
-    if len(frames) < args.frames:
+    if len(frames) < expected_frames:
         print(
-            f"preview_world: warning: expected {args.frames} frames, found {len(frames)}",
+            f"preview_world: warning: expected {expected_frames} frames, found {len(frames)}",
             file=sys.stderr,
         )
     sheet_path = None
@@ -235,6 +242,7 @@ def main() -> int:
         },
         "config": {
             "frames": args.frames,
+            "samples": args.samples,
             "width": width,
             "height": height,
             "ssaa": ssaa,

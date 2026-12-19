@@ -350,13 +350,21 @@ fn analysis_wall_channels(frame: &RoomFrame) -> Vec<[f64; 3]> {
 /// grid. Each channel is normalised by its own floored std and the most
 /// textured channel decides, so saturated blue brick keeps its pattern while
 /// a genuinely smooth wall reads as panel.
+#[cfg_attr(not(test), allow(dead_code))]
 fn analysis_wall_texture(frame: &RoomFrame) -> Option<(f64, f64)> {
+    analysis_wall_texture_band(frame, [0.30, 0.70])
+}
+
+fn analysis_wall_texture_band(
+    frame: &RoomFrame,
+    wall_band: [f32; 2],
+) -> Option<(f64, f64)> {
     let channels = analysis_wall_channels(frame);
     if channels.is_empty() {
         return None;
     }
-    let y0 = (WALL_ANALYSIS_H * 30) / 100;
-    let y1 = (WALL_ANALYSIS_H * 70) / 100;
+    let y0 = (WALL_ANALYSIS_H as f32 * wall_band[0]).round() as usize;
+    let y1 = ((WALL_ANALYSIS_H as f32 * wall_band[1]).round() as usize).min(WALL_ANALYSIS_H);
     let rows = y1.saturating_sub(y0);
     if rows < 2 {
         return None;
@@ -3532,6 +3540,13 @@ fn intern_observed_material(
     index
 }
 
+fn support_band_range(item: &ValidFrame, band: [f32; 2]) -> (usize, usize) {
+    let h = item.y1.saturating_sub(item.y0);
+    let y0 = item.y0 + (h as f32 * band[0]).round() as usize;
+    let y1 = item.y0 + (h as f32 * band[1]).round() as usize;
+    (y0.min(item.y1), y1.clamp(item.y0 + 1, item.y1))
+}
+
 /// Measure an appearance order for one support band from pixels close to the
 /// selected material's raw colour. The 4x4 field uses each frame's normalized
 /// band rectangle; filtering keeps neighboring support p-sets out of the
@@ -3551,12 +3566,14 @@ fn measure_cluster_order(
         let item = &valid[slot];
         let frame = &frames[item.index];
         let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
-        let h = item.y1.saturating_sub(item.y0);
-        let (y0, y1) = match band {
-            0 => (item.y0 + (h * 88) / 100, item.y1),
-            2 => (item.y0, (item.y0 + (h * 10) / 100).max(item.y0 + 1)),
-            _ => (item.y0 + (h * 30) / 100, item.y0 + (h * 70) / 100),
-        };
+        let (y0, y1) = support_band_range(
+            item,
+            match band {
+                0 => config.floor_band,
+                2 => config.ceiling_band,
+                _ => config.wall_band,
+            },
+        );
         stat.add_rect_order(
             frame, item.x0, item.x1, y0, y1, mask, target, tolerance,
         );
@@ -3589,12 +3606,14 @@ fn measure_cluster_order(
         let item = &valid[slot];
         let frame = &frames[item.index];
         let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
-        let h = item.y1.saturating_sub(item.y0);
-        let (y0, y1) = match band {
-            0 => (item.y0 + (h * 88) / 100, item.y1),
-            2 => (item.y0, (item.y0 + (h * 10) / 100).max(item.y0 + 1)),
-            _ => (item.y0 + (h * 30) / 100, item.y0 + (h * 70) / 100),
-        };
+        let (y0, y1) = support_band_range(
+            item,
+            match band {
+                0 => config.floor_band,
+                2 => config.ceiling_band,
+                _ => config.wall_band,
+            },
+        );
         for y in y0..y1 {
             for x in item.x0..item.x1 {
                 if pixel_excluded(mask, frame.width, x, y) {
@@ -3913,11 +3932,9 @@ pub fn observe_world_with_observer_config(
             let item = &valid[slot];
             let frame = &frames[item.index];
             let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
-            let h = item.y1 - item.y0;
-            let wall_y0 = item.y0 + (h * 30) / 100;
-            let wall_y1 = item.y0 + (h * 70) / 100;
-            let floor_y0 = item.y0 + (h * 88) / 100;
-            let ceil_y1 = item.y0 + (h * 10) / 100;
+            let (wall_y0, wall_y1) = support_band_range(item, appearance.wall_band);
+            let (floor_y0, floor_y1) = support_band_range(item, appearance.floor_band);
+            let (ceil_y0, ceil_y1) = support_band_range(item, appearance.ceiling_band);
             add_band(
                 frame,
                 item.x0,
@@ -3932,7 +3949,7 @@ pub fn observe_world_with_observer_config(
                 item.x0,
                 item.x1,
                 floor_y0,
-                item.y1,
+                floor_y1,
                 &mut floor_bins,
                 mask,
             );
@@ -3940,8 +3957,8 @@ pub fn observe_world_with_observer_config(
                 frame,
                 item.x0,
                 item.x1,
-                item.y0,
-                ceil_y1.max(item.y0 + 1),
+                ceil_y0,
+                ceil_y1,
                 &mut ceil_bins,
                 mask,
             );
@@ -3962,7 +3979,7 @@ pub fn observe_world_with_observer_config(
             cluster_luma_sum += luma_sum;
             cluster_luma_sum2 += luma_sum2;
             cluster_luma_count += luma_count;
-            if let Some((detail, anisotropy)) = analysis_wall_texture(frame) {
+            if let Some((detail, anisotropy)) = analysis_wall_texture_band(frame, appearance.wall_band) {
                 grad_ratios.push(anisotropy);
                 wall_details.push(detail);
                 wall_classes.push(if anisotropy > WALL_PLANK_ANISOTROPY {
@@ -4099,32 +4116,17 @@ pub fn observe_world_with_observer_config(
             let frame = &frames[item.index];
             let w = item.x1 - item.x0;
             let h = item.y1 - item.y0;
-            let wall_y0 = item.y0 + (h * 30) / 100;
-            let wall_y1 = item.y0 + (h * 70) / 100;
-            let floor_y0 = item.y0 + (h * 88) / 100;
-            let ceil_y1 = item.y0 + (h * 10) / 100;
+            let (wall_y0, wall_y1) = support_band_range(item, appearance.wall_band);
+            let (floor_y0, floor_y1) = support_band_range(item, appearance.floor_band);
+            let (ceil_y0, ceil_y1) = support_band_range(item, appearance.ceiling_band);
             let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
             wall_stat.add_rect(frame, item.x0, item.x1, wall_y0, wall_y1, mask);
-            floor_stat.add_rect(frame, item.x0, item.x1, floor_y0, item.y1, mask);
-            ceil_stat.add_rect(
-                frame,
-                item.x0,
-                item.x1,
-                item.y0,
-                ceil_y1.max(item.y0 + 1),
-                mask,
-            );
+            floor_stat.add_rect(frame, item.x0, item.x1, floor_y0, floor_y1, mask);
+            ceil_stat.add_rect(frame, item.x0, item.x1, ceil_y0, ceil_y1, mask);
             if holdout_frame {
                 wall_hold_stat.add_rect(frame, item.x0, item.x1, wall_y0, wall_y1, mask);
-                floor_hold_stat.add_rect(frame, item.x0, item.x1, floor_y0, item.y1, mask);
-                ceil_hold_stat.add_rect(
-                    frame,
-                    item.x0,
-                    item.x1,
-                    item.y0,
-                    ceil_y1.max(item.y0 + 1),
-                    mask,
-                );
+                floor_hold_stat.add_rect(frame, item.x0, item.x1, floor_y0, floor_y1, mask);
+                ceil_hold_stat.add_rect(frame, item.x0, item.x1, ceil_y0, ceil_y1, mask);
             }
             if columns_hit.len() < w {
                 columns_hit.resize(w, false);
@@ -4198,23 +4200,15 @@ pub fn observe_world_with_observer_config(
             let item = &valid[first_slot];
             let frame = &frames[item.index];
             let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
-            let h = item.y1 - item.y0;
-            let wall_y0 = item.y0 + (h * 30) / 100;
-            let wall_y1 = item.y0 + (h * 70) / 100;
-            let floor_y0 = item.y0 + (h * 88) / 100;
-            let ceil_y1 = item.y0 + (h * 10) / 100;
+            let (wall_y0, wall_y1) = support_band_range(item, appearance.wall_band);
+            let (floor_y0, floor_y1) = support_band_range(item, appearance.floor_band);
+            let (ceil_y0, ceil_y1) = support_band_range(item, appearance.ceiling_band);
             wall_stats.component_size_mean =
                 component_size_mean(frame, item.x0, item.x1, wall_y0, wall_y1, mask);
             floor_stats.component_size_mean =
-                component_size_mean(frame, item.x0, item.x1, floor_y0, item.y1, mask);
-            ceil_stats.component_size_mean = component_size_mean(
-                frame,
-                item.x0,
-                item.x1,
-                item.y0,
-                ceil_y1.max(item.y0 + 1),
-                mask,
-            );
+                component_size_mean(frame, item.x0, item.x1, floor_y0, floor_y1, mask);
+            ceil_stats.component_size_mean =
+                component_size_mean(frame, item.x0, item.x1, ceil_y0, ceil_y1, mask);
         }
         wall_form = refined_wall_form(wall_form, &wall_stats);
         let holdout_from = |stat: &BandStat, base: &SpatialFormStats| -> Option<SpatialFormStats> {
@@ -4932,6 +4926,7 @@ pub fn refresh_observed_world_features(
         .collect();
     let mut global_floor: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
     let mut global_ceil: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+    let appearance = AppearanceConfig::default();
     for (slot, item) in valid.iter().enumerate() {
         let frame = &frames[item.index];
         let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
@@ -4976,22 +4971,12 @@ pub fn refresh_observed_world_features(
             let item = &valid[slot];
             let frame = &frames[item.index];
             let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
-            let h = item.y1 - item.y0;
-            let wall_y0 = item.y0 + (h * 30) / 100;
-            let wall_y1 = item.y0 + (h * 70) / 100;
-            let floor_y0 = item.y0 + (h * 88) / 100;
-            let ceil_y1 = item.y0 + (h * 10) / 100;
+            let (wall_y0, wall_y1) = support_band_range(item, appearance.wall_band);
+            let (floor_y0, floor_y1) = support_band_range(item, appearance.floor_band);
+            let (ceil_y0, ceil_y1) = support_band_range(item, appearance.ceiling_band);
             add_band(frame, item.x0, item.x1, wall_y0, wall_y1, &mut wall_bins, mask);
-            add_band(frame, item.x0, item.x1, floor_y0, item.y1, &mut floor_bins, mask);
-            add_band(
-                frame,
-                item.x0,
-                item.x1,
-                item.y0,
-                ceil_y1.max(item.y0 + 1),
-                &mut ceil_bins,
-                mask,
-            );
+            add_band(frame, item.x0, item.x1, floor_y0, floor_y1, &mut floor_bins, mask);
+            add_band(frame, item.x0, item.x1, ceil_y0, ceil_y1, &mut ceil_bins, mask);
         }
         let wall_surface_colour = sorted_bins(&wall_bins)
             .first()
@@ -8084,7 +8069,14 @@ mod tests {
             }
             frames.push(frame);
         }
-        let world = observe_world(&frames).expect("synthetic brick world");
+        let appearance = AppearanceConfig {
+            order_contrast_min: 0.0,
+            order_nonbase_min: 0.0,
+            ..AppearanceConfig::default()
+        };
+        let masks = vec![None; frames.len()];
+        let world = observe_world_with_observer_config(&frames, &masks, &[], &appearance)
+            .expect("synthetic brick world");
         let wall = world
             .materials
             .iter()

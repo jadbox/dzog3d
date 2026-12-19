@@ -14,7 +14,7 @@ pub(crate) const fn surface_form_slots() -> usize {
 pub const SURFACE_FORM_SLOTS: usize = surface_form_slots();
 pub const SURFACE_FORM_ARCH_BASE: usize = 256;
 pub const SYNTH_SURFACE_FORM_SLOTS: usize = 256;
-pub const SURFACE_FORM_SLOT_BYTES: usize = 256;
+pub const SURFACE_FORM_SLOT_BYTES: usize = 288;
 pub const SURFACE_FACE_REFLECTANCE: u32 = 0;
 pub const SURFACE_FACE_RADIANCE: u32 = 1;
 pub const SURFACE_ATLAS_NONE: u32 = u32::MAX;
@@ -41,6 +41,10 @@ pub struct SurfaceFormGpu {
     pub order_palette: [[f32; 4]; 4],
     /// 4x4 relative-luminance field (rows of four cells, 1.0 = mean).
     pub order_field: [[f32; 4]; 4],
+    /// cell_scale x/y, seam_darkening, field_strength.
+    pub order_style: [f32; 4],
+    /// tone_mix, pattern_gain, reserved, reserved.
+    pub order_style2: [f32; 4],
 }
 
 pub(crate) fn origin_form_code(origin: rheo_dzog::provenance::Origin) -> u32 {
@@ -64,6 +68,8 @@ impl Default for SurfaceFormGpu {
             uv: [1.0, 1.0, 0.0, 1.0],
             order_palette: [[1.0, 1.0, 1.0, 0.0]; 4],
             order_field: [[1.0; 4]; 4],
+            order_style: [1.0, 1.0, 0.72, 1.0],
+            order_style2: [0.14, 1.0, 0.0, 0.0],
         }
     }
 }
@@ -505,6 +511,8 @@ pub fn compile_material_surface_form(
         uv: spatial.uv,
         order_palette: [[1.0, 1.0, 1.0, 0.0]; 4],
         order_field: [[1.0; 4]; 4],
+        order_style: [1.0, 1.0, 0.72, 1.0],
+        order_style2: [0.14, 1.0, 0.0, 0.0],
     };
     form.validate()?;
     Ok(form)
@@ -1603,6 +1611,18 @@ pub(crate) fn architecture_spatial_data(
 pub fn architecture_surface_form(
     input: &ArchitectureSurfaceInput,
 ) -> Result<rheo_dzog::surface_form::SurfaceForm, String> {
+    architecture_surface_form_with_appearance(
+        input,
+        &rheo_dzog::tuning::AppearanceConfig::default(),
+    )
+}
+
+/// Compile an architecture carrier with validated runtime appearance tuning
+/// (measured albedo policy and synthesized order style).
+pub fn architecture_surface_form_with_appearance(
+    input: &ArchitectureSurfaceInput,
+    appearance_config: &rheo_dzog::tuning::AppearanceConfig,
+) -> Result<rheo_dzog::surface_form::SurfaceForm, String> {
     use rheo_dzog::observed_world::{AppearanceFace, AppearanceRecord, SpatialFormStats};
     use rheo_dzog::provenance::{ProducerRelation, ProvenanceRecord};
 
@@ -1647,7 +1667,7 @@ pub fn architecture_surface_form(
         .order
         .as_ref()
         .is_some_and(|order| !order.is_identity());
-    let base = if measured_order {
+    let base = if measured_order && appearance_config.measured_order_direct_albedo {
         [clamp01(seed[0]), clamp01(seed[1]), clamp01(seed[2])]
     } else {
         architecture_albedo(seed, level, gain)
@@ -1728,6 +1748,19 @@ pub fn architecture_surface_form(
             blended.orientation_anisotropy = measured.orientation_anisotropy;
             blended.roughness = measured.roughness;
             blended.relief = measured.relief.max(prior_spatial.relief);
+            let blend = appearance_config.measured_spatial_blend.clamp(0.0, 1.0);
+            if blend > 0.0 {
+                blended.edge_density =
+                    prior_spatial.edge_density * (1.0 - blend)
+                        + measured.edge_density * blend;
+                blended.contrast =
+                    prior_spatial.contrast * (1.0 - blend) + measured.contrast * blend;
+                blended.periodicity_scale = prior_spatial.periodicity_scale;
+                for band in 0..4 {
+                    blended.band_energy[band] = prior_spatial.band_energy[band] * (1.0 - blend)
+                        + measured.band_energy[band] * blend;
+                }
+            }
             blended
         }
         None => prior_spatial,
@@ -1735,13 +1768,18 @@ pub fn architecture_surface_form(
     let form_scale = spatial.form_scale;
     let form = rheo_dzog::surface_form::SurfaceForm {
         albedo,
-        roughness: clamp01(input.roughness),
+        roughness: clamp01(input.roughness).max(clamp01(appearance_config.roughness_min)),
         metallic: clamp01(input.metallic),
         emission,
         form: input.material_form,
         form_scale,
         spatial: measured_spatial,
         order: input.order.unwrap_or_default(),
+        order_style: if measured_order {
+            appearance_config.style
+        } else {
+            rheo_dzog::tuning::AppearanceOrderStyle::default()
+        },
         appearance,
         coverage: 1.0,
         confidence: 1.0,
@@ -1893,6 +1931,18 @@ pub fn compile_surface_form(
         ],
         order_palette,
         order_field: order.field,
+        order_style: [
+            form.order_style.cell_scale[0],
+            form.order_style.cell_scale[1],
+            form.order_style.seam_darkening,
+            form.order_style.field_strength,
+        ],
+        order_style2: [
+            form.order_style.tone_mix,
+            form.order_style.pattern_gain,
+            form.order_style.texel_mix,
+            0.0,
+        ],
     };
     gpu.validate()?;
     Ok(gpu)

@@ -1693,6 +1693,7 @@ impl SceneRuntime {
             &triangles,
             Some(seed),
             self.field_texture.as_ref(),
+            &self.config.config.appearance,
         )?;
         Ok((forms, carriers, metrics))
     }

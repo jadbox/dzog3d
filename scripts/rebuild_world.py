@@ -864,6 +864,8 @@ def main() -> int:
             "--name",
             args.name,
             "--frames",
+            str(args.clip_frames),
+            "--samples",
             str(args.preview_frames),
             "--size",
             str(args.preview_size),

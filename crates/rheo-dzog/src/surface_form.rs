@@ -16,6 +16,7 @@ use crate::observed_world::{
     ObservedMaterial, ObservedWorld, SpatialFormStats,
 };
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+use crate::tuning::AppearanceOrderStyle;
 
 /// Schema string carried by serialized surface-form tables.
 pub const SURFACE_FORM_SCHEMA: &str = "rheo-surface-form/1";
@@ -393,6 +394,9 @@ pub struct SurfaceForm {
     /// inferred carriers without sampling an observed page.
     #[serde(default, skip_serializing_if = "AppearanceOrder::is_identity")]
     pub order: AppearanceOrder,
+    /// Renderer synthesis style for `order` (defaults preserve compiled law).
+    #[serde(default, skip_serializing_if = "AppearanceOrderStyle::is_default")]
+    pub order_style: AppearanceOrderStyle,
     pub appearance: AppearanceRecord,
     pub coverage: f32,
     pub confidence: f32,
@@ -781,6 +785,7 @@ impl SurfaceForm {
             form_scale,
             spatial,
             order,
+            order_style: AppearanceOrderStyle::default(),
             appearance,
             coverage,
             confidence,
@@ -896,6 +901,7 @@ impl SurfaceForm {
         }
         self.spatial.validate()?;
         self.order.validate()?;
+        self.order_style.validate()?;
         self.appearance.validate()?;
         if let Err(error) = self.provenance.validate() {
             // Observer viewport/held support is measured observer evidence

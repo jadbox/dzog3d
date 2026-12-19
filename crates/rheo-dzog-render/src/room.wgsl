@@ -392,6 +392,8 @@ struct SurfaceForm {
     uv: vec4<f32>,         // u scale, v scale, angle, detail_gain
     order_palette: array<vec4<f32>, 4>, // measured palette rgb + area weight
     order_field: array<vec4<f32>, 4>,   // 4x4 measured relative-luminance field
+    order_style: vec4<f32>,             // cell_scale x/y, seam_darkening, field_strength
+    order_style2: vec4<f32>,            // tone_mix, pattern_gain, reserved, reserved
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
 
@@ -3403,6 +3405,8 @@ fn surface_form_default() -> SurfaceForm {
             vec4<f32>(1.0, 1.0, 1.0, 1.0),
             vec4<f32>(1.0, 1.0, 1.0, 1.0),
         ),
+        vec4<f32>(1.0, 1.0, 0.72, 1.0),
+        vec4<f32>(0.14, 1.0, 0.0, 0.0),
     );
 }
 
@@ -3675,6 +3679,8 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
             vec4<f32>(1.0, 1.0, 1.0, 1.0),
             vec4<f32>(1.0, 1.0, 1.0, 1.0),
         ),
+        vec4<f32>(1.0, 1.0, 0.72, 1.0),
+        vec4<f32>(0.14, 1.0, 0.0, 0.0),
     );
 }
 
@@ -4558,7 +4564,11 @@ fn evaluate_micro_surface(
     let raw = frame.coord / pitch * vec2<f32>(form.uv.x, form.uv.y);
     let rot = vec2<f32>(cs.x * raw.x - cs.y * raw.y, cs.y * raw.x + cs.x * raw.y);
     let flow = vec2<f32>(0.0, -form.relief.w * camera.position_time.w);
-    let s = rot + flow;
+    var s = rot + flow;
+    let order_active = !surface_origin_writes_evidence(form) && measured_order_active(form);
+    if (order_active) {
+        s *= vec2<f32>(max(form.order_style.x, 0.25), max(form.order_style.y, 0.25));
+    }
     let terms = micro_terms(form, s, footprint);
     let h0 = micro_height(form, s, footprint);
     let e = 0.02;
@@ -4596,14 +4606,29 @@ fn evaluate_micro_surface(
     // Measured appearance order: inferred carriers synthesize palette cells
     // and the measured 4x4 luminance field. Observed evidence keeps its page
     // path; unmeasured legacy forms have zero palette weights and are untouched.
-    if (!surface_origin_writes_evidence(form) && measured_order_active(form)) {
+    if (order_active) {
         let order_cell = measured_order_cell(form, s);
         var pattern = measured_palette_pick(form, order_cell);
-        pattern *= measured_field_luma(form, s);
+        let texel_keep = detail_fade(footprint * 5.0 / max(pitch, 0.02));
+        if (form.order_style2.z > 0.0 && texel_keep > 0.0) {
+            let texel_cell = floor(s * 5.0);
+            let texel_hash = hash21(texel_cell + vec2<f32>(f32(form.seed.x % 211u), 3.7));
+            let texel_color = measured_palette_pick(form, texel_hash);
+            pattern = mix(
+                pattern,
+                texel_color,
+                clamp(form.order_style2.z, 0.0, 1.0) * texel_keep,
+            );
+        }
+        pattern *= mix(1.0, measured_field_luma(form, s), clamp(form.order_style.w, 0.0, 2.0));
         let seam = clamp(terms.joint * 1.35, 0.0, 1.0);
-        pattern *= 1.0 - 0.72 * seam;
-        pattern *= 0.86 + 0.14 * terms.tone;
-        let order_mix = clamp(detail_fade(footprint / max(pitch, 0.02)), 0.0, 1.0);
+        pattern *= 1.0 - clamp(form.order_style.z, 0.0, 1.0) * seam;
+        pattern *= mix(1.0, 0.86 + 0.14 * terms.tone, clamp(form.order_style2.x, 0.0, 1.0));
+        let order_mix = clamp(
+            detail_fade(footprint / max(pitch, 0.02)) * clamp(form.order_style2.y, 0.0, 2.0),
+            0.0,
+            1.0,
+        );
         albedo = mix(albedo, pattern, order_mix);
     }
 

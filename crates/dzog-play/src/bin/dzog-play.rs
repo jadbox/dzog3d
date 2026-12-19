@@ -163,6 +163,13 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             ("--record", Some(value)) => options.record = Some(PathBuf::from(value)),
             ("--record-video", Some(value)) => options.record_video = Some(PathBuf::from(value)),
             ("--preview", Some(value)) => options.preview = Some(PathBuf::from(value)),
+            ("--preview-samples", Some(value)) => {
+                options.preview_samples = Some(
+                    value
+                        .parse::<u32>()
+                        .map_err(|_| "--preview-samples must be an integer")?,
+                );
+            }
             ("--appearance-overlay", Some(value)) => {
                 options.appearance_overlay = Some(PathBuf::from(value));
             }

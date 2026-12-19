@@ -1023,6 +1023,7 @@ mod tests {
             form_scale: 1.0,
             spatial,
             order: Default::default(),
+            order_style: Default::default(),
             appearance: AppearanceRecord {
                 face,
                 ..AppearanceRecord::observed_reflectance(1.0, 0)

@@ -94,7 +94,7 @@
                 continue;
             };
             if members.first().and_then(|m| m.name.as_deref()) != Some("albedo")
-                || members.len() != 10
+                || members.len() != 12
             {
                 continue;
             }
@@ -116,11 +116,13 @@
             assert_eq!(offset("uv"), 112);
             assert_eq!(offset("order_palette"), 128);
             assert_eq!(offset("order_field"), 192);
-            assert_eq!(*span, 256);
+            assert_eq!(offset("order_style"), 256);
+            assert_eq!(offset("order_style2"), 272);
+            assert_eq!(*span, 288);
         }
         assert!(found, "SurfaceForm struct not found");
         assert_eq!(std::mem::size_of::<SurfaceFormGpu>(), SURFACE_FORM_SLOT_BYTES);
-        assert_eq!(SURFACE_FORM_SLOT_BYTES, 256);
+        assert_eq!(SURFACE_FORM_SLOT_BYTES, 288);
         let shader = room_shader_source();
         assert!(shader.contains("const SURFACE_FORM_SLOTS: u32 = 4096u;"));
         assert!(shader.contains("const SURFACE_FORM_ARCH_BASE: u32 = 256u;"));
@@ -398,6 +400,7 @@
             form_scale: 0.56,
             spatial,
             order: Default::default(),
+            order_style: Default::default(),
             appearance: AppearanceRecord {
                 face: AppearanceFace::Radiance,
                 coverage: 0.65,
@@ -577,6 +580,7 @@
                 roughness,
             },
             order: Default::default(),
+            order_style: Default::default(),
             appearance: AppearanceRecord {
                 face,
                 coverage: 0.8,

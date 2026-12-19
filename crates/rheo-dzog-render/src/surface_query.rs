@@ -1390,6 +1390,7 @@ pub fn carrier_form_placeholder(
             roughness: 0.70,
         },
         order: Default::default(),
+        order_style: Default::default(),
         appearance: AppearanceRecord {
             face: AppearanceFace::Reflectance,
             coverage: 0.0,
@@ -1440,6 +1441,7 @@ mod tests {
                 roughness: 0.55,
             },
             order: Default::default(),
+            order_style: Default::default(),
             appearance: AppearanceRecord {
                 face: AppearanceFace::Reflectance,
                 coverage: 0.8,

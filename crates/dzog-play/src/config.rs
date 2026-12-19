@@ -751,6 +751,7 @@ pub struct RunConfig {
     pub control: ControlConfig,
     pub autowalk: AutowalkConfig,
     pub generator: GeneratorConfig,
+    #[serde(default, skip_serializing_if = "rheo_dzog::tuning::AppearanceConfig::is_default")]
     pub appearance: rheo_dzog::tuning::AppearanceConfig,
 }
 
@@ -2344,6 +2345,36 @@ mod tests {
         let unknown: Result<RunConfig, _> =
             serde_json::from_str(r#"{"appearance":{"unknown":1}}"#);
         assert!(unknown.is_err());
+    }
+
+    #[test]
+    fn params_appearance_overrides_env_default_layer() {
+        let mut params = RunConfig::default();
+        params.appearance.measured_order_direct_albedo = false;
+        params.appearance.closure_dressing = false;
+        params.appearance.feature_wall_depth = 0.012;
+        params.appearance.measured_spatial_blend = 0.8;
+        params.appearance.roughness_min = 0.78;
+        params.appearance.style.cell_scale = [1.8, 1.8];
+        params.appearance.style.seam_darkening = 0.92;
+        params.appearance.style.texel_mix = 0.45;
+        let resolved = resolve_layers(ConfigLayers {
+            params: Some(params.clone()),
+            env: Some(RunConfig::default()),
+            ..ConfigLayers::default()
+        })
+        .expect("resolve");
+        assert_eq!(resolved.config.appearance, params.appearance);
+        assert_eq!(
+            resolved.provenance.get("appearance.style.seam_darkening"),
+            Some(&ValueSource::Params)
+        );
+        let mut bad = params.clone();
+        bad.appearance.style.cell_scale = [0.0, 1.0];
+        assert!(bad.validate().is_err());
+        let mut bad_band = params;
+        bad_band.appearance.wall_band = [0.8, 0.2];
+        assert!(bad_band.validate().is_err());
     }
 
 }

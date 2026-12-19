@@ -82,6 +82,9 @@ pub struct PlayOptions {
     /// Fast preview directory: renders a small frame set without AV1 encoding.
     /// Preview warm-up defaults to 8 frames unless `diagnostic.warmup` is set.
     pub preview: Option<PathBuf>,
+    /// When set with `--preview`, sample this many evenly spaced poses across
+    /// the full `--frames` timeline instead of rendering every frame.
+    pub preview_samples: Option<u32>,
     /// Runtime measured-appearance overlay (observed-world v2 JSON or
     /// field-materials JSON) applied to the loaded bundle without repacking.
     pub appearance_overlay: Option<PathBuf>,
@@ -588,6 +591,7 @@ impl Default for PlayOptions {
             record: None,
             record_video: None,
             preview: None,
+            preview_samples: None,
             appearance_overlay: None,
             studio: false,
             studio_control: None,
@@ -8870,6 +8874,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
     tris: &[rheo_dzog::unfoldment::ArchTriangle],
     seed: Option<&ImplicateSeed>,
     field: Option<&FieldTextureUpload>,
+    appearance_config: &rheo_dzog::tuning::AppearanceConfig,
 ) -> Result<
     (
         Vec<rheo_dzog::surface_form::SurfaceForm>,
@@ -8945,7 +8950,11 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 confidence: Some(confidence),
                 provenance: t.provenance,
             };
-            forms.push(SurfaceForm::from_carrier(&sample));
+            let mut form = SurfaceForm::from_carrier(&sample);
+            if !order.is_identity() {
+                form.order_style = appearance_config.style;
+            }
+            forms.push(form);
         } else {
             let order = field
                 .and_then(|field| field.observed_pset(t.material as usize))
@@ -8966,7 +8975,11 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 spatial: t.spatial,
                 order: Some(order),
             };
-            forms.push(rheo_dzog_render::room::architecture_surface_form(&input)?);
+            forms.push(
+                rheo_dzog_render::room::architecture_surface_form_with_appearance(
+                    &input, appearance_config,
+                )?,
+            );
         }
     }
     let mut carriers = Vec::with_capacity(triangles.len());
@@ -10195,6 +10208,8 @@ fn record(
             // the exact architecture path; RHEO_GRAMMAR_BASELINE=1 keeps the
             // archived grammar plan for A/B comparison.
             observed_projection: config.config.legacy.grammar_baseline != Some(true),
+            closure_dressing: config.config.appearance.closure_dressing,
+            feature_wall_depth: config.config.appearance.feature_wall_depth,
             arch_fit: bundle_arch_fit,
             capture_subspace,
             origin: Some(window_origin),
@@ -10235,6 +10250,7 @@ fn record(
             &arch,
             Some(&seed),
             field_texture_upload.as_ref(),
+            &config.config.appearance,
         )?;
         profile("architecture carriers", phase);
         eprintln!(
@@ -11489,6 +11505,38 @@ fn record(
         still_exposures = vec![None; walk_poses.len()];
         still_poses = walk_poses;
     }
+    // Preview sampling keeps the full timeline (and therefore the route/walk
+    // span) while rendering only N evenly spaced poses across it.
+    let mut preview_delivered: Option<usize> = None;
+    if preview_mode {
+        if let Some(samples) = options.preview_samples.filter(|n| *n > 0) {
+            let samples = samples as usize;
+            if still_poses.len() > 1 {
+                let desired = samples.min(still_poses.len()).max(1);
+                let pick = |i: usize| -> usize {
+                    if desired <= 1 {
+                        0
+                    } else {
+                        i * (still_poses.len() - 1) / (desired - 1)
+                    }
+                };
+                let poses: Vec<rheo_dzog_render::room::RoomCamera> =
+                    (0..desired).map(|i| still_poses[pick(i)].clone()).collect();
+                let rolls: Vec<f32> = (0..desired)
+                    .map(|i| still_rolls.get(pick(i)).copied().unwrap_or(0.0))
+                    .collect();
+                let exposures: Vec<Option<f32>> = (0..desired)
+                    .map(|i| still_exposures.get(pick(i)).copied().flatten())
+                    .collect();
+                still_poses = poses;
+                still_rolls = rolls;
+                still_exposures = exposures;
+                preview_delivered = Some(desired);
+            } else {
+                preview_delivered = Some(samples.max(1));
+            }
+        }
+    }
     let mut actor = options.session.then(|| match runtime_support.as_ref() {
         Some(runtime) => SessionActor::spawn_on_support(
             authored,
@@ -11614,11 +11662,14 @@ fn record(
             episode.reward
         );
     }
-    let total_frames = learned
-        .as_ref()
-        .map_or(options.frames.max(1), |(_, episode)| {
-            episode.frames.len() as u32
-        });
+    let delivered_frames = preview_delivered.map(|n| n as u32).unwrap_or_else(|| {
+        learned
+            .as_ref()
+            .map_or(options.frames.max(1), |(_, episode)| {
+                episode.frames.len() as u32
+            })
+    });
+    let total_frames = delivered_frames;
     let palette = options
         .palette
         .as_ref()
@@ -12073,6 +12124,7 @@ fn record(
                                 &arch,
                                 Some(&stream.seed),
                                 field_texture_upload.as_ref(),
+                                &config.config.appearance,
                             )?;
                         let next_exact =
                             crate::carriers::replace_exact_architecture_records(
@@ -13447,7 +13499,7 @@ fn record(
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
         if preview_mode {
-            eprintln!("preview: kept {} frames without encode", options.frames);
+            eprintln!("preview: kept {} frames without encode", delivered_frames);
         } else {
             encode_video(dir, video, options.fps)?;
             if diagnostics.keep_frames != Some(true) {
@@ -13457,7 +13509,7 @@ fn record(
     }
     if preview_mode {
         if let Some(dir) = record_dir.as_ref() {
-            println!("preview: {} frames -> {}", options.frames, dir.display());
+            println!("preview: {} frames -> {}", delivered_frames, dir.display());
         }
     }
     let bundle_bytes = std::fs::read(&options.bundle).ok();
@@ -15301,6 +15353,7 @@ mod overlay_tests {
             &[observed, inferred],
             Some(&seed),
             Some(&field),
+            &Default::default(),
         )
         .expect("forms");
         assert_eq!(forms.len(), 2);
