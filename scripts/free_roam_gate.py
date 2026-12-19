@@ -241,6 +241,65 @@ def main() -> int:
                 and float(np.mean(c_means)) >= 18.0
             )
 
+    # 2c. Free-action/intervention probe: same hidden portal pose under a
+    # deterministic introduced light (30) vs zero intensity and repeat control.
+    free_actions_ok = False
+    action_metrics = {}
+    if portal_trace:
+        hidden_events = [e for e in portal_trace if e.get("event") == "handoff" and bool(e.get("hidden"))]
+        if hidden_events:
+            he = hidden_events[min(len(hidden_events) - 1, len(hidden_events) // 2)]
+            action_pose = {
+                "position": he["position"],
+                "yaw": float(he["yaw"]),
+                "pitch": 0.0,
+                "roll": 0.0,
+                "fov_deg": 58.7155,
+            }
+            light = "0,0.12,-0.12,0,0.12,-0.95"
+            passes = {}
+            manifests = {}
+            for tag, intensity in (("unlit", 0.0), ("unlit_repeat", 0.0), ("lit", 30.0)):
+                aproc, aman, atrace, adir = run_play(
+                    bundle, tmp / f"action_{tag}", frames=1, poses=[action_pose],
+                    warmup=0, fps=8.0,
+                    env_extra={
+                        "RHEO_WARMUP": "0",
+                        "RHEO_HOLON_START": "1",
+                        "RHEO_INTERVENE": "1",
+                        "RHEO_SPAWN_LIGHT": f"{light},{intensity}",
+                    })
+                if aproc.returncode != 0:
+                    passes[tag] = None
+                    continue
+                passes[tag] = load_rgb(adir / "frame_0000.png")
+                manifests[tag] = json.loads(aman.read_text())
+            if all(passes.get(tag) is not None for tag in ("unlit", "unlit_repeat", "lit")):
+                delta = np.abs(passes["lit"] - passes["unlit"])
+                control_delta = np.abs(passes["unlit_repeat"] - passes["unlit"])
+                mean_abs = float(delta.mean())
+                control_abs = float(control_delta.mean())
+                same_world = all(
+                    (manifests[t].get("source", {}).get("source_digest")
+                     == manifests["unlit"].get("source", {}).get("source_digest"))
+                    and (manifests[t].get("world", {}).get("digest")
+                         == manifests["unlit"].get("world", {}).get("digest"))
+                    for t in ("lit", "unlit_repeat")
+                )
+                action_metrics = {
+                    "kind": "introduced_light",
+                    "pose": action_pose["position"],
+                    "intensity": 30.0,
+                    "mean_abs_delta": round(mean_abs, 4),
+                    "max_abs_delta": round(float(delta.max()), 2),
+                    "zero_control_delta": round(control_abs, 5),
+                    "same_world_digest": bool(same_world),
+                }
+                free_actions_ok = bool(
+                    mean_abs >= 0.5 and delta.max() >= 2.0
+                    and control_abs <= 0.05 and same_world
+                )
+
     # 3. Window/headless shared-clock parity unit test.
     parity = subprocess.run(
         ["cargo", "test", "-q", "--profile", "fast", "-p", "dzog-play", "--lib",
@@ -256,7 +315,7 @@ def main() -> int:
         "provenance_single_channel": bool(provenance_ok),
         "free_look": bool(free_look_ok),
         # Headless input/actions and continuation p-set scoring are not wired.
-        "free_actions": False,
+        "free_actions": bool(free_actions_ok),
         "portal_traversal": bool(portal_ok),
         "window_headless_parity": bool(parity_ok),
         # A pop at handoff larger than the local motion median is unstable.
@@ -293,6 +352,7 @@ def main() -> int:
                       "yaw_deltas": [round(v, 3) for v in look_deltas]},
         "window_headless_parity_test": bool(parity_ok),
         "portal": portal_metrics,
+        "free_actions": action_metrics,
         "pending": [k for k, v in checks.items() if not v],
     }
     out.parent.mkdir(parents=True, exist_ok=True)
