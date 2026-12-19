@@ -1313,10 +1313,15 @@ collapsed inferred detail (`detail 0.77 -> 0.66`, `hf 0.20 -> 0.17`). With the
 prior envelope and high-band-weighted panel/masonry descriptor bands
 (`masonry [0.10,0.20,0.34,0.36]`, `panel [0.08,0.16,0.36,0.40]`, mirrored in
 the `surface_form` descriptor priors for panel/screen/vent/machine), the
-template-free Q2 probe reaches overall `0.8220` (`level 0.8036`, `surface
-0.9118`, `objects 0.7388`; `detail 0.993`, `hf 0.881`, `luma 0.955`,
-`chroma 0.649`, `density 0.684`), while seed-control margins stay green
-(`+0.0242/+0.0426/+0.0439/+0.0926`). Source-paced showcase walking derives
+template-free Q2 probe reaches overall `0.8239` (`level 0.8036`, `surface
+0.9121`, `objects 0.7446`; `detail 0.991`, `hf 0.907`, `luma 0.952`,
+`chroma 0.625`, `density 0.707`), while seed-control margins stay green
+(`+0.0242/+0.0427/+0.0440/+0.0926`). Inferred closure role-8 luminaires take
+the node's most chromatic measured support p-set chromaticity while keeping
+the seed lamp luma (`measured_lamp_color`), so direct light hue varies per
+measured room without a per-game hue prior. Rejected probes: cooler open-sky
+aperture light from the seed's coolest material (`overall 0.8185`, chroma
+`0.530`); ambient/light contrast retune `1.2/6.0` (`overall 0.8211`). Source-paced showcase walking derives
 speed from the 6 fps observer optical-flow magnitude with
 `SOURCE_WALK_FLOW_GAIN = 1.68` (Q2 settles ~5.0 m/s): the low-cadence flow
 statistic under-reads the player's true traversal pace, and the calibrated

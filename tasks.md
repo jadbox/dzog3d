@@ -1719,6 +1719,22 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     2.0 at 6 m/s `0.8131`, deepest-first route order `0.7666`, subtree-size
     coverage route order `0.8057` normal / `0.8147` at 5 m/s, and luma-residual
     feature mask (broke door-form test, reverted).
+  - Progress (2026-12-19, X6.6 measured node lamp chromaticity): inferred
+    closure role-8 luminaires now take the node's most chromatic measured
+    support p-set chromaticity at the seed lamp luma
+    (`measured_lamp_color`), with test
+    `measured_lamp_color_preserves_brightness_and_follows_node_chroma`.
+    `q2_x6_cur_probe2` re-gated at **overall 0.8239** (`level 0.8036`,
+    `surface 0.9121`, `objects 0.7446`; detail `0.991`, hf `0.907`, luma
+    `0.952`, chroma `0.625`, density `0.707`), source-fidelity **pass=True**
+    (Q2 0.8239, Wolf 0.7174), held-out gap `0.1793`, controls margins
+    `+0.0242/+0.0427/+0.0440/+0.0926`; rheo-dzog 577, render 284, dzog-seed 50,
+    dzog-play 175/176 (pre-existing carrier failure), x5 7/7. Rejected
+    probes: seed-coolest open-sky aperture light `0.8185` (chroma `0.530`,
+    luma `0.915`), ambient/light contrast `1.2/6.0` `0.8211`; subagent
+    analyses recorded density floor (`p95` residual below absolute `0.08` in
+    dark slices), chroma ceiling (`~0.80` with current route's visited
+    regions), and verified sentinel-contact edge artifact for graph `0.9608`.
   - Progress (2026-12-19, improved structural observer + richer fresh world):
     `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
     descriptor with deterministic farthest-first centroid clustering,

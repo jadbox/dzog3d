@@ -11606,6 +11606,51 @@ fn scale_inferred_luminance(quads: &mut [ArchQuad], factor: f32) {
     }
 }
 
+/// Measured lamp chromaticity for a closure node: the node's most chromatic
+/// measured support p-set carries the room's observed illumination hue, while
+/// total lamp brightness stays on the seed lamp record. No hue is authored
+/// per game or role.
+fn measured_lamp_color(seed: &ImplicateSeed, node: &RegionComplexNode) -> [f32; 3] {
+    let base = seed_lamp_color(seed);
+    let base_luma = 0.2126 * base[0] + 0.7152 * base[1] + 0.0722 * base[2];
+    let mut best = None;
+    let mut best_spread = -1.0f32;
+    for material in [node.wall, node.accent, node.floor, node.ceiling] {
+        let Some(mat) = seed.materials.get(material as usize) else {
+            continue;
+        };
+        let luma = 0.2126 * mat.albedo[0] + 0.7152 * mat.albedo[1] + 0.0722 * mat.albedo[2];
+        if !luma.is_finite() || luma <= 1.0e-3 {
+            continue;
+        }
+        let rgb = [
+            mat.albedo[0] / luma,
+            mat.albedo[1] / luma,
+            mat.albedo[2] / luma,
+        ];
+        let spread = rgb[0].max(rgb[1]).max(rgb[2]) - rgb[0].min(rgb[1]).min(rgb[2]);
+        if spread > best_spread {
+            best_spread = spread;
+            best = Some(rgb);
+        }
+    }
+    let Some(mean) = best else {
+        return base;
+    };
+    if base_luma <= 1.0e-4 {
+        return base;
+    }
+    let peak = mean[0].max(mean[1]).max(mean[2]).max(1.0e-3);
+    let neutral = [mean[0] / peak, mean[1] / peak, mean[2] / peak];
+    let scale = base_luma
+        / (0.2126 * neutral[0] + 0.7152 * neutral[1] + 0.0722 * neutral[2]).max(1.0e-4);
+    [
+        (neutral[0] * scale).clamp(0.0, 1.0),
+        (neutral[1] * scale).clamp(0.0, 1.0),
+        (neutral[2] * scale).clamp(0.0, 1.0),
+    ]
+}
+
 fn inferred_surface_closure_on_plan(
     seed: &ImplicateSeed,
     _options: UnfoldOptions,
@@ -12429,7 +12474,11 @@ fn inferred_surface_closure_on_plan(
             }
         }
         scale_inferred_luminance(&mut out[node_quad_start..], node_luma_factor(node));
+        let lamp_color = measured_lamp_color(seed, node);
         for quad in &mut out[node_quad_start..] {
+            if quad.role == 8 && quad.emission > 0.0 {
+                quad.color = lamp_color;
+            }
             if quad.spatial.is_none() {
                 quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
             }
@@ -18657,6 +18706,30 @@ mod tests {
         assert_ne!(closure, moved_closure);
         assert!(moved_closure.iter().all(|q| q.provenance.origin == Origin::Inferred
             && q.provenance.producer == ProducerRelation::InferredClosure));
+    }
+
+    #[test]
+    fn measured_lamp_color_preserves_brightness_and_follows_node_chroma() {
+        let seed = feature_closure_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let frame = derive_seed_frame(&seed, options, [-1.0; 3], [8.0, 4.0, 8.0]);
+        let plan = region_complex_plan_for_frame(&seed, &frame).expect("plan");
+        let node = &plan.nodes[0];
+        let base = seed_lamp_color(&seed);
+        let luma = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let color = measured_lamp_color(&seed, node);
+        assert!((luma(color) - luma(base)).abs() < 1.0e-3);
+        assert!(color.iter().all(|v| v.is_finite() && (0.0..=1.0).contains(v)));
+        let mut tinted = seed.clone();
+        if let Some(material) = tinted.materials.get_mut(0) {
+            material.albedo = [0.55, 0.40, 0.30];
+        }
+        let tinted_color = measured_lamp_color(&tinted, node);
+        assert_ne!(color, tinted_color);
+        assert!((luma(tinted_color) - luma(seed_lamp_color(&tinted))).abs() < 1.0e-3);
     }
 
     #[test]
