@@ -1294,10 +1294,15 @@ floor/wall/ceiling spatial form statistics propagate from the observed material
 p-sets through `BiomeRegionDetail.support_spatial` and
 `RegionComplexNode.support_spatial` onto every inferred closure carrier
 (`ArchQuad.spatial`/`ArchTriangle.spatial`, selected by carrier role or feature
-support). Inferred architecture `SurfaceForm` rows consume the measured
-spatial basis and periodicity scale directly when present, and the renderer
-form key includes the spatial bits so two measured forms never alias; the named
-descriptor prior fills only unmeasured fields.
+support). The renderer form key includes the spatial bits so two measured forms
+never alias. In `architecture_surface_form`, inferred rows preserve measured
+orientation, roughness and relief floor while the named descriptor prior
+supplies the band/edge/contrast/relief envelope and metric pitch: far-field
+observed spatial statistics under-resolve micro-contrast, and direct use
+collapsed inferred detail (`detail 0.77 -> 0.66`, `hf 0.20 -> 0.17`). With the
+prior envelope the template-free Q2 probe recovers `detail 0.942`,
+`density 0.727`, overall `0.7454` (vs `0.7222` before and canonical `0.7368`),
+while seed-control margins stay green.
 **Template-free seed-driven closure.** Every inferred closure node emits its
 shell, unified post-and-lintel portals, crown trim, one generic ceiling cross
 beam, material/form assignment, measured ceiling light field and seed-driven

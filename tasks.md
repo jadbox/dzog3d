@@ -1636,14 +1636,21 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     collapsed (`0.821->0.614`, `0.404->0.079`) and matched control gap rose
     `0.6017 -> 0.6243` (margins `+0.0013/+0.0038/+0.0039` FAIL). Current
     template-free probe `world_build/q2_x6_cur_probe2` (frame dims, safe
-    portal kind, template deletion + seed monitor stacks + floor plinths +
-    ceiling feature bezels): heldout pass=True, Q2 gap `0.17929`, controls
-    margins `+0.0234/+0.0350/+0.0357/+0.0966`; source fidelity Q2 `0.7222`
-    (level `0.7671`, surface `0.6764`, objects `0.7232`, detail `0.771`,
-    `density 0.621`, `hf 0.199`, portal_non_cyclic `0.6923`) vs canonical
-    `0.7368` (template-free probe recovered `0.7179 -> 0.7222`), not promoted;
-    canonical artifacts unchanged. Feature-material overflow fallback compares
-    normalized reflectance albedo (`candidate_material.albedo`).
+    portal kind, template deletion + seed dressing + prior spatial envelope):
+    heldout pass=True, Q2 gap `0.17930`, controls margins
+    `+0.0234/+0.0350/+0.0357/+0.0966`; source fidelity Q2 **0.7454**
+    (level `0.7671`, surface `0.7200`, objects `0.7496`, detail `0.942`,
+    `density 0.727`, `hf 0.272`, portal_non_cyclic `0.6923`) vs canonical
+    `0.7368` (template-free probe recovered `0.7179 -> 0.7222 -> 0.7454`).
+    `architecture_surface_form` now keeps measured orientation/roughness/relief
+    floor but uses the descriptor prior for band/edge/contrast and metric
+    pitch (direct measured micro stats collapsed detail `0.77 -> 0.66` and
+    `hf 0.20 -> 0.17`); test
+    `architecture_surface_form_preserves_measured_spatial_form` updated.
+    Probe still fails only its build-manifest source-digest check (`report=None`)
+    and target 0.85 is unmet, so canonical artifacts were not promoted.
+    Feature-material overflow fallback compares normalized reflectance albedo
+    (`candidate_material.albedo`).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

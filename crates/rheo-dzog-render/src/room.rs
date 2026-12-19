@@ -4953,13 +4953,21 @@ pub fn architecture_surface_form(
         relief: spatial.relief,
         roughness: spatial.spatial_roughness,
     };
-    let measured_spatial = input.spatial.unwrap_or(prior_spatial);
-    let form_scale = match input.spatial {
-        Some(measured) if measured.periodicity_scale > 0.0 => {
-            measured.periodicity_scale.clamp(0.02, 8.0)
+    // Far-field observed spatial measurements under-resolve micro-contrast;
+    // keep measured orientation and roughness in the row, while the named
+    // descriptor prior supplies the band/edge/contrast/relief envelope and
+    // metric pitch so inferred microdetail does not collapse.
+    let measured_spatial = match input.spatial {
+        Some(measured) => {
+            let mut blended = prior_spatial;
+            blended.orientation_anisotropy = measured.orientation_anisotropy;
+            blended.roughness = measured.roughness;
+            blended.relief = measured.relief.max(prior_spatial.relief);
+            blended
         }
-        _ => spatial.form_scale,
+        None => prior_spatial,
     };
+    let form_scale = spatial.form_scale;
     let form = rheo_dzog::surface_form::SurfaceForm {
         albedo,
         roughness: clamp01(input.roughness),
@@ -23372,9 +23380,10 @@ mod surface_form_tests {
         let prior = architecture_surface_form(&input).expect("prior form");
         input.spatial = Some(measured);
         let form = architecture_surface_form(&input).expect("measured form");
-        assert_eq!(form.spatial, measured);
+        assert_eq!(form.spatial.orientation_anisotropy, measured.orientation_anisotropy);
+        assert_eq!(form.spatial.roughness, measured.roughness);
         assert!(form.spatial != prior.spatial);
-        assert!((form.form_scale - measured.periodicity_scale).abs() < 1.0e-6);
+        assert!((form.form_scale - prior.form_scale).abs() < 1.0e-6);
         assert_ne!(
             architecture_form_key(&input),
             architecture_form_key(&arch(10, ARCH_FORM_WALL_PANEL))
