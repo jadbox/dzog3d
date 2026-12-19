@@ -1404,9 +1404,11 @@ doors, flat gray floor/ceiling and black sky; Q2's rusted riveted panels,
 vents and orange accents). The seed therefore preserves one compact measured
 order/field record per material p-set and compact measured
 silhouette/attachment records for feature carriers. Measured order carries
-palette clusters and area shares, the 4x4 luminance field, motif
-aspect/stagger/joint half-width/size variation, reserved joint colour and
-within-block tone/texture contrast; flat measured supports collapse to one
+face palette clusters sampled per contiguous face run (area-weighted), a
+separately measured dark mortar colour from the lowest brightness quantile,
+area shares, the 4x4 luminance field, motif aspect/stagger/joint half-width
+measured from dark gaps, block-width and course-height variation, and
+within-block tone/texture contrast; flat/unimodal supports collapse to one
 cluster with no lattice rather than falling back to a procedural grid.
 Inferred closure unfolds surfaces and carriers from this measured order with
 `InferredClosure` provenance; stochastic hash grain/lattice and generic box

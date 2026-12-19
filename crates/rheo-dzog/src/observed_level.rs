@@ -1343,8 +1343,6 @@ struct BandStat {
     grad_n: f64,
     scale_sum: [f64; 4],
     scale_n: [f64; 4],
-    hist_count: [f64; 64],
-    hist_rgb: [[f64; 3]; 64],
     field_rgb: [[f64; 3]; 16],
     field_weight: [f64; 16],
 }
@@ -1366,8 +1364,6 @@ impl Default for BandStat {
             grad_n: 0.0,
             scale_sum: [0.0; 4],
             scale_n: [0.0; 4],
-            hist_count: [0.0; 64],
-            hist_rgb: [[0.0; 3]; 64],
             field_rgb: [[0.0; 3]; 16],
             field_weight: [0.0; 16],
         }
@@ -1379,33 +1375,49 @@ impl Default for BandStat {
 /// saturated. A saturated blue wall therefore cannot absorb neutral gray
 /// highlights that merely sit inside the broad RGB tolerance box.
 fn order_colour_close(rgb: [u8; 3], target: [f32; 3], tolerance: f32) -> bool {
-    if (0..3).any(|c| (rgb[c] as f32 - target[c]).abs() > tolerance) {
-        return false;
-    }
     let tmax = target[0].max(target[1]).max(target[2]);
     let tmin = target[0].min(target[1]).min(target[2]);
-    let tsat = if tmax > 1.0e-3 { (tmax - tmin) / tmax } else { 0.0 };
-    if tsat > 0.25 {
-        let rmax = rgb[0].max(rgb[1]).max(rgb[2]) as f32;
-        if rmax > 8.0 {
-            let dot = target[0] * rgb[0] as f32
-                + target[1] * rgb[1] as f32
-                + target[2] * rgb[2] as f32;
-            let tnorm = (target[0] * target[0]
-                + target[1] * target[1]
-                + target[2] * target[2])
-                .sqrt();
-            let rnorm = (rgb[0] as f32 * rgb[0] as f32
-                + rgb[1] as f32 * rgb[1] as f32
-                + rgb[2] as f32 * rgb[2] as f32)
-                .sqrt();
-            let cosine = dot / (tnorm * rnorm + 1.0e-6);
-            if cosine < 0.80 {
-                return false;
-            }
-        }
+    if tmax < 1.0e-3 {
+        return false;
     }
-    true
+    let rmax = rgb[0].max(rgb[1]).max(rgb[2]) as f32;
+    let rmin = rgb[0].min(rgb[1]).min(rgb[2]) as f32;
+    if rmax < 1.0 {
+        return false;
+    }
+    // Brightness family spans dark mortar through highlighted faces; the
+    // colour-family term rejects foreign hues/neutrals without cutting the
+    // dark joint pixels away from the measured mortar population.
+    let lo = (tmax - tolerance * 2.4).max(tmax * 0.04);
+    let hi = tmax + tolerance * 2.0;
+    if rmax < lo || rmax > hi {
+        return false;
+    }
+    let tsat = (tmax - tmin) / tmax;
+    let rsat = (rmax - rmin) / rmax;
+    if tsat > 0.25 {
+        let tmean = (target[0] + target[1] + target[2]) / 3.0;
+        let rmean = (rgb[0] as f32 + rgb[1] as f32 + rgb[2] as f32) / 3.0;
+        let tvec = [
+            target[0] - tmean,
+            target[1] - tmean,
+            target[2] - tmean,
+        ];
+        let rvec = [
+            rgb[0] as f32 - rmean,
+            rgb[1] as f32 - rmean,
+            rgb[2] as f32 - rmean,
+        ];
+        let tnorm = (tvec[0] * tvec[0] + tvec[1] * tvec[1] + tvec[2] * tvec[2]).sqrt();
+        let rnorm = (rvec[0] * rvec[0] + rvec[1] * rvec[1] + rvec[2] * rvec[2]).sqrt();
+        if tnorm < 1.0e-3 || rnorm < 0.42 * tnorm {
+            return false;
+        }
+        let dot = tvec[0] * rvec[0] + tvec[1] * rvec[1] + tvec[2] * rvec[2];
+        dot / (tnorm * rnorm + 1.0e-6) >= 0.80
+    } else {
+        rsat <= 0.34
+    }
 }
 
 impl BandStat {
@@ -1440,13 +1452,6 @@ impl BandStat {
                     self.field_rgb[cell][channel] += rgb[channel] as f64;
                 }
                 self.field_weight[cell] += 1.0;
-                let bin = ((rgb[0] as usize / 64).min(3) << 4)
-                    | ((rgb[1] as usize / 64).min(3) << 2)
-                    | (rgb[2] as usize / 64).min(3);
-                self.hist_count[bin] += 1.0;
-                for channel in 0..3 {
-                    self.hist_rgb[bin][channel] += rgb[channel] as f64;
-                }
                 self.luma_sum += l;
                 self.luma_sum2 += l * l;
                 let right_ok = x + 1 < x1 && !pixel_excluded(mask, frame.width, x + 1, y);
@@ -1559,166 +1564,7 @@ impl BandStat {
                     self.field_rgb[cell][channel] += rgb[channel] as f64;
                 }
                 self.field_weight[cell] += 1.0;
-                let bin = ((rgb[0] as usize / 64).min(3) << 4)
-                    | ((rgb[1] as usize / 64).min(3) << 2)
-                    | (rgb[2] as usize / 64).min(3);
-                self.hist_count[bin] += 1.0;
-                for channel in 0..3 {
-                    self.hist_rgb[bin][channel] += rgb[channel] as f64;
-                }
             }
-        }
-    }
-
-    /// Compact measured appearance order: four deterministic RGB clusters
-    /// (absolute de-lit reflectance palette + area shares) and a 4x4 relative
-    /// luminance field over the support band. No source page/pixel is stored.
-    fn measured_order(&self) -> AppearanceOrder {
-        if self.pixels == 0 {
-            return AppearanceOrder::default();
-        }
-        let n = self.pixels as f64;
-        let overall_luma = if self.luma_sum > 1.0e-9 {
-            self.luma_sum / n
-        } else {
-            0.2126 * self.rgb_sum[0] / n
-                + 0.7152 * self.rgb_sum[1] / n
-                + 0.0722 * self.rgb_sum[2] / n
-        };
-        let mut bins: Vec<(usize, f64, [f64; 3])> = Vec::new();
-        for (index, &count) in self.hist_count.iter().enumerate() {
-            if count > 0.0 {
-                let mean = [
-                    self.hist_rgb[index][0] / count,
-                    self.hist_rgb[index][1] / count,
-                    self.hist_rgb[index][2] / count,
-                ];
-                bins.push((index, count, mean));
-            }
-        }
-        if bins.is_empty() {
-            return AppearanceOrder::default();
-        }
-        // Deterministic weighted farthest-first seeds, then Lloyd updates.
-        bins.sort_by(|a, b| {
-            b.1.total_cmp(&a.1)
-                .then_with(|| a.0.cmp(&b.0))
-        });
-        let mut centers: Vec<[f64; 3]> = vec![bins[0].2];
-        while centers.len() < 4 {
-            let mut best = None::<(f64, usize, [f64; 3])>;
-            for &(index, count, colour) in &bins {
-                let min_d = centers
-                    .iter()
-                    .map(|center| {
-                        (0..3)
-                            .map(|c| (colour[c] - center[c]).powi(2))
-                            .sum::<f64>()
-                    })
-                    .fold(f64::INFINITY, f64::min);
-                let score = count * min_d;
-                if best.is_none_or(|(s, _, _)| score > s + 1.0e-9) {
-                    best = Some((score, index, colour));
-                }
-            }
-            let Some((score, _, colour)) = best else { break };
-            if score <= 1.0e-9 {
-                break;
-            }
-            centers.push(colour);
-        }
-        let k = centers.len();
-        let mut assign = vec![0usize; bins.len()];
-        for _ in 0..6 {
-            for (slot, &(_, _, colour)) in bins.iter().enumerate() {
-                let mut best = 0usize;
-                let mut best_d = f64::INFINITY;
-                for (ci, center) in centers.iter().enumerate() {
-                    let d: f64 = (0..3).map(|c| (colour[c] - center[c]).powi(2)).sum();
-                    if d < best_d - 1.0e-9 {
-                        best_d = d;
-                        best = ci;
-                    }
-                }
-                assign[slot] = best;
-            }
-            let mut sums = vec![[0.0f64; 3]; k];
-            let mut counts = vec![0.0f64; k];
-            for (slot, &(_, count, colour)) in bins.iter().enumerate() {
-                let ci = assign[slot];
-                counts[ci] += count;
-                for c in 0..3 {
-                    sums[ci][c] += colour[c] * count;
-                }
-            }
-            for ci in 0..k {
-                if counts[ci] > 0.0 {
-                    for c in 0..3 {
-                        centers[ci][c] = sums[ci][c] / counts[ci];
-                    }
-                }
-            }
-        }
-        let mut clusters: Vec<(f64, [f64; 3])> = vec![(0.0, [0.0; 3]); k];
-        for (slot, &(_, count, colour)) in bins.iter().enumerate() {
-            let ci = assign[slot];
-            clusters[ci].0 += count;
-            for c in 0..3 {
-                clusters[ci].1[c] += colour[c] * count;
-            }
-        }
-        let mut entries: Vec<(f64, [f32; 3])> = clusters
-            .into_iter()
-            .filter(|(weight, _)| *weight > 0.0)
-            .map(|(weight, sum)| {
-                let colour = [
-                    ((sum[0] / weight).clamp(0.0, 255.0) / 255.0) as f32,
-                    ((sum[1] / weight).clamp(0.0, 255.0) / 255.0) as f32,
-                    ((sum[2] / weight).clamp(0.0, 255.0) / 255.0) as f32,
-                ];
-                (weight, colour)
-            })
-            .collect();
-        entries.sort_by(|a, b| {
-            b.0.total_cmp(&a.0)
-                .then_with(|| a.1[0].total_cmp(&b.1[0]))
-                .then_with(|| a.1[1].total_cmp(&b.1[1]))
-                .then_with(|| a.1[2].total_cmp(&b.1[2]))
-        });
-        let total_weight: f64 = entries.iter().map(|(weight, _)| *weight).sum();
-        let mut palette = AppearanceOrder::default().palette;
-        let mut weights = [0.0f32; 4];
-        for (slot, (weight, colour)) in entries.into_iter().take(4).enumerate() {
-            palette[slot] = colour;
-            weights[slot] = (weight / total_weight.max(1.0)).clamp(0.0, 1.0) as f32;
-        }
-        let weight_sum: f32 = weights.iter().sum();
-        if weight_sum > 1.0e-4 {
-            for weight in &mut weights {
-                *weight /= weight_sum;
-            }
-        }
-        let overall = overall_luma.max(1.0);
-        let mut field = [[1.0f32; 4]; 4];
-        for cell_y in 0..4 {
-            for cell_x in 0..4 {
-                let cell = cell_y * 4 + cell_x;
-                let weight = self.field_weight[cell];
-                if weight > 0.0 {
-                    let r = self.field_rgb[cell][0] / weight;
-                    let g = self.field_rgb[cell][1] / weight;
-                    let b = self.field_rgb[cell][2] / weight;
-                    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-                    field[cell_y][cell_x] = (luma / overall).clamp(0.25, 2.5) as f32;
-                }
-            }
-        }
-        AppearanceOrder {
-            palette,
-            weights,
-            field,
-            structure: [0.0; 4],
-            texture: [0.0; 4],
         }
     }
 
@@ -3598,11 +3444,122 @@ fn sorted_percentile(values: &mut [f32], fraction: f32, fallback: f32) -> f32 {
     values[index.min(values.len() - 1)]
 }
 
-/// Measure the spatial order of a repeating surface motif: cell aspect and
-/// run-length variation, block-to-block tone variation and within-block
-/// texture contrast. Masked runs above the dark-joint quantile approximate
-/// motif faces; no source pixels or thumbnail are stored. Returns
-/// `(structure [aspect, stagger, joint, size_var], texture [tone, contrast, 0, 0])`.
+/// Deterministic weighted k-means palette over a 64-bin 4x4x4 colour
+/// histogram. Returns `(weight, rgb)` entries sorted by weight descending.
+fn histogram_palette(
+    hist_count: [f64; 64],
+    hist_rgb: [[f64; 3]; 64],
+    k: usize,
+) -> Vec<(f64, [f32; 3])> {
+    let mut bins: Vec<(usize, f64, [f64; 3])> = Vec::new();
+    for (index, &count) in hist_count.iter().enumerate() {
+        if count > 0.0 {
+            let mean = [
+                hist_rgb[index][0] / count,
+                hist_rgb[index][1] / count,
+                hist_rgb[index][2] / count,
+            ];
+            bins.push((index, count, mean));
+        }
+    }
+    if bins.is_empty() {
+        return Vec::new();
+    }
+    bins.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let mut centers: Vec<[f64; 3]> = vec![bins[0].2];
+    while centers.len() < k {
+        let mut best = None::<(f64, [f64; 3])>;
+        for &(_, count, colour) in &bins {
+            let min_d = centers
+                .iter()
+                .map(|center| {
+                    (0..3)
+                        .map(|c| (colour[c] - center[c]).powi(2))
+                        .sum::<f64>()
+                })
+                .fold(f64::INFINITY, f64::min);
+            let score = count * min_d;
+            if best.is_none_or(|(s, _)| score > s + 1.0e-9) {
+                best = Some((score, colour));
+            }
+        }
+        let Some((score, colour)) = best else { break };
+        if score <= 1.0e-9 {
+            break;
+        }
+        centers.push(colour);
+    }
+    let k = centers.len();
+    let mut assign = vec![0usize; bins.len()];
+    for _ in 0..6 {
+        for (slot, &(_, _, colour)) in bins.iter().enumerate() {
+            let mut best = 0usize;
+            let mut best_d = f64::INFINITY;
+            for (ci, center) in centers.iter().enumerate() {
+                let d: f64 = (0..3).map(|c| (colour[c] - center[c]).powi(2)).sum();
+                if d < best_d - 1.0e-9 {
+                    best_d = d;
+                    best = ci;
+                }
+            }
+            assign[slot] = best;
+        }
+        let mut sums = vec![[0.0f64; 3]; k];
+        let mut counts = vec![0.0f64; k];
+        for (slot, &(_, count, colour)) in bins.iter().enumerate() {
+            let ci = assign[slot];
+            counts[ci] += count;
+            for c in 0..3 {
+                sums[ci][c] += colour[c] * count;
+            }
+        }
+        for ci in 0..k {
+            if counts[ci] > 0.0 {
+                for c in 0..3 {
+                    centers[ci][c] = sums[ci][c] / counts[ci];
+                }
+            }
+        }
+    }
+    let mut clusters: Vec<(f64, [f64; 3])> = vec![(0.0, [0.0; 3]); k];
+    for (slot, &(_, count, colour)) in bins.iter().enumerate() {
+        let ci = assign[slot];
+        clusters[ci].0 += count;
+        for c in 0..3 {
+            clusters[ci].1[c] += colour[c] * count;
+        }
+    }
+    let mut entries: Vec<(f64, [f32; 3])> = clusters
+        .into_iter()
+        .filter(|(weight, _)| *weight > 0.0)
+        .map(|(weight, sum)| {
+            let colour = [
+                ((sum[0] / weight).clamp(0.0, 255.0) / 255.0) as f32,
+                ((sum[1] / weight).clamp(0.0, 255.0) / 255.0) as f32,
+                ((sum[2] / weight).clamp(0.0, 255.0) / 255.0) as f32,
+            ];
+            (weight, colour)
+        })
+        .collect();
+    entries.sort_by(|a, b| {
+        b.0.total_cmp(&a.0)
+            .then_with(|| a.1[0].total_cmp(&b.1[0]))
+            .then_with(|| a.1[1].total_cmp(&b.1[1]))
+            .then_with(|| a.1[2].total_cmp(&b.1[2]))
+    });
+    entries
+}
+
+const ORDER_DARK_QUANTILE: f32 = 0.18;
+const ORDER_MORTAR_MIN_SEPARATION: f32 = 0.10;
+
+/// Measure the spatial order of a repeating surface motif: cell aspect, joint
+/// width from measured dark gaps, block-width and course-height variation,
+/// block-to-block tone variation and within-block texture contrast. Dark
+/// pixels below the lowest quantile are treated as joints only when their
+/// brightness separates from the face population; flat/unimodal surfaces
+/// return zero structure so they stay measured flat. Returns
+/// `(structure [aspect, stagger, joint, width_var], texture [tone, contrast, row_var, 0])`.
 #[allow(clippy::too_many_arguments)]
 fn measure_order_structure(
     cluster: &[usize],
@@ -3615,9 +3572,11 @@ fn measure_order_structure(
     config: &AppearanceConfig,
 ) -> ([f32; 4], [f32; 4]) {
     let mut aspects: Vec<f32> = Vec::new();
-    let mut variations: Vec<f32> = Vec::new();
+    let mut width_vars: Vec<f32> = Vec::new();
+    let mut row_vars: Vec<f32> = Vec::new();
     let mut tone_vars: Vec<f32> = Vec::new();
     let mut texture_vars: Vec<f32> = Vec::new();
+    let mut mortar_halves: Vec<f32> = Vec::new();
     for &slot in cluster {
         let item = &valid[slot];
         let frame = &frames[item.index];
@@ -3659,47 +3618,69 @@ fn measure_order_structure(
             continue;
         }
         values.sort_by(|a, b| a.total_cmp(b));
-        let dark = values[values.len() * 22 / 100];
+        let dark_index = ((values.len() - 1) as f32 * ORDER_DARK_QUANTILE).round() as usize;
+        let dark_threshold = values[dark_index.min(values.len() - 1)];
+        let dark_mean = values[..=dark_index].iter().sum::<f32>() / (dark_index + 1) as f32;
+        let face_slice = &values[(dark_index + 1).min(values.len() - 1)..];
+        let face_mean = face_slice.iter().sum::<f32>() / face_slice.len().max(1) as f32;
+        if face_mean - dark_mean < ORDER_MORTAR_MIN_SEPARATION {
+            continue;
+        }
         let mut block = vec![false; w * h];
         for i in 0..block.len() {
-            block[i] = selected[i] && value[i] > dark;
+            block[i] = selected[i] && value[i] > dark_threshold;
         }
-        let mut h_runs: Vec<(usize, f32, f32)> = Vec::new();
+        let mut h_runs: Vec<(usize, f32)> = Vec::new();
+        let mut h_gaps: Vec<f32> = Vec::new();
         for row in 0..h {
             let mut run_start = None;
             let mut sum = 0.0f32;
+            let mut last_end: Option<usize> = None;
             for col in 0..=w {
                 let on = col < w && block[row * w + col];
                 if on {
                     if run_start.is_none() {
                         run_start = Some(col);
                         sum = 0.0;
+                        if let Some(end) = last_end {
+                            let gap = col - end;
+                            if gap >= 1 {
+                                h_gaps.push(gap as f32);
+                            }
+                        }
                     }
                     sum += value[row * w + col];
                 } else if let Some(start) = run_start.take() {
                     let len = col - start;
                     if len >= 2 {
-                        h_runs.push((len, sum / len as f32, start as f32));
+                        h_runs.push((len, sum / len as f32));
+                        last_end = Some(col);
                     }
                 }
             }
         }
-        let mut v_runs: Vec<(usize, f32)> = Vec::new();
+        let mut v_runs: Vec<usize> = Vec::new();
+        let mut v_gaps: Vec<f32> = Vec::new();
         for col in 0..w {
             let mut run_start = None;
-            let mut sum = 0.0f32;
+            let mut last_end: Option<usize> = None;
             for row in 0..=h {
                 let on = row < h && block[row * w + col];
                 if on {
                     if run_start.is_none() {
                         run_start = Some(row);
-                        sum = 0.0;
+                        if let Some(end) = last_end {
+                            let gap = row - end;
+                            if gap >= 1 {
+                                v_gaps.push(gap as f32);
+                            }
+                        }
                     }
-                    sum += value[row * w + col];
                 } else if let Some(start) = run_start.take() {
                     let len = row - start;
                     if len >= 2 {
-                        v_runs.push((len, sum / len as f32));
+                        v_runs.push(len);
+                        last_end = Some(row);
                     }
                 }
             }
@@ -3707,8 +3688,8 @@ fn measure_order_structure(
         if h_runs.len() < 6 || v_runs.len() < 6 {
             continue;
         }
-        let mut hl: Vec<f32> = h_runs.iter().map(|(len, _, _)| *len as f32).collect();
-        let mut vl: Vec<f32> = v_runs.iter().map(|(len, _)| *len as f32).collect();
+        let mut hl: Vec<f32> = h_runs.iter().map(|(len, _)| *len as f32).collect();
+        let mut vl: Vec<f32> = v_runs.iter().map(|len| *len as f32).collect();
         let med_h = sorted_median(&mut hl, 4.0).max(1.0);
         let med_v = sorted_median(&mut vl, 4.0).max(1.0);
         aspects.push((med_h / med_v).clamp(0.5, 4.0));
@@ -3716,20 +3697,22 @@ fn measure_order_structure(
         let q75h = sorted_percentile(&mut hl, 0.75, med_h);
         let q25v = sorted_percentile(&mut vl, 0.25, med_v);
         let q75v = sorted_percentile(&mut vl, 0.75, med_v);
-        let variation = 0.5
-            * ((q75h - q25h) / (2.0 * med_h) + (q75v - q25v) / (2.0 * med_v));
-        variations.push(variation.clamp(0.0, 0.7));
+        width_vars.push(((q75h - q25h) / (2.0 * med_h)).clamp(0.0, 0.60));
+        row_vars.push(((q75v - q25v) / (2.0 * med_v)).clamp(0.0, 0.50));
+        let med_gap_h = sorted_median(&mut h_gaps, 1.0).max(0.5);
+        let med_gap_v = sorted_median(&mut v_gaps, 1.0).max(0.5);
+        let joint_h = med_gap_h / (2.0 * (med_h + med_gap_h));
+        let joint_v = med_gap_v / (2.0 * (med_v + med_gap_v));
+        mortar_halves.push((0.5 * (joint_h + joint_v)).clamp(0.02, 0.18));
         let run_count = h_runs.len() as f32;
-        let mean_block = h_runs.iter().map(|(_, mean, _)| *mean).sum::<f32>() / run_count;
+        let mean_block = h_runs.iter().map(|(_, mean)| *mean).sum::<f32>() / run_count;
         if mean_block > 1.0e-4 {
             let between = h_runs
                 .iter()
-                .map(|(_, mean, _)| (*mean - mean_block).powi(2))
+                .map(|(_, mean)| (*mean - mean_block).powi(2))
                 .sum::<f32>()
                 / run_count;
             tone_vars.push((between.sqrt() / mean_block).clamp(0.0, 0.8));
-            // Within-block texture variance: total block variance less the
-            // measured between-run variance.
             let mut total_sum = 0.0f32;
             let mut total_sq = 0.0f32;
             let mut total_n = 0u32;
@@ -3749,27 +3732,31 @@ fn measure_order_structure(
             }
         }
     }
-    if aspects.is_empty() {
+    if aspects.is_empty() || mortar_halves.is_empty() {
         return ([0.0; 4], [0.0; 4]);
     }
-    // Perspective foreshortening only contracts a wall's run length along
-    // one image axis, so the upper quantile of per-frame run aspect is the
-    // honest intrinsic motif proportion; the median under-reads oblique faces.
     let aspect = sorted_percentile(&mut aspects, 0.85, 1.0).clamp(0.75, 3.0);
-    let stagger = if aspect >= 1.05 { 0.5 } else { 0.0 };
-    let variation = sorted_median(&mut variations, 0.15).clamp(0.08, 0.42);
-    let tone = sorted_median(&mut tone_vars, 0.15).clamp(0.05, 0.5);
+    // Bonded rectangular motifs use a half-cell running stagger up to panel
+    // aspect; shallower/narrower motifs keep stack-bond alignment.
+    let stagger = if aspect <= 2.2 { 0.5 } else { 0.0 };
+    let mortar_half = sorted_median(&mut mortar_halves, 0.09).clamp(0.03, 0.16);
+    let width_var = sorted_median(&mut width_vars, 0.12).clamp(0.08, 0.50);
+    let row_var = sorted_median(&mut row_vars, 0.08).clamp(0.05, 0.32);
+    let tone = sorted_median(&mut tone_vars, 0.15).clamp(0.05, 0.45);
     let tex = sorted_median(&mut texture_vars, 0.15).clamp(0.05, 0.85);
     (
-        [aspect, stagger, 0.0, variation],
-        [tone, tex, 0.0, 0.0],
+        [aspect, stagger, mortar_half, width_var],
+        [tone, tex, row_var, 0.0],
     )
 }
 
 /// Measure an appearance order for one support band from pixels close to the
-/// selected material's raw colour. The 4x4 field uses each frame's normalized
-/// band rectangle; filtering keeps neighboring support p-sets out of the
-/// palette without storing a source page.
+/// selected material's raw colour. Dark pixels below the lowest brightness
+/// quantile are separated as measured mortar when their mean brightness is
+/// clearly below the face population; only face pixels form the 3-cluster
+/// palette, so mortar never leaks into block faces (and neutral highlights do
+/// not pollute saturated blue walls). No source pixels or thumbnail are stored.
+#[allow(clippy::too_many_arguments)]
 fn measure_cluster_order(
     cluster: &[usize],
     valid: &[ValidFrame],
@@ -3793,17 +3780,11 @@ fn measure_cluster_order(
                 _ => config.wall_band,
             },
         );
-        stat.add_rect_order(
-            frame, item.x0, item.x1, y0, y1, mask, target, tolerance,
-        );
+        stat.add_rect_order(frame, item.x0, item.x1, y0, y1, mask, target, tolerance);
     }
     if stat.pixels == 0 {
         return AppearanceOrder::default();
     }
-    // Second pass: remove the measured 4x4 low-frequency field from the
-    // palette samples. A flat gray floor with a depth/light gradient then has
-    // one palette cluster (no tile pattern), while brick/stone texture keeps
-    // its local dark-mortar/light-block contrast inside each cell.
     let n = stat.pixels as f64;
     let overall = 0.2126 * stat.rgb_sum[0] / n
         + 0.7152 * stat.rgb_sum[1] / n
@@ -3819,8 +3800,11 @@ fn measure_cluster_order(
             overall
         }
     });
-    let mut hist_count = [0.0f64; 64];
-    let mut hist_rgb = [[0.0f64; 3]; 64];
+    let mut face_hist_count = [0.0f64; 64];
+    let mut face_hist_rgb = [[0.0f64; 3]; 64];
+    let mut face_pixels = 0.0f64;
+    let mut mortar_sum = [0.0f64; 3];
+    let mut mortar_pixels = 0.0f64;
     for &slot in cluster {
         let item = &valid[slot];
         let frame = &frames[item.index];
@@ -3833,6 +3817,15 @@ fn measure_cluster_order(
                 _ => config.wall_band,
             },
         );
+        let w = item.x1.saturating_sub(item.x0);
+        let h = y1.saturating_sub(y0);
+        if w < 4 || h < 2 {
+            continue;
+        }
+        let mut selected = vec![false; w * h];
+        let mut value = vec![0.0f32; w * h];
+        let mut norm_rgb = vec![[0.0f64; 3]; w * h];
+        let mut values: Vec<f32> = Vec::new();
         for y in y0..y1 {
             for x in item.x0..item.x1 {
                 if pixel_excluded(mask, frame.width, x, y) {
@@ -3852,27 +3845,126 @@ fn measure_cluster_order(
                 } else {
                     1.0
                 };
-                let norm = [
+                let i = (y - y0) * w + (x - item.x0);
+                selected[i] = true;
+                value[i] = rgb[0].max(rgb[1]).max(rgb[2]) as f32 / 255.0;
+                norm_rgb[i] = [
                     (rgb[0] as f64 * gain).clamp(0.0, 255.0),
                     (rgb[1] as f64 * gain).clamp(0.0, 255.0),
                     (rgb[2] as f64 * gain).clamp(0.0, 255.0),
                 ];
-                let bin = ((norm[0] as usize / 64).min(3) << 4)
-                    | ((norm[1] as usize / 64).min(3) << 2)
-                    | (norm[2] as usize / 64).min(3);
-                hist_count[bin] += 1.0;
-                for channel in 0..3 {
-                    hist_rgb[bin][channel] += norm[channel];
+                values.push(value[i]);
+            }
+        }
+        if values.len() < 32 {
+            continue;
+        }
+        values.sort_by(|a, b| a.total_cmp(b));
+        let dark_index = ((values.len() - 1) as f32 * ORDER_DARK_QUANTILE).round() as usize;
+        let dark_threshold = values[dark_index.min(values.len() - 1)];
+        let dark_mean = values[..=dark_index].iter().sum::<f32>() / (dark_index + 1) as f32;
+        let face_slice = &values[(dark_index + 1).min(values.len() - 1)..];
+        let face_mean = face_slice.iter().sum::<f32>() / face_slice.len().max(1) as f32;
+        let use_mortar = face_mean - dark_mean >= ORDER_MORTAR_MIN_SEPARATION;
+        // Palette clusters come from contiguous face runs (one measured brick
+        // or block face), weighted by run area, so pixel-level grain stays in
+        // the texture channel instead of becoming per-block checkerboard tone.
+        for row in 0..h {
+            let mut run_start: Option<usize> = None;
+            for col in 0..=w {
+                let i = row * w + col.min(w - 1);
+                let is_face = col < w && selected[i] && (!use_mortar || value[i] > dark_threshold);
+                if is_face {
+                    if run_start.is_none() {
+                        run_start = Some(col);
+                    }
+                } else if let Some(start) = run_start.take() {
+                    let len = col - start;
+                    if len >= 2 {
+                        let mut sum = [0.0f64; 3];
+                        for c in start..col {
+                            for channel in 0..3 {
+                                sum[channel] += norm_rgb[row * w + c][channel];
+                            }
+                        }
+                        let mean = [
+                            (sum[0] / len as f64).clamp(0.0, 255.0),
+                            (sum[1] / len as f64).clamp(0.0, 255.0),
+                            (sum[2] / len as f64).clamp(0.0, 255.0),
+                        ];
+                        let bin = ((mean[0] as usize / 64).min(3) << 4)
+                            | ((mean[1] as usize / 64).min(3) << 2)
+                            | (mean[2] as usize / 64).min(3);
+                        face_hist_count[bin] += len as f64;
+                        for channel in 0..3 {
+                            face_hist_rgb[bin][channel] += mean[channel] * len as f64;
+                        }
+                        face_pixels += len as f64;
+                    }
+                }
+            }
+        }
+        if use_mortar {
+            for i in 0..w * h {
+                if selected[i] && value[i] <= dark_threshold {
+                    for channel in 0..3 {
+                        mortar_sum[channel] += norm_rgb[i][channel];
+                    }
+                    mortar_pixels += 1.0;
                 }
             }
         }
     }
-    stat.hist_count = hist_count;
-    stat.hist_rgb = hist_rgb;
-    let mut order = stat.measured_order();
-    if order.is_identity() {
-        return order;
+    let total = face_pixels + mortar_pixels;
+    if face_pixels <= 0.0 || total <= 0.0 {
+        return AppearanceOrder::default();
     }
+    let faces = histogram_palette(face_hist_count, face_hist_rgb, 3);
+    let mut palette = AppearanceOrder::default().palette;
+    let mut weights = [0.0f32; 4];
+    for (slot, (weight, colour)) in faces.into_iter().take(3).enumerate() {
+        palette[slot] = colour;
+        weights[slot] = (weight / total) as f32;
+    }
+    if mortar_pixels > 0.0 {
+        palette[3] = [
+            (mortar_sum[0] / mortar_pixels / 255.0).clamp(0.0, 1.0) as f32,
+            (mortar_sum[1] / mortar_pixels / 255.0).clamp(0.0, 1.0) as f32,
+            (mortar_sum[2] / mortar_pixels / 255.0).clamp(0.0, 1.0) as f32,
+        ];
+        weights[3] = (mortar_pixels / total) as f32;
+    } else {
+        palette[3] = palette[0];
+        weights[3] = 0.0;
+    }
+    let weight_sum: f32 = weights.iter().sum();
+    if weight_sum > 1.0e-4 {
+        for weight in &mut weights {
+            *weight /= weight_sum;
+        }
+    }
+    let overall = overall.max(1.0);
+    let mut field = [[1.0f32; 4]; 4];
+    for cell_y in 0..4 {
+        for cell_x in 0..4 {
+            let cell = cell_y * 4 + cell_x;
+            let weight = stat.field_weight[cell];
+            if weight > 0.0 {
+                let r = stat.field_rgb[cell][0] / weight;
+                let g = stat.field_rgb[cell][1] / weight;
+                let b = stat.field_rgb[cell][2] / weight;
+                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                field[cell_y][cell_x] = (luma / overall).clamp(0.25, 2.5) as f32;
+            }
+        }
+    }
+    let mut order = AppearanceOrder {
+        palette,
+        weights,
+        field,
+        structure: [0.0; 4],
+        texture: [0.0; 4],
+    };
     let (structure, texture) = measure_order_structure(
         cluster,
         valid,
@@ -3909,60 +4001,40 @@ fn flatten_order(mut order: AppearanceOrder) -> AppearanceOrder {
 }
 
 /// Apply the validated activation gates to a measured appearance order.
-/// Patterned orders keep their measured palette/structure, with the darkest
-/// significant cluster reserved at slot 3 as the measured mortar colour.
-/// Low-contrast or single-colour support collapses to a measured flat order.
+/// Palette slots 0..2 are measured face clusters and slot 3 is reserved for
+/// the measured mortar colour. Low-contrast, single-colour or jointless
+/// support collapses to one measured flat cluster (no procedural lattice).
 fn activate_order(mut order: AppearanceOrder, config: &AppearanceConfig) -> AppearanceOrder {
     if order.is_identity() {
         return order;
     }
     let base = order.palette[0];
-    let contrast = order.palette[1..]
+    let contrast = order.palette[..3]
         .iter()
         .map(|c| {
             ((c[0] - base[0]).abs() + (c[1] - base[1]).abs() + (c[2] - base[2]).abs()) / 3.0
         })
         .fold(0.0f32, f32::max);
-    let nonbase = (1.0 - order.weights[0]).max(0.0);
-    let significant_clusters = order.weights.iter().filter(|weight| **weight > 0.02).count();
+    let nonbase = 1.0 - order.weights[0];
+    let significant_clusters = order.weights[..3]
+        .iter()
+        .filter(|weight| **weight > 0.02)
+        .count();
     if contrast < config.order_contrast_min
         || nonbase < config.order_nonbase_min
         || significant_clusters <= 1
+        || order.structure[2] <= 0.0
+        || order.weights[3] <= 0.01
     {
         return flatten_order(order);
     }
-    // Reserve the darkest significant palette cluster as measured mortar
-    // (slot 3), so block faces never randomly sample the joint colour.
-    let brightness = |c: [f32; 3]| c[0] + c[1] + c[2];
-    let mortar = (0..4)
-        .filter(|&i| order.weights[i] > 0.015)
-        .min_by(|&a, &b| {
-            brightness(order.palette[a])
-                .total_cmp(&brightness(order.palette[b]))
-                .then_with(|| a.cmp(&b))
-        })
-        .unwrap_or(3);
-    if mortar != 3 {
-        order.palette.swap(mortar, 3);
-        order.weights.swap(mortar, 3);
-    }
-    let mortar_weight = order.weights[3].clamp(0.0, 0.75);
-    order.structure[2] = (mortar_weight * 0.45).clamp(0.035, 0.12);
-    if order.structure[0] <= 0.0 {
-        order.structure[0] = 1.0;
-    }
-    if order.structure[1] <= 0.0 && order.structure[0] >= 1.05 {
-        order.structure[1] = 0.5;
-    }
-    if order.structure[3] <= 0.0 {
-        order.structure[3] = 0.12;
-    }
-    if order.texture[0] <= 0.0 {
-        order.texture[0] = 0.12;
-    }
-    if order.texture[1] <= 0.0 {
-        order.texture[1] = 0.12;
-    }
+    order.structure[0] = order.structure[0].clamp(0.75, 3.0);
+    order.structure[1] = order.structure[1].clamp(0.0, 1.0);
+    order.structure[2] = order.structure[2].clamp(0.03, 0.16);
+    order.structure[3] = order.structure[3].clamp(0.08, 0.50);
+    order.texture[0] = order.texture[0].clamp(0.04, 0.45);
+    order.texture[1] = order.texture[1].clamp(0.04, 0.85);
+    order.texture[2] = order.texture[2].clamp(0.05, 0.32);
     order
 }
 
@@ -8403,9 +8475,20 @@ mod tests {
             wall.structure
         );
         assert!(wall.structure[1] >= 0.5, "running bond stagger: {:?}", wall.structure);
-        assert!(wall.structure[2] > 0.02 && wall.structure[2] <= 0.12);
+        assert!(wall.structure[2] > 0.02 && wall.structure[2] <= 0.16);
         assert!(wall.structure[3] > 0.05, "dynamic size variation: {:?}", wall.structure);
-        assert!(wall.texture.iter().any(|v| *v > 0.0), "measured texture: {:?}", wall.texture);
+        assert!(wall.texture[0] > 0.0 && wall.texture[1] > 0.0, "measured tone/texture: {:?}", wall.texture);
+        assert!(wall.texture[2] > 0.0, "measured course variation: {:?}", wall.texture);
+        let face_brightness = wall.palette[..3]
+            .iter()
+            .map(|c| c[0] + c[1] + c[2])
+            .fold(0.0f32, f32::max);
+        let mortar_brightness = wall.palette[3][0] + wall.palette[3][1] + wall.palette[3][2];
+        assert!(
+            mortar_brightness < face_brightness * 0.65,
+            "measured mortar colour must be dark relative to faces: {:?}",
+            wall.palette
+        );
         // Flat gray floor under a vertical brightness gradient must not turn
         // its low-frequency field into a high-contrast tile palette.
         let floor_materials: Vec<_> = world

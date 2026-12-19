@@ -4385,6 +4385,8 @@ struct MicroTerms {
     order_hash: f32,
     order_flat: f32,
     order_tex: f32,
+    order_edge: f32,
+    order_mortar: f32,
 };
 
 struct OrderLayout {
@@ -4420,23 +4422,26 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     var aspect = form.order_structure.x;
     var stagger = form.order_structure.y;
     var mortar_w = form.order_structure.z;
-    var size_var = form.order_structure.w;
+    var width_var = form.order_structure.w;
     var tone_var = form.order_texture.x;
     var tex_var = form.order_texture.y;
+    var row_var = form.order_texture.z;
     if (aspect <= 0.0) {
         aspect = 1.0;
         stagger = 0.5;
         mortar_w = 0.06;
-        size_var = 0.08;
+        width_var = 0.10;
         tone_var = 0.18;
         tex_var = 0.20;
+        row_var = 0.04;
     }
     aspect = clamp(aspect, 0.25, 4.0);
     stagger = clamp(stagger, 0.0, 1.0);
     mortar_w = clamp(mortar_w, 0.0, 0.35);
-    size_var = clamp(size_var, 0.0, 0.60);
+    width_var = clamp(width_var, 0.0, 0.60);
     tone_var = clamp(tone_var, 0.0, 1.0);
     tex_var = clamp(tex_var, 0.0, 1.0);
+    row_var = clamp(row_var, 0.0, 0.45);
 
     // Four-row macro cell with normalized jittered row heights.
     let gy = floor(s.y * 0.25);
@@ -4444,7 +4449,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     var hs = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
     var hsum = 0.0;
     for (var k = 0u; k < 4u; k = k + 1u) {
-        let h = 1.0 + size_var * (order_block_hash(form.seed.x, gy, f32(k)) - 0.5) * 2.0;
+        let h = 1.0 + row_var * (order_block_hash(form.seed.x, gy, f32(k)) - 0.5) * 2.0;
         hs[k] = h;
         hsum += h;
     }
@@ -4469,7 +4474,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
 
     // Running-bond stagger plus a measured block-width phase per row.
     let bx = s.x / aspect + row * stagger
-        + (order_block_hash(form.seed.x, row, 19.0) - 0.5) * size_var * 0.8;
+        + (order_block_hash(form.seed.x, row, 19.0) - 0.5) * width_var * 0.35;
 
     // Four-column macro cell per row with normalized jittered widths.
     let gx = floor(bx * 0.25);
@@ -4477,7 +4482,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     var ws = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
     var wsum = 0.0;
     for (var k = 0u; k < 4u; k = k + 1u) {
-        let w = 1.0 + size_var
+        let w = 1.0 + width_var
             * (order_block_hash(form.seed.x, row * 7.0 + gx * 4.0 + f32(k), 3.0) - 0.5) * 2.0;
         ws[k] = w;
         wsum += w;
@@ -4515,7 +4520,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     let tone = mix(1.0, 0.68 + 0.64 * block_hash, tone_var);
     return OrderLayout(
         0.0, block_hash, joint, edge, tone,
-        aspect, stagger, mortar_w, size_var, tone_var, tex_var,
+        aspect, stagger, mortar_w, width_var, tone_var, tex_var,
     );
 }
 
@@ -4617,7 +4622,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     return MicroTerms(
         wave * detail_gain, joint, tone, mottle * detail_gain, lattice,
         plate, rivet, streak, select(plate_mode, 0.0, order_active), grain * detail_gain,
-        order.hash, order.flat, order.tex_var,
+        order.hash, order.flat, order.tex_var, order.edge, order.mortar,
     );
 }
 
@@ -4767,9 +4772,14 @@ fn evaluate_micro_surface(
                 let texel_color = measured_palette_block_pick(form, texel_hash);
                 let shade = 0.82 + 0.36 * texel_hash;
                 pattern = mix(pattern, texel_color, 0.22 * tex_amt * tex_keep);
-                pattern *= mix(1.0, shade, 0.40 * tex_amt * tex_keep);
-                pattern *= 1.0 + tex_amt * (0.06 * terms.wave + 0.08 * terms.mottle + 0.28 * terms.grain);
+                pattern *= mix(1.0, shade, 0.46 * tex_amt * tex_keep);
+                pattern *= 1.0 + tex_amt * (0.07 * terms.wave + 0.12 * terms.mottle + 0.46 * terms.grain);
             }
+            // Carved block bevel: darken the measured mortar-adjacent edge band
+            // so block faces read as seated stone even under flat ambient light.
+            let bevel_band = max(terms.order_mortar * 0.85, 0.015);
+            let bevel = smoothstep(0.0, bevel_band, terms.order_edge - terms.order_mortar);
+            pattern *= mix(0.68, 1.0, bevel);
             if (form.order_style2.z > 0.0) {
                 let tex_keep = detail_fade(footprint * 5.0 / max(pitch, 0.02));
                 if (tex_keep > 0.0) {
