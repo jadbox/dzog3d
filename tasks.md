@@ -1647,13 +1647,23 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     pitch (direct measured micro stats collapsed detail `0.77 -> 0.66` and
     `hf 0.20 -> 0.17`); test
     `architecture_surface_form_preserves_measured_spatial_form` updated.
-    Probe still fails only its build-manifest source-digest check (`report=None`)
-    and target 0.85 is unmet, so canonical artifacts were not promoted.
-    Doom II blend-envelope visual: `out/1384_doom2_x61_blendform_6s.mp4` +
-    sheet `out/1385_doom2_x61_blendform_sheet.png`; Rheo f120 coherent
+    Probe target 0.85 is unmet, so canonical artifacts were not promoted.
+    `rebuild_world.py` now inherits the unfolded seed/biome `source_digest`
+    into `observed_report.json` before hashing; fresh `q2_x6_cur_probe2`
+    rebuild now passes source-fidelity gate **pass=True** (all checks ok,
+    Q2 **0.7454**, heldout gap `0.17930`, controls margins
+    `+0.0234/+0.0350/+0.0357/+0.0966`). Doom II blend-envelope visual:
+    `out/1384_doom2_x61_blendform_6s.mp4` + sheet
+    `out/1385_doom2_x61_blendform_sheet.png`; Rheo f120 coherent
     corridor/counter/pillar/ceiling grid, no critical defects reported.
-    Feature-material overflow fallback compares normalized reflectance albedo
-    (`candidate_material.albedo`).
+    Probes rejected/reverted: mild measured extent law (`height CV` norm +
+    partial aspect blend alpha .25) raised extent_match `0.6336 -> 0.7325`
+    and level `0.7671 -> 0.7790`, but surface fell `0.7200 -> 0.7030`
+    (`hf .272->.224`, `detail .942->.913`, `density .727->.681`) and overall
+    `0.7454 -> 0.7401` with shuffled control margin `0.0109` (barely);
+    shader fine-octave+tone probe overall `0.7446`; albedo saturation probe
+    `0.7455` (negligible; surface down). Feature-material overflow fallback
+    compares normalized reflectance albedo (`candidate_material.albedo`).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
