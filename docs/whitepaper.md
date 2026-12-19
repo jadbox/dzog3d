@@ -1526,14 +1526,23 @@ q2_console seed-control margins (`+0.0013/+0.0038/+0.0039`). The retained
 extent law keeps frame-derived width/length framing and mean height,
 mean-preservingly calibrates height spread to the measured region height CV,
 and projects the frame-derived footprint axes area-preservingly onto the
-measured square-footprint aspect relation (`width == depth`: footprint
-`sqrt(width*length)` on both axes). With measured region extents all square
-(`aspect 1.0`), this raises `extent_match 0.6336 -> 0.9371` (level
-`0.7722 -> 0.8036`) while surface detail/hf hold under the grain law; an
-area-preserving half-blend toward the aspect was rejected (`extent_match
-0.7865`, hf `0.622`, overall `0.7968`), and the measured world's near-maximal
-library graph jaccard `0.9608` reflects two sentinel-contact edges in the
-legacy world record rather than plan drift.
+measured footprint aspect (metric floor-patch extent ratio; square recordings
+still map to the prior square footprint). Measured portal `height_share`
+feeds `door_top` headroom while retaining the minimum clearance. With
+measured region extents square (`aspect 1.0`), this raises `extent_match
+0.6336 -> 0.9371` (level `0.7722 -> 0.8036`) while surface detail/hf hold
+under the grain law; an area-preserving half-blend toward the aspect was
+rejected (`extent_match 0.7865`, hf `0.622`, overall `0.7968`), and the
+measured world's near-maximal library graph jaccard `0.9608` reflects two
+sentinel-contact edges in the legacy world record rather than plan drift.
+Per-region measured chroma, landmark/luminaire/feature and contrast cues form
+a generic route salience score; route branches visit higher-salience subtrees
+before contact-strength tie-breaks, without reordering plan nodes or closure
+alignment. Every run
+manifest reports `ObservedShare` (views, source frames, metric observed span,
+observed-vs-inferred frame share and surface-carrier triangle share) and
+route coverage reports distinct visited stops/regions, landmark coverage and
+visited salience share; route selection is never a game-name branch.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

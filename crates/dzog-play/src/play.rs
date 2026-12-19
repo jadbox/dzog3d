@@ -10321,6 +10321,13 @@ fn record(
             arch_carriers.len(),
             arch_forms.len()
         );
+        let observed_surface_triangles = arch_carriers
+            .iter()
+            .filter(|carrier| carrier.provenance.origin.writes_evidence())
+            .count();
+        let inferred_surface_triangles = arch_carriers
+            .len()
+            .saturating_sub(observed_surface_triangles);
         let diag_origin = win_options.origin.unwrap_or(seed.bounds.min);
         let diag_high = [
             diag_origin[0] + win_options.dims[0] as f32 * win_options.cell,
@@ -10407,8 +10414,8 @@ fn record(
                 pack,
                 slides: 0,
                 route,
-                observed_surface_triangles: 0,
-                inferred_surface_triangles: 0,
+                observed_surface_triangles,
+                inferred_surface_triangles,
             }),
             arch_forms,
             arch_carriers,
@@ -10488,6 +10495,13 @@ fn record(
     if timing {
         eprintln!("profile: style+bundle tail at {:.2} s (total {:.2} s)", startup.elapsed().as_secs_f32(), record_start.elapsed().as_secs_f32());
     }
+    let mesh_total_triangles = runtime_mesh
+        .as_ref()
+        .map_or(0, |carrier| carrier.geometry.triangles.len());
+    let mesh_inferred_triangles = runtime_mesh.as_ref().map_or(0, |carrier| {
+        carrier.inferred_triangles.min(mesh_total_triangles)
+    });
+    let mesh_observed_triangles = mesh_total_triangles.saturating_sub(mesh_inferred_triangles);
     let mesh_geometry = if authored.options.scene_base
         || config.config.carrier.mesh == Some(false)
     {
@@ -11779,6 +11793,8 @@ fn record(
         .unwrap_or(1.0);
     let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
     let mut last_handoff = crate::scene_runtime::ObservedHandoff::default();
+    let mut observed_frames = 0usize;
+    let mut inferred_frames = 0usize;
     for frame in 0..total_frames {
         // Studio: after the warm-up pre-roll, wait for a new control command
         // instead of burning frames. The command is applied by the shared
@@ -12144,10 +12160,13 @@ fn record(
                         "portal_open": stop.portal_open,
                         "observed_luminaire": stop.observed_luminaire,
                         "feature_count": stop.feature_count,
+                        "chroma": stop.chroma,
+                        "salience": stop.salience,
+                        "landmark": stop.landmark,
                     });
                     trace.event("route_visit", visit);
                     eprintln!(
-                        "route visit: frame {frame} stop {}/{} region {} style {} variant {} signature {} portal {:?} luminaire {} features {}",
+                        "route visit: frame {frame} stop {}/{} region {} style {} variant {} signature {} portal {:?} luminaire {} features {} salience {:.2} landmark {}",
                         index + 1,
                         stream.route.stops.len(),
                         stop.region,
@@ -12156,7 +12175,9 @@ fn record(
                         stop.signature,
                         stop.portal_kind,
                         stop.observed_luminaire,
-                        stop.feature_count
+                        stop.feature_count,
+                        stop.salience,
+                        stop.landmark
                     );
                 }
             }
@@ -13498,6 +13519,11 @@ fn record(
             eprintln!("control: shot {shot} at frame {frame} ({status_path})");
         }
         if frame >= warmup {
+            if !observed_field.views.is_empty() && (observed_playback || !observed_hidden) {
+                observed_frames += 1;
+            } else {
+                inferred_frames += 1;
+            }
             println!(
                 "dzog-play: frame {} {}x{}",
                 frame - warmup,
@@ -13673,6 +13699,9 @@ fn record(
                         "portal_kind": stop.portal_kind,
                         "observed_luminaire": stop.observed_luminaire,
                         "feature_count": stop.feature_count,
+                        "chroma": stop.chroma,
+                        "salience": stop.salience,
+                        "landmark": stop.landmark,
                     })
                 })
         })
@@ -13686,6 +13715,94 @@ fn record(
             "digest": closure_digest,
         })
     });
+    let (
+        visited_distinct_stops,
+        visited_distinct_regions,
+        landmark_regions,
+        landmark_regions_visited,
+        landmark_coverage,
+        visited_salience_share,
+    ) = match stream_state.as_ref() {
+        Some(stream) => {
+            let route = &stream.route;
+            let mut unique = route_visited.clone();
+            unique.sort_unstable();
+            unique.dedup();
+            let mut regions: Vec<usize> = unique
+                .iter()
+                .filter_map(|&index| route.stops.get(index).map(|stop| stop.region))
+                .collect();
+            regions.sort_unstable();
+            regions.dedup();
+            let landmarks = route.stops.iter().filter(|stop| stop.landmark).count();
+            let landmarks_visited = unique
+                .iter()
+                .filter_map(|&index| route.stops.get(index))
+                .filter(|stop| stop.landmark)
+                .count();
+            let total_salience: f32 = route.stops.iter().map(|stop| stop.salience).sum();
+            let visited_salience: f32 = unique
+                .iter()
+                .filter_map(|&index| route.stops.get(index))
+                .map(|stop| stop.salience)
+                .sum();
+            let landmark_coverage = if landmarks > 0 {
+                landmarks_visited as f32 / landmarks as f32
+            } else {
+                0.0
+            };
+            let salience_share = if total_salience > 1.0e-6 {
+                (visited_salience / total_salience).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            (
+                unique.len(),
+                regions.len(),
+                landmarks,
+                landmarks_visited,
+                landmark_coverage,
+                salience_share,
+            )
+        }
+        None => (0, 0, 0, 0, 0.0, 0.0),
+    };
+    let observed_span_m: f32 = observed_field
+        .views
+        .windows(2)
+        .map(|pair| {
+            let d = [
+                pair[1].position[0] - pair[0].position[0],
+                pair[1].position[1] - pair[0].position[1],
+                pair[1].position[2] - pair[0].position[2],
+            ];
+            d[0].hypot(d[1]).hypot(d[2])
+        })
+        .sum();
+    let source_frames = stream_state
+        .as_ref()
+        .map_or(0, |stream| stream.route.source_frames);
+    let (architecture_observed_surfaces, architecture_inferred_surfaces) = stream_state
+        .as_ref()
+        .map_or((0, 0), |stream| {
+            (
+                stream.observed_surface_triangles,
+                stream.inferred_surface_triangles,
+            )
+        });
+    let observed_surface_triangles =
+        mesh_observed_triangles + architecture_observed_surfaces;
+    let inferred_surface_triangles =
+        mesh_inferred_triangles + architecture_inferred_surfaces;
+    let observed_share = crate::scene_runtime::observed_share_summary(
+        observed_field.views.len(),
+        source_frames,
+        observed_span_m,
+        observed_frames,
+        inferred_frames,
+        observed_surface_triangles,
+        inferred_surface_triangles,
+    );
     let route_manifest = match stream_state.as_ref() {
         Some(stream) => {
             let route = &stream.route;
@@ -13708,6 +13825,13 @@ fn record(
                 "feature_count": route.feature_count,
                 "walk_speed_mps": route.walk_speed_mps,
                 "source_frames": route.source_frames,
+                "mean_salience": route.mean_salience,
+                "landmark_regions": landmark_regions,
+                "visited_distinct_stops": visited_distinct_stops,
+                "visited_distinct_regions": visited_distinct_regions,
+                "landmark_regions_visited": landmark_regions_visited,
+                "landmark_coverage": landmark_coverage,
+                "visited_salience_share": visited_salience_share,
             })
         }
         None => serde_json::json!({
@@ -13721,6 +13845,13 @@ fn record(
             "loops": 0,
             "levels": 0,
             "components": 0,
+            "mean_salience": 0.0,
+            "landmark_regions": 0,
+            "visited_distinct_stops": 0,
+            "visited_distinct_regions": 0,
+            "landmark_regions_visited": 0,
+            "landmark_coverage": 0.0,
+            "visited_salience_share": 0.0,
         }),
     };
     let (source_digest, observer_digest, biome_digest, implicate_sha256) =
@@ -13796,6 +13927,7 @@ fn record(
         "implicate_sha256": implicate_sha256,
         "processes": process_manifest,
         "handoff": last_handoff,
+        "observed_share": observed_share,
         "presentation": presentation_manifest,
         "walk": walk_summary,
         "render": {
@@ -13841,6 +13973,8 @@ fn record(
             "closure_digest": manifest["closure"]["digest"],
             "route_digest": manifest["route"]["digest"],
             "visited_stops": route_visited.len(),
+            "observed_frame_share": observed_share.observed_frame_share,
+            "observed_surface_share": observed_share.observed_surface_share,
             "total_seconds": record_start.elapsed().as_secs_f64(),
             "process_world": process_timeline.summary().world,
             "process_observer_attached": process_timeline.summary().observer_attached,

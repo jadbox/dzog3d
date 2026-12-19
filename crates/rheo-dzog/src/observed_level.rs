@@ -6270,6 +6270,19 @@ fn attach_observer_support(
             }
         }
         if !patches.is_empty() {
+            // Measured metric footprint proportion from the floor support
+            // patch (major/minor extent ratio); area-preserving plan dims use
+            // this instead of forcing every room to a square footprint.
+            if let Some(floor_patch) = patches
+                .iter()
+                .find(|patch| patch.support == 0 && patch.normal[1].abs() > 0.7)
+            {
+                let lo = floor_patch.extent[0].min(floor_patch.extent[1]);
+                let hi = floor_patch.extent[0].max(floor_patch.extent[1]);
+                if lo.is_finite() && hi.is_finite() && lo > 0.05 && hi > 0.0 {
+                    world.regions[region_index].aspect = (hi / lo).clamp(0.5, 2.5);
+                }
+            }
             if let Some(support) = world.regions[region_index].support.as_mut() {
                 support.support_space = SupportSpace::Metric3D;
                 support.surface_patches = patches;
@@ -7594,6 +7607,20 @@ mod tests {
         );
         let floor_level = support.floor_level.expect("floor level");
         let ceiling_level = support.ceiling_level.expect("ceiling level");
+        let floor_patch = support
+            .surface_patches
+            .iter()
+            .find(|patch| patch.support == 0)
+            .expect("floor patch");
+        let floor_lo = floor_patch.extent[0].min(floor_patch.extent[1]);
+        let floor_hi = floor_patch.extent[0].max(floor_patch.extent[1]);
+        let expected_aspect = (floor_hi / floor_lo).clamp(0.5, 2.5);
+        assert!(
+            (world.regions[0].aspect - expected_aspect).abs() < 1.0e-4,
+            "metric floor profile must set region aspect: {} vs {}",
+            world.regions[0].aspect,
+            expected_aspect
+        );
         assert!((floor_level - 0.0).abs() < 0.2, "floor {floor_level}");
         assert!(
             (ceiling_level - ceiling_y).abs() < 0.3,

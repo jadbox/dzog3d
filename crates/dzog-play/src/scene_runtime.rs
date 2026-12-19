@@ -93,16 +93,33 @@ pub fn observed_share_summary(
     observed_surfaces: usize,
     inferred_surfaces: usize,
 ) -> ObservedShare {
-    let _ = (
+    let frame_total = observed_frames + inferred_frames;
+    let observed_frame_share = if frame_total > 0 {
+        observed_frames as f32 / frame_total as f32
+    } else {
+        0.0
+    };
+    let surface_total = observed_surfaces + inferred_surfaces;
+    let observed_surface_share = if surface_total > 0 {
+        observed_surfaces as f32 / surface_total as f32
+    } else {
+        0.0
+    };
+    ObservedShare {
         views,
         source_frames,
-        observed_span_m,
+        observed_span_m: if observed_span_m.is_finite() {
+            observed_span_m.max(0.0)
+        } else {
+            0.0
+        },
         observed_frames,
         inferred_frames,
+        observed_frame_share,
         observed_surfaces,
         inferred_surfaces,
-    );
-    ObservedShare::default()
+        observed_surface_share,
+    }
 }
 
 pub const FIELD_COMPLEX_RADIUS: f32 = 16.0;
@@ -3006,6 +3023,24 @@ pub(crate) mod tests {
         assert!(disabled.support.is_none());
         let _ = std::fs::remove_file(path);
     }
+    #[test]
+    fn observed_share_summary_reports_fractions_and_zero_denominators() {
+        let share = observed_share_summary(20, 300, 12.5, 1, 5, 10, 90);
+        assert_eq!(share.views, 20);
+        assert_eq!(share.source_frames, 300);
+        assert!((share.observed_span_m - 12.5).abs() < 1.0e-6);
+        assert_eq!(share.observed_frames, 1);
+        assert_eq!(share.inferred_frames, 5);
+        assert!((share.observed_frame_share - 1.0 / 6.0).abs() < 1.0e-5);
+        assert_eq!(share.observed_surfaces, 10);
+        assert_eq!(share.inferred_surfaces, 90);
+        assert!((share.observed_surface_share - 0.1).abs() < 1.0e-5);
+        let empty = observed_share_summary(0, 0, f32::NAN, 0, 0, 0, 0);
+        assert_eq!(empty.observed_frame_share, 0.0);
+        assert_eq!(empty.observed_surface_share, 0.0);
+        assert_eq!(empty.observed_span_m, 0.0);
+    }
+
     #[test]
     fn observed_handoff_boundary_is_shared_binary_and_no_double_exposure() {
         let start = observed_handoff(0.0, true, false, false, false);

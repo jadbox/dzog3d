@@ -54,15 +54,24 @@
   Doom II probe: 14/14 features measured silhouettes (`occupancy .33-.97`,
   `aspect .55-2.89`, depth `.013-.028 m`, bevel `>= depth`); invalid depth /
   occupancy / mask validation and legacy omission pinned.
+- **X6.7c complete:** metric floor support patch sets region footprint aspect;
+  `region_dims` applies measured aspect area-preservingly (square aspect keeps
+  the prior square footprint); measured portal `height_share` feeds door
+  headroom; route children order by subtree material-chroma/landmark/contrast
+  salience (`RouteStop.chroma/salience/landmark`); `ObservedShare` reports
+  views/source frames/span, observed-vs-inferred frame share and surface
+  share; route manifest reports distinct visited stops/regions, landmark and
+  salience coverage. Q2 preview manifest: `observed_span_m 2.155`, 13 stops,
+  11 landmark regions, 4 visited landmarks (`coverage .364`, salience share
+  `.387`).
 - **X6.7j complete:** roofed nodes preserve observed ceilings, planar captures
   no longer promote ceiling-band heuristics into sky/portal apertures,
   roofed inferred closure uses ceiling fixtures instead of invented wall
   lamps, luminaire role owns its emitter closure independent of material
   form, and sky display exposure clamps at unit; Wolf preview has no white
   blank portals/ceiling gaps/wall panels.
-- **Open identity gaps:** exact observed start and proportions,
-  HUD/viewmodel support, public-scale throughput, visual gate and
-  re-promotion.
+- **Open identity gaps:** HUD/viewmodel support, public-scale throughput,
+  visual gate and re-promotion.
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
@@ -795,7 +804,7 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     Doom II probe: 14/14 features measured silhouettes (`occupancy .33-.97`,
     `aspect .55-2.89`, depth `.013-.028 m`); preview renders; `rheo-dzog` 595
     tests, workspace check and renderer/play targeted tests green.
-  - [ ] **X6.7c — Measured proportions + observed span + landmark route
+  - [x] **X6.7c — Measured proportions + observed span + landmark route
     coverage.** Use measured room/corridor extents, portal
     width/height/offset and FormSpec scales for plan dimensions (revisit the
     square-footprint metric compromise where it harms identity); keep the
@@ -806,6 +815,35 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     Selection is a generic salience law, never a game-name branch. Extend the
     observed span via X6.2b + X6.3 so more of the showcase is exact source,
     not inferred.
+    *Progress:* `attach_observer_support` measures the floor support patch
+    major/minor extent ratio into `ObservedRegion.aspect` (Q2 probe corridor
+    aspect 3.5 -> plan 2.5 clamp; Doom II 1.49); `region_dims` preserves area
+    while applying measured aspect instead of forcing square footprints;
+    `portal_build` uses measured `height_share` for door headroom (clearance
+    floor retained). Route salience: `material_chroma_spread` (channel-
+    permutation/luma-scale invariant), `region_salience_row` combines measured
+    chroma (0.55), landmark/luminaire/feature signal (0.25) and measured
+    contrast/radiance/light (0.20); `RouteStop` carries `chroma`, `salience`
+    and `landmark`; `route_path_steps_with_salience` orders child branches by
+    max subtree salience before contact strength; plan/stops order unchanged.
+    Observed span/share: `ObservedShare` reports views, source frames, metric
+    observed span, observed/inferred frames share and observed/inferred
+    surface carrier triangle share; play manifest emits `observed_share` and
+    route summary emits distinct visited stops/regions, landmark regions
+    visited/total/coverage and visited salience share. Tests:
+    `route_salience_prefers_high_chroma_and_landmark_regions`,
+    `region_dims_use_measured_footprint_aspect_preserving_area`,
+    `portal_height_share_sets_measured_door_headroom`,
+    `observer_depth_pose_views_lift_metric_support_planes_and_levels` aspect
+    assertion, `observed_share_summary_reports_fractions_and_zero_denominators`.
+    Q2 preview/playback manifests: 16 views / 16 source frames,
+    `observed_span_m 2.155`; preview `observed_frame_share 0.0` (6 inferred
+    frames), `observed_surface_share .997` (462596 observed / 1288 inferred
+    carrier triangles); observed evidence playback `observed_frame_share 1.0`
+    (2/2 frames), `observed_surface_share .991` (464156 / 4024). Route 13
+    stops, 11 landmarks, 4 distinct visited regions, landmark coverage
+    `.364`, visited salience share `.387`; `rheo-dzog` 598 tests, workspace
+    check, renderer/play targeted tests green.
   - [ ] **X6.7d — Visual identity gate.** Add a gate that produces matched
     source/render side-by-side sheets per region and measures exact
     observed-start error (X0 floor), observed-vs-inferred share,

@@ -979,6 +979,7 @@ def main() -> int:
                 "config": play_config,
                 "process": play.get("processes"),
                 "walk": play.get("walk"),
+                "observed_share": play.get("observed_share"),
             },
         },
         "steps": steps,

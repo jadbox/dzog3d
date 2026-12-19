@@ -9180,11 +9180,19 @@ fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
     let length = (frame.pitch * 1.15 * (0.55 + 0.95 * depth_scale)).clamp(2.8, 12.0);
     let base_h = (frame.ceil_y - frame.floor_y).clamp(3.0, 3.8);
     let height = (base_h * (0.80 + 0.55 * height_scale)).clamp(3.0, 6.0);
-    // Measured region extents are square-footprint (x == y): keep the same
-    // footprint area while projecting the frame-derived axes onto the
-    // measured aspect relation.
-    let footprint = (width * length).sqrt();
-    (footprint, footprint, height)
+    // Measured footprint aspect projects the frame-derived axes while
+    // preserving footprint area: square aspect keeps the prior square
+    // footprint, elongated metric rooms keep their corridor proportion.
+    let aspect = if input.aspect.is_finite() && input.aspect > 0.0 {
+        input.aspect.clamp(0.5, 2.5)
+    } else {
+        1.0
+    };
+    let area = width * length;
+    let plan_w = (area * aspect).sqrt().clamp(2.5, 11.6);
+    let plan_l = (area / plan_w).clamp(2.8, 12.0);
+    let plan_w = (area / plan_l).clamp(2.5, 11.6);
+    (plan_w, plan_l, height)
 }
 
 /// Mean-preserving height-spread calibration to measured region heights: keeps
@@ -9912,8 +9920,13 @@ fn portal_build(
         min_cy
     } else {
         let clearance = 2.35f32.min((avail_h - 0.08).max(0.5));
+        let measured_height = edge.portal.measured && edge.portal.height_share > 1.0e-4;
         let raw = max_floor
-            + avail_h * (1.0 - opening - 0.16).clamp(0.55, 0.82);
+            + if measured_height {
+                avail_h * edge.portal.height_share.clamp(0.15, 0.98)
+            } else {
+                avail_h * (1.0 - opening - 0.16).clamp(0.55, 0.82)
+            };
         raw.max(max_floor + clearance)
             .min((min_cy - 0.02).max(max_floor + 0.4))
     };
@@ -12645,6 +12658,56 @@ fn inferred_surface_closure_on_plan(
     (out, emitted_features, report)
 }
 
+const ROUTE_LANDMARK_SALIENCE_MIN: f32 = 0.45;
+
+/// Luma-normalized chroma spread `(max - min) / max`. Invariant to RGB channel
+/// permutation and uniform luma scaling; no hue gate.
+pub fn material_chroma_spread(albedo: [f32; 3]) -> f32 {
+    let hi = albedo[0].max(albedo[1]).max(albedo[2]).max(0.0);
+    let lo = albedo[0].min(albedo[1]).min(albedo[2]).max(0.0);
+    if hi <= 1.0e-5 {
+        0.0
+    } else {
+        ((hi - lo) / hi).clamp(0.0, 1.0)
+    }
+}
+
+fn region_salience_row(seed: &ImplicateSeed, node: &RegionComplexNode) -> (f32, f32, bool) {
+    let chroma = [node.wall, node.accent, node.floor, node.ceiling]
+        .into_iter()
+        .filter_map(|material| seed.materials.get(material as usize))
+        .map(|material| material_chroma_spread(material.albedo))
+        .fold(0.0f32, f32::max)
+        .clamp(0.0, 1.0);
+    let features = (node.features.len() as f32 / 3.0).clamp(0.0, 1.0);
+    let objects = (node.objects.len() as f32 / 2.0).clamp(0.0, 1.0);
+    let landmark_signal = if node.observed_luminaire {
+        1.0
+    } else {
+        (0.6 * features + 0.4 * objects).clamp(0.0, 1.0)
+    };
+    let mut contrast = node.light[1].abs().clamp(0.0, 1.0);
+    for spatial in node.support_spatial.iter().flatten() {
+        contrast = contrast.max(spatial.contrast.clamp(0.0, 1.0));
+    }
+    for radiance in node.support_radiance.iter().flatten() {
+        contrast = contrast.max((radiance.luma_std * 2.5).clamp(0.0, 1.0));
+    }
+    let salience = (0.55 * chroma + 0.25 * landmark_signal + 0.20 * contrast).clamp(0.0, 1.0);
+    let landmark = salience >= ROUTE_LANDMARK_SALIENCE_MIN || node.observed_luminaire;
+    (chroma, salience, landmark)
+}
+
+fn route_salience_rows(
+    seed: &ImplicateSeed,
+    plan: &RegionComplexPlan,
+) -> Vec<(f32, f32, bool)> {
+    plan.nodes
+        .iter()
+        .map(|node| region_salience_row(seed, node))
+        .collect()
+}
+
 /// One ordered region stop along the route, carrying the closure
 /// signature/portal/lights/features it visits.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -12733,9 +12796,10 @@ pub struct RouteReport {
     pub landmark_regions: usize,
 }
 
-fn route_path_steps(
+fn route_path_steps_with_salience(
     plan: &RegionComplexPlan,
     frame: &SeedFrame,
+    salience: &[f32],
 ) -> Vec<RoutePathStep> {
     let mut children: Vec<Vec<usize>> = vec![Vec::new(); plan.nodes.len()];
     let mut roots = Vec::new();
@@ -12776,6 +12840,33 @@ fn route_path_steps(
         branch_strength(node, &children, plan, &mut strengths);
     }
     let strength = |node: usize| strengths.get(node).and_then(|v| *v).unwrap_or(0.0);
+    fn branch_salience(
+        node: usize,
+        children: &[Vec<usize>],
+        salience: &[f32],
+        memo: &mut [Option<f32>],
+    ) -> f32 {
+        if let Some(value) = memo[node] {
+            return value;
+        }
+        let mut best = salience.get(node).copied().unwrap_or(0.0);
+        memo[node] = Some(best);
+        for &child in children.get(node).map(Vec::as_slice).unwrap_or(&[]) {
+            best = best.max(branch_salience(child, children, salience, memo));
+        }
+        memo[node] = Some(best);
+        best
+    }
+    let mut salience_memo = vec![None; plan.nodes.len()];
+    for node in 0..plan.nodes.len() {
+        branch_salience(node, &children, salience, &mut salience_memo);
+    }
+    let branch_sal = |node: usize| {
+        salience_memo
+            .get(node)
+            .and_then(|value| *value)
+            .unwrap_or(0.0)
+    };
     let snapshot = children.clone();
     for list in &mut children {
         list.sort_by(|&a, &b| {
@@ -12793,7 +12884,9 @@ fn route_path_steps(
             } else {
                 w_b
             };
-            sb.total_cmp(&sa)
+            branch_sal(b)
+                .total_cmp(&branch_sal(a))
+                .then_with(|| sb.total_cmp(&sa))
                 .then_with(|| w_b.total_cmp(&w_a))
                 .then_with(|| edge_a.cmp(&edge_b))
                 .then_with(|| a.cmp(&b))
@@ -12852,6 +12945,15 @@ fn route_path_steps(
     steps
 }
 
+/// Contact-strength-only tree walk (salience-free compatibility surface).
+fn route_path_steps(
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+) -> Vec<RoutePathStep> {
+    let salience = vec![0.0f32; plan.nodes.len()];
+    route_path_steps_with_salience(plan, frame, &salience)
+}
+
 /// Route report consumed by `dzog-play` and diagnostics: stops are the plan
 /// nodes in contact-tree order, `path` is the full tree walk with portals,
 /// and the same edges/levels drive walking.
@@ -12900,12 +13002,14 @@ pub fn route_report(
             chamber_report_row(seed, &plan, node, portal.as_ref())
         })
         .collect();
+    let salience_rows = route_salience_rows(seed, &plan);
     let stops: Vec<RouteStop> = plan
         .nodes
         .iter()
         .zip(rows.iter())
         .enumerate()
         .map(|(order, (node, row))| {
+            let (chroma, salience, landmark) = salience_rows.get(order).copied().unwrap_or_default();
             let primary = node
                 .parent_edge
                 .and_then(|edge| plan.edges.get(edge))
@@ -12936,9 +13040,9 @@ pub fn route_report(
                 floor_y: node.floor_y,
                 ceiling_openness: node.ceiling_openness,
                 sky_openness: node.sky_openness,
-                chroma: 0.0,
-                salience: 0.0,
-                landmark: false,
+                chroma,
+                salience,
+                landmark,
             }
         })
         .collect();
@@ -12950,7 +13054,8 @@ pub fn route_report(
             closure_edge_report(&plan, edge, portal)
         })
         .collect();
-    let path = route_path_steps(&plan, &frame);
+    let salience_values: Vec<f32> = salience_rows.iter().map(|row| row.1).collect();
+    let path = route_path_steps_with_salience(&plan, &frame, &salience_values);
     let biome_sequence: Vec<usize> = stops.iter().map(|stop| stop.region).collect();
     let mut distinct: Vec<usize> = biome_sequence.clone();
     distinct.sort_unstable();
@@ -12963,6 +13068,12 @@ pub fn route_report(
     let portal_count = stops.iter().filter(|stop| stop.portal_kind.is_some()).count();
     let observed_luminaires = stops.iter().filter(|stop| stop.observed_luminaire).count();
     let feature_count: usize = stops.iter().map(|stop| stop.feature_count).sum();
+    let mean_salience = if stops.is_empty() {
+        0.0
+    } else {
+        stops.iter().map(|stop| stop.salience).sum::<f32>() / stops.len() as f32
+    };
+    let landmark_regions = stops.iter().filter(|stop| stop.landmark).count();
     let walk_speed_mps = observer
         .map(crate::observer::observer_walk_speed)
         .unwrap_or(crate::observer::SOURCE_WALK_FALLBACK_SPEED);
@@ -13004,8 +13115,8 @@ pub fn route_report(
         loops: plan.loops,
         components: plan.components,
         levels: plan.levels,
-        mean_salience: 0.0,
-        landmark_regions: 0,
+        mean_salience,
+        landmark_regions,
     }
 }
 
@@ -13056,7 +13167,11 @@ pub fn route_walk_path(
         floor_y: root_node.floor_y,
         via_edge: None,
     });
-    let path = route_path_steps(&plan, &frame);
+    let salience: Vec<f32> = route_salience_rows(seed, &plan)
+        .into_iter()
+        .map(|row| row.1)
+        .collect();
+    let path = route_path_steps_with_salience(&plan, &frame, &salience);
     for pair in path.windows(2) {
         let from = &pair[0];
         let to = &pair[1];
@@ -20015,6 +20130,131 @@ mod tests {
             region_complex_plan_for_frame(&hue, &hue_frame).unwrap(),
             "no palette-hue branch in the plan"
         );
+    }
+
+    #[test]
+    fn route_salience_prefers_high_chroma_and_landmark_regions() {
+        let mut seed = topology_seed();
+        if let Some(biome) = seed.biome.as_mut() {
+            // Region 1 neutral sibling; region 2 saturated blue + ceiling
+            // luminaire landmark. Same weights/contacts keep contact-only
+            // ordering tied; salience must visit region 2 first.
+            biome.regions[1].materials = [3, 3, 3, 3];
+            biome.regions[2].materials = [1, 1, 1, 1];
+        }
+        seed.materials[1].albedo = [0.08, 0.08, 0.65];
+        seed.materials[3].albedo = [0.41, 0.41, 0.41];
+        if let Some(feature) = seed.features.last_mut() {
+            feature.room = 2;
+            feature.support = 2;
+            feature.emission = 0.8;
+        }
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let route = route_report(&seed, options, origin, high, None);
+        let landmark = route
+            .stops
+            .iter()
+            .find(|stop| stop.region == 2)
+            .expect("region 2 stop");
+        let neutral = route
+            .stops
+            .iter()
+            .find(|stop| stop.region == 1)
+            .expect("region 1 stop");
+        assert!(landmark.chroma > 0.6, "blue region chroma {}", landmark.chroma);
+        assert!(neutral.chroma < 0.1, "neutral region chroma {}", neutral.chroma);
+        assert!(landmark.salience > neutral.salience + 0.2);
+        assert!(landmark.landmark && route.landmark_regions >= 1);
+        assert!(route.mean_salience > 0.0 && route.mean_salience <= 1.0);
+        // First route branch after the root must be the salient region 2.
+        let root = route.path.first().expect("route start");
+        let first_child = route
+            .path
+            .iter()
+            .skip(1)
+            .find(|step| step.node != root.node)
+            .expect("first branch");
+        assert_eq!(first_child.region, 2, "salient branch must be chosen first");
+        // Channel permutation and uniform luma scale preserve salience ordering.
+        let base_order: Vec<f32> = route.stops.iter().map(|stop| stop.salience).collect();
+        let mut permuted = seed.clone();
+        for material in &mut permuted.materials {
+            material.albedo = [material.albedo[2], material.albedo[0], material.albedo[1]];
+        }
+        let route_permuted = route_report(&permuted, options, origin, high, None);
+        for (a, b) in base_order
+            .iter()
+            .zip(route_permuted.stops.iter().map(|stop| stop.salience))
+        {
+            assert!((a - b).abs() < 1.0e-5, "salience changed under channel permutation");
+        }
+        assert_eq!(route, route_report(&seed, options, origin, high, None));
+    }
+
+    #[test]
+    fn region_dims_use_measured_footprint_aspect_preserving_area() {
+        let seed = topology_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let frame = derive_seed_frame(&seed, options, [-1.0; 3], [8.0, 4.0, 8.0]);
+        let mut inputs = plan_region_inputs(&seed, &frame);
+        inputs[0].aspect = 1.0;
+        let square = region_dims(&inputs[0], &frame);
+        let area = square.0 * square.1;
+        inputs[0].aspect = 2.0;
+        let elongated = region_dims(&inputs[0], &frame);
+        assert!((elongated.0 * elongated.1 - area).abs() < 2.0);
+        assert!(
+            elongated.0 > elongated.1 && elongated.0 > square.0,
+            "measured aspect must elongate footprint: square {square:?} elongated {elongated:?}"
+        );
+        inputs[0].aspect = 0.5;
+        let reversed = region_dims(&inputs[0], &frame);
+        assert!((reversed.0 * reversed.1 - area).abs() < 2.0);
+        assert!(
+            reversed.0 < reversed.1 && reversed.1 > reversed.0,
+            "measured reversed aspect {reversed:?} square {square:?}"
+        );
+    }
+
+    #[test]
+    fn portal_height_share_sets_measured_door_headroom() {
+        let seed = topology_seed();
+        let options = UnfoldOptions {
+            observed_projection: false,
+            ..UnfoldOptions::default()
+        };
+        let origin = [-1.0, -1.0, -1.0];
+        let high = [8.0, 4.0, 8.0];
+        let frame = derive_seed_frame(&seed, options, origin, high);
+        let plan = region_complex_plan_for_frame(&seed, &frame).expect("plan");
+        let edge = plan
+            .edges
+            .iter()
+            .find(|edge| edge.portal_kind != 1)
+            .expect("door/wide edge");
+        let mut legacy = edge.clone();
+        legacy.portal.measured = false;
+        let base = portal_build(&plan, &legacy, &frame).expect("legacy portal");
+        let mut measured = edge.clone();
+        measured.portal.measured = true;
+        measured.portal.width_share = 0.35;
+        measured.portal.height_share = 0.95;
+        let tall = portal_build(&plan, &measured, &frame).expect("measured portal");
+        assert!(
+            tall.door_top > base.door_top + 0.05,
+            "measured height_share must raise headroom: base {} tall {}",
+            base.door_top,
+            tall.door_top
+        );
+        assert!(tall.door_top <= tall.min_cy - 0.019);
     }
 
     #[test]
