@@ -96,9 +96,14 @@ frozen negative controls; no scalar override:**
    distribution similarity against the frozen source-seed manifest (luma/chroma/
    orientation histograms, spectral bands, detail norm, coherence, luma std/mean;
    threshold >=0.58, black/luma diagnostics reported), and free
-   actions/interventions with a deterministic introduced light at a hidden
-   portal pose against a zero-intensity repeat control on the same source/world
-   digest (threshold >=0.5 mean abs delta, control <=0.05).
+   actions/interventions with a deterministic introduced light placed in the
+   hidden pose's own view frame (0.8 m ahead, 0.15 m below the eye) against a
+   zero-intensity repeat control on the same source/world digest (threshold
+   >=0.5 mean abs delta, control <=0.05). When a fast planar walk steps across
+   the whole distance-transition band in one frame, the recorded loop extends
+   the handoff with a bounded four-shared-clock-frame fade of the last plain
+   observed frame (weights 0.75/0.5/0.25/0.0) into the inferred carrier so the
+   observed->inferred change cannot pop.
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
@@ -903,7 +908,10 @@ off, and observed witness/depth slots are withheld. Over the final 0.30 m
 before the boundary the aligned observed and inferred carriers cross-dissolve
 using the inferred carrier's calibrated exposure and the observed-start-room
 material grounding; the transition value is emitted per frame in the
-`handoff` trace event and recorded in the run manifest. Inferred continuation
+`handoff` trace event and recorded in the run manifest. A fast planar walk that
+steps over the entire transition band between two frames continues the handoff
+with a four-frame fade of the last plain observed frame (0.75/0.5/0.25/0.0) on
+the same frame clock. Inferred continuation
 triangles inherit the observed-start room's wall/accent/floor/ceiling
 material p-sets by role so remote whole-video regions cannot import an
 unrelated palette into the immediate continuation; remote observed decal
@@ -5918,7 +5926,11 @@ generator as a **probabilistic inverse projection**:
   that far is not this space's surface. That bound is necessary but not
   sufficient: the remaining far points still made the 72-frame room 24 × 42 ×
   11.5 m, so that model is rejected for the seed and the 60-frame registered
-  model (the original 3448 points) is the one that scores.
+  model (the original 3448 points) is the one that scores. The native far-point
+  prune scales by the larger of the observer-path diagonal and the nearer
+  quartile of finite point radii from the camera centroid: a rotation-only or
+  2-D raycaster capture with a tiny baseline keeps its measured depth scene
+  (metres away) while 1e12 triangulation artefacts are still dropped.
 
 - **A record that carries the light it saw is the radiance; the face names it.**
   A page is one appearance record and its alpha is its face: `A = 1` means the

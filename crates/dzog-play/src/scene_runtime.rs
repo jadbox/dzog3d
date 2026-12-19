@@ -38,6 +38,20 @@ pub const OBSERVED_HANDOFF_END_M: f32 = 0.50;
 /// Distance before the observed envelope over which the aligned observed and
 /// inferred carriers cross-dissolve, avoiding a hard pop at the boundary.
 pub const OBSERVED_HANDOFF_TRANSITION_M: f32 = 0.30;
+/// Frames over which a fast walk that skipped the distance transition still
+/// fades the last observed frame into the inferred carrier.
+pub const OBSERVED_HANDOFF_AFTERGLOW_FRAMES: u8 = 4;
+
+/// Weight of the last observed frame during a sub-frame handoff crossing.
+/// `remaining` counts down from `OBSERVED_HANDOFF_AFTERGLOW_FRAMES`; the
+/// sequence is 0.75, 0.5, 0.25, 0.0 over four shared-clock frames.
+pub fn observed_handoff_afterglow_weight(remaining: u8) -> f32 {
+    if remaining <= 1 {
+        0.0
+    } else {
+        (remaining as f32 - 1.0) / OBSERVED_HANDOFF_AFTERGLOW_FRAMES as f32
+    }
+}
 
 /// Shared observed→inferred handoff state for headless and window adapters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -3111,6 +3125,18 @@ pub(crate) mod tests {
         assert!(observed_handoff(0.0, true, false, true, false, 0.5).hidden);
         assert!(observed_handoff(0.01, true, false, false, true, 0.5).hidden);
         assert_eq!(observed_handoff(0.01, true, false, false, true, 0.5).transition, 0.0);
+    }
+
+    #[test]
+    fn observed_handoff_afterglow_is_bounded_and_monotone() {
+        let weights: Vec<f32> = (1..=OBSERVED_HANDOFF_AFTERGLOW_FRAMES)
+            .rev()
+            .map(observed_handoff_afterglow_weight)
+            .collect();
+        assert_eq!(weights, vec![0.75, 0.5, 0.25, 0.0]);
+        assert!(weights.windows(2).all(|pair| pair[0] > pair[1]));
+        assert_eq!(observed_handoff_afterglow_weight(0), 0.0);
+        assert_eq!(observed_handoff_afterglow_weight(1), 0.0);
     }
 
     #[test]

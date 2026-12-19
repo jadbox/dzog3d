@@ -326,7 +326,19 @@ def main() -> int:
                 "roll": 0.0,
                 "fov_deg": 58.7155,
             }
-            light = "0,0.12,-0.12,0,0.12,-0.95"
+            # Put the introduced light in the hidden pose's own view frame so
+            # the intervention is meaningful at any portal position rather
+            # than only near the world origin.
+            action_yaw = float(he["yaw"])
+            ahead = 0.8
+            light_point = (
+                action_pose["position"][0] + math.sin(action_yaw) * ahead,
+                action_pose["position"][1] - 0.15,
+                action_pose["position"][2] + math.cos(action_yaw) * ahead,
+            )
+            light = ",".join(
+                f"{value:.6f}" for value in (*light_point, *light_point)
+            )
             passes = {}
             manifests = {}
             for tag, intensity in (("unlit", 0.0), ("unlit_repeat", 0.0), ("lit", 30.0)):
@@ -359,6 +371,7 @@ def main() -> int:
                 action_metrics = {
                     "kind": "introduced_light",
                     "pose": action_pose["position"],
+                    "light": [round(v, 4) for v in light_point],
                     "intensity": 30.0,
                     "mean_abs_delta": round(mean_abs, 4),
                     "max_abs_delta": round(float(delta.max()), 2),

@@ -12115,6 +12115,9 @@ fn record(
         .unwrap_or(1.0);
     let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
     let mut last_handoff = crate::scene_runtime::ObservedHandoff::default();
+    let mut handoff_observed_hold: Option<Vec<u8>> = None;
+    let mut handoff_afterglow_remaining: u8 = 0;
+    let mut previous_observed_plain = false;
     let mut observed_frames = 0usize;
     let mut inferred_frames = 0usize;
     for frame in 0..total_frames {
@@ -13857,6 +13860,52 @@ fn record(
         {
             inferred_exposure = damped_inferred_exposure(inferred_exposure, target, measured);
         }
+        // A fast planar walk can step across the whole distance transition in
+        // one frame. Preserve the shared-clock handoff with a bounded fade of
+        // the last plain observed frame over the first inferred frames.
+        let observed_plain = !observed_field.views.is_empty()
+            && !observed_playback
+            && !observed_hidden
+            && handoff.transition <= 0.0;
+        if observed_plain {
+            match handoff_observed_hold.as_mut() {
+                Some(hold) if hold.len() == rgba.len() => hold.copy_from_slice(&rgba),
+                _ => handoff_observed_hold = Some(rgba.clone()),
+            }
+        }
+        if handoff_afterglow_remaining == 0
+            && observed_hidden
+            && !observed_playback
+            && handoff.transition <= 0.0
+            && previous_observed_plain
+            && handoff_observed_hold.is_some()
+        {
+            handoff_afterglow_remaining =
+                crate::scene_runtime::OBSERVED_HANDOFF_AFTERGLOW_FRAMES;
+        }
+        if handoff_afterglow_remaining > 0
+            && observed_hidden
+            && !observed_playback
+            && let Some(hold) = handoff_observed_hold.as_ref()
+            && hold.len() == rgba.len()
+        {
+            let weight = crate::scene_runtime::observed_handoff_afterglow_weight(
+                handoff_afterglow_remaining,
+            );
+            if weight > 0.0 {
+                for (out, observed) in rgba.iter_mut().zip(hold.iter()) {
+                    *out = ((*out as f32) * (1.0 - weight)
+                        + (*observed as f32) * weight)
+                        .round()
+                        .clamp(0.0, 255.0) as u8;
+                }
+            }
+            handoff_afterglow_remaining -= 1;
+            if handoff_afterglow_remaining == 0 {
+                handoff_observed_hold = None;
+            }
+        }
+        previous_observed_plain = observed_plain;
         if let (Some(dir), true) = (record_dir.as_ref(), frame >= warmup) {
             let path = dir.join(format!("frame_{:04}.png", frame - warmup));
             image::save_buffer(
