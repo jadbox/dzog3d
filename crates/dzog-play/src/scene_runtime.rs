@@ -35,6 +35,9 @@ pub const WINDOW_STREAM_STEP: f32 = 8.0;
 /// to the labelled inferred continuation. The depth carrier supplies the
 /// continuous handoff; no alpha double exposure is applied.
 pub const OBSERVED_HANDOFF_END_M: f32 = 0.50;
+/// Distance before the observed envelope over which the aligned observed and
+/// inferred carriers cross-dissolve, avoiding a hard pop at the boundary.
+pub const OBSERVED_HANDOFF_TRANSITION_M: f32 = 0.30;
 
 /// Shared observed→inferred handoff state for headless and window adapters.
 #[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -82,10 +85,24 @@ pub fn observed_handoff(
         && (moved_distance >= envelope
             || inferred_start
             || (flat_depth && moved_distance > 0.001));
+    let transition_start = (envelope - OBSERVED_HANDOFF_TRANSITION_M).max(0.0);
+    let transition = if !observed_playback
+        && observed_inferred_world
+        && !hidden
+        && !flat_depth
+        && !inferred_start
+        && moved_distance > transition_start
+        && envelope > transition_start
+    {
+        ((moved_distance - transition_start) / (envelope - transition_start))
+            .clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
     ObservedHandoff {
         moved_distance,
         hidden,
-        transition: 0.0,
+        transition,
         playback: observed_playback,
     }
 }
@@ -3073,15 +3090,20 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn observed_handoff_boundary_is_shared_binary_and_no_double_exposure() {
+    fn observed_handoff_boundary_is_shared_with_bounded_transition() {
         let start = observed_handoff(0.0, true, false, false, false, 0.5);
         assert!(!start.hidden);
         assert_eq!(start.transition, 0.0);
         assert!(!observed_handoff(0.49, true, false, false, false, 0.5).hidden);
         assert!(observed_handoff(0.50, true, false, false, false, 0.5).hidden);
         // A measured multi-view envelope holds observed evidence across its
-        // baseline (clamped to at least the near-view pocket).
+        // baseline (clamped to at least the near-view pocket), with a bounded
+        // transition before the boundary.
+        assert!(!observed_handoff(1.6, true, false, false, false, 2.07).hidden);
+        assert_eq!(observed_handoff(1.6, true, false, false, false, 2.07).transition, 0.0);
         assert!(!observed_handoff(2.0, true, false, false, false, 2.07).hidden);
+        let mid = observed_handoff(2.0, true, false, false, false, 2.07);
+        assert!(mid.transition > 0.7 && mid.transition < 1.0, "transition {}", mid.transition);
         assert!(observed_handoff(2.07, true, false, false, false, 2.07).hidden);
         let playback = observed_handoff(10.0, true, true, false, false, 0.5);
         assert!(!playback.hidden);

@@ -8910,6 +8910,39 @@ fn architecture_triangles_to_observed_with_fields(
     Ok((out, tiles))
 }
 
+/// Ground inferred continuation materials in the measured observed-start
+/// room's material p-sets (wall/accent/floor/ceiling). The first room is the
+/// certified observed seed place; later whole-video regions are remote
+/// structural evidence and must not import a different palette into the
+/// immediate continuation. Role selects the observed-start p-set; no game or
+/// palette-hue branches.
+fn ground_inferred_materials_in_observed_start(
+    tris: &mut [rheo_dzog::unfoldment::ArchTriangle],
+    seed: &ImplicateSeed,
+) {
+    let Some(room) = seed.rooms.first() else {
+        return;
+    };
+    for tri in tris.iter_mut() {
+        if tri.provenance.origin.writes_evidence() {
+            continue;
+        }
+        let target = match tri.role {
+            1 | 9 => room.floor,
+            3 => room.ceiling,
+            6 | 13 | 15 => room.accent,
+            _ => room.wall,
+        };
+        if let Some(material) = seed.materials.get(target as usize) {
+            tri.material = target;
+            tri.color = material.albedo;
+            tri.form = material.form;
+            tri.roughness = material.roughness;
+            tri.spatial = None;
+        }
+    }
+}
+
 /// Convert exact-architecture/object triangles into direct CPU
 /// `rheo_dzog::surface_form::SurfaceForm` rows plus carrier triangles. All
 /// rendering data flows through one compiled SurfaceForm table; no renderer
@@ -10486,6 +10519,8 @@ fn record(
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
         profile("planar_architecture_triangles", phase);
+        let mut arch = arch;
+        ground_inferred_materials_in_observed_start(&mut arch, &seed);
         let phase = std::time::Instant::now();
         let (arch_forms, arch_carriers) = architecture_triangles_to_surface_form_carriers(
             &arch,
@@ -12477,6 +12512,11 @@ fn record(
                                 &stream.seed,
                                 opts,
                             );
+                        let mut arch = arch;
+                        ground_inferred_materials_in_observed_start(
+                            &mut arch,
+                            &stream.seed,
+                        );
                         let (next_forms, next_carriers) =
                             architecture_triangles_to_surface_form_carriers(
                                 &arch,
@@ -12885,8 +12925,6 @@ fn record(
                 let dz = scene.camera.position[2] - view.position[2];
                 (dx * dx + dy * dy + dz * dz).sqrt()
             });
-        const OBSERVED_FADE_START: f32 = 0.03;
-        const OBSERVED_FADE_END: f32 = crate::scene_runtime::OBSERVED_HANDOFF_END_M;
         let observed_inferred_world = stream_state.is_some();
         // Observed captures start visible and hand off to the inferred
         // continuation after walking past the observed envelope; the pure
@@ -13319,6 +13357,9 @@ fn record(
     // can dissolve into it over the transition interval instead of popping.
     let holon_reference = if observed_transition {
         renderer.set_observed_hidden_now(&queue, true);
+        renderer.set_display_identity(false);
+        let saved_exposure = scene.options.exposure;
+        scene.options.exposure = inferred_exposure;
         let _ = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
         let base = readback_rgba(
             &device,
@@ -13332,6 +13373,8 @@ fn record(
             ssaa,
         )?;
         renderer.set_observed_hidden_now(&queue, false);
+        renderer.set_display_identity(true);
+        scene.options.exposure = saved_exposure;
         Some(base)
     } else {
         None
@@ -13740,10 +13783,8 @@ fn record(
             );
         }
         if let Some(base) = holon_reference.as_ref() {
-            let t = ((moved_distance - OBSERVED_FADE_START)
-                / (OBSERVED_FADE_END - OBSERVED_FADE_START))
-                .clamp(0.0, 1.0);
-            if base.len() == rgba.len() {
+            let t = handoff.transition.clamp(0.0, 1.0);
+            if base.len() == rgba.len() && t > 0.0 {
                 for i in 0..rgba.len() {
                     rgba[i] = (rgba[i] as f32 * (1.0 - t) + base[i] as f32 * t)
                         .round()
@@ -15889,6 +15930,68 @@ mod overlay_tests {
         assert_eq!(inferred_form.provenance.origin, Origin::Inferred);
         assert_eq!(inferred_form.observed_page_slot(), None);
         assert!(inferred_form.appearance.atlas_slot >= rheo_dzog_render::room::FIELD_ATLAS_SLOTS as u16);
+    }
+
+    #[test]
+    fn inferred_materials_inherit_observed_start_room_psets() {
+        use rheo_dzog::implicate::{ImplicateSeed, SeedBounds, SeedMaterial, SeedRoom};
+        use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+        use rheo_dzog::unfoldment::ArchTriangle;
+        let bounds = SeedBounds::new([-1.0; 3], [1.0; 3]).expect("bounds");
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [0u8; 32]).expect("seed");
+        for (i, form) in [0u32, 0, 0, 0, 9].into_iter().enumerate() {
+            seed.push_material(SeedMaterial {
+                albedo: [0.1 * (i as f32 + 1.0), 0.2, 0.3],
+                roughness: 0.5,
+                form,
+                weight: 1.0,
+            })
+            .expect("material");
+        }
+        seed.rooms.push(SeedRoom {
+            wall: 0,
+            accent: 1,
+            floor: 2,
+            ceiling: 3,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.1,
+            neighbors: [u16::MAX; 4],
+        });
+        let make = |role: u32, material: u16, provenance: ProvenanceRecord| ArchTriangle {
+            positions: [[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            normal: [0.0, 0.0, 1.0],
+            color: seed.materials[material as usize].albedo,
+            emission: 0.0,
+            role,
+            material,
+            roughness: 0.5,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: 9,
+            spatial: None,
+            provenance,
+        };
+        let inferred = ProvenanceRecord::new(Origin::Inferred, ProducerRelation::InferredClosure, 0);
+        let observed = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0);
+        let mut tris = vec![
+            make(10, 4, inferred),
+            make(15, 4, inferred),
+            make(1, 4, inferred),
+            make(3, 4, inferred),
+            make(13, 4, inferred),
+            make(10, 4, observed),
+        ];
+        crate::play::ground_inferred_materials_in_observed_start(&mut tris, &seed);
+        assert_eq!(tris[0].material, 0);
+        assert_eq!(tris[1].material, 1);
+        assert_eq!(tris[2].material, 2);
+        assert_eq!(tris[3].material, 3);
+        assert_eq!(tris[4].material, 1);
+        assert_eq!(tris[5].material, 4, "observed material must stay untouched");
+        assert_eq!(tris[5].color, seed.materials[4].albedo);
     }
 
     #[test]
