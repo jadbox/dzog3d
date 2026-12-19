@@ -1735,6 +1735,22 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     analyses recorded density floor (`p95` residual below absolute `0.08` in
     dark slices), chroma ceiling (`~0.80` with current route's visited
     regions), and verified sentinel-contact edge artifact for graph `0.9608`.
+  - Progress (2026-12-19, X6.6 sky-node overhead feature carriers): measured
+    top-band features in open-sky nodes are emitted as carriers at the measured
+    overhead height inside the node (parity gate counts support-2 features
+    regardless of ceiling); Q2 feature-quad coverage `62/78 -> 78/78` and
+    object closure recall `0.959 -> 1.0`. `q2_x6_cur_probe2` re-gated at
+    **overall 0.8253** (`level 0.8036`, `surface 0.9078`, `objects 0.7545`;
+    detail `0.981`, hf `0.886`, luma `0.956`, chroma `0.630`, density
+    `0.706`), source-fidelity **pass=True** (Q2 0.8253, Wolf 0.7174),
+    held-out gap `0.1793`, controls margins `+0.0242/+0.0427/+0.0440/+0.0926`;
+    rheo-dzog 577, render 284, dzog-seed 50, dzog-play 175/176 (pre-existing
+    carrier failure), x5 7/7; Rheo frame review of sky-node fixtures reports
+    clean coherence (no floating geometry/holes/z-fighting). Rejected probes:
+    grain coefficient `5.8` `0.8213` (hf .968, detail .928, density .678);
+    measured-contrast envelope scaling `0.7989` (hf .629); earlier sky-cool /
+    ambient-contrast probes. Pruned stale `/tmp/opencode/heldout_*` scratch
+    (tmpfs had reached 100%); storage `/mnt/storage/opencode` 7.8G.
   - Progress (2026-12-19, improved structural observer + richer fresh world):
     `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
     descriptor with deterministic farthest-first centroid clustering,

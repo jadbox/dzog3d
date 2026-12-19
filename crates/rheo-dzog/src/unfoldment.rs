@@ -7063,14 +7063,10 @@ pub fn observed_feature_projection_gate(
 fn observed_feature_projection_gate_in_frame(
     seed: &ImplicateSeed,
     quads: &[ArchQuad],
-    has_ceiling: bool,
+    _has_ceiling: bool,
 ) -> Result<ObservedFeatureParity, String> {
     let mut parity = ObservedFeatureParity {
-        features: seed
-            .features
-            .iter()
-            .filter(|feature| feature.support != 2 || has_ceiling)
-            .count(),
+        features: seed.features.len(),
         projected_quads: quads.len(),
         material_mismatch: 0,
         form_mismatch: 0,
@@ -7095,9 +7091,6 @@ fn observed_feature_projection_gate_in_frame(
     }
     for feature in &seed.features {
         feature.validate(seed.rooms.len(), seed.materials.len())?;
-        if feature.support == 2 && !has_ceiling {
-            continue;
-        }
         let expected_role = if feature_is_luminaire(feature) { 8 } else { 6 };
         let matching = quads.iter().any(|quad| {
             quad.material == feature.material
@@ -12431,9 +12424,9 @@ fn inferred_surface_closure_on_plan(
                         )
                     }
                     _ => {
-                        if !has_ceiling {
-                            continue;
-                        }
+                        // A measured top-band feature in an open-sky node is an
+                        // overhead fixture/p-set, not nothing: emit its carrier
+                        // at the measured overhead height inside the node.
                         let u = node.u_center + anchor_x * width * 0.8;
                         let v = room_span_clamp(f0 + anchor_v * room_len, f0, f1, 0.0);
                         (
