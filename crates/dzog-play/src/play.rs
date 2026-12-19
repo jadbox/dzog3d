@@ -8916,6 +8916,28 @@ fn architecture_triangles_to_observed_with_fields(
 /// structural evidence and must not import a different palette into the
 /// immediate continuation. Role selects the observed-start p-set; no game or
 /// palette-hue branches.
+/// Remote observed decal/feature carriers measured from whole-video regions
+/// outside the observed-start room are withheld from the immediate
+/// continuation: their geometry belongs to a different structural place and
+/// they read as detached yellow-green patches on the start-room walls. Only
+/// decals grounded in the observed-start room p-sets are retained.
+fn cull_remote_observed_decals(
+    tris: Vec<rheo_dzog::unfoldment::ArchTriangle>,
+    seed: &ImplicateSeed,
+) -> Vec<rheo_dzog::unfoldment::ArchTriangle> {
+    let Some(room) = seed.rooms.first() else {
+        return tris;
+    };
+    let room_materials = [room.wall, room.accent, room.floor, room.ceiling];
+    tris.into_iter()
+        .filter(|tri| {
+            !(tri.provenance.origin.writes_evidence()
+                && tri.role == 6
+                && !room_materials.contains(&tri.material))
+        })
+        .collect()
+}
+
 fn ground_inferred_materials_in_observed_start(
     tris: &mut [rheo_dzog::unfoldment::ArchTriangle],
     seed: &ImplicateSeed,
@@ -10519,7 +10541,7 @@ fn record(
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
         profile("planar_architecture_triangles", phase);
-        let mut arch = arch;
+        let mut arch = cull_remote_observed_decals(arch, &seed);
         ground_inferred_materials_in_observed_start(&mut arch, &seed);
         let phase = std::time::Instant::now();
         let (arch_forms, arch_carriers) = architecture_triangles_to_surface_form_carriers(
@@ -12512,7 +12534,7 @@ fn record(
                                 &stream.seed,
                                 opts,
                             );
-                        let mut arch = arch;
+                        let mut arch = cull_remote_observed_decals(arch, &stream.seed);
                         ground_inferred_materials_in_observed_start(
                             &mut arch,
                             &stream.seed,
@@ -15984,6 +16006,14 @@ mod overlay_tests {
             make(13, 4, inferred),
             make(10, 4, observed),
         ];
+        let mut tris_with_decal = tris.clone();
+        tris_with_decal.push(make(6, 4, observed));
+        tris_with_decal.push(make(6, 0, observed));
+        tris_with_decal =
+            crate::play::cull_remote_observed_decals(tris_with_decal, &seed);
+        assert_eq!(tris_with_decal.len(), tris.len() + 1, "remote decal culled, grounded kept");
+        assert_eq!(tris_with_decal.last().unwrap().role, 6);
+        assert_eq!(tris_with_decal.last().unwrap().material, 0);
         crate::play::ground_inferred_materials_in_observed_start(&mut tris, &seed);
         assert_eq!(tris[0].material, 0);
         assert_eq!(tris[1].material, 0, "wall accent role falls back to wall p-set");
