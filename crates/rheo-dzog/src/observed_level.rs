@@ -3711,6 +3711,12 @@ fn attach_observer_support(
         .map(|_| [Vec::new(), Vec::new(), Vec::new()])
         .collect();
     let mut camera_centers: Vec<Vec<[f64; 3]>> = vec![Vec::new(); region_count];
+    let mut top_depth_total: Vec<u64> = vec![0; region_count];
+    let mut top_depth_unbounded: Vec<u64> = vec![0; region_count];
+    // Geometry-derived sky gate (form, not magnitude): a bright indoor ceiling
+    // has bounded overhead depth, whereas open sky runs past this range.
+    const SKY_UNBOUNDED_DEPTH_M: f32 = 40.0;
+    const SKY_MIN_UNBOUNDED_FRACTION: f32 = 0.05;
     for (view_index, view) in views.iter().enumerate() {
         let (Some(pose), Some(depth)) = (view.pose, view.depth.as_ref()) else {
             continue;
@@ -3778,7 +3784,16 @@ fn attach_observer_support(
                     continue;
                 };
                 let d = depth[y * width + x];
-                if !d.is_finite() || d <= 0.05 || d > 250.0 {
+                if !d.is_finite() || d <= 0.05 {
+                    continue;
+                }
+                if support == 2 {
+                    top_depth_total[region_index] += 1;
+                    if d > SKY_UNBOUNDED_DEPTH_M {
+                        top_depth_unbounded[region_index] += 1;
+                    }
+                }
+                if d > 250.0 {
                     continue;
                 }
                 let xc = (x as f32 + 0.5 - pose.cx) / pose.fx;
@@ -3957,7 +3972,24 @@ fn attach_observer_support(
                 if ceiling_level.is_some() {
                     support.ceiling_level = ceiling_level;
                 }
+                // Depth-gated sky/ceiling classification: when Metric3D depth
+                // covers the top band and virtually nothing reaches unbounded
+                // sky range, treat it as a solid ceiling regardless of brightness.
+                let mut bounded_sky_cap: Option<f32> = None;
+                if top_depth_total[region_index] >= 32 {
+                    let unbounded = top_depth_unbounded[region_index] as f32
+                        / top_depth_total[region_index] as f32;
+                    if unbounded < SKY_MIN_UNBOUNDED_FRACTION {
+                        let bounded_openness = (unbounded / SKY_MIN_UNBOUNDED_FRACTION) * 0.45;
+                        support.sky_openness = support.sky_openness.min(bounded_openness);
+                        bounded_sky_cap = Some(bounded_openness);
+                    }
+                }
                 support.provenance = observed_evidence_provenance();
+                if let Some(cap) = bounded_sky_cap {
+                    world.regions[region_index].ceiling_openness =
+                        world.regions[region_index].ceiling_openness.min(cap);
+                }
             }
             patched += 1;
         }
@@ -5079,6 +5111,12 @@ mod tests {
         assert!(
             (ceiling_level - ceiling_y).abs() < 0.3,
             "ceiling {ceiling_level}"
+        );
+        assert!(
+            support.sky_openness < 0.5 && world.regions[0].ceiling_openness < 0.5,
+            "bounded overhead depth must classify as a solid ceiling, not open sky: sky={} ceil_open={}",
+            support.sky_openness,
+            world.regions[0].ceiling_openness
         );
         for patch in &support.surface_patches {
             assert!(

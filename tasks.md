@@ -1320,6 +1320,41 @@ contact sign, seam, memory and controls.
       still shows the masked leaf edge prior to cutoff. `motor_chain` 6/6 pass,
       `source_fidelity_gate` `pass=True` (`0.7368`), `x5_biome_place_gate` 7/7
       pass, storage `5.1G`.
+    - **Vision-true architectural queue (`X6.1`–`X6.4`, 2026-12-18):**
+      - [x] **X6.1 — Depth-gated sky/ceiling classification** (*form, not
+        magnitude*): in `observed_level.rs::attach_observer_support`, classify
+        `ceiling_openness` / `sky_openness` from unbounded overhead depth
+        (`d > 40 m`, min fraction `0.05`) rather than top-band
+        colour/brightness when Metric3D depth exists (coordinate-frame invariant;
+        works even when camera roll rotates world `Y`). **Evidence
+        (2026-12-18):** `doom2_x61` (`t=6.3..6.8 s @ 40 fps`): all 3 regions
+        `0.89/0.94/0.94 -> 0.000`, `has_ceiling=true`, enclosed ceiling with
+        crown trim restored (`out/1372_doom2_x61_ceiling_6s.mp4`,
+        `out/1373_doom2_x61_ceiling_sheet.png`). `q2_clip90_x61` (`t=4.0..4.8 s
+        @ 25 fps`): covered ramp `r=0,1` -> `0.000/0.007` (roofed), real
+        open-sky courtyard `r=2` -> `0.746` (remains open sky), partial
+        `r=3,4` -> `0.122/0.406`. Asserted in `observed_level` Metric3D test
+        (`rheo-dzog` 559/559 pass); `source_fidelity_gate` `pass=True`
+        (`0.7368`), `x5_biome_place_gate` 7/7 pass; pruned superseded
+        `doom2_probe`, `doom2_probe_masked`, `q2_clip90_certified` (storage
+        `4.8G`).
+      - [ ] **X6.2 — Watertight `FormSpec` observed shells +
+        `project_form_page`:** replace confetti `observed_contact` cell patches
+        (`mean_patch_m2 = 0.05–0.09 m²`) with plane-intersection-clipped closed
+        room polygons ($P_i \wedge P_j$) carrying alpha-aware observed pages on
+        `Observed` quads only (`whitepaper.md` §3.1.4), eliminating the
+        `0.50 m` leaf-vs-box cliff and `f=12` cutout tear without any alpha
+        crossfade.
+      - [ ] **X6.3 — Multi-window certified `motor_chain` chaining:** run
+        overlapping observer-masked certified windows (`170ca99d`) stitched into
+        one pose graph / `RegionComplexPlan` seed so worlds enfold multi-room
+        walkthroughs instead of 0.5–0.8 s snippets.
+      - [ ] **X6.4 — Seed-measured lighting/material fidelity + cross-game
+        re-gate:** route observed emissive features directly into
+        `architecture_lights`, carry measured spectral/edge stats into inferred
+        `SurfaceForm` rows, and re-gate Q2 + Doom II + Wolf3D together on
+        `heldout_truth_gate`, `source_fidelity_gate` (`-> 0.85`), `x3/x4/x5`,
+        and Rheo visual review.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
