@@ -1421,9 +1421,14 @@ the periodic-statistics fallback and a zero grid. The GPU SurfaceForm row
 (320 -> 432 bytes) carries the packed symbolic grid, harmonic basis and grid
 metadata; synthesis samples the grid over block coordinates with measured
 phase/orientation and uses its classes for palette pick, mortar/void/edge
-joints/tone and relief plus gentle harmonic field modulation. Only symbolic
-classes/order are stored, never source pixels; flat/unimodal supports collapse
-to one cluster with no lattice rather than falling back to a procedural grid. Architecture lighting contrast is also measured rather than
+joints/tone and relief plus gentle harmonic field modulation. When a populated
+rectified grid is active it owns the measured occupancy/edge shape and
+alignment: synthetic domain warp, running-bond stagger and block width/row
+jitter are suppressed (30% organic, 10% stagger, 35% size jitter) so rectified
+panel grids stay straight and aligned while planar/ungridded orders keep the
+ashlar/organic fallback. Only symbolic classes/order are stored, never source
+pixels; flat/unimodal supports collapse to one cluster with no lattice rather
+than falling back to a procedural grid. Architecture lighting contrast is also measured rather than
 fixed: the
 weighted low-frequency order-field std divided by within-face texture contrast
 (flat fullbright sources score low, sources with real light pools score high)

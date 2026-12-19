@@ -419,6 +419,11 @@
             "fn measured_grid_harmonic(",
             "terms.order_grid",
             "form.order_grid_meta",
+            "let grid_regular = motif_grid_present;",
+            "stagger * (1.0 - 0.9 * grid_regular)",
+            "width_var * mix(1.0, 0.35, grid_regular)",
+            "row_var * mix(1.0, 0.35, grid_regular)",
+            "mix(1.0, 0.30, grid_regular)",
         ] {
             assert!(shader.contains(token), "missing symbolic motif law: {token}");
         }

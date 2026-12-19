@@ -4443,6 +4443,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     if (flat > 0.5) {
         return OrderLayout(1.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, vec4<f32>(0.0, 0.5, 0.0, 0.0));
     }
+    let motif_grid_present = measured_grid_active(form);
     var aspect = form.order_structure.x;
     var stagger = form.order_structure.y;
     var mortar_w = form.order_structure.z;
@@ -4460,18 +4461,23 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
         row_var = 0.04;
     }
     aspect = clamp(aspect, 0.25, 4.0);
-    stagger = clamp(stagger, 0.0, 1.0);
+    // A populated rectified symbolic grid owns measured occupancy/edge shape
+    // and alignment; screen-space gap variance no longer adds synthetic ragged
+    // warp, running-bond stagger or block-size jitter on top of it.
+    let grid_regular = motif_grid_present;
+    stagger = clamp(stagger * (1.0 - 0.9 * grid_regular), 0.0, 1.0);
     mortar_w = clamp(mortar_w, 0.0, 0.35);
-    width_var = clamp(width_var, 0.0, 0.60);
+    width_var = clamp(width_var * mix(1.0, 0.35, grid_regular), 0.0, 0.60);
     tone_var = clamp(tone_var, 0.0, 1.0);
     tex_var = clamp(tex_var, 0.0, 1.0);
-    row_var = clamp(row_var, 0.0, 0.45);
+    row_var = clamp(row_var * mix(1.0, 0.35, grid_regular), 0.0, 0.45);
     var organic_base = clamp(form.order_texture.w, 0.0, 1.0);
     if (form.order_structure.x <= 0.0) {
         organic_base = 0.16;
     }
     let organic = clamp(
-        organic_base * clamp(form.order_style2.w, 0.0, 4.0),
+        organic_base * clamp(form.order_style2.w, 0.0, 4.0)
+            * mix(1.0, 0.30, grid_regular),
         0.0,
         1.6,
     );
@@ -4574,7 +4580,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     // cells widen joints, face/edge tones select palette and relief, and the
     // low-order harmonic basis gently modulates the measured field.
     var grid_info = vec4<f32>(0.0, 0.5, 0.0, 0.0);
-    if (measured_grid_active(form) > 0.5) {
+    if (motif_grid_present > 0.5) {
         let hp = form.order_harmonics[0];
         let uv = fract(vec2<f32>(bx, row) * 0.125 + vec2<f32>(hp.x, hp.y));
         let grid_cell = vec2<u32>(

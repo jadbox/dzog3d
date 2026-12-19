@@ -19,13 +19,16 @@
 - **X0–X6.1 closed and archived**; **F0–F6 closed and archived**; **G0/G1/G2/
   G4/G7 closed**; secondary truth closure leaves **G3 `[ ]`**, **G5/G6/G8/G9
   `[~]`**.
-- **X6.7a progress (commits `f90d926d`, `9815b60e`, `b07c64ea`):** run-level
-  face palette + explicit dark mortar, zero-mean chroma gating, measured
-  aspect/joint/width/course/tone/texture order, bonded staggered ashlar
-  synthesis with bevel, flat measured floor/ceiling, adaptive architecture
-  lighting contrast from measured order-field/texture ratio. Wolf preview
-  luma grey `.30` vs source `.30`, blue `.14-.16` vs source `.15-.20`; Q2
-  observer probe retains direct contrast (`ratio 2.52`).
+- **X6.7a complete (commits `f90d926d`, `9815b60e`, `b07c64ea` + X6.7g/h/j):**
+  run-level face palette + explicit dark mortar, zero-mean chroma gating,
+  measured aspect/joint/width/course/tone/texture order, harmonic field basis
+  + rectified 8x8 symbolic occupancy/edge/tone grid, bounded hash-grain
+  fallback, flat measured floor/ceiling, adaptive architecture lighting
+  contrast. Pinning tests separate Wolf-like blue block walls/cyan doors/flat
+  supports from generic gray/teal, and Q2-like rusted riveted panels/orange
+  trim from gray/teal controls; W5/order round-trip and provenance pinned.
+  Wolf preview luma grey `.30` vs source `.30`, blue `.14-.16` vs source
+  `.15-.20`; Q2 observer probe retains direct contrast (`ratio 2.52`).
 - **X6.7g complete:** measured mortar-gap irregularity (`texture[3]`), organic
   domain warp/chipped rounded corners/displaced micro-relief with
   `style.organic_scale` control; clean-grid control stays rectangular.
@@ -38,6 +41,12 @@
   2 rectified grids (`fill .30-.33`, `contrast 1.0`); observed pages stay
   provenance-gated so observed preview matches fallback exactly while inferred
   carriers synthesize the grid.
+- **Cross-game grid polish (Doom II/Doom3 probes):** grid-active forms own
+  measured alignment so synthetic warp/stagger/size jitter no longer destroys
+  rectified panel grids; Doom II probe walls are now straight/aligned panel
+  courses instead of wavy oversized blocks. Doom3 planar observer pass yields
+  9 regions/31 materials/180 features (pose/depth refused on the selected
+  window, so periodic fallback remains).
 - **X6.7j complete:** roofed nodes preserve observed ceilings, planar captures
   no longer promote ceiling-band heuristics into sky/portal apertures,
   roofed inferred closure uses ceiling fixtures instead of invented wall
@@ -710,7 +719,7 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   game in a blind side-by-side review; any inferred carrier that samples an
   observed page; any promotion from a score alone; any claimed identity
   carried only by scalar moments + procedural hash.
-  - [ ] **X6.7a — Measured appearance order/field over the support region.**
+  - [x] **X6.7a — Measured appearance order/field over the support region.**
     *Progress 2026-12-19:* face palette is sampled per contiguous face run
     (area-weighted), with dark mortar separated at the 18% brightness quantile
     and explicit in slot 3; chroma-family gating uses zero-mean chroma so gray
@@ -729,7 +738,14 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     surface/relief) and X6.7j (portal/ceiling/exposure closure). Remaining:
     feature silhouettes (X6.7b), public-scale capture (X6.7i), exact observed
     start/proportions (X6.7c), visual identity gate (X6.7d) and re-promotion
-    (X6.7e).
+    (X6.7e). Pinning tests landed: `appearance_order_separates_wolf_blue_wall_door_and_flat_supports`
+    and `appearance_order_measures_rusted_panel_rivets_and_orange_trim` separate
+    blue-block/cyan-door/flat-supports and rusted-panel/orange-trim orders from
+    gray/teal controls; `appearance_order_symbolic_grid_roundtrips_and_keeps_defaults_absent`
+    pins invariants/wire round-trip and renderer provenance tests pin ownership.
+    Cross-game probes: Q2 (2 grids, `fill .30-.33`), Doom II (3 grids,
+    `fill .56-.72`; grid-active alignment polish removes wavy seams), Doom3
+    planar fallback (9 regions/31 materials/180 features).
     Extend the material p-set / `SurfaceForm` from scalar moments to preserve
     the measured field order over the support: harmonic appearance bands /
     low-order field basis (`α(h_i, P_i)`), dominant palette clusters with area
@@ -837,7 +853,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     probe measured 2 rectified grids (`fill .30-.33`, `contrast 1.0`);
     Q2 preview with grid overlay matches old observed-page preview exactly
     (`mean_abs 0.0`, provenance gate intact) and Rheo image review confirms
-    coherent block/mortar tile layouts.
+    coherent block/mortar tile layouts. Cross-game polish: Doom II probe
+    measures 3 grids (`fill .56-.72`, `contrast .44-.78`); when grid is active
+    WGSL suppresses synthetic organic warp (30%), running-bond stagger (10%)
+    and width/row jitter (35%). Preview shows straight aligned panel courses
+    (Rheo review: prior wavy/non-uniform block defects removed), while planar
+    Wolf/Doom3 orders keep the ashlar/organic fallback.
   - [ ] **X6.7i — Public-scale surface/biome capture throughput.** Make
     dzog-gen observe and reproduce thousands of surfaces and many world biomes
     across videos with bounded per-surface order records, streaming atlas

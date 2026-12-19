@@ -9023,6 +9023,232 @@ mod tests {
     }
 
     #[test]
+    fn appearance_order_separates_wolf_blue_wall_door_and_flat_supports() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([90, 90, 105], [110, 110, 110], [45, 45, 45]);
+            let tones = [[24, 24, 140], [56, 56, 220], [12, 12, 70]];
+            for y in 52..105 {
+                for x in 32..288 {
+                    let row = y / 8;
+                    let col = (x + 4 * (row % 2)) / 12;
+                    let mortar = y % 8 == 0 || (x + 4 * (row % 2)) % 12 == 0;
+                    frame.rgb[y * frame.width + x] = if mortar {
+                        [4, 4, 16]
+                    } else {
+                        tones[((row * 5 + col * 3) % 3) as usize]
+                    };
+                }
+            }
+            for y in 42..112 {
+                for x in 118..190 {
+                    let border = y == 42 || y == 111 || x == 118 || x == 189;
+                    frame.rgb[y * frame.width + x] = if border {
+                        [8, 40, 45]
+                    } else {
+                        [16, 200, 210]
+                    };
+                }
+            }
+            for y in 16..24 {
+                for x in 32..288 {
+                    frame.rgb[y * frame.width + x] = [4, 4, 8];
+                }
+            }
+            frames.push(frame);
+        }
+        let appearance = AppearanceConfig {
+            order_contrast_min: 0.0,
+            order_nonbase_min: 0.0,
+            ..AppearanceConfig::default()
+        };
+        let masks = vec![None; frames.len()];
+        let world = observe_world_with_observer_config(&frames, &masks, &[], &appearance)
+            .expect("wolf-like synthetic world");
+        let orders: Vec<AppearanceOrder> = world
+            .materials
+            .iter()
+            .filter_map(|material| material.appearance.as_ref().map(|a| a.order))
+            .filter(|order| !order.is_identity())
+            .collect();
+        let wall = orders
+            .iter()
+            .find(|order| {
+                order.structure[0] > 0.0
+                    && order.palette[..3]
+                        .iter()
+                        .any(|c| c[2] > c[0] + 0.15 && c[2] > c[1] + 0.15 && c[1] < c[2] * 0.65)
+            })
+            .expect("blue block wall order");
+        let face_peak = wall.palette[..3]
+            .iter()
+            .map(|c| c[0] + c[1] + c[2])
+            .fold(0.0f32, f32::max);
+        let mortar_sum = wall.palette[3][0] + wall.palette[3][1] + wall.palette[3][2];
+        assert!(
+            mortar_sum < face_peak * 0.65,
+            "blue wall dark mortar must stay darker than faces: {:?}",
+            wall.palette
+        );
+        assert!(
+            orders.iter().any(|order| order.palette[..3]
+                .iter()
+                .any(|c| c[1] > c[0] + 0.20 && c[2] > c[0] + 0.20 && c[1] > c[2] * 0.75)),
+            "cyan door/accent p-set must separate from blue wall: {orders:?}"
+        );
+        assert!(
+            orders.iter().any(|order| {
+                order.structure.iter().all(|v| *v == 0.0)
+                    && order.weights[0] > 0.98
+                    && order.palette[0][0] + order.palette[0][1] + order.palette[0][2] < 1.2
+            }),
+            "flat gray floor/ceiling and black sky must stay measured flat, not tiled"
+        );
+    }
+
+    #[test]
+    fn appearance_order_measures_rusted_panel_rivets_and_orange_trim() {
+        let make = |warm: bool| -> AppearanceOrder {
+            let mut frames = Vec::new();
+            for _ in 0..4 {
+                let mut frame = synthetic_room(
+                    if warm { [112, 68, 42] } else { [96, 102, 106] },
+                    [82, 80, 78],
+                    [35, 34, 33],
+                );
+                for y in 32..122 {
+                    for x in 32..288 {
+                        let sx = (x - 32) % 24;
+                        let sy = (y - 32) % 18;
+                        let seam = sx < 3 || sy < 3;
+                        let rivet = (7..=8).contains(&sx) && (7..=8).contains(&sy);
+                        let panel = ((x - 32) / 24 + (y - 32) / 18) % 3;
+                        frame.rgb[y * frame.width + x] = if seam {
+                            if warm { [20, 14, 12] } else { [14, 18, 20] }
+                        } else if rivet {
+                            if warm { [190, 120, 65] } else { [150, 155, 160] }
+                        } else if warm {
+                            [[112, 68, 42], [132, 82, 50], [96, 58, 36]][panel as usize]
+                        } else {
+                            [[74, 80, 84], [102, 108, 112], [62, 68, 72]][panel as usize]
+                        };
+                    }
+                }
+                if warm {
+                    for y in 44..110 {
+                        for x in 140..170 {
+                            let border = y == 44 || y == 109 || x == 140 || x == 169;
+                            frame.rgb[y * frame.width + x] = if border {
+                                [28, 16, 8]
+                            } else {
+                                [230, 125, 25]
+                            };
+                        }
+                    }
+                }
+                frames.push(frame);
+            }
+            let appearance = AppearanceConfig {
+                order_contrast_min: 0.0,
+                order_nonbase_min: 0.0,
+                ..AppearanceConfig::default()
+            };
+            let masks = vec![None; frames.len()];
+            let world = observe_world_with_observer_config(&frames, &masks, &[], &appearance)
+                .expect("panel world");
+            let orders: Vec<_> = world
+                .materials
+                .iter()
+                .filter_map(|material| material.appearance.as_ref().map(|a| a.order))
+                .collect();
+            orders
+                .iter()
+                .copied()
+                .find(|order| order.structure[0] > 0.0 && order.structure[2] > 0.02)
+                .unwrap_or_else(|| panic!("patterned panel order: {orders:?}"))
+        };
+        let rusted = make(true);
+        let control = make(false);
+        let face = rusted.palette[..3]
+            .iter()
+            .copied()
+            .max_by(|a, b| {
+                (a[0] + a[1] + a[2])
+                    .total_cmp(&(b[0] + b[1] + b[2]))
+            })
+            .expect("rust face");
+        assert!(
+            face[0] > face[1] + 0.04 && face[1] > face[2] + 0.02,
+            "rusted panel face must preserve warm rust chroma: {:?}",
+            rusted.palette
+        );
+        let mortar_luma =
+            rusted.palette[3][0] + rusted.palette[3][1] + rusted.palette[3][2];
+        assert!(
+            mortar_luma < face[0] + face[1] + face[2],
+            "panel seam mortar must measure darker than faces: {:?}",
+            rusted.palette
+        );
+        assert!(
+            rusted.texture[1] > 0.0 && rusted.structure[0] > 0.7,
+            "rusted panels must carry measured texture/aspect: {:?}/{:?}",
+            rusted.texture,
+            rusted.structure
+        );
+        let control_face = control.palette[..3]
+            .iter()
+            .copied()
+            .max_by(|a, b| {
+                (a[0] + a[1] + a[2])
+                    .total_cmp(&(b[0] + b[1] + b[2]))
+            })
+            .expect("control face");
+        assert!(
+            control_face[2] >= control_face[0],
+            "generic gray/teal control must not read as warm rust: {:?}",
+            control.palette
+        );
+        assert_ne!(rusted, control);
+        let orange_world = observe_world_with_observer_config(
+            &{
+                let mut frames = Vec::new();
+                for _ in 0..4 {
+                    let mut frame = synthetic_room([90, 82, 78], [82, 80, 78], [35, 34, 33]);
+                    for y in 40..114 {
+                        for x in 118..194 {
+                            let border = y == 40 || y == 113 || x == 118 || x == 193;
+                            frame.rgb[y * frame.width + x] = if border {
+                                [28, 16, 8]
+                            } else {
+                                [230, 125, 25]
+                            };
+                        }
+                    }
+                    frames.push(frame);
+                }
+                frames
+            },
+            &vec![None; 4],
+            &[],
+            &AppearanceConfig {
+                order_contrast_min: 0.0,
+                order_nonbase_min: 0.0,
+                ..AppearanceConfig::default()
+            },
+        )
+        .expect("orange trim world");
+        assert!(
+            orange_world.materials.iter().any(|material| material
+                .appearance
+                .as_ref()
+                .is_some_and(|appearance| appearance.order.palette[..3]
+                    .iter()
+                    .any(|c| c[0] > c[1] + 0.18 && c[1] > c[2] + 0.10))),
+            "orange trim p-set must separate as its own warm accent order"
+        );
+    }
+
+    #[test]
     fn appearance_order_measures_organic_gap_irregularity_over_clean_grid() {
         let appearance = AppearanceConfig {
             order_contrast_min: 0.0,
