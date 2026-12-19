@@ -1313,10 +1313,16 @@ collapsed inferred detail (`detail 0.77 -> 0.66`, `hf 0.20 -> 0.17`). With the
 prior envelope and high-band-weighted panel/masonry descriptor bands
 (`masonry [0.10,0.20,0.34,0.36]`, `panel [0.08,0.16,0.36,0.40]`, mirrored in
 the `surface_form` descriptor priors for panel/screen/vent/machine), the
-template-free Q2 probe reaches overall `0.8253` (`level 0.8036`, `surface
-0.9078`, `objects 0.7545`; `detail 0.981`, `hf 0.886`, `luma 0.956`,
-`chroma 0.630`, `density 0.706`), while seed-control margins stay green
-(`+0.0242/+0.0427/+0.0440/+0.0926`). Inferred closure role-8 luminaires take
+template-free Q2 probe reaches overall `0.8366` (`level 0.8330`, `surface
+0.9078`, `objects 0.7578`; `detail 0.981`, `hf 0.886`, `luma 0.956`,
+`chroma 0.630`, `density 0.766`), while seed-control margins stay green
+(`+0.0242/+0.0427/+0.0440/+0.0926`). The world chronology carries a gap-safe
+temporal persistence filter (`ObservedWorld::smooth_place_chronology`,
+`dzog-gen world smooth`, radius 3): within each uninterrupted valid segment a
+frame takes its ±3 majority place label, ties keep the current label and
+refused frames stay unknown; on the retained Q2 world 54 of 300 labels refine,
+chronology skill rises `0.0419 -> 0.2257`, and source-frame-balanced detection
+density rises `0.706 -> 0.766`. Inferred closure role-8 luminaires take
 the node's most chromatic measured support p-set chromaticity while keeping
 the seed lamp luma (`measured_lamp_color`), so direct light hue varies per
 measured room without a per-game hue prior. A measured top-band feature in an

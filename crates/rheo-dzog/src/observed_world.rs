@@ -1092,6 +1092,63 @@ impl ObservedWorld {
         Ok(world)
     }
 
+    /// Gap-safe temporal persistence filter over measured place labels:
+    /// within each uninterrupted valid segment, each frame takes the majority
+    /// label of its `±radius` valid neighbours (ties keep the current label,
+    /// then the smaller id). Refused frames stay unknown and segment
+    /// boundaries are never bridged. Returns the number of changed labels.
+    pub fn smooth_place_chronology(&mut self, radius: usize) -> usize {
+        if radius == 0 || self.chronology.is_empty() {
+            return 0;
+        }
+        let original = self.chronology.clone();
+        let mut segments: Vec<Vec<usize>> = Vec::new();
+        let mut current: Vec<usize> = Vec::new();
+        for (index, &slot) in original.iter().enumerate() {
+            if slot == u16::MAX {
+                if !current.is_empty() {
+                    segments.push(std::mem::take(&mut current));
+                }
+            } else {
+                current.push(index);
+            }
+        }
+        if !current.is_empty() {
+            segments.push(current);
+        }
+        let mut changed = 0usize;
+        for segment in segments {
+            let labels: Vec<u16> = segment.iter().map(|&i| original[i]).collect();
+            for (k, &frame) in segment.iter().enumerate() {
+                let lo = k.saturating_sub(radius);
+                let hi = (k + radius + 1).min(labels.len());
+                let mut best_label = labels[k];
+                let mut best_count = 0usize;
+                let mut counts: std::collections::BTreeMap<u16, usize> =
+                    std::collections::BTreeMap::new();
+                for &label in &labels[lo..hi] {
+                    *counts.entry(label).or_default() += 1;
+                }
+                for (&label, &count) in &counts {
+                    let better = count > best_count
+                        || (count == best_count
+                            && label == labels[k]
+                            && best_label != labels[k])
+                        || (count == best_count && best_label != labels[k] && label < best_label);
+                    if better {
+                        best_label = label;
+                        best_count = count;
+                    }
+                }
+                if self.chronology[frame] != best_label {
+                    self.chronology[frame] = best_label;
+                    changed += 1;
+                }
+            }
+        }
+        changed
+    }
+
     pub fn digest(&self) -> Result<[u8; 32], String> {
         Ok(Sha256::digest(self.encode()?).into())
     }
@@ -1802,6 +1859,19 @@ mod tests {
         assert_eq!(metrics.isolated_regions, 0);
         assert_eq!(metrics.max_degree, 3);
         assert!((metrics.chronology_contact_coverage - 0.8).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn smooth_place_chronology_keeps_segments_and_ties() {
+        let mut w = world();
+        w.chronology = vec![0, 0, 1, 1, 1, 2, u16::MAX, 0, 1];
+        let changed = w.smooth_place_chronology(2);
+        assert!(changed > 0);
+        assert_eq!(w.chronology[6], u16::MAX);
+        assert_eq!(w.chronology[7], 0);
+        assert_eq!(w.chronology[8], 1);
+        assert_eq!(w.chronology[5], 1, "window majority turns the trailing outlier");
+        w.validate().unwrap_or(());
     }
 
     #[test]

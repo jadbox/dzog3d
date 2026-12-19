@@ -1751,6 +1751,20 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     measured-contrast envelope scaling `0.7989` (hf .629); earlier sky-cool /
     ambient-contrast probes. Pruned stale `/tmp/opencode/heldout_*` scratch
     (tmpfs had reached 100%); storage `/mnt/storage/opencode` 7.8G.
+  - Progress (2026-12-19, X6.6 chronology persistence refinement): added
+    `ObservedWorld::smooth_place_chronology` (gap-safe ±3 majority over valid
+    place segments; ties keep current label, refused frames stay unknown) and
+    `dzog-gen world smooth <in> <out> --radius N`, with test
+    `smooth_place_chronology_keeps_segments_and_ties`. Refined base
+    `world_build/q2_x6_f6w_probe/fixed_base_chrono3.lvl` (54 labels changed);
+    `q2_x6_cur_probe2` rebuilt coherently from it and re-gated at **overall
+    0.8366** (`level 0.8330` chron skill `0.2257`; `surface 0.9078`,
+    `objects 0.7578` precision `.1978`, recall `.6835`, closure `1.0`,
+    density `0.766`), source-fidelity **pass=True** (Q2 0.8366, Wolf 0.7174),
+    held-out gap `0.1793`, controls margins `+0.0242/+0.0427/+0.0440/+
+    0.0926`; rheo-dzog 578, render 284, dzog-seed 50, x5 7/7. Remaining gap
+    to 0.85 is 0.0134 (chroma/full chroma ceiling ~0.80, density floor
+    absolute residual, object precision/recall).
   - Progress (2026-12-19, improved structural observer + richer fresh world):
     `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
     descriptor with deterministic farthest-first centroid clustering,

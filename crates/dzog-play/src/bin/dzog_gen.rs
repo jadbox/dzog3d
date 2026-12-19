@@ -107,6 +107,37 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     {
         return world_report_cli(&args[2..]);
     }
+    if args.first().map(String::as_str) == Some("world")
+        && args.get(1).map(String::as_str) == Some("smooth")
+    {
+        let input = args
+            .get(2)
+            .ok_or("usage: dzog-gen world smooth <in.lvl|world.json> <out.json> [--radius N]")?;
+        let out = args
+            .get(3)
+            .ok_or("usage: dzog-gen world smooth <in.lvl|world.json> <out.json> [--radius N]")?;
+        let radius = args
+            .windows(2)
+            .find(|w| w[0] == "--radius")
+            .and_then(|w| w[1].parse::<usize>().ok())
+            .unwrap_or(3);
+        let bytes = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
+        let world_bytes = if bytes.first().is_some_and(|b| *b == b'{') {
+            bytes
+        } else {
+            rheo_bundle::read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION)
+                .map_err(|e| format!("{input}: observed world section: {e}"))?
+                .to_vec()
+        };
+        let mut world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+        let changed = world.smooth_place_chronology(radius);
+        world.validate()?;
+        std::fs::write(out, world.encode()?).map_err(|e| format!("{out}: {e}"))?;
+        println!(
+            "dzog-gen world smooth: radius {radius}, {changed} labels changed -> {out}"
+        );
+        return Ok(());
+    }
     if args.first().map(String::as_str) == Some("--observe-rooms") {
         let video = args
             .get(1)
