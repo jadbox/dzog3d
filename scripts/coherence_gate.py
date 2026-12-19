@@ -432,11 +432,16 @@ def make_pairs(
 ) -> list[dict]:
     pairs = []
     for item in pose_map.get("pairs") or []:
-        si = int(item["source_frame"]) % len(source_crops)
+        si = int(item.get("source_frame", 0))
+        if item.get("source_path"):
+            src = sf.crop_resize_image(Image.open(item["source_path"]))
+        else:
+            src = source_crops[si % len(source_crops)]
         ri = int(item["render_frame"]) % len(render_crops)
         mask = None
-        if item.get("mask"):
-            mask_path = Path(item["mask"])
+        mask_ref = item.get("mask_path") or item.get("mask")
+        if mask_ref:
+            mask_path = Path(mask_ref)
             if mask_path.exists():
                 mask = load_mask_crop(mask_path)
         pairs.append(
@@ -444,8 +449,9 @@ def make_pairs(
                 "region": int(item.get("region", -1)),
                 "source_frame": si,
                 "render_frame": ri,
+                "heldout": bool(item.get("heldout", False)),
                 "pose": item.get("pose"),
-                "src": source_crops[si],
+                "src": src,
                 "ren": render_crops[ri],
                 "mask": mask,
             }
