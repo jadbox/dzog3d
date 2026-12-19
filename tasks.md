@@ -1401,6 +1401,18 @@ contact sign, seam, memory and controls.
           merges ceiling onto wall material (`materials [0,0,1,0]`): the
           top-10%-of-window ceiling band samples dark ceiling framing, not
           the bright light grid; `1372` look unchanged (honest).
+        - Probes (2026-12-18, both reverted): widening the ceiling material
+          band `10% -> 25%` passes 561 tests and X5 7/7 (Q2 18/26, Wolf 12/56,
+          Raptor 4/13) but Doom II x61 still materializes `[0,0,1,0]` because
+          `material_from_radiance` normalizes both wall and ceiling radiance
+          to the same `0.42` reflectance with the same chromatic ratio, so no
+          visual gain; raising `FEATURE_MAX_SHARE` `0.08 -> 0.25` cut features
+          `14 -> 9` and emissive features `5 -> 1`, breaking the tracked
+          object test. Long observed-leaf probe (Rheo `ll_02`/`ll_04`) stays a
+          coherent Doom II corridor through 3 s, confirming the remaining
+          cliff is the `0.50 m` handoff into inferred closure (whose albedo /
+          emission / panel form differ from the source) plus missing observed
+          page projection on plane shells (`X6.2b`).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
