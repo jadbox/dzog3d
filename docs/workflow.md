@@ -83,6 +83,7 @@ accept a validated `RunConfig` JSON. Generic appearance-order knobs live under
   "floor_band":[0.88,1.00],
   "ceiling_band":[0.00,0.10],
   "closure_dressing":true,
+  "feature_carriers":true,
   "feature_wall_depth":0.06,
   "measured_spatial_blend":0.0,
   "roughness_min":0.0,
@@ -105,6 +106,11 @@ are recorded in manifests with per-field provenance. Iteration examples:
   without recompiling or rebuilding the world.
 - `wall_band`/`floor_band`/`ceiling_band` tune support-band segmentation in
   `dzog-gen --observe-world --params <file>`.
+- `feature_carriers:false` isolates measured surfaces from feature/luminaire
+  carriers for diagnostics only (never for promotion).
+- `fit.ambient_contrast` / `fit.light_contrast` override the architecture
+  ambient (default 1.50) and direct-light (default 4.63) contrast multipliers
+  while keeping the lighting-closure exposure calibration.
 
 ## Measured clip cost (1280x720, ssaa2, 6 s, 144 frames)
 

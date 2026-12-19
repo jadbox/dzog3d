@@ -1709,6 +1709,8 @@ mod tests {
             palette: [[0.05, 0.05, 0.6], [0.3, 0.3, 0.8], [0.02, 0.02, 0.3], [0.4, 0.4, 0.4]],
             weights: [0.5, 0.3, 0.15, 0.05],
             field: [[1.0; 4]; 4],
+            structure: [1.5, 0.5, 0.08, 0.2],
+            texture: [0.2, 0.3, 0.0, 0.0],
         };
         let mut material = observed_material(9, 0.4, 0.5, [0.05, 0.05, 0.7], 0.2, 7, 0.9);
         material.appearance.as_mut().unwrap().order = order;

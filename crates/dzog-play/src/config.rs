@@ -343,6 +343,10 @@ pub struct FitConfig {
     pub bounce_gain: Option<f32>,
     pub sky_gain: Option<f32>,
     pub sky_visual_gain: Option<f32>,
+    /// Architecture ambient contrast multiplier (default 1.50).
+    pub ambient_contrast: Option<f32>,
+    /// Architecture direct-light contrast multiplier (default 4.63).
+    pub light_contrast: Option<f32>,
 }
 
 impl FitConfig {
@@ -369,11 +373,23 @@ impl FitConfig {
             ("fit.bounce_gain", self.bounce_gain),
             ("fit.sky_gain", self.sky_gain),
             ("fit.sky_visual_gain", self.sky_visual_gain),
+            ("fit.ambient_contrast", self.ambient_contrast),
+            ("fit.light_contrast", self.light_contrast),
         ] {
             finite_opt(name, value)?;
         }
         if let Some(ambient) = self.ambient {
             finite3("fit.ambient", ambient)?;
+        }
+        for (name, value) in [
+            ("fit.ambient_contrast", self.ambient_contrast),
+            ("fit.light_contrast", self.light_contrast),
+        ] {
+            if let Some(value) = value {
+                if value <= 0.0 || value > 16.0 {
+                    return Err(ConfigError::new(name, "must be in (0, 16]"));
+                }
+            }
         }
         Ok(())
     }
@@ -1357,6 +1373,8 @@ fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     config.fit.ambient_g = env_f32(get, "RHEO_FIT_AMBIENT_G");
     config.fit.ambient_b = env_f32(get, "RHEO_FIT_AMBIENT_B");
     config.fit.light_gain = env_f32(get, "RHEO_FIT_LIGHT_GAIN");
+    config.fit.ambient_contrast = env_f32(get, "RHEO_FIT_AMBIENT_CONTRAST");
+    config.fit.light_contrast = env_f32(get, "RHEO_FIT_LIGHT_CONTRAST");
     config.fit.bounce_gain = env_f32(get, "RHEO_FIT_BOUNCE_GAIN");
     config.fit.sky_gain = env_f32(get, "RHEO_FIT_SKY_GAIN");
     config.fit.sky_visual_gain = env_f32(get, "RHEO_FIT_SKY_VISUAL_GAIN");

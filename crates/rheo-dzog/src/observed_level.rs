@@ -1374,6 +1374,40 @@ impl Default for BandStat {
     }
 }
 
+/// Colour-family gate for appearance-order pixel selection: bounded RGB
+/// distance plus a chroma-direction check when the target material is
+/// saturated. A saturated blue wall therefore cannot absorb neutral gray
+/// highlights that merely sit inside the broad RGB tolerance box.
+fn order_colour_close(rgb: [u8; 3], target: [f32; 3], tolerance: f32) -> bool {
+    if (0..3).any(|c| (rgb[c] as f32 - target[c]).abs() > tolerance) {
+        return false;
+    }
+    let tmax = target[0].max(target[1]).max(target[2]);
+    let tmin = target[0].min(target[1]).min(target[2]);
+    let tsat = if tmax > 1.0e-3 { (tmax - tmin) / tmax } else { 0.0 };
+    if tsat > 0.25 {
+        let rmax = rgb[0].max(rgb[1]).max(rgb[2]) as f32;
+        if rmax > 8.0 {
+            let dot = target[0] * rgb[0] as f32
+                + target[1] * rgb[1] as f32
+                + target[2] * rgb[2] as f32;
+            let tnorm = (target[0] * target[0]
+                + target[1] * target[1]
+                + target[2] * target[2])
+                .sqrt();
+            let rnorm = (rgb[0] as f32 * rgb[0] as f32
+                + rgb[1] as f32 * rgb[1] as f32
+                + rgb[2] as f32 * rgb[2] as f32)
+                .sqrt();
+            let cosine = dot / (tnorm * rnorm + 1.0e-6);
+            if cosine < 0.80 {
+                return false;
+            }
+        }
+    }
+    true
+}
+
 impl BandStat {
     fn add_rect(
         &mut self,
@@ -1487,6 +1521,7 @@ impl BandStat {
         })
     }
 
+
     /// Accumulate appearance order only for pixels close to one measured
     /// material's modal reflectance colour, so a wall p-set does not absorb a
     /// cyan door or gray floor from the same screen band.
@@ -1510,11 +1545,7 @@ impl BandStat {
                     continue;
                 }
                 let rgb = frame.at(x, y);
-                let close = (0..3)
-                    .map(|c| (rgb[c] as f32 - target[c]).abs())
-                    .fold(0.0f32, f32::max)
-                    <= tolerance;
-                if !close {
+                if !order_colour_close(rgb, target, tolerance) {
                     continue;
                 }
                 self.pixels += 1;
@@ -1686,6 +1717,8 @@ impl BandStat {
             palette,
             weights,
             field,
+            structure: [0.0; 4],
+            texture: [0.0; 4],
         }
     }
 
@@ -3547,6 +3580,192 @@ fn support_band_range(item: &ValidFrame, band: [f32; 2]) -> (usize, usize) {
     (y0.min(item.y1), y1.clamp(item.y0 + 1, item.y1))
 }
 
+fn sorted_median(values: &mut [f32], fallback: f32) -> f32 {
+    if values.is_empty() {
+        return fallback;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    values[values.len() / 2]
+}
+
+fn sorted_percentile(values: &mut [f32], fraction: f32, fallback: f32) -> f32 {
+    if values.is_empty() {
+        return fallback;
+    }
+    values.sort_by(|a, b| a.total_cmp(b));
+    let index = ((values.len().saturating_sub(1)) as f32 * fraction.clamp(0.0, 1.0))
+        .round() as usize;
+    values[index.min(values.len() - 1)]
+}
+
+/// Measure the spatial order of a repeating surface motif: cell aspect and
+/// run-length variation, block-to-block tone variation and within-block
+/// texture contrast. Masked runs above the dark-joint quantile approximate
+/// motif faces; no source pixels or thumbnail are stored. Returns
+/// `(structure [aspect, stagger, joint, size_var], texture [tone, contrast, 0, 0])`.
+#[allow(clippy::too_many_arguments)]
+fn measure_order_structure(
+    cluster: &[usize],
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    band: u8,
+    target: [f32; 3],
+    tolerance: f32,
+    config: &AppearanceConfig,
+) -> ([f32; 4], [f32; 4]) {
+    let mut aspects: Vec<f32> = Vec::new();
+    let mut variations: Vec<f32> = Vec::new();
+    let mut tone_vars: Vec<f32> = Vec::new();
+    let mut texture_vars: Vec<f32> = Vec::new();
+    for &slot in cluster {
+        let item = &valid[slot];
+        let frame = &frames[item.index];
+        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+        let (y0, y1) = support_band_range(
+            item,
+            match band {
+                0 => config.floor_band,
+                2 => config.ceiling_band,
+                _ => config.wall_band,
+            },
+        );
+        let (x0, x1) = (item.x0, item.x1);
+        if x1 <= x0 + 3 || y1 <= y0 + 3 {
+            continue;
+        }
+        let w = x1 - x0;
+        let h = y1 - y0;
+        let mut selected = vec![false; w * h];
+        let mut value = vec![0.0f32; w * h];
+        let mut values = Vec::new();
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if pixel_excluded(mask, frame.width, x, y) {
+                    continue;
+                }
+                let rgb = frame.at(x, y);
+                if !order_colour_close(rgb, target, tolerance) {
+                    continue;
+                }
+                let v = rgb[0].max(rgb[1]).max(rgb[2]) as f32 / 255.0;
+                let i = (y - y0) * w + (x - x0);
+                selected[i] = true;
+                value[i] = v;
+                values.push(v);
+            }
+        }
+        if values.len() < (w * h / 32).max(48) {
+            continue;
+        }
+        values.sort_by(|a, b| a.total_cmp(b));
+        let dark = values[values.len() * 22 / 100];
+        let mut block = vec![false; w * h];
+        for i in 0..block.len() {
+            block[i] = selected[i] && value[i] > dark;
+        }
+        let mut h_runs: Vec<(usize, f32, f32)> = Vec::new();
+        for row in 0..h {
+            let mut run_start = None;
+            let mut sum = 0.0f32;
+            for col in 0..=w {
+                let on = col < w && block[row * w + col];
+                if on {
+                    if run_start.is_none() {
+                        run_start = Some(col);
+                        sum = 0.0;
+                    }
+                    sum += value[row * w + col];
+                } else if let Some(start) = run_start.take() {
+                    let len = col - start;
+                    if len >= 2 {
+                        h_runs.push((len, sum / len as f32, start as f32));
+                    }
+                }
+            }
+        }
+        let mut v_runs: Vec<(usize, f32)> = Vec::new();
+        for col in 0..w {
+            let mut run_start = None;
+            let mut sum = 0.0f32;
+            for row in 0..=h {
+                let on = row < h && block[row * w + col];
+                if on {
+                    if run_start.is_none() {
+                        run_start = Some(row);
+                        sum = 0.0;
+                    }
+                    sum += value[row * w + col];
+                } else if let Some(start) = run_start.take() {
+                    let len = row - start;
+                    if len >= 2 {
+                        v_runs.push((len, sum / len as f32));
+                    }
+                }
+            }
+        }
+        if h_runs.len() < 6 || v_runs.len() < 6 {
+            continue;
+        }
+        let mut hl: Vec<f32> = h_runs.iter().map(|(len, _, _)| *len as f32).collect();
+        let mut vl: Vec<f32> = v_runs.iter().map(|(len, _)| *len as f32).collect();
+        let med_h = sorted_median(&mut hl, 4.0).max(1.0);
+        let med_v = sorted_median(&mut vl, 4.0).max(1.0);
+        aspects.push((med_h / med_v).clamp(0.5, 4.0));
+        let q25h = sorted_percentile(&mut hl, 0.25, med_h);
+        let q75h = sorted_percentile(&mut hl, 0.75, med_h);
+        let q25v = sorted_percentile(&mut vl, 0.25, med_v);
+        let q75v = sorted_percentile(&mut vl, 0.75, med_v);
+        let variation = 0.5
+            * ((q75h - q25h) / (2.0 * med_h) + (q75v - q25v) / (2.0 * med_v));
+        variations.push(variation.clamp(0.0, 0.7));
+        let run_count = h_runs.len() as f32;
+        let mean_block = h_runs.iter().map(|(_, mean, _)| *mean).sum::<f32>() / run_count;
+        if mean_block > 1.0e-4 {
+            let between = h_runs
+                .iter()
+                .map(|(_, mean, _)| (*mean - mean_block).powi(2))
+                .sum::<f32>()
+                / run_count;
+            tone_vars.push((between.sqrt() / mean_block).clamp(0.0, 0.8));
+            // Within-block texture variance: total block variance less the
+            // measured between-run variance.
+            let mut total_sum = 0.0f32;
+            let mut total_sq = 0.0f32;
+            let mut total_n = 0u32;
+            for i in 0..block.len() {
+                if block[i] {
+                    total_sum += value[i];
+                    total_sq += value[i] * value[i];
+                    total_n += 1;
+                }
+            }
+            if total_n > 0 {
+                let total_mean = total_sum / total_n as f32;
+                let total_var = (total_sq / total_n as f32 - total_mean * total_mean).max(0.0);
+                let within_var = (total_var - between).max(0.0);
+                let cv = within_var.sqrt() / mean_block.max(1.0e-4);
+                texture_vars.push((cv / 0.35).clamp(0.0, 1.0));
+            }
+        }
+    }
+    if aspects.is_empty() {
+        return ([0.0; 4], [0.0; 4]);
+    }
+    // Perspective foreshortening only contracts a wall's run length along
+    // one image axis, so the upper quantile of per-frame run aspect is the
+    // honest intrinsic motif proportion; the median under-reads oblique faces.
+    let aspect = sorted_percentile(&mut aspects, 0.85, 1.0).clamp(0.75, 3.0);
+    let stagger = if aspect >= 1.05 { 0.5 } else { 0.0 };
+    let variation = sorted_median(&mut variations, 0.15).clamp(0.08, 0.42);
+    let tone = sorted_median(&mut tone_vars, 0.15).clamp(0.05, 0.5);
+    let tex = sorted_median(&mut texture_vars, 0.15).clamp(0.05, 0.85);
+    (
+        [aspect, stagger, 0.0, variation],
+        [tone, tex, 0.0, 0.0],
+    )
+}
+
 /// Measure an appearance order for one support band from pixels close to the
 /// selected material's raw colour. The 4x4 field uses each frame's normalized
 /// band rectangle; filtering keeps neighboring support p-sets out of the
@@ -3620,11 +3839,7 @@ fn measure_cluster_order(
                     continue;
                 }
                 let rgb = frame.at(x, y);
-                let close = (0..3)
-                    .map(|c| (rgb[c] as f32 - target[c]).abs())
-                    .fold(0.0f32, f32::max)
-                    <= tolerance;
-                if !close {
+                if !order_colour_close(rgb, target, tolerance) {
                     continue;
                 }
                 let cell_x = ((x - item.x0) * 4 / (item.x1 - item.x0).max(1)).min(3);
@@ -3654,12 +3869,50 @@ fn measure_cluster_order(
     }
     stat.hist_count = hist_count;
     stat.hist_rgb = hist_rgb;
-    let order = stat.measured_order();
+    let mut order = stat.measured_order();
+    if order.is_identity() {
+        return order;
+    }
+    let (structure, texture) = measure_order_structure(
+        cluster,
+        valid,
+        frames,
+        frame_masks,
+        band,
+        target,
+        tolerance,
+        config,
+    );
+    order.structure = structure;
+    order.texture = texture;
     activate_order(order, config)
 }
 
+/// Collapse a measured order to a single measured flat colour (palette mean)
+/// while preserving the low-frequency field. A flat floor/ceiling is still
+/// measured evidence; it must not fall back to an unmeasured procedural grid.
+fn flatten_order(mut order: AppearanceOrder) -> AppearanceOrder {
+    let weight_sum: f32 = order.weights.iter().sum();
+    if weight_sum > 1.0e-6 {
+        let mut mean = [0.0f32; 3];
+        for (colour, weight) in order.palette.iter().zip(order.weights.iter()) {
+            for c in 0..3 {
+                mean[c] += colour[c] * (*weight / weight_sum);
+            }
+        }
+        order.palette = [mean; 4];
+        order.weights = [1.0, 0.0, 0.0, 0.0];
+    }
+    order.structure = [0.0; 4];
+    order.texture = [0.0; 4];
+    order
+}
+
 /// Apply the validated activation gates to a measured appearance order.
-fn activate_order(order: AppearanceOrder, config: &AppearanceConfig) -> AppearanceOrder {
+/// Patterned orders keep their measured palette/structure, with the darkest
+/// significant cluster reserved at slot 3 as the measured mortar colour.
+/// Low-contrast or single-colour support collapses to a measured flat order.
+fn activate_order(mut order: AppearanceOrder, config: &AppearanceConfig) -> AppearanceOrder {
     if order.is_identity() {
         return order;
     }
@@ -3671,11 +3924,46 @@ fn activate_order(order: AppearanceOrder, config: &AppearanceConfig) -> Appearan
         })
         .fold(0.0f32, f32::max);
     let nonbase = (1.0 - order.weights[0]).max(0.0);
-    if contrast < config.order_contrast_min || nonbase < config.order_nonbase_min {
-        AppearanceOrder::default()
-    } else {
-        order
+    let significant_clusters = order.weights.iter().filter(|weight| **weight > 0.02).count();
+    if contrast < config.order_contrast_min
+        || nonbase < config.order_nonbase_min
+        || significant_clusters <= 1
+    {
+        return flatten_order(order);
     }
+    // Reserve the darkest significant palette cluster as measured mortar
+    // (slot 3), so block faces never randomly sample the joint colour.
+    let brightness = |c: [f32; 3]| c[0] + c[1] + c[2];
+    let mortar = (0..4)
+        .filter(|&i| order.weights[i] > 0.015)
+        .min_by(|&a, &b| {
+            brightness(order.palette[a])
+                .total_cmp(&brightness(order.palette[b]))
+                .then_with(|| a.cmp(&b))
+        })
+        .unwrap_or(3);
+    if mortar != 3 {
+        order.palette.swap(mortar, 3);
+        order.weights.swap(mortar, 3);
+    }
+    let mortar_weight = order.weights[3].clamp(0.0, 0.75);
+    order.structure[2] = (mortar_weight * 0.45).clamp(0.035, 0.12);
+    if order.structure[0] <= 0.0 {
+        order.structure[0] = 1.0;
+    }
+    if order.structure[1] <= 0.0 && order.structure[0] >= 1.05 {
+        order.structure[1] = 0.5;
+    }
+    if order.structure[3] <= 0.0 {
+        order.structure[3] = 0.12;
+    }
+    if order.texture[0] <= 0.0 {
+        order.texture[0] = 0.12;
+    }
+    if order.texture[1] <= 0.0 {
+        order.texture[1] = 0.12;
+    }
+    order
 }
 
 /// Observe the whole source video into the versioned `ObservedWorld`
@@ -4260,7 +4548,16 @@ pub fn observe_world_with_observer_config(
             tolerance,
             appearance,
         );
-        let accent_order = wall_order;
+        let accent_order = measure_cluster_order(
+            cluster,
+            &valid,
+            &frames,
+            &frame_masks,
+            1,
+            accent_raw,
+            tolerance,
+            appearance,
+        );
         let floor_order = measure_cluster_order(
             cluster,
             &valid,
@@ -8054,14 +8351,16 @@ mod tests {
         let mut frames = Vec::new();
         for _ in 0..4 {
             let mut frame = synthetic_room([90, 90, 105], [110, 110, 110], [55, 55, 55]);
-            let tones = [[20, 20, 150], [35, 35, 190], [10, 10, 90]];
+            // Distinct blue block tones across 64-level colour bins and dark
+            // mortar so the measured palette keeps separate clusters.
+            let tones = [[24, 24, 140], [56, 56, 220], [12, 12, 70]];
             for y in 52..105 {
                 for x in 32..288 {
                     let row = y / 8;
                     let col = (x + 4 * (row % 2)) / 12;
                     let mortar = y % 8 == 0 || (x + 4 * (row % 2)) % 12 == 0;
                     frame.rgb[y * frame.width + x] = if mortar {
-                        [8, 8, 48]
+                        [4, 4, 16]
                     } else {
                         tones[((row * 5 + col * 3) % 3) as usize]
                     };
@@ -8082,12 +8381,31 @@ mod tests {
             .iter()
             .find_map(|material| {
                 let order = material.appearance.as_ref()?.order;
-                (!order.is_identity()).then_some(order)
+                (!order.is_identity()
+                    && order.structure[0] > 0.0
+                    && order
+                        .palette
+                        .iter()
+                        .take(3)
+                        .any(|c| c[2] > c[0] + 0.15 && c[2] > c[1] + 0.15))
+                    .then_some(order)
             })
-            .expect("measured wall order");
+            .expect("measured patterned blue wall order");
         assert!(wall.weights.iter().sum::<f32>() > 0.98);
         assert!(wall.palette.iter().any(|c| c[2] > c[0] + 0.15 && c[2] > c[1] + 0.15));
         assert!(wall.field.iter().flatten().all(|v| v.is_finite() && *v >= 0.25));
+        // The synthetic wall is 12x8 running-bond brick (aspect 1.5). The
+        // measured order must recover elongate motifs, running-bond stagger,
+        // measured mortar width and size/tone variation (not a square grid).
+        assert!(
+            wall.structure[0] > 1.1,
+            "measured brick aspect should be elongated: {:?}",
+            wall.structure
+        );
+        assert!(wall.structure[1] >= 0.5, "running bond stagger: {:?}", wall.structure);
+        assert!(wall.structure[2] > 0.02 && wall.structure[2] <= 0.12);
+        assert!(wall.structure[3] > 0.05, "dynamic size variation: {:?}", wall.structure);
+        assert!(wall.texture.iter().any(|v| *v > 0.0), "measured texture: {:?}", wall.texture);
         // Flat gray floor under a vertical brightness gradient must not turn
         // its low-frequency field into a high-contrast tile palette.
         let floor_materials: Vec<_> = world
@@ -8095,17 +8413,24 @@ mod tests {
             .iter()
             .filter_map(|region| world.materials.get(region.materials[2] as usize))
             .collect();
+        let mut measured_floors = 0usize;
         for material in floor_materials {
             let Some(order) = material.appearance.as_ref().map(|a| a.order) else { continue };
             if order.is_identity() {
                 continue;
             }
+            measured_floors += 1;
             assert!(
                 order.weights[0] > 0.55 || order.palette.iter().all(|c| (c[0] - c[2]).abs() < 0.2),
                 "flat floor order should be dominated by one neutral cluster: {:?}",
                 order
             );
+            // A flat measured support stays measured (single palette cluster,
+            // no lattice) instead of falling back to a procedural tile grid.
+            assert!(order.weights[0] > 0.98, "flat floor collapses to one cluster: {:?}", order);
+            assert!(order.structure.iter().all(|v| *v == 0.0), "flat floor has no motif: {:?}", order.structure);
         }
+        assert!(measured_floors > 0, "floor order should be measured, not identity");
     }
 
     #[test]

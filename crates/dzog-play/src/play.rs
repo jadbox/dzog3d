@@ -10209,6 +10209,7 @@ fn record(
             // archived grammar plan for A/B comparison.
             observed_projection: config.config.legacy.grammar_baseline != Some(true),
             closure_dressing: config.config.appearance.closure_dressing,
+            feature_carriers: config.config.appearance.feature_carriers,
             feature_wall_depth: config.config.appearance.feature_wall_depth,
             arch_fit: bundle_arch_fit,
             capture_subspace,
@@ -11813,10 +11814,15 @@ fn record(
         if !stream_disabled && authored.options.holon_pack.is_some() {
             scene.options.sky_emitter = true;
             if config.config.render.ambient.is_none() {
+                let ambient_contrast = config
+                    .config
+                    .fit
+                    .ambient_contrast
+                    .unwrap_or(ARCH_AMBIENT_CONTRAST);
                 scene.options.ambient = [
-                    bundle_arch_fit.ambient[0] * ARCH_AMBIENT_CONTRAST,
-                    bundle_arch_fit.ambient[1] * ARCH_AMBIENT_CONTRAST,
-                    bundle_arch_fit.ambient[2] * ARCH_AMBIENT_CONTRAST,
+                    bundle_arch_fit.ambient[0] * ambient_contrast,
+                    bundle_arch_fit.ambient[1] * ambient_contrast,
+                    bundle_arch_fit.ambient[2] * ambient_contrast,
                 ];
             }
             if let Some(sky) = scene.sky.as_mut() {
@@ -12642,7 +12648,8 @@ fn record(
                 ],
             );
             renderer.set_architecture_light_gain(
-                bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST,
+                bundle_arch_fit.light_gain
+                    * config.config.fit.light_contrast.unwrap_or(ARCH_LIGHT_CONTRAST),
             );
             renderer.set_architecture_bounce_gain(bundle_arch_fit.bounce_gain);
             renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
@@ -12682,7 +12689,8 @@ fn record(
                     sky_origin[1] + stream.options.dims[1] as f32 * stream.options.cell,
                     sky_origin[2] + stream.options.dims[2] as f32 * stream.options.cell,
                 ];
-                let source_gain = bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST;
+                let source_gain = bundle_arch_fit.light_gain
+                    * config.config.fit.light_contrast.unwrap_or(ARCH_LIGHT_CONTRAST);
                 let sky_lights = rheo_dzog::unfoldment::open_sky_aperture_lights(
                     &stream.seed,
                     stream.options,
@@ -12767,7 +12775,8 @@ fn record(
             .or_else(|| observed_bundle_world_luma(&observed_field.views))
     {
         let base_ambient = scene.options.ambient;
-        let base_light = bundle_arch_fit.light_gain * ARCH_LIGHT_CONTRAST;
+        let base_light = bundle_arch_fit.light_gain
+            * config.config.fit.light_contrast.unwrap_or(ARCH_LIGHT_CONTRAST);
         let mut exposure = 1.0f32;
         renderer.set_observed_hidden_now(&queue, true);
         renderer.set_display_identity(false);

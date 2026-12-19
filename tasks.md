@@ -1972,6 +1972,22 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   observed page; any promotion from a score alone; any claimed identity
   carried only by scalar moments + procedural hash.
   - [ ] **X6.7a — Measured appearance order/field over the support region.**
+    *Progress 2026-12-19:* `AppearanceOrder` now measures motif aspect,
+    running-bond stagger, joint half-width, block-size variation, block-tone
+    variation and within-block texture contrast from run statistics, with a
+    chroma-family gate excluding foreign neutral pixels and a separate measured
+    accent order. Inferred synthesis uses a jittered staggered masonry field
+    and real mortar colour, suppresses the generic micro-grid and synthetic
+    pattern while measured order is active, and keeps flat measured
+    floors/ceilings flat (single cluster, no lattice). Synthetic 12x8
+    blue-brick test pins elongated aspect, stagger, mortar and dynamic
+    size/tone variation; Wolf probe previews show elongated variable-width
+    blue bricks with dark joint colour. Runtime `feature_carriers:false`
+    isolates surfaces, and `fit.ambient_contrast`/`fit.light_contrast` tune
+    architecture lighting contrast while keeping exposure calibration.
+    Remaining: occupancy grid/harmonic bands, gray-room exposure balance,
+    feature silhouette/flush carriers (X6.7b), exact observed start/appearance
+    and promoted visual gate.
     Extend the material p-set / `SurfaceForm` from scalar moments to preserve
     the measured field order over the support: harmonic appearance bands /
     low-order field basis (`α(h_i, P_i)`), dominant palette clusters with area

@@ -152,6 +152,15 @@ pub struct AppearanceOrder {
     pub weights: [f32; 4],
     /// 4x4 relative-luminance field over the support region (1.0 = mean).
     pub field: [[f32; 4]; 4],
+    /// Measured spatial order of the repeating motif:
+    /// `[width/height aspect, row stagger, joint half-width fraction, size variation]`.
+    /// Zero structure means an unmeasured/flat order (no lattice).
+    #[serde(default)]
+    pub structure: [f32; 4],
+    /// Measured motif texture response:
+    /// `[block tone variation, within-block texture contrast, reserved, reserved]`.
+    #[serde(default)]
+    pub texture: [f32; 4],
 }
 
 impl Default for AppearanceOrder {
@@ -160,6 +169,8 @@ impl Default for AppearanceOrder {
             palette: [[0.42; 3]; 4],
             weights: [0.0; 4],
             field: [[1.0; 4]; 4],
+            structure: [0.0; 4],
+            texture: [0.0; 4],
         }
     }
 }
@@ -172,6 +183,8 @@ impl AppearanceOrder {
                 .iter()
                 .flatten()
                 .all(|value| (*value - 1.0).abs() <= 1.0e-4)
+            && self.structure.iter().all(|value| value.abs() <= 1.0e-6)
+            && self.texture.iter().all(|value| value.abs() <= 1.0e-6)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -201,6 +214,20 @@ impl AppearanceOrder {
             .any(|value| !value.is_finite() || *value < 0.1 || *value > 4.0)
         {
             return Err("appearance order field is invalid".into());
+        }
+        if self.structure.iter().any(|value| !value.is_finite())
+            || self.structure[0] < 0.0
+            || self.structure[0] > 4.0
+            || !(0.0..=1.0).contains(&self.structure[1])
+            || self.structure[2] < 0.0
+            || self.structure[2] > 0.5
+            || self.structure[3] < 0.0
+            || self.structure[3] > 0.8
+        {
+            return Err("appearance order structure is invalid".into());
+        }
+        if self.texture.iter().any(|value| !value.is_finite() || !(0.0..=1.0).contains(value)) {
+            return Err("appearance order texture is invalid".into());
         }
         Ok(())
     }

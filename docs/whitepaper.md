@@ -1403,10 +1403,14 @@ and object silhouettes (e.g. Wolf3D's blue block walls with light mortar, cyan
 doors, flat gray floor/ceiling and black sky; Q2's rusted riveted panels,
 vents and orange accents). The seed therefore preserves one compact measured
 order/field record per material p-set and compact measured
-silhouette/attachment records for feature carriers. Inferred closure unfolds
-surfaces and carriers from this measured order with `InferredClosure`
-provenance; stochastic hash grain/lattice and generic box shells are fallback
-only, and no inferred carrier may sample an observed page. Observed pages stay
+silhouette/attachment records for feature carriers. Measured order carries
+palette clusters and area shares, the 4x4 luminance field, motif
+aspect/stagger/joint half-width/size variation, reserved joint colour and
+within-block tone/texture contrast; flat measured supports collapse to one
+cluster with no lattice rather than falling back to a procedural grid.
+Inferred closure unfolds surfaces and carriers from this measured order with
+`InferredClosure` provenance; stochastic hash grain/lattice and generic box
+shells are fallback only, and no inferred carrier may sample an observed page. Observed pages stay
 legal only on observed geometry; the exact observed start (masked source frame
 at source pose) remains the first identity gate, and multi-window observed
 span extends the exact-source region. HUD and held viewmodel are

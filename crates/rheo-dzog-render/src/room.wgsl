@@ -393,7 +393,9 @@ struct SurfaceForm {
     order_palette: array<vec4<f32>, 4>, // measured palette rgb + area weight
     order_field: array<vec4<f32>, 4>,   // 4x4 measured relative-luminance field
     order_style: vec4<f32>,             // cell_scale x/y, seam_darkening, field_strength
-    order_style2: vec4<f32>,            // tone_mix, pattern_gain, reserved, reserved
+    order_style2: vec4<f32>,            // tone_mix, pattern_gain, texel_mix, reserved
+    order_structure: vec4<f32>,         // aspect, stagger, joint half-width, cell size variation
+    order_texture: vec4<f32>,           // block tone variation, texture contrast, reserved, reserved
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
 
@@ -3407,6 +3409,8 @@ fn surface_form_default() -> SurfaceForm {
         ),
         vec4<f32>(1.0, 1.0, 0.72, 1.0),
         vec4<f32>(0.14, 1.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
     );
 }
 
@@ -3681,6 +3685,8 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
         ),
         vec4<f32>(1.0, 1.0, 0.72, 1.0),
         vec4<f32>(0.14, 1.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
+        vec4<f32>(0.0, 0.0, 0.0, 0.0),
     );
 }
 
@@ -4376,9 +4382,144 @@ struct MicroTerms {
     streak: f32,
     plate_mode: f32,
     grain: f32,
+    order_hash: f32,
+    order_flat: f32,
+    order_tex: f32,
 };
 
-fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
+struct OrderLayout {
+    flat: f32,
+    hash: f32,
+    joint: f32,
+    edge: f32,
+    tone: f32,
+    aspect: f32,
+    stagger: f32,
+    mortar: f32,
+    variation: f32,
+    tone_var: f32,
+    tex_var: f32,
+};
+
+fn order_block_hash(seed: u32, a: f32, b: f32) -> f32 {
+    return hash21(vec2<f32>(
+        a + f32(seed % 977u) * 0.137,
+        b + f32(seed % 613u) * 0.173,
+    ));
+}
+
+/// Measured motif layout: a jittered, staggered rectangular masonry field.
+/// The measured aspect elongates blocks, the measured size variation makes
+/// row heights and block widths irregular (dynamic masonry, not a square
+/// graph-paper lattice), and the measured joint width cuts real mortar gaps.
+fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> OrderLayout {
+    let flat = measured_order_single_cluster(form);
+    if (flat > 0.5) {
+        return OrderLayout(1.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    }
+    var aspect = form.order_structure.x;
+    var stagger = form.order_structure.y;
+    var mortar_w = form.order_structure.z;
+    var size_var = form.order_structure.w;
+    var tone_var = form.order_texture.x;
+    var tex_var = form.order_texture.y;
+    if (aspect <= 0.0) {
+        aspect = 1.0;
+        stagger = 0.5;
+        mortar_w = 0.06;
+        size_var = 0.08;
+        tone_var = 0.18;
+        tex_var = 0.20;
+    }
+    aspect = clamp(aspect, 0.25, 4.0);
+    stagger = clamp(stagger, 0.0, 1.0);
+    mortar_w = clamp(mortar_w, 0.0, 0.35);
+    size_var = clamp(size_var, 0.0, 0.60);
+    tone_var = clamp(tone_var, 0.0, 1.0);
+    tex_var = clamp(tex_var, 0.0, 1.0);
+
+    // Four-row macro cell with normalized jittered row heights.
+    let gy = floor(s.y * 0.25);
+    let ly = s.y - gy * 4.0;
+    var hs = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
+    var hsum = 0.0;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let h = 1.0 + size_var * (order_block_hash(form.seed.x, gy, f32(k)) - 0.5) * 2.0;
+        hs[k] = h;
+        hsum += h;
+    }
+    let hnorm = 4.0 / max(hsum, 0.001);
+    var row_k = 0.0;
+    var row_start = 0.0;
+    var row_h = 1.0;
+    var hacc = 0.0;
+    var found_row = false;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let hk = hs[k] * hnorm;
+        if (!found_row && ly >= hacc && (ly < hacc + hk || k == 3u)) {
+            row_k = f32(k);
+            row_start = hacc;
+            row_h = hk;
+            found_row = true;
+        }
+        hacc += hk;
+    }
+    let row = gy * 4.0 + row_k;
+    let v_local = clamp((ly - row_start) / max(row_h, 0.001), 0.0, 0.9999);
+
+    // Running-bond stagger plus a measured block-width phase per row.
+    let bx = s.x / aspect + row * stagger
+        + (order_block_hash(form.seed.x, row, 19.0) - 0.5) * size_var * 0.8;
+
+    // Four-column macro cell per row with normalized jittered widths.
+    let gx = floor(bx * 0.25);
+    let lx = bx - gx * 4.0;
+    var ws = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
+    var wsum = 0.0;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let w = 1.0 + size_var
+            * (order_block_hash(form.seed.x, row * 7.0 + gx * 4.0 + f32(k), 3.0) - 0.5) * 2.0;
+        ws[k] = w;
+        wsum += w;
+    }
+    let wnorm = 4.0 / max(wsum, 0.001);
+    var col_k = 0.0;
+    var col_start = 0.0;
+    var col_w = 1.0;
+    var wacc = 0.0;
+    var found_col = false;
+    for (var k = 0u; k < 4u; k = k + 1u) {
+        let wk = ws[k] * wnorm;
+        if (!found_col && lx >= wacc && (lx < wacc + wk || k == 3u)) {
+            col_k = f32(k);
+            col_start = wacc;
+            col_w = wk;
+            found_col = true;
+        }
+        wacc += wk;
+    }
+    let col = gx * 4.0 + col_k;
+    let u_local = clamp((lx - col_start) / max(col_w, 0.001), 0.0, 0.9999);
+
+    // Joint distances in base-cell units. Width is measured width/aspect so
+    // the mortar gap has an approximately uniform physical thickness.
+    let du = min(u_local, 1.0 - u_local) * col_w;
+    let dv = min(v_local, 1.0 - v_local) * row_h;
+    let edge = min(du, dv);
+    let aa = clamp(fp_cells * 0.75, 0.002, 0.30);
+    let joint = 1.0 - smoothstep(max(mortar_w - aa, 0.0), mortar_w + aa, edge);
+    let block_hash = hash21(
+        vec2<f32>(col * 17.0 + gx * 131.0, row * 31.0 + gy * 59.0)
+            + vec2<f32>(f32(form.seed.x % 251u), f32(form.seed.x % 53u)),
+    );
+    let tone = mix(1.0, 0.68 + 0.64 * block_hash, tone_var);
+    return OrderLayout(
+        0.0, block_hash, joint, edge, tone,
+        aspect, stagger, mortar_w, size_var, tone_var, tex_var,
+    );
+}
+
+fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bool) -> MicroTerms {
     let pitch = max(form.optics.z, 0.02);
     let fp_cells = footprint / pitch;
     let contrast = clamp(form.stats.z, 0.0, 1.0);
@@ -4387,6 +4528,11 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let energy_sum = max(dot(form.bands, vec4<f32>(1.0)), 1.0e-4);
     let detail_gain = clamp(form.uv.w, 0.0, 1.0);
     let seed_base = f32(form.seed.x % 8191u);
+    var order = OrderLayout(0.0, 0.5, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+    if (order_active) {
+        let style_scale = max(0.5 * (form.order_style.x + form.order_style.y), 0.25);
+        order = measured_order_shape(form, s, fp_cells * style_scale);
+    }
     var wave = 0.0;
     for (var i = 0u; i < 4u; i = i + 1u) {
         let w = form.bands[i] / energy_sum;
@@ -4414,10 +4560,10 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let edge = min(ex, ey);
     let joint_half = 0.012 + 0.10 * edge_d;
     let aa = clamp(fp_cells * 0.75, 0.0005, 0.35);
-    let joint = (1.0 - smoothstep(joint_half - aa, joint_half + aa, edge)) * period;
+    let generic_joint = (1.0 - smoothstep(joint_half - aa, joint_half + aa, edge)) * period;
     let cell_id = vec2<f32>(floor(su), row) + vec2<f32>(f32(form.seed.x % 251u), 17.0);
     let cell_hash = hash21(cell_id);
-    let tone = mix(1.0, 0.72 + 0.56 * cell_hash, period * detail_fade(fp_cells));
+    let generic_tone = mix(1.0, 0.72 + 0.56 * cell_hash, period * detail_fade(fp_cells));
     let mottle_freq = clamp(pitch / max(form.relief.x, 0.05), 0.05, 8.0);
     let mottle_keep = detail_fade(fp_cells * mottle_freq);
     let mottle = (value_noise2(s * mottle_freq + vec2<f32>(f32(form.seed.x % 997u), 3.0)) - 0.5)
@@ -4437,12 +4583,12 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let pe = min(min(pfu, 1.0 - pfu), min(pfv, 1.0 - pfv));
     let plate_aa = clamp(fp_cells * 1.5, 0.0005, 0.35);
     let plate_half = 0.008 + 0.030 * edge_d;
-    let plate = (1.0 - smoothstep(plate_half - plate_aa, plate_half + plate_aa, pe))
+    let generic_plate = (1.0 - smoothstep(plate_half - plate_aa, plate_half + plate_aa, pe))
         * edge_gate * detail_fade(fp_cells * 2.0);
     let corner = floor(s + vec2<f32>(0.5)) + vec2<f32>(f32(form.seed.x % 113u), 7.0);
     let corner_hash = hash21(corner);
     let dot_radius = 0.045 + 0.015 * contrast;
-    let rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(s - (floor(s + vec2<f32>(0.5))))))
+    let generic_rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(s - (floor(s + vec2<f32>(0.5))))))
         * step(0.25, corner_hash) * edge_gate * detail_fade(fp_cells * 8.0);
     let streak = (value_noise2(vec2<f32>(s.x * 1.6 + f32(form.seed.x % 31u), s.y * 0.22 + 3.0)) - 0.5)
         * contrast * edge_gate * detail_fade(fp_cells * 1.6);
@@ -4460,17 +4606,26 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let grain = grain_a * 0.35 * detail_fade(fp_cells * 32.0)
         + grain_b * 0.40 * detail_fade(fp_cells * 54.0)
         + grain_c * 0.25 * detail_fade(fp_cells * 78.0);
+    // Measured order owns the lattice: keep the measured brick joint, block
+    // tone and texture; suppress the unmeasured square lattice, plates and
+    // rivets. A flat measured order suppresses the lattice completely.
+    let joint = select(generic_joint, order.joint, order_active);
+    let tone = select(generic_tone, mix(1.0, order.tone, detail_fade(fp_cells)), order_active);
+    let lattice = select(period, 1.0 - order.flat, order_active);
+    let plate = select(generic_plate, 0.0, order_active);
+    let rivet = select(generic_rivet, 0.0, order_active);
     return MicroTerms(
-        wave * detail_gain, joint, tone, mottle * detail_gain, period,
-        plate, rivet, streak, plate_mode, grain * detail_gain,
+        wave * detail_gain, joint, tone, mottle * detail_gain, lattice,
+        plate, rivet, streak, select(plate_mode, 0.0, order_active), grain * detail_gain,
+        order.hash, order.flat, order.tex_var,
     );
 }
 
-fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> f32 {
-    let terms = micro_terms(form, s, footprint);
+fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bool) -> f32 {
+    let terms = micro_terms(form, s, footprint, order_active);
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
-    let wave_amp = contrast * 0.34;
+    let wave_amp = contrast * 0.34 * (1.0 - 0.85 * terms.order_flat);
     let joint_depth = (0.25 + 0.55 * edge_d) * terms.lattice * (1.0 - 0.72 * terms.plate_mode);
     let plate_depth = (0.10 + 0.22 * terms.plate_mode) * terms.plate;
     let h = 0.5 + terms.wave * wave_amp + (terms.tone - 1.0) * 0.18 * (1.0 - 0.60 * terms.plate_mode)
@@ -4480,45 +4635,31 @@ fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> f32 {
 }
 
 /// Measured appearance order helpers (X6.7a). A form with all zero palette
-/// weights is unmeasured; otherwise the palette and 4x4 field synthesize the
-/// surface from measured invariants and never read an observed page.
+/// weights is unmeasured; otherwise the palette, measured spatial motif and
+/// 4x4 field synthesize the surface from invariants and never read a page.
 fn measured_order_active(form: SurfaceForm) -> bool {
     let w = form.order_palette[0].a + form.order_palette[1].a
         + form.order_palette[2].a + form.order_palette[3].a;
     return w > 1.0e-4;
 }
 
-fn measured_palette_pick(form: SurfaceForm, pick: f32) -> vec3<f32> {
+/// A measured order with a single palette cluster is a flat surface (measured
+/// gray floor/ceiling); it carries no motif and must not draw a lattice.
+fn measured_order_single_cluster(form: SurfaceForm) -> f32 {
+    let other = form.order_palette[1].a + form.order_palette[2].a + form.order_palette[3].a;
+    return select(0.0, 1.0, other <= 1.0e-4);
+}
+
+fn measured_palette_block_pick(form: SurfaceForm, pick: f32) -> vec3<f32> {
     var palette = form.order_palette;
-    let p = clamp(pick, 0.0, 0.9999);
     let w0 = palette[0].a;
     let w1 = w0 + palette[1].a;
     let w2 = w1 + palette[2].a;
+    let total = max(w2, 1.0e-4);
+    let p = clamp(pick, 0.0, 0.9999) * total;
     if (p < w0) { return palette[0].rgb; }
     if (p < w1) { return palette[1].rgb; }
-    if (p < w2) { return palette[2].rgb; }
-    return palette[3].rgb;
-}
-
-fn measured_order_cell(form: SurfaceForm, s: vec2<f32>) -> f32 {
-    let row = floor(s.y);
-    let stagger = 0.5 * clamp(form.stats.x, -1.0, 1.0);
-    let su = s.x + row * stagger;
-    return hash21(vec2<f32>(
-        floor(su) + f32(form.seed.x % 251u),
-        row + f32(form.seed.x % 53u),
-    ));
-}
-
-fn measured_order_contrast(form: SurfaceForm) -> f32 {
-    var palette = form.order_palette;
-    let base = palette[0].rgb;
-    var spread = 0.0;
-    for (var i = 1u; i < 4u; i = i + 1u) {
-        let d = abs(palette[i].rgb - base);
-        spread = max(spread, (d.x + d.y + d.z) / 3.0);
-    }
-    return spread;
+    return palette[2].rgb;
 }
 
 fn measured_field_luma(form: SurfaceForm, s: vec2<f32>) -> f32 {
@@ -4569,11 +4710,12 @@ fn evaluate_micro_surface(
     if (order_active) {
         s *= vec2<f32>(max(form.order_style.x, 0.25), max(form.order_style.y, 0.25));
     }
-    let terms = micro_terms(form, s, footprint);
-    let h0 = micro_height(form, s, footprint);
+    let fp_cells_base = footprint / pitch;
+    let terms = micro_terms(form, s, footprint, order_active);
+    let h0 = micro_height(form, s, footprint, order_active);
     let e = 0.02;
-    let hu = micro_height(form, s + vec2<f32>(e, 0.0), footprint);
-    let hv = micro_height(form, s + vec2<f32>(0.0, e), footprint);
+    let hu = micro_height(form, s + vec2<f32>(e, 0.0), footprint, order_active);
+    let hv = micro_height(form, s + vec2<f32>(0.0, e), footprint, order_active);
     let du = (hu - h0) / e;
     let dv = (hv - h0) / e;
     let sx = (cs.x * du + cs.y * dv) * form.uv.x / pitch;
@@ -4587,7 +4729,7 @@ fn evaluate_micro_surface(
 
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
-    let detail_gain = clamp(form.uv.w, 0.0, 1.0);
+    let detail_gain = clamp(form.uv.w, 0.0, 1.0) * (1.0 - terms.order_flat);
     var albedo = form.albedo.rgb * terms.tone;
     albedo *= 1.0 + contrast * (0.35 * terms.wave + 0.22 * terms.mottle) * detail_gain;
     albedo *= 1.0 + contrast * 5.2 * terms.grain * (1.0 - 0.10 * terms.lattice);
@@ -4607,27 +4749,53 @@ fn evaluate_micro_surface(
     // and the measured 4x4 luminance field. Observed evidence keeps its page
     // path; unmeasured legacy forms have zero palette weights and are untouched.
     if (order_active) {
-        let order_cell = measured_order_cell(form, s);
-        var pattern = measured_palette_pick(form, order_cell);
-        let texel_keep = detail_fade(footprint * 5.0 / max(pitch, 0.02));
-        if (form.order_style2.z > 0.0 && texel_keep > 0.0) {
-            let texel_cell = floor(s * 5.0);
-            let texel_hash = hash21(texel_cell + vec2<f32>(f32(form.seed.x % 211u), 3.7));
-            let texel_color = measured_palette_pick(form, texel_hash);
-            pattern = mix(
-                pattern,
-                texel_color,
-                clamp(form.order_style2.z, 0.0, 1.0) * texel_keep,
-            );
+        let flat = terms.order_flat;
+        var pattern = form.order_palette[0].rgb;
+        if (flat < 0.5) {
+            let block_hash = terms.order_hash;
+            pattern = measured_palette_block_pick(form, block_hash);
+            let tone_amt = clamp(form.order_texture.x, 0.0, 1.0);
+            pattern *= 1.0 + tone_amt * (block_hash * 2.0 - 1.0);
+            // Measured within-block texture: broad band noise + fine grain +
+            // sub-cell palette texels, all band-limited by the pixel footprint.
+            let tex_amt = terms.order_tex;
+            var texel_hash = 0.5;
+            if (tex_amt > 0.0) {
+                let tex_keep = detail_fade(fp_cells_base * max(form.order_style.x, 0.25) * 8.0);
+                let texel_cell = floor(s * 6.0);
+                texel_hash = hash21(texel_cell + vec2<f32>(f32(form.seed.x % 211u), 3.7));
+                let texel_color = measured_palette_block_pick(form, texel_hash);
+                let shade = 0.82 + 0.36 * texel_hash;
+                pattern = mix(pattern, texel_color, 0.22 * tex_amt * tex_keep);
+                pattern *= mix(1.0, shade, 0.40 * tex_amt * tex_keep);
+                pattern *= 1.0 + tex_amt * (0.06 * terms.wave + 0.08 * terms.mottle + 0.28 * terms.grain);
+            }
+            if (form.order_style2.z > 0.0) {
+                let tex_keep = detail_fade(footprint * 5.0 / max(pitch, 0.02));
+                if (tex_keep > 0.0) {
+                    let texel_cell = floor(s * 5.0);
+                    let texel_hash = hash21(texel_cell + vec2<f32>(f32(form.seed.x % 211u), 3.7));
+                    let texel_color = measured_palette_block_pick(form, texel_hash);
+                    pattern = mix(pattern, texel_color, clamp(form.order_style2.z, 0.0, 1.0) * tex_keep);
+                }
+            }
+            // Measured mortar: dark joints take the reserved mortar cluster;
+            // a near-joint bevel darkens the block edge before the highlight.
+            let seam_amt = clamp(terms.joint * clamp(form.order_style.z, 0.0, 1.0) * 1.35, 0.0, 1.0);
+            let mortar = form.order_palette[3].rgb * (0.60 + 0.18 * texel_hash);
+            pattern = mix(pattern, mortar, seam_amt);
+            pattern *= 1.0 - 0.28 * seam_amt;
+            pattern *= mix(1.0, 0.78 + 0.22 * smoothstep(0.0, 0.55, terms.joint), clamp(form.order_style.z, 0.0, 1.0) * 0.5);
         }
         pattern *= mix(1.0, measured_field_luma(form, s), clamp(form.order_style.w, 0.0, 2.0));
-        let seam = clamp(terms.joint * 1.35, 0.0, 1.0);
-        pattern *= 1.0 - clamp(form.order_style.z, 0.0, 1.0) * seam;
-        pattern *= mix(1.0, 0.86 + 0.14 * terms.tone, clamp(form.order_style2.x, 0.0, 1.0));
-        let order_mix = clamp(
-            detail_fade(footprint / max(pitch, 0.02)) * clamp(form.order_style2.y, 0.0, 2.0),
-            0.0,
+        let order_mix = select(
+            clamp(
+                detail_fade(fp_cells_base) * clamp(form.order_style2.y, 0.0, 2.0),
+                0.0,
+                1.0,
+            ),
             1.0,
+            flat > 0.5,
         );
         albedo = mix(albedo, pattern, order_mix);
     }
@@ -4636,7 +4804,7 @@ fn evaluate_micro_surface(
     // compiled SurfaceForm still owns relief/normal/provenance and observed
     // page compositing; this restores the authored brick/wood/panel/bullseye
     // pattern data that the generic micro-lattice otherwise flattens.
-    if (hit.kind == 9u && hit.arch_form == 0u && hit.synth < MAX_MATERIAL_INDICES) {
+    if (!order_active && hit.kind == 9u && hit.arch_form == 0u && hit.synth < MAX_MATERIAL_INDICES) {
         let synth_slot = material_slot(hit.synth);
         if (synth_slot < SYNTH_MATERIALS) {
             let material = synth_materials[synth_slot];

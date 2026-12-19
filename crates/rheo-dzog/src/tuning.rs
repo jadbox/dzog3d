@@ -97,6 +97,9 @@ pub struct AppearanceConfig {
     /// dressing in inferred closure. Disable to keep only measured feature
     /// carriers (flush/source-shaped) for fast visual comparison.
     pub closure_dressing: bool,
+    /// Measured feature/luminaire carriers. Disable only for surface-isolation
+    /// diagnostics (which must never be used for promotion).
+    pub feature_carriers: bool,
     /// Maximum wall-feature carrier protrusion in metres (flush/recess test).
     pub feature_wall_depth: f32,
     /// Blend measured support edge/contrast/bands into inferred SurfaceForm
@@ -119,6 +122,7 @@ impl Default for AppearanceConfig {
             floor_band: [0.88, 1.00],
             ceiling_band: [0.00, 0.10],
             closure_dressing: true,
+            feature_carriers: true,
             feature_wall_depth: 0.06,
             measured_spatial_blend: 0.0,
             roughness_min: 0.0,

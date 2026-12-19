@@ -111,6 +111,8 @@ pub struct UnfoldOptions {
     /// banners, plinths, beams). Default true; a runtime appearance option may
     /// disable it to isolate measured feature carriers.
     pub closure_dressing: bool,
+    /// Measured feature/luminaire carriers (diagnostic isolation toggle).
+    pub feature_carriers: bool,
     /// Maximum protrusion for wall feature carriers (metres).
     pub feature_wall_depth: f32,
     /// Iterative start-fit overrides for exact continuous architecture.
@@ -144,6 +146,7 @@ impl Default for UnfoldOptions {
             observed_projection: true,
             observed_only: false,
             closure_dressing: true,
+            feature_carriers: true,
             feature_wall_depth: 0.06,
             arch_fit: ArchFit::default(),
             capture_subspace: None,
@@ -12322,7 +12325,7 @@ fn inferred_surface_closure_on_plan(
                 }
             }
         }
-        if include_features {
+        if include_features && options.feature_carriers {
             let room_len = (f1 - f0).max(0.5);
             let width = (u_hi - u_lo).max(0.5);
             let height = (cy - floor_y).max(0.5);
@@ -13100,14 +13103,17 @@ fn architecture_plan(
             }
             Err(error) => diagnostics.planar_rejection = Some(error),
         }
-        let mut feature_quads =
+        let mut feature_quads = if options.feature_carriers {
             match observed_feature_projection_plan_in_frame(seed, Some(&frame)) {
                 Ok(features) => features,
                 Err(error) => {
                     diagnostics.feature_rejection = Some(error);
                     Vec::new()
                 }
-            };
+            }
+        } else {
+            Vec::new()
+        };
         // Observed-only control: keep only explicitly observed carriers; no
         // residual-subspace certification and no inferred closure extension.
         contact_quads.retain(|quad| quad.provenance.origin == Origin::Observed);
@@ -13180,7 +13186,7 @@ fn architecture_plan(
                     (Vec::new(), false, 0)
                 }
             };
-        let (feature_quads, feature_ok) =
+        let (feature_quads, feature_ok) = if options.feature_carriers {
             match observed_feature_projection_plan_in_frame(seed, Some(&frame)).and_then(|features| {
                 observed_feature_projection_gate_in_frame(seed, &features, frame.has_ceiling)?;
                 Ok(features)
@@ -13193,7 +13199,10 @@ fn architecture_plan(
                     }
                     (Vec::new(), false)
                 }
-            };
+            }
+        } else {
+            (Vec::new(), true)
+        };
         // A coherent observed contact carrier must have at most one patch per
         // observed atom and bounded total/maximum quad area relative to the
         // envelope; sparse atom clouds whose patches inflate past the envelope

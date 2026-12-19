@@ -14,7 +14,7 @@ pub(crate) const fn surface_form_slots() -> usize {
 pub const SURFACE_FORM_SLOTS: usize = surface_form_slots();
 pub const SURFACE_FORM_ARCH_BASE: usize = 256;
 pub const SYNTH_SURFACE_FORM_SLOTS: usize = 256;
-pub const SURFACE_FORM_SLOT_BYTES: usize = 288;
+pub const SURFACE_FORM_SLOT_BYTES: usize = 320;
 pub const SURFACE_FACE_REFLECTANCE: u32 = 0;
 pub const SURFACE_FACE_RADIANCE: u32 = 1;
 pub const SURFACE_ATLAS_NONE: u32 = u32::MAX;
@@ -43,8 +43,12 @@ pub struct SurfaceFormGpu {
     pub order_field: [[f32; 4]; 4],
     /// cell_scale x/y, seam_darkening, field_strength.
     pub order_style: [f32; 4],
-    /// tone_mix, pattern_gain, reserved, reserved.
+    /// tone_mix, pattern_gain, texel_mix, reserved.
     pub order_style2: [f32; 4],
+    /// aspect, stagger, joint half-width, cell size variation.
+    pub order_structure: [f32; 4],
+    /// block tone variation, within-block texture contrast, reserved, reserved.
+    pub order_texture: [f32; 4],
 }
 
 pub(crate) fn origin_form_code(origin: rheo_dzog::provenance::Origin) -> u32 {
@@ -70,6 +74,8 @@ impl Default for SurfaceFormGpu {
             order_field: [[1.0; 4]; 4],
             order_style: [1.0, 1.0, 0.72, 1.0],
             order_style2: [0.14, 1.0, 0.0, 0.0],
+            order_structure: [0.0; 4],
+            order_texture: [0.0; 4],
         }
     }
 }
@@ -129,6 +135,16 @@ impl SurfaceFormGpu {
                 .order_field
                 .iter()
                 .any(|row| !finite(row) || row.iter().any(|v| *v < 0.1 || *v > 4.0))
+            || !finite(&self.order_structure)
+            || self.order_structure[0] < 0.0
+            || self.order_structure[0] > 4.0
+            || !(0.0..=1.0).contains(&self.order_structure[1])
+            || self.order_structure[2] < 0.0
+            || self.order_structure[2] > 0.5
+            || self.order_structure[3] < 0.0
+            || self.order_structure[3] > 0.8
+            || !finite(&self.order_texture)
+            || self.order_texture.iter().any(|v| !(0.0..=1.0).contains(v))
         {
             return Err("surface form appearance order is invalid".into());
         }
@@ -513,6 +529,8 @@ pub fn compile_material_surface_form(
         order_field: [[1.0; 4]; 4],
         order_style: [1.0, 1.0, 0.72, 1.0],
         order_style2: [0.14, 1.0, 0.0, 0.0],
+        order_structure: [0.0; 4],
+        order_texture: [0.0; 4],
     };
     form.validate()?;
     Ok(form)
@@ -1863,13 +1881,17 @@ pub fn compile_surface_form(
     let weight_sum: f32 = order.weights.iter().sum();
     let mut order_palette = [[1.0f32, 1.0, 1.0, 0.0]; 4];
     if weight_sum > 1.0e-5 && order.weights.iter().all(|w| w.is_finite() && *w >= 0.0) {
-        let luma_of = |rgb: [f32; 3]| 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
-        let palette_luma: f32 = (0..4)
-            .map(|i| (order.weights[i] / weight_sum) * luma_of(order.palette[i]))
+        // Match palette mean channel to the measured material albedo. Rec.709
+        // luma over-scales saturated blue/cyan motifs (their pattern energy
+        // lives in channels luma discounts), turning deep blue brick into
+        // electric blue; the channel mean preserves chromatic reflectance.
+        let mean_of = |rgb: [f32; 3]| (rgb[0] + rgb[1] + rgb[2]) / 3.0;
+        let palette_mean: f32 = (0..4)
+            .map(|i| (order.weights[i] / weight_sum) * mean_of(order.palette[i]))
             .sum();
-        let target_luma = luma_of(form.albedo).max(1.0e-4);
-        let scale = if palette_luma > 1.0e-5 {
-            (target_luma / palette_luma).clamp(0.05, 20.0)
+        let target_mean = mean_of(form.albedo).max(1.0e-4);
+        let scale = if palette_mean > 1.0e-5 {
+            (target_mean / palette_mean).clamp(0.05, 20.0)
         } else {
             1.0
         };
@@ -1943,6 +1965,8 @@ pub fn compile_surface_form(
             form.order_style.texel_mix,
             0.0,
         ],
+        order_structure: order.structure,
+        order_texture: order.texture,
     };
     gpu.validate()?;
     Ok(gpu)
