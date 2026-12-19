@@ -1590,10 +1590,14 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     spatial clip reviewed and recorded (`out/1376`, `out/1377`).
   - Progress (2026-12-18, measured chamber shape + portal law):
     `plan_region_dims` uses one global scale over measured extent/aspect/height
-    shapes (no per-region clamp distortion), `opening_width_share` derives
-    opening width from measured aperture when no direct width exists, and
-    `edge_portal_kind`/`portal_build` share it; `node.extent` order fixed in
-    toroidal splices. Test
+    shapes (no per-region clamp distortion); `opening_width_share` derives
+    effective opening width from measured aperture when no direct width exists,
+    and `edge_portal_kind`/`portal_build` share it. Open-portal classification
+    requires direct measured width/height so derived kinds never fabricate
+    full-height openings; a probe with derived open gates failed seed-control
+    margins (`+0.0013/+0.0038/+0.0039`); direct-gated law restores control
+    margins (`+0.0314/+0.0339/+0.0340/+0.0952` on q2_console controls).
+    `node.extent` order fixed in toroidal splices. Test
     `region_complex_dims_preserve_measured_shape_and_portal_kind_law`; full
     `rheo-dzog` 567/567. Also fixed feature-material overflow fallback to
     compare normalized reflectance albedo (`candidate_material.albedo`), and

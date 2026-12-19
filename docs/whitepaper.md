@@ -1312,10 +1312,11 @@ capture subspace.
 over each region's measured extent/aspect/height shape (plane area and measured
 aspect reconciled), raised only enough to preserve portal headroom and shared
 boundary overlap, so chamber extent/aspect/height distributions preserve the
-source. Portal relations derive their opening width from measured aperture via
-one shared `opening_width_share` law when no direct width exists; portal kinds
-follow from measured aperture/height/width (`open`, `wide`, or door), and
-`portal_build` uses the same width law.
+source. Portal kind classification derives effective opening width from
+measured aperture via one shared `opening_width_share` law when no direct
+width exists (wide vs door); only direct measured width/height can mark an open
+portal, so derived kinds never fabricate full-height openings. `portal_build`
+uses the same width law for fallback geometry.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

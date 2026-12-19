@@ -8749,12 +8749,6 @@ fn plan_edge_drafts(seed: &ImplicateSeed, inputs: &[RegionInput]) -> Vec<EdgeDra
                     offset_share =
                         0.5 * (inputs[key.0].portal_offset + inputs[key.1].portal_offset);
                 }
-                if width_share <= 1.0e-4
-                    && region_portal_measured
-                    && contact.aperture.clamp(0.0, 1.0) > 1.0e-4
-                {
-                    width_share = opening_width_share(contact.aperture);
-                }
                 RegionPortalRelation {
                     width_share,
                     height_share,
@@ -8765,13 +8759,9 @@ fn plan_edge_drafts(seed: &ImplicateSeed, inputs: &[RegionInput]) -> Vec<EdgeDra
                         || open_sky_share > 0.0,
                 }
             } else if region_portal_measured {
-                let mut width_share =
-                    0.5 * (inputs[key.0].portal_width + inputs[key.1].portal_width);
-                if width_share <= 1.0e-4 && contact.aperture.clamp(0.0, 1.0) > 1.0e-4 {
-                    width_share = opening_width_share(contact.aperture);
-                }
                 RegionPortalRelation {
-                    width_share,
+                    width_share: 0.5
+                        * (inputs[key.0].portal_width + inputs[key.1].portal_width),
                     height_share: 0.5
                         * (inputs[key.0].portal_height + inputs[key.1].portal_height),
                     offset_share: 0.5
@@ -8831,13 +8821,9 @@ fn plan_edge_drafts(seed: &ImplicateSeed, inputs: &[RegionInput]) -> Vec<EdgeDra
                 .max(input.contact_weights.get(slot).copied().unwrap_or(0.0));
             let portal_measured = inputs[key.0].measured || inputs[key.1].measured;
             let portal = if portal_measured {
-                let mut width_share =
-                    0.5 * (inputs[key.0].portal_width + inputs[key.1].portal_width);
-                if width_share <= 1.0e-4 && aperture.clamp(0.0, 1.0) > 1.0e-4 {
-                    width_share = opening_width_share(aperture);
-                }
                 RegionPortalRelation {
-                    width_share,
+                    width_share: 0.5
+                        * (inputs[key.0].portal_width + inputs[key.1].portal_width),
                     height_share: 0.5
                         * (inputs[key.0].portal_height + inputs[key.1].portal_height),
                     offset_share: 0.5
@@ -9582,14 +9568,18 @@ fn opening_width_share(aperture: f32) -> f32 {
 }
 
 fn edge_portal_kind(edge: &RegionComplexEdge) -> u8 {
-    let width = if edge.portal.width_share > 1.0e-4 {
-        edge.portal.width_share
+    let direct_width = edge.portal.width_share;
+    let width = if direct_width > 1.0e-4 {
+        direct_width
     } else {
         opening_width_share(edge.aperture)
     };
     let open = edge.aperture >= 0.65
         || edge.portal.open_sky_share >= 0.5
-        || (edge.portal.height_share >= 0.65 && width >= 0.45);
+        || (edge.portal.measured
+            && direct_width > 1.0e-4
+            && edge.portal.height_share >= 0.65
+            && direct_width >= 0.45);
     let wide = !open && (width >= 0.45 || edge.aperture >= 0.30);
     if open {
         1
