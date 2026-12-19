@@ -55,7 +55,9 @@ frozen negative controls; no scalar override:**
    view over the shared intro window. Held-out evidence cameras are bound
    through fit-only OBSV anchors and exposure calibrated on fit poses only, so
    `seed_heldout` is true only when the bundle OBSV names are a subset of the
-   evidence fit split. Hold out whole
+   evidence fit split. When a pose map carries explicit per-pair `heldout`
+   flags, those flags are authoritative over manifest scan-frame ordinals.
+   Hold out whole
    chronological blocks/regions; project/predict them from the learned seed
    and compare paired pixels and region p-sets: geometry/contact area,
    normals, apertures/sky, luma/chroma/spectral bands, measured order/palette/
