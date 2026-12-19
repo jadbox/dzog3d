@@ -98,6 +98,19 @@
   pending reports. Critical negative evidence: free-walk clip frame 0 of
   `q2_clean` reviewed by Rheo is an abstract blocky wall with no coherent
   interior (the 2-region observed snippet seed is not a playable world yet).
+  *C1/C2 follow-up (2026-12-19):* unified seed law landed — `dzog-gen`
+  `observe_video_world` now uses the whole-video scan frames (300) as the
+  appearance/place field and fit-split evidence views (16; holdout 4 excluded
+  from seed) only as pose/depth scaffold; `structural_place_assignment`
+  preserves whole-video structural places when observer views cover a sparse
+  snippet, attaching each view to the nearest structural place (tested by
+  `q2_clean3`: 300 frames, **10 regions / 35 materials / 201 features**).
+  `rebuild_world.py` showcase/preview clips no longer force
+  `RHEO_HOLON_START=1`; they start at the observed seed pose and hand off by
+  distance. True held-out gate on `q2_clean3` (fit-only seed, holdout 4
+  unseen): fit SSIM .9243 / MAE 3.45; **held-out SSIM .8601 / MAE 4.71**,
+  composite gap **.1701**, tile-shuffle control gap .7282 (margin .5582),
+  repeat delta 0; seed-control bundles pending after clean start.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
