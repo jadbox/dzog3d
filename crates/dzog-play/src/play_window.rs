@@ -1856,12 +1856,15 @@ impl WindowState {
                 (dx * dx + dy * dy + dz * dz).sqrt()
             });
         let inferred_start = self.resolved_config.config.legacy.holon_start == Some(true);
+        let observed_envelope_m =
+            crate::scene_runtime::observed_view_radius(&self.observed.views);
         let handoff = crate::scene_runtime::observed_handoff(
             moved_distance,
             !self.observed.views.is_empty(),
             false,
             inferred_start,
             false,
+            observed_envelope_m,
         );
         self.handoff = handoff;
         self.observed_hidden = handoff.hidden;

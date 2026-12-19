@@ -8564,10 +8564,23 @@ fn observed_support_obstacle(
     false
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn apply_holon_support(
     pack: &rheo_dzog::holon::HolonPack,
     support: &mut crate::nav::FieldSupport,
     floor_y: f32,
+) -> Result<(), String> {
+    let observed = support.clone();
+    apply_holon_support_with_observed(pack, support, floor_y, &observed)
+}
+
+/// Merge the seed Holon support into the one walk support while keeping the
+/// measured observed field authoritative inside its own walk envelope.
+pub(crate) fn apply_holon_support_with_observed(
+    pack: &rheo_dzog::holon::HolonPack,
+    support: &mut crate::nav::FieldSupport,
+    floor_y: f32,
+    observed: &crate::nav::FieldSupport,
 ) -> Result<(), String> {
     let dims = [
         pack.dims[0] as usize,
@@ -8631,7 +8644,6 @@ pub(crate) fn apply_holon_support(
     // walk path pass straight through the source machinery. Map the observed
     // grid into the pack's native support cell; outside the observed envelope
     // the seed's inferred pack remains the authority.
-    let observed = support.clone();
     let observed_max_x = observed.min_x + observed.width as f32 * observed.cell;
     let observed_max_z = observed.min_z + observed.height as f32 * observed.cell;
     let mut next = crate::nav::FieldSupport {
@@ -8652,26 +8664,58 @@ pub(crate) fn apply_holon_support(
     for iz in 0..height {
         for ix in 0..width {
             let index = iz * width + ix;
+            let wx = pack.support_origin[0] + (ix as f32 + 0.5) * pack.support_cell;
+            let wz = pack.support_origin[2] + (iz as f32 + 0.5) * pack.support_cell;
+            let observed_index = if wx >= observed.min_x
+                && wx < observed_max_x
+                && wz >= observed.min_z
+                && wz < observed_max_z
+            {
+                let oix = ((wx - observed.min_x) / observed.cell)
+                    .floor()
+                    .clamp(0.0, (observed.width - 1) as f32) as usize;
+                let oiz = ((wz - observed.min_z) / observed.cell)
+                    .floor()
+                    .clamp(0.0, (observed.height - 1) as f32) as usize;
+                Some(oiz * observed.width + oix)
+            } else {
+                None
+            };
+            let observed_obstacle = observed_support_obstacle(
+                observed,
+                observed_max_x,
+                observed_max_z,
+                wx,
+                wz,
+            );
+            // Inside the observed envelope the measured support is the
+            // authority: a cell with observed floor and no measured obstacle
+            // stays open even when the inferred pack would wall or floor it
+            // differently. Outside the envelope the seed pack owns the cell.
+            let near_observed_envelope = support.capture.iter().any(|(p, _, _)| {
+                (wx - p[0]).powi(2) + (wz - p[2]).powi(2) <= 5.0 * 5.0
+            });
+            let observed_open_floor = near_observed_envelope
+                && observed_index
+                    .is_some_and(|oi| observed.walkable[oi] && !observed_obstacle);
             let mut blocked = false;
-            for py in iy0..=iy1 {
-                if py < 0 || py >= dims[1] as i32 {
-                    continue;
+            if !observed_open_floor {
+                for py in iy0..=iy1 {
+                    if py < 0 || py >= dims[1] as i32 {
+                        continue;
+                    }
+                    let at = (iz * dims[1] + py as usize) * dims[0] + ix;
+                    if open[at] == 0 {
+                        blocked = true;
+                    }
                 }
-                let at = (iz * dims[1] + py as usize) * dims[0] + ix;
-                if open[at] == 0 {
+                if !blocked && observed_obstacle {
                     blocked = true;
                 }
             }
-            let wx = pack.support_origin[0] + (ix as f32 + 0.5) * pack.support_cell;
-            let wz = pack.support_origin[2] + (iz as f32 + 0.5) * pack.support_cell;
-            if !blocked
-                && observed_support_obstacle(&observed, observed_max_x, observed_max_z, wx, wz)
-            {
-                blocked = true;
-            }
             next.blocked[index] = blocked;
-            let has_floor = column_base[index]
-                .is_some_and(|base| base.abs_diff(floor_py) <= 1);
+            let has_floor = observed_open_floor
+                || column_base[index].is_some_and(|base| base.abs_diff(floor_py) <= 1);
             if !blocked && has_floor {
                 next.ground[index] = Some(floor_y);
             }
@@ -10774,6 +10818,15 @@ fn record(
                         "walk: camera Y {:.2} room {:?}..{:?}",
                         authored.camera.position[1], authored.room_min, authored.room_max
                     );
+                    eprintln!(
+                        "walk map support: min_x {:.4} min_z {:.4} cell {:.4} width {} height {} spawn {:?}",
+                        support.min_x,
+                        support.min_z,
+                        support.cell,
+                        support.width,
+                        support.height,
+                        support.spawn
+                    );
                     let hs: Vec<f32> = support.ground.iter().flatten().copied().collect();
                     if let (Some(lo_y), Some(hi_y)) = (
                         hs.iter().copied().reduce(f32::min),
@@ -11045,7 +11098,7 @@ fn record(
                         .sum();
                     let target = walk_speed * walk_duration;
                     let force_spine = config.config.walk.spine == Some(true);
-                    if force_spine || available < 0.40 * target {
+                    if force_spine || available < 1.0 {
                         if let Some(stream) = stream_state.as_ref() {
                             let opts = stream.options;
                             let origin = opts.origin.unwrap_or(stream.seed.bounds.min);
@@ -12731,12 +12784,15 @@ fn record(
             && options.poses.is_some()
             && !options.walk
             && config.config.legacy.holon_start != Some(true);
+        let observed_envelope_m =
+            crate::scene_runtime::observed_view_radius(&observed_field.views);
         let handoff = crate::scene_runtime::observed_handoff(
             moved_distance,
             observed_inferred_world,
             observed_playback,
             inferred_start,
             flat_depth,
+            observed_envelope_m,
         );
         let observed_hidden = handoff.hidden;
         // No CPU alpha crossfade: double exposure of observed footage and

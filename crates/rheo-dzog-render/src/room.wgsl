@@ -4774,9 +4774,13 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     let palette_lo = min(palette_mean.x, min(palette_mean.y, palette_mean.z));
     let palette_chroma = (palette_hi - palette_lo) / max(palette_hi, 1.0e-3);
     let low_chroma = 1.0 - smoothstep(0.35, 0.50, palette_chroma);
+    // Low-chroma supports with modest measured block-tone variation use the
+    // smooth panel path (painted/metal panels); saturated masonry/doors keep
+    // their measured motif partition.
+    let smooth_motif = (1.0 - smoothstep(0.30, 0.55, form.order_texture.x)) * low_chroma;
     let smooth_panel_mix = select(
         0.0,
-        (1.0 - smoothstep(0.13, 0.27, form.order_texture.x)) * low_chroma,
+        smooth_motif,
         order_active && form.order_structure.x > 0.0,
     );
     let plate_scale = mix(2.0, 0.75, smooth_panel_mix);

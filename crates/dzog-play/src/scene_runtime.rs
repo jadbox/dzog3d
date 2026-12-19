@@ -45,8 +45,27 @@ pub struct ObservedHandoff {
     pub playback: bool,
 }
 
+/// Measured observed envelope: the farthest certified view from the first
+/// view. A static capture has zero baseline and falls back to the near-view
+/// pocket; a multi-view capture keeps observed evidence across its measured
+/// view baseline before handing off to the inferred continuation.
+pub fn observed_view_radius(views: &[ObservedView]) -> f32 {
+    let Some(first) = views.first() else {
+        return 0.0;
+    };
+    views
+        .iter()
+        .map(|view| {
+            let dx = view.position[0] - first.position[0];
+            let dy = view.position[1] - first.position[1];
+            let dz = view.position[2] - first.position[2];
+            (dx * dx + dy * dy + dz * dz).sqrt()
+        })
+        .fold(0.0f32, f32::max)
+}
+
 /// One handoff law: observed evidence is withheld once the camera leaves the
-/// certified near-view pocket, unless the run is explicit observed playback or
+/// certified observed envelope, unless the run is explicit observed playback or
 /// the flat-depth capture has no 3-D continuation. `transition` stays zero:
 /// double exposure is forbidden, the depth carrier is the continuous handoff.
 pub fn observed_handoff(
@@ -55,10 +74,12 @@ pub fn observed_handoff(
     observed_playback: bool,
     inferred_start: bool,
     flat_depth: bool,
+    observed_envelope_m: f32,
 ) -> ObservedHandoff {
+    let envelope = observed_envelope_m.max(OBSERVED_HANDOFF_END_M);
     let hidden = !observed_playback
         && observed_inferred_world
-        && (moved_distance >= OBSERVED_HANDOFF_END_M
+        && (moved_distance >= envelope
             || inferred_start
             || (flat_depth && moved_distance > 0.001));
     ObservedHandoff {
@@ -1330,6 +1351,10 @@ pub fn build_support_with_config(
     support.expand_to(scene.room_min[0], scene.room_max[0], scene.room_min[2], scene.room_max[2]);
     support.fill_floor(floor.0, &envelope, 5.0);
     support.restrict_to_path(&envelope, 5.0);
+    // Preserve the measured observed support before the synthetic scene floor
+    // rectangle is added; the Holon merge grants observed authority only where
+    // this measured field has walkable ground/headroom.
+    let measured_observed = support.clone();
     if walk.no_scene_support != Some(true) {
         support.add_floor_rect(
             scene.room_min[0],
@@ -1379,7 +1404,13 @@ pub fn build_support_with_config(
         }
     }
     if let Some(pack) = scene.options.holon_pack.as_deref()
-        && crate::play::apply_holon_support(pack, &mut support, floor.0).is_ok()
+        && crate::play::apply_holon_support_with_observed(
+            pack,
+            &mut support,
+            floor.0,
+            &measured_observed,
+        )
+        .is_ok()
     {
         eprintln!(
             "support: holon pack {} regions, {} x {} cells",
@@ -3043,17 +3074,50 @@ pub(crate) mod tests {
 
     #[test]
     fn observed_handoff_boundary_is_shared_binary_and_no_double_exposure() {
-        let start = observed_handoff(0.0, true, false, false, false);
+        let start = observed_handoff(0.0, true, false, false, false, 0.5);
         assert!(!start.hidden);
         assert_eq!(start.transition, 0.0);
-        assert!(!observed_handoff(0.49, true, false, false, false).hidden);
-        assert!(observed_handoff(0.50, true, false, false, false).hidden);
-        let playback = observed_handoff(10.0, true, true, false, false);
+        assert!(!observed_handoff(0.49, true, false, false, false, 0.5).hidden);
+        assert!(observed_handoff(0.50, true, false, false, false, 0.5).hidden);
+        // A measured multi-view envelope holds observed evidence across its
+        // baseline (clamped to at least the near-view pocket).
+        assert!(!observed_handoff(2.0, true, false, false, false, 2.07).hidden);
+        assert!(observed_handoff(2.07, true, false, false, false, 2.07).hidden);
+        let playback = observed_handoff(10.0, true, true, false, false, 0.5);
         assert!(!playback.hidden);
         assert!(playback.playback);
-        assert!(observed_handoff(0.0, true, false, true, false).hidden);
-        assert!(observed_handoff(0.01, true, false, false, true).hidden);
-        assert_eq!(observed_handoff(0.01, true, false, false, true).transition, 0.0);
+        assert!(observed_handoff(0.0, true, false, true, false, 0.5).hidden);
+        assert!(observed_handoff(0.01, true, false, false, true, 0.5).hidden);
+        assert_eq!(observed_handoff(0.01, true, false, false, true, 0.5).transition, 0.0);
+    }
+
+    #[test]
+    fn observed_view_radius_measures_farthest_certified_view() {
+        let view = |name: &str, position: [f32; 3]| ObservedView {
+            name: name.into(),
+            position,
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 60.0,
+            roll: 0.0,
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
+        };
+        assert_eq!(observed_view_radius(&[]), 0.0);
+        assert_eq!(observed_view_radius(&[view("a", [1.0, 2.0, 3.0])]), 0.0);
+        let views = [
+            view("a", [0.0, 0.0, 0.0]),
+            view("b", [3.0, 0.0, 4.0]),
+            view("c", [1.0, 0.0, 0.0]),
+        ];
+        assert!((observed_view_radius(&views) - 5.0).abs() < 1.0e-5);
     }
 
 }
