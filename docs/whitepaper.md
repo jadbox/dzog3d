@@ -45,8 +45,13 @@ frozen negative controls; no scalar override:**
    frame cannot reconstruct its own source seed at the observed pose, it is
    not a projection of the seed.
 2. **I2 — Held-out projection and p-set conservation.** The observed seed is
-   built from the evidence fit split only; holdout cameras remain unseen
-   truth, never source pages/geometry/closure inputs. Hold out whole
+   built from one whole-video scan field plus the evidence fit split only;
+   holdout cameras remain unseen truth, never source pages/geometry/closure
+   inputs. A short pose/depth track supplies observer support but never
+   collapses whole-video structural places; observed pages/geometry attach to
+   the matching structural place. Recorded and free-roam showcase clips start
+   at the observed seed pose and hand off by distance, never at an inferred
+   legacy start. Hold out whole
    chronological blocks/regions; project/predict them from the learned seed
    and compare paired pixels and region p-sets: geometry/contact area,
    normals, apertures/sky, luma/chroma/spectral bands, measured order/palette/
