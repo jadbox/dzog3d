@@ -497,9 +497,17 @@ def evaluate_i1_i2(
         pending = {"status": "pending_pose_alignment", "pass": False, "detail": "pose map has no pairs"}
         return pending, pending
     heldout = set(int(i) for i in manifest.get("heldout_frames") or [])
-    held_pairs = [
-        p for p in pairs if p.get("heldout") or p["source_frame"] in heldout
-    ]
+    # A pose map that carries explicit per-pair heldout flags is authoritative;
+    # manifest frame numbers are the scan index, not the pair ordinal. Falling
+    # back to the manifest set would relabel fit pairs whose ordinal collides
+    # with a heldout scan index (seen on short-video Doom manifest).
+    explicit_heldout = bool(pairs) and all("heldout" in p for p in pairs)
+    if explicit_heldout:
+        held_pairs = [p for p in pairs if bool(p.get("heldout"))]
+    else:
+        held_pairs = [
+            p for p in pairs if p.get("heldout") or p["source_frame"] in heldout
+        ]
     if len(held_pairs) < 1:
         held_pairs = pairs[-max(1, len(pairs) // 4):]
     held_rows, held_summary = score_pairs_i1(held_pairs)
