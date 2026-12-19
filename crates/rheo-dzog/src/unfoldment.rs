@@ -11228,6 +11228,250 @@ fn inferred_surface_closure_for_unobserved_nodes(
     )
 }
 
+/// Exact plane-intersection shell for one `RegionComplexNode` (X6.2):
+/// for each inward room face (`-u/+u/-v/+v/floor[/ceiling]`), pick the best
+/// fitted `PlaneFit` whose centroid falls inside the node and clip that plane
+/// against the four perpendicular node boundaries (P_i ∧ P_j) into one large
+/// watertight `Observed` + `SeedContact` quad instead of fragmented voxel
+/// patches.
+pub fn observed_node_shell_quads(
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    node: &RegionComplexNode,
+    planes: &[crate::plane_fit::PlaneFit],
+    sample_materials: &[u16],
+) -> Vec<ArchQuad> {
+    use std::collections::BTreeMap;
+    let n_u = closure_n_u(frame);
+    let n_v = closure_n_v(frame);
+    let neg_u = closure_scale(n_u, -1.0);
+    let neg_v = closure_scale(n_v, -1.0);
+    let pad = 0.50f32;
+    let (u0, u1, v0, v1, y0, y1) = (
+        node.u0, node.u1, node.v0, node.v1, node.floor_y, node.ceil_y,
+    );
+    let center_room = closure_wp(frame, node.u_center, node.v_mid, 0.5 * (y0 + y1));
+    // (inward_dir, role, free_axis: 0=u, 1=v, 2=y, lo, hi, tangent_a_min, tangent_a_max, tangent_b_min, tangent_b_max)
+    let mut faces: Vec<([f32; 3], u32, usize)> = vec![
+        (n_u, 10, 0),
+        (neg_u, 10, 0),
+        (n_v, 10, 1),
+        (neg_v, 10, 1),
+        ([0.0, 1.0, 0.0], 1, 2),
+    ];
+    if node.has_ceiling {
+        faces.push(([0.0, -1.0, 0.0], 3, 2));
+    }
+    let dot3 = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let mut out = Vec::new();
+    for (want_inward, role, free_axis) in faces {
+        let best = planes
+            .iter()
+            .filter_map(|plane| {
+                let cu = dot3(plane.centroid, n_u);
+                let cv = dot3(plane.centroid, n_v);
+                let cy = plane.centroid[1];
+                if cu < u0 - pad
+                    || cu > u1 + pad
+                    || cv < v0 - pad
+                    || cv > v1 + pad
+                    || cy < y0 - pad
+                    || cy > y1 + pad
+                {
+                    return None;
+                }
+                let mut n = plane.normal;
+                let mut d = plane.offset;
+                let to_center = [
+                    center_room[0] - plane.centroid[0],
+                    center_room[1] - plane.centroid[1],
+                    center_room[2] - plane.centroid[2],
+                ];
+                if dot3(n, to_center) < 0.0 {
+                    n = [-n[0], -n[1], -n[2]];
+                    d = -d;
+                }
+                let align = dot3(n, want_inward);
+                (align >= 0.70).then_some((plane, n, d, align * plane.inliers.len() as f32))
+            })
+            .max_by(|a, b| a.3.total_cmp(&b.3));
+        let Some((plane, normal, offset, _score)) = best else {
+            continue;
+        };
+        let solve_corner = |u_val: f32, v_val: f32, y_val: f32| -> [f32; 3] {
+            match free_axis {
+                0 => {
+                    let base = wp(0.0, v_val, y_val);
+                    let denom = dot3(normal, n_u);
+                    let u_hit = if denom.abs() > 1.0e-3 {
+                        (-(dot3(normal, base) + offset) / denom).clamp(u0 - pad, u1 + pad)
+                    } else if dot3(want_inward, n_u) > 0.0 {
+                        u0
+                    } else {
+                        u1
+                    };
+                    wp(u_hit, v_val, y_val)
+                }
+                1 => {
+                    let base = wp(u_val, 0.0, y_val);
+                    let denom = dot3(normal, n_v);
+                    let v_hit = if denom.abs() > 1.0e-3 {
+                        (-(dot3(normal, base) + offset) / denom).clamp(v0 - pad, v1 + pad)
+                    } else if dot3(want_inward, n_v) > 0.0 {
+                        v0
+                    } else {
+                        v1
+                    };
+                    wp(u_val, v_hit, y_val)
+                }
+                _ => {
+                    let base = wp(u_val, v_val, 0.0);
+                    let denom = normal[1];
+                    let y_hit = if denom.abs() > 1.0e-3 {
+                        (-(dot3(normal, base) + offset) / denom).clamp(y0 - pad, y1 + pad)
+                    } else if want_inward[1] > 0.0 {
+                        y0
+                    } else {
+                        y1
+                    };
+                    wp(u_val, v_val, y_hit)
+                }
+            }
+        };
+        let raw_corners = match free_axis {
+            0 => [
+                solve_corner(0.0, v0, y0),
+                solve_corner(0.0, v1, y0),
+                solve_corner(0.0, v1, y1),
+                solve_corner(0.0, v0, y1),
+            ],
+            1 => [
+                solve_corner(u0, 0.0, y0),
+                solve_corner(u1, 0.0, y0),
+                solve_corner(u1, 0.0, y1),
+                solve_corner(u0, 0.0, y1),
+            ],
+            _ => [
+                solve_corner(u0, v0, 0.0),
+                solve_corner(u1, v0, 0.0),
+                solve_corner(u1, v1, 0.0),
+                solve_corner(u0, v1, 0.0),
+            ],
+        };
+        let corners = oriented_quad(raw_corners, normal);
+        let mut counts: BTreeMap<u16, usize> = BTreeMap::new();
+        for &si in &plane.inliers {
+            if let Some(&mat) = sample_materials.get(si) {
+                *counts.entry(mat).or_default() += 1;
+            }
+        }
+        let material = counts
+            .into_iter()
+            .max_by(|a, b| a.1.cmp(&b.1).then_with(|| b.0.cmp(&a.0)))
+            .map(|(m, _)| m)
+            .unwrap_or(node.wall);
+        let mat_rec = seed
+            .materials
+            .get(material as usize)
+            .copied()
+            .unwrap_or(crate::implicate::SeedMaterial {
+                albedo: [0.5, 0.5, 0.5],
+                roughness: 0.75,
+                form: 0,
+                weight: 1.0,
+            });
+        let provenance = ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
+        let surface = arch_surface_form(
+            material,
+            role,
+            mat_rec.form,
+            None,
+            mat_rec.albedo,
+            mat_rec.roughness,
+            0.0,
+            0.0,
+            0.0,
+            provenance,
+        );
+        out.push(ArchQuad {
+            corners,
+            normal,
+            color: surface.albedo,
+            emission: surface.emission,
+            role,
+            material,
+            roughness: surface.roughness,
+            metallic: surface.metallic,
+            form_scale: surface.form_scale,
+            form: surface.form,
+            provenance: surface.provenance,
+        });
+    }
+    out
+}
+
+/// Extract watertight plane-intersection observed shell quads across a seed's
+/// `RegionComplexPlan` using `plane_fit::fit_planes` over fine observed atoms.
+/// Returns `(quads, observed_flags)` aligned with `plan.nodes`.
+pub fn observed_shell_quads_for_world(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Result<(Vec<ArchQuad>, Vec<bool>), String> {
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let Some(plan) = region_complex_plan_for_frame(seed, &frame) else {
+        return Ok((Vec::new(), Vec::new()));
+    };
+    let mut samples = Vec::new();
+    let mut sample_materials = Vec::new();
+    for atom in &seed.atoms {
+        if atom.provenance != Origin::Observed
+            || atom.scale != 0
+            || atom.observations == 0
+            || observed_atom_is_open(atom)
+            || atom.position.iter().any(|v| !v.is_finite())
+        {
+            continue;
+        }
+        samples.push(crate::plane_fit::PlaneSample {
+            xyz: atom.position,
+            normal: Some(atom.plane.normal),
+            sigma: atom.residual.max(0.0),
+        });
+        sample_materials.push(atom.material);
+    }
+    if samples.len() < OBSERVED_SURFACE_MIN_INLIERS {
+        return Ok((Vec::new(), vec![false; plan.nodes.len()]));
+    }
+    let scale = seed.support_cell.max(1.0e-4);
+    let noise = seed.stats().plane_rms_median.max(0.0);
+    let plane_tol = (scale * 0.05).max(noise * 1.5);
+    let fit_opts = crate::plane_fit::PlaneFitOptions {
+        inlier_tol_m: plane_tol,
+        sigma_scale: 2.5,
+        min_inliers: OBSERVED_SURFACE_MIN_INLIERS,
+        max_planes: OBSERVED_SURFACE_MAX_PLANES,
+        trials: OBSERVED_SURFACE_RANSAC_TRIALS,
+        seed: OBSERVED_SURFACE_RANSAC_SEED,
+    };
+    let planes = crate::plane_fit::fit_planes(&samples, &fit_opts)?;
+    let mut quads = Vec::new();
+    let mut owned = Vec::with_capacity(plan.nodes.len());
+    for node in &plan.nodes {
+        let node_quads = observed_node_shell_quads(seed, &frame, node, &planes, &sample_materials);
+        let min_faces = if node.has_ceiling { 4 } else { 3 };
+        if node_quads.len() >= min_faces {
+            owned.push(true);
+            quads.extend(node_quads);
+        } else {
+            owned.push(false);
+        }
+    }
+    Ok((quads, owned))
+}
+
 /// A region node is observed-owned when measured observed contact area inside
 /// its shell reaches `OBSERVED_NODE_MIN_SHELL_FRACTION` of the shell area.
 fn observed_node_ownership<'a>(
@@ -19788,6 +20032,123 @@ mod tests {
                 let overlap = (0..3).all(|axis| qlo[axis] < phi[axis] - 1.0e-4 && qhi[axis] > plo[axis] + 1.0e-4);
                 assert!(!overlap, "feature panel {qlo:?}..{qhi:?} intersects pilaster {plo:?}..{phi:?}");
             }
+        }
+    }
+
+    #[test]
+    fn observed_node_shell_clips_six_watertight_inward_quads() {
+        let bounds = SeedBounds {
+            min: [-2.0, 0.0, 0.0],
+            max: [2.0, 3.0, 4.0],
+        };
+        let mut seed = ImplicateSeed::new(0.25, bounds, 1, [0u8; 32]).expect("seed");
+        seed.materials.push(crate::implicate::SeedMaterial {
+            albedo: [0.4, 0.45, 0.35],
+            roughness: 0.7,
+            form: 0,
+            weight: 1.0,
+        });
+        seed.rooms.push(crate::implicate::SeedRoom {
+            wall: 0,
+            accent: 0,
+            floor: 0,
+            ceiling: 0,
+            weight: 1.0,
+            width_scale: 1.0,
+            depth_scale: 1.0,
+            height_scale: 1.0,
+            opening_share: 0.2,
+            neighbors: [u16::MAX; 4],
+        });
+        for pos in [[-2.0f32, 0.0, 0.0], [2.0, 3.0, 4.0]] {
+            seed.atoms.push(crate::implicate::SeedAtom {
+                position: pos,
+                plane: crate::implicate::SeedPlane {
+                    normal: [0.0, 1.0, 0.0],
+                    offset: -pos[1],
+                    aperture: 0.0,
+                    transmission: 0.0,
+                },
+                scale: 0,
+                material: 0,
+                distinction: [1.0, 0.0, 0.0, 0.0],
+                heat: crate::implicate::SeedHeat::default(),
+                observations: 2,
+                residual: 0.01,
+                provenance: Origin::Observed,
+            });
+        }
+        let options = UnfoldOptions::default();
+        let frame = derive_seed_frame(&seed, options, bounds.min, bounds.max);
+        let plan = region_complex_plan_for_frame(&seed, &frame).expect("plan");
+        let node = &plan.nodes[0];
+        let n_u = closure_n_u(&frame);
+        let n_v = closure_n_v(&frame);
+        let neg_u = closure_scale(n_u, -1.0);
+        let neg_v = closure_scale(n_v, -1.0);
+        let mk = |n: [f32; 3], c: [f32; 3]| crate::plane_fit::PlaneFit {
+            normal: n,
+            offset: -(n[0] * c[0] + n[1] * c[1] + n[2] * c[2]),
+            centroid: c,
+            inliers: (0..24).collect(),
+            rms_m: 0.01,
+            span_m: 3.0,
+            normal_sigma_rad: 0.01,
+            offset_sigma_m: 0.01,
+            confidence: 0.9,
+            provenance: Origin::Observed,
+        };
+        let (u0, u1, v0, v1, y0, y1) = (
+            node.u0, node.u1, node.v0, node.v1, node.floor_y, node.ceil_y,
+        );
+        let ym = 0.5 * (y0 + y1);
+        let mut planes = vec![
+            mk(n_u, closure_wp(&frame, u0, node.v_mid, ym)),
+            mk(neg_u, closure_wp(&frame, u1, node.v_mid, ym)),
+            mk(n_v, closure_wp(&frame, node.u_center, v0, ym)),
+            mk(neg_v, closure_wp(&frame, node.u_center, v1, ym)),
+            mk([0.0, 1.0, 0.0], closure_wp(&frame, node.u_center, node.v_mid, y0)),
+        ];
+        if node.has_ceiling {
+            planes.push(mk(
+                [0.0, -1.0, 0.0],
+                closure_wp(&frame, node.u_center, node.v_mid, y1),
+            ));
+        }
+        let expected_faces = planes.len();
+        let sample_materials = vec![0u16; 24];
+        let quads = observed_node_shell_quads(&seed, &frame, node, &planes, &sample_materials);
+        assert_eq!(quads.len(), expected_faces, "room must emit one watertight quad per face");
+        let center = closure_wp(&frame, node.u_center, node.v_mid, ym);
+        for q in &quads {
+            assert_eq!(q.provenance.origin, Origin::Observed);
+            assert_eq!(q.provenance.producer, ProducerRelation::SeedContact);
+            let qc = [
+                q.corners.iter().map(|c| c[0]).sum::<f32>() * 0.25,
+                q.corners.iter().map(|c| c[1]).sum::<f32>() * 0.25,
+                q.corners.iter().map(|c| c[2]).sum::<f32>() * 0.25,
+            ];
+            let inward = (center[0] - qc[0]) * q.normal[0]
+                + (center[1] - qc[1]) * q.normal[1]
+                + (center[2] - qc[2]) * q.normal[2];
+            assert!(inward > 0.5, "quad normal must point inward: {inward}");
+            let e1 = [
+                q.corners[1][0] - q.corners[0][0],
+                q.corners[1][1] - q.corners[0][1],
+                q.corners[1][2] - q.corners[0][2],
+            ];
+            let e2 = [
+                q.corners[3][0] - q.corners[0][0],
+                q.corners[3][1] - q.corners[0][1],
+                q.corners[3][2] - q.corners[0][2],
+            ];
+            let cr = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let area = (cr[0] * cr[0] + cr[1] * cr[1] + cr[2] * cr[2]).sqrt();
+            assert!(area >= 1.0, "expected full-face watertight quad, got {area}");
         }
     }
 
