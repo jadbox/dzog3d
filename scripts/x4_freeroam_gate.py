@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parent.parent
 PLAY = ROOT / "target/fast/dzog-play"
 BUNDLE = Path(
     os.environ.get(
-        "X4_BUNDLE", "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl"
+        "X4_BUNDLE", "/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl"
     )
 )
 OBS_START = Path(

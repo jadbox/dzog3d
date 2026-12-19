@@ -38,6 +38,7 @@ STANDARD_GATES = [
     "x3_stream_gate.py",
     "x4_freeroam_gate.py",
     "x5_biome_place_gate.py",
+    "x6_identity_multigame_audit.py",
 ]
 
 

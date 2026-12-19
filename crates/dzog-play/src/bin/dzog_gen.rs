@@ -149,7 +149,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
                 .to_vec()
         };
         let mut world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
-        let changed = world.smooth_place_chronology(radius);
+        let changed = world.smooth_place_chronology_anchored(radius);
         let dropped = world.reconcile_feature_chronology();
         world.validate()?;
         std::fs::write(out, world.encode()?).map_err(|e| format!("{out}: {e}"))?;

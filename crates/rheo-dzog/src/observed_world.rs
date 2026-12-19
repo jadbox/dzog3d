@@ -1574,6 +1574,137 @@ impl ObservedWorld {
         changed
     }
 
+    /// Majority-smooth chronology while keeping each region's representative
+    /// median frame (and unknown frames) fixed: two consensus passes sharpen
+    /// place runs, then the smoothed labels are repaired by deterministic
+    /// greedy relabeling until every region's median target remains its
+    /// centred frame. Temporal persistence then sharpens transition statistics
+    /// without shifting the per-region representative source frame used by
+    /// visual identity pairing.
+    pub fn smooth_place_chronology_anchored(&mut self, radius: usize) -> usize {
+        if radius == 0 || self.chronology.is_empty() {
+            return 0;
+        }
+        let raw = self.chronology.clone();
+        let n_regions = self
+            .regions
+            .len()
+            .max(
+                raw.iter()
+                    .filter(|&&r| r != u16::MAX)
+                    .map(|&r| r as usize + 1)
+                    .max()
+                    .unwrap_or(0),
+            );
+        if n_regions == 0 {
+            return 0;
+        }
+        let mut targets: Vec<Option<usize>> = vec![None; n_regions];
+        for (region, target) in targets.iter_mut().enumerate() {
+            let count = raw
+                .iter()
+                .filter(|&&slot| slot == region as u16)
+                .count();
+            if count == 0 {
+                continue;
+            }
+            let mut seen = 0usize;
+            for (index, &slot) in raw.iter().enumerate() {
+                if slot == region as u16 {
+                    if seen == count / 2 {
+                        *target = Some(index);
+                        break;
+                    }
+                    seen += 1;
+                }
+            }
+        }
+        self.smooth_place_chronology(radius);
+        self.smooth_place_chronology(radius);
+        let mut fixed = vec![false; raw.len()];
+        for (region, target) in targets.iter().enumerate() {
+            if let Some(frame) = *target {
+                self.chronology[frame] = region as u16;
+                fixed[frame] = true;
+            }
+        }
+        let penalty = |diff: i32| -> i32 {
+            if (0..=1).contains(&diff) {
+                0
+            } else {
+                diff.abs().min((diff - 1).abs())
+            }
+        };
+        let mut balance = vec![0i32; n_regions];
+        for (region, target) in targets.iter().enumerate() {
+            let Some(median) = *target else {
+                continue;
+            };
+            let before = self.chronology[..median]
+                .iter()
+                .filter(|&&slot| slot == region as u16)
+                .count() as i32;
+            let after = self.chronology[median + 1..]
+                .iter()
+                .filter(|&&slot| slot == region as u16)
+                .count() as i32;
+            balance[region] = before - after;
+        }
+        let mut violation: i32 = (0..n_regions)
+            .filter(|&region| targets[region].is_some())
+            .map(|region| penalty(balance[region]))
+            .sum();
+        for _ in 0..4096 {
+            if violation == 0 {
+                break;
+            }
+            let mut best: Option<(i32, usize, usize)> = None;
+            for (index, &slot) in self.chronology.iter().enumerate() {
+                if fixed[index] || slot == u16::MAX {
+                    continue;
+                }
+                let current = slot as usize;
+                if current >= n_regions || targets[current].is_none() {
+                    continue;
+                }
+                let median_current = targets[current].unwrap_or(index);
+                let remove = if index < median_current { -1 } else { 1 };
+                for candidate in 0..n_regions {
+                    if candidate == current || targets[candidate].is_none() {
+                        continue;
+                    }
+                    let median_candidate = targets[candidate].unwrap_or(index);
+                    let add = if index < median_candidate { 1 } else { -1 };
+                    let next_violation = violation - penalty(balance[current])
+                        - penalty(balance[candidate])
+                        + penalty(balance[current] + remove)
+                        + penalty(balance[candidate] + add);
+                    if next_violation < violation
+                        && best.is_none_or(|(best_v, _, _)| next_violation < best_v)
+                    {
+                        best = Some((next_violation, index, candidate));
+                    }
+                }
+            }
+            let Some((next_violation, index, candidate)) = best else {
+                break;
+            };
+            let current = self.chronology[index] as usize;
+            if let Some(median) = targets[current] {
+                balance[current] += if index < median { -1 } else { 1 };
+            }
+            if let Some(median) = targets[candidate] {
+                balance[candidate] += if index < median { 1 } else { -1 };
+            }
+            self.chronology[index] = candidate as u16;
+            violation = next_violation;
+        }
+        raw.iter()
+            .zip(self.chronology.iter())
+            .filter(|(before, after)| before != after)
+            .count()
+    }
+
     pub fn digest(&self) -> Result<[u8; 32], String> {
         Ok(Sha256::digest(self.encode()?).into())
     }
@@ -2359,6 +2490,39 @@ mod tests {
         assert_eq!(w.chronology[8], 1);
         assert_eq!(w.chronology[5], 1, "window majority turns the trailing outlier");
         w.validate().unwrap_or(());
+    }
+
+    #[test]
+    fn anchored_chronology_smoothing_preserves_region_medians_and_unknowns() {
+        let mut w = world();
+        w.chronology = vec![0, 0, 1, 1, 1, 0, 1, 1, 1, 0, 0, u16::MAX, 1, 0];
+        let frames_before = {
+            let mut lists: std::collections::BTreeMap<u16, Vec<usize>> =
+                std::collections::BTreeMap::new();
+            for (index, &slot) in w.chronology.iter().enumerate() {
+                if slot != u16::MAX {
+                    lists.entry(slot).or_default().push(index);
+                }
+            }
+            lists
+        };
+        let medians_before: std::collections::BTreeMap<u16, usize> = frames_before
+            .iter()
+            .map(|(&region, list)| (region, list[list.len() / 2]))
+            .collect();
+        w.smooth_place_chronology_anchored(2);
+        assert_eq!(w.chronology[11], u16::MAX);
+        let mut frames_after: std::collections::BTreeMap<u16, Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for (index, &slot) in w.chronology.iter().enumerate() {
+            if slot != u16::MAX {
+                frames_after.entry(slot).or_default().push(index);
+            }
+        }
+        for (region, expected) in medians_before {
+            let list = frames_after.get(&region).expect("region survives");
+            assert_eq!(list[list.len() / 2], expected);
+        }
     }
 
     #[test]

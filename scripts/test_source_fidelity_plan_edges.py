@@ -229,7 +229,7 @@ def test_level_sky_match_compares_same_weighted_semantics():
 
 
 def test_default_q2_clip_tracks_fixed_world_clip():
-    assert S.default_q2_clip().name == "1363_x6_q2_contact_order_6s.mp4"
+    assert S.default_q2_clip().name == "1391_q2_x67e_identity_6s.mp4"
 
 
 if __name__ == "__main__":

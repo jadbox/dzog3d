@@ -1328,10 +1328,16 @@ seed-control margins stay green (`+0.0242/+0.0427/+0.0440/+0.0926`). The
 world chronology carries a gap-safe temporal persistence filter
 (`ObservedWorld::smooth_place_chronology`, `dzog-gen world smooth`, radius 3):
 within each uninterrupted valid segment a frame takes its ±3 majority place
-label, ties keep the current label and refused frames stay unknown; on the
-retained Q2 world 54 of 300 labels refine, chronology skill rises
-`0.0419 -> 0.2257`, and source-frame-balanced detection density rises
-`0.706 -> 0.766`. **Observed feature refresh and contact wire
+label, ties keep the current label and refused frames stay unknown. The `world
+smooth` path applies its median-anchored form
+(`smooth_place_chronology_anchored`): two consensus majority passes sharpen
+place runs, then a deterministic quantile-balanced repair keeps each region's
+representative median frame and every refused frame fixed, so temporal
+persistence sharpens transition statistics without moving the source frame
+that anchors visual-identity pairing. On the promoted Q2/Wolf worlds this
+raises chronology skill to `0.401/0.469` while keeping palette `.581/.638`,
+motif `.459/.479`, organic `.734/.763` and landmark coverage unchanged;
+source-fidelity controls beat their worst negative control by `.0227/.0343`. **Observed feature refresh and contact wire
 canonicalisation.** A persistent world keeps its measured places, supporting
 materials, extents and contacts while re-extracting feature p-sets on its
 final chronology (`observed_level::refresh_observed_world_features`;
@@ -1509,12 +1515,26 @@ parity and landmark/high-chroma coverage; its frozen controls (frame-shuffled,
 single-region, generic closure, rectangular-grid-only, other-game renders) run
 through the same scorer and must lose by the frozen margin. Advisory Rheo/
 human recognizability is recorded separately and cannot set pass; scalar
-source-fidelity score alone cannot pass. Fresh final probes pass all 27
+source-fidelity score alone cannot pass. Fresh canonical artifacts pass all 27
 identity checks (Q2 palette `.581`, motif `.459`, organic `.734`, landmark
 `.735`; Wolf palette `.638`, motif `.479`, organic `.763`, landmark `.519`)
-with all five controls failing by margin, while source-fidelity probe
-controls/held-out still bind old canonical bundles, so re-promotion (X6.7e)
-remains pending refresh of canonical artifacts/reports.
+with all five controls failing by margin; the promoted Q2/Wolf canonical
+bundles and clips (`out/1391`, `out/1392`) bind fresh source-fidelity and
+held-out passes (controls margins `.0227/.0343`, held-out gaps
+`.1793/.5425`), observed-start binds the promoted Q2 bundle, and x5 passes
+7/7 on the promoted clips. Q2 scalar source fidelity is `.7989` (down from
+the pre-identity `.8551` tradeoff), so cross-domain `.85` recovery remains
+open under X6.6. A multi-game critical audit
+(`scripts/x6_identity_multigame_audit.py`) measures the scorer across four
+independent source videos (Q2, Wolf3D, Doom II, Raptor 2D): region-matched
+composites `.598/.597/.541/.436` beat the worst cross-game source by
+`.205/.184/.112/.164`, Doom II (`palette .555 < .58`) and Raptor
+(`palette .291`) are correctly rejected, but per-axis separability is
+uneven: palette is strong (`.31/.33` Q2/Wolf margins), organic weak
+(`.056/.037`), motif thin (`.009/.030`, Doom II `-.086`), and raw chroma
+reverses (Wolf `-.012`, Raptor `-.125`). The composite plus cross-game
+controls carry the evidence; per-axis floors are sanity checks, not
+independent identity certificates.
 Inferred closure role-8 luminaires take
 the node's most chromatic measured support p-set chromaticity while keeping
 the seed lamp luma (`measured_lamp_color`), so direct light hue varies per
@@ -1535,13 +1555,16 @@ inside the 1–8 m/s sane room-traversal clamp. Rejected pacing probes: 6 m/s
 (`overall 0.8178`, density fell to `0.550`); lookahead clamp 2.0 at 6 m/s
 (`0.8131`); deepest-first and subtree-size route orderings (`0.7666` and
 `0.8057`/`0.8147` at 5 m/s).
-Flat planar captures (no metric depth planes; measured ceiling openness and
-room openness both high, masonry wall form) carry an ungauged horizontal atom
-cloud, so their masonry chambers use a wall-height-relative footprint scale
+Flat planar captures (every measured biome region on the horizontal
+`plane_family`, no metric-depth patches) carry an ungauged horizontal atom
+cloud, so their masonry chambers (measured ceiling openness and room openness
+both high, masonry wall form) use a wall-height-relative footprint scale
 (`PLANAR_MASONRY_FOOTPRINT_SCALE = 4.5`) while door/panel rooms keep measured
-tight extents; the showcase route pace multiplies by the same world-level
-footprint gauge so the same salience route is traversed in the source clip
-duration. Door-form chamber walls carry full-span full-height accent door
+tight extents; metric captures keep their depth-derived footprint even when an
+individual room falls inside those openness bounds, so mixed metric/planar
+worlds stay gauge-free and motor-negative controls remain load-bearing. The
+showcase route pace multiplies by the same world-level footprint gauge so the
+same salience route is traversed in the source clip duration. Door-form chamber walls carry full-span full-height accent door
 leaves, the observer frames the measured leaf off-center toward the approach
 flank while crossing the chamber center (keeping wall/corridor context beside
 the door), and door-form closure dressing is limited to measured feature

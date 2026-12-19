@@ -16,8 +16,8 @@ GEN = ROOT / "target/fast/dzog-gen"
 OUT = Path("/mnt/storage/opencode/truth_closure/x5_biome_place.json")
 TMP = Path("/tmp/opencode/x5_gate")
 WORLDS = [
-    ("q2_console", "/mnt/storage/opencode/world_build/q2_console/clip_6s.mp4"),
-    ("wolf3d_f6", "/mnt/storage/opencode/world_build/wolf3d_f6/clip_6s.mp4"),
+    ("q2_rtx", str(ROOT / "out" / "1391_q2_x67e_identity_6s.mp4")),
+    ("wolf3d", str(ROOT / "out" / "1392_wolf_x67e_identity_6s.mp4")),
     ("raptor_2d_f6", "/mnt/storage/opencode/world_build/raptor_2d_f6/clip_6s.mp4"),
 ]
 FILM_CANDIDATES = [
@@ -68,7 +68,7 @@ def main() -> int:
     check(
         "single unified observer stream when pose/depth evidence exists",
         "unified observer pass" in gen_source
-        and "observe_world_with_observer(&frames, &masks, &views)" in gen_source,
+        and "observe_world_with_observer_config(\n            &frames,\n            &masks,\n            &views," in gen_source,
         "dzog-gen evidence-frame observer pass",
     )
 

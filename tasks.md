@@ -948,6 +948,36 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `dzog-play` lib 180; renderer surface_form 20; `x6_visual_identity_gate`
     27/27 pass; source-fidelity render checks pass except probe controls and
     old-bound held-out.
+    *Promotion 2026-12-19:* `world smooth` now uses median-anchored two-pass
+    consensus smoothing (`smooth_place_chronology_anchored`) preserving each
+    region's representative median frame and unknowns. Rebuilt Q2/Wolf probes
+    (`q2_x67e_smooth2`, `wolf_x67e_smooth2`): Q2 overall `.7989` (level
+    `.8672`, surface `.7942`, objects `.7246`; chronology skill `.4013`),
+    Wolf overall `.8326` (level `.8509`, surface `.8237`, objects `.8219`;
+    skill `.4694`); identity unchanged (27/27, palette `.581/.638`, motif
+    `.459/.479`, organic `.734/.763`); controls margins `.0227/.0343`.
+    Promoted canonical bundles `q2rtx_1280.lvl` SHA `a12773e8d4fd…`,
+    `wolf3d_1280.lvl` SHA `86d675c1de5e…`, clips
+    `out/1391_q2_x67e_identity_6s.mp4`, `out/1392_wolf_x67e_identity_6s.mp4`
+    (backup `truth_closure/backup_x6_canonical_before_x67e_promo`). Fresh
+    canonical source-fidelity **pass=True** (`/mnt/storage/opencode/
+    source_fidelity/source_fidelity.json`), held-out **pass=True** (gaps
+    `.1793/.5425/.7033`, seed margins `.0162/.0307/.0320/.0976`),
+    observed-start **pass=True** on new canonical Q2 (projection MAE `6.369`
+    vs closure `28.472`), x6 identity **27/27 pass=True**
+    (`truth_closure/x6_visual_identity.json`), x5 **7/7** on promoted clips.
+    Note X6 showcase scalar target `>= .85` regressed on Q2 (old canonical
+    `.8551` -> `.7989`); X6.6 cross-domain fidelity remains open.
+    Multi-game identity audit (`scripts/x6_identity_multigame_audit.py`,
+    report `truth_closure/x6_identity_multigame.json`) on Q2/Wolf3D/Doom II/
+    Raptor 2D: matched visual `.598/.597/.541/.436` vs worst cross-game source
+    `.393/.413/.428/.272` (margins `.205/.184/.112/.164`); Doom II/Raptor fail
+    palette floors (`.555/.291`). Critical axis result: palette separates
+    strongly (`.31/.33` Q2/Wolf margins), organic/motif weakly (`.056/.037`,
+    `.009/.030`), and raw chroma reverses on Wolf/Raptor (`-.012/-.125`);
+    composite/cross-game controls are the evidence, not per-axis floors.
+    X3/X4 fixtures still reference legacy `q2_console`/window limits; rebinding
+    or extending them for the new Q2 canonical remains open under X6.6.
   - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan
     Workstream 0).** Render measured viewport HUD/crosshair/status bars and
     the held weapon/pistol as camera-local observer substructures with their

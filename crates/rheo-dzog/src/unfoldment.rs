@@ -8703,6 +8703,7 @@ impl RegionComplexPlan {
 
 #[derive(Clone, Debug)]
 struct RegionInput {
+    planar_capture: bool,
     materials: [u16; 4],
     extent: [f32; 3],
     aperture: f32,
@@ -8806,6 +8807,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
             .map(|material| material.form)
             .unwrap_or(0)
     };
+    let planar_capture = flat_planar_capture(seed);
     let biome = seed.biome.as_ref().filter(|biome| !biome.regions.is_empty());
     if let Some(biome) = biome {
         let mut inputs = Vec::with_capacity(biome.regions.len());
@@ -8841,6 +8843,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
                 }
             }
             inputs.push(RegionInput {
+                planar_capture,
                 materials: region.materials,
                 extent: region.extent,
                 aperture: region.aperture.clamp(0.0, 1.0),
@@ -8904,6 +8907,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
             };
             let open_fallback = if frame.has_ceiling { 0.0 } else { 1.0 };
             inputs.push(RegionInput {
+                planar_capture: false,
                 materials: [room.wall, room.accent, room.floor, room.ceiling],
                 extent: [room.width_scale, room.depth_scale, room.height_scale],
                 aperture: room.opening_share.clamp(0.0, 1.0),
@@ -8932,6 +8936,7 @@ fn plan_region_inputs(seed: &ImplicateSeed, frame: &SeedFrame) -> Vec<RegionInpu
     }
     let open_fallback = if frame.has_ceiling { 0.0 } else { 1.0 };
     vec![RegionInput {
+        planar_capture: false,
         materials: [frame.mat_wall_dark, frame.mat_wall_dark, frame.mat_floor, frame.mat_ceil],
         extent: [1.0, 1.0, 1.0],
         aperture: 0.12,
@@ -9204,12 +9209,34 @@ const PLAN_MIN_PORTAL_OVERLAP: f32 = 1.45;
 /// source chamber proportions. Door/panel rooms keep measured tight extents.
 pub const PLANAR_MASONRY_FOOTPRINT_SCALE: f32 = 4.5;
 
-/// World-level route pacing gauge matching the planar masonry footprint scale:
-/// flat planar masonry worlds scale their source-paced walk by the same gauge
-/// so the same salience route is traversed in the source clip duration.
-pub fn planar_flat_footprint_scale(seed: &ImplicateSeed) -> f32 {
+/// True when every measured biome region lies in the flat horizontal support
+/// plane (no metric-depth plane family), i.e. the capture has no 3-D footprint
+/// gauge of its own. Metric captures keep their measured depth footprint even
+/// when an individual planar-ish room matches the masonry openness bounds.
+fn flat_planar_capture(seed: &ImplicateSeed) -> bool {
     let Some(biome) = seed.biome.as_ref() else {
-        return 1.0;
+        return false;
+    };
+    let mut total = 0.0f32;
+    let mut planar = 0.0f32;
+    for region in &biome.regions {
+        let weight = region.weight.max(0.0);
+        total += weight;
+        if let Some(detail) = region.detail.as_ref()
+            && detail.plane_family[2].abs() > 0.95
+        {
+            planar += weight;
+        }
+    }
+    total > 0.0 && (planar - total).abs() <= total * 1.0e-4
+}
+
+fn planar_masonry_capture(seed: &ImplicateSeed) -> bool {
+    if !flat_planar_capture(seed) {
+        return false;
+    }
+    let Some(biome) = seed.biome.as_ref() else {
+        return false;
     };
     let mut total = 0.0f32;
     let mut matched = 0.0f32;
@@ -9223,7 +9250,14 @@ pub fn planar_flat_footprint_scale(seed: &ImplicateSeed) -> f32 {
             matched += weight;
         }
     }
-    if total > 0.0 && matched > 0.5 * total {
+    total > 0.0 && matched > 0.5 * total
+}
+
+/// World-level route pacing gauge matching the planar masonry footprint scale:
+/// flat planar masonry worlds scale their source-paced walk by the same gauge
+/// so the same salience route is traversed in the source clip duration.
+pub fn planar_flat_footprint_scale(seed: &ImplicateSeed) -> f32 {
+    if planar_masonry_capture(seed) {
         PLANAR_MASONRY_FOOTPRINT_SCALE
     } else {
         1.0
@@ -9258,12 +9292,15 @@ fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
     let plan_w = (area * aspect).sqrt().clamp(2.5, 11.6);
     let plan_l = (area / plan_w).clamp(2.8, 12.0);
     let plan_w = (area / plan_l).clamp(2.5, 11.6);
-    let flat_planar_scale =
-        if input.form == 0 && input.ceiling_openness > 0.85 && input.openness > 0.75 {
-            PLANAR_MASONRY_FOOTPRINT_SCALE
-        } else {
-            1.0
-        };
+    let flat_planar_scale = if input.planar_capture
+        && input.form == 0
+        && input.ceiling_openness > 0.85
+        && input.openness > 0.75
+    {
+        PLANAR_MASONRY_FOOTPRINT_SCALE
+    } else {
+        1.0
+    };
     (
         plan_w * flat_planar_scale,
         plan_l * flat_planar_scale,

@@ -33,8 +33,8 @@ import rheo_measure as M
 PLAY = ROOT / "target/fast/dzog-play"
 TOOL = ROOT / "target/fast/dzog-tool"
 SCHEMA = "rheo-observed-start-gate/1"
-DEFAULT_BUNDLE = Path("/mnt/storage/opencode/world_build/q2_console/unfolded.lvl")
-DEFAULT_OBSERVED_ONLY_BUNDLE = Path("/mnt/storage/opencode/truth_closure/controls/q2_console/observed_only.lvl")
+DEFAULT_BUNDLE = Path("/mnt/storage/opencode/q2_rtx/gen_1280c/q2rtx_1280.lvl")
+DEFAULT_OBSERVED_ONLY_BUNDLE = Path("/mnt/storage/opencode/truth_closure/controls/q2_x67e/observed_only.lvl")
 DEFAULT_OUT = Path("/mnt/storage/opencode/truth_closure/observed_start.json")
 DEFAULT_FRAME = "0001.jpg"
 DEFAULT_WIDTH, DEFAULT_HEIGHT = 1280, 720
