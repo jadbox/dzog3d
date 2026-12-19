@@ -8939,57 +8939,23 @@ fn side_preference(draft: &EdgeDraft, frame: &SeedFrame) -> [WallDir; 4] {
 
 const PLAN_MIN_PORTAL_OVERLAP: f32 = 1.45;
 
-/// Measured region shape `(width, depth, height)` normalized on the plane
-/// area and reconciled with the measured aspect when present.
-fn region_shape(input: &RegionInput) -> (f32, f32, f32) {
-    let width = if input.extent[0].is_finite() {
-        input.extent[0].max(1.0e-4)
-    } else {
-        1.0
-    };
-    let depth = if input.extent[1].is_finite() {
-        input.extent[1].max(1.0e-4)
-    } else {
-        1.0
-    };
-    let height = if input.extent[2].is_finite() {
-        input.extent[2].max(1.0e-4)
-    } else {
-        1.0
-    };
-    let aspect = if input.aspect.is_finite() && input.aspect > 0.0 {
-        input.aspect
-    } else {
-        width / depth
-    };
-    let planar = (width * depth).sqrt();
-    (
-        planar * aspect.sqrt(),
-        planar / aspect.sqrt(),
-        height,
-    )
+fn extent_t(scale: f32) -> f32 {
+    if !scale.is_finite() {
+        return 0.5;
+    }
+    ((scale.clamp(0.82, 1.18) - 0.82) / 0.36).clamp(0.0, 1.0)
 }
 
-/// Plan-wide proportional chamber dimensions: one shared scale preserves the
-/// measured extent/aspect/height distribution (CV and normalized W1), raised
-/// only enough for portal headroom and shared-boundary overlap.
-fn plan_region_dims(inputs: &[RegionInput], frame: &SeedFrame) -> Vec<(f32, f32, f32)> {
-    let shapes: Vec<(f32, f32, f32)> = inputs.iter().map(region_shape).collect();
-    let n = shapes.len().max(1) as f32;
-    let mean_h = shapes.iter().map(|s| s.2).sum::<f32>() / n;
+fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
+    let width_scale = extent_t(input.extent[0]);
+    let depth_scale = extent_t(input.extent[1]);
+    let height_scale = extent_t(input.extent[2]);
+    let half_width = (frame.half_w * (0.32 + 0.48 * width_scale)).clamp(1.25, 5.8);
+    let width = half_width * 2.0;
+    let length = (frame.pitch * 1.15 * (0.55 + 0.95 * depth_scale)).clamp(2.8, 12.0);
     let base_h = (frame.ceil_y - frame.floor_y).clamp(3.0, 3.8);
-    let mut scale = base_h / mean_h.max(1.0e-4);
-    let min_span = 2.0 * PLAN_MIN_PORTAL_OVERLAP;
-    for &(w, d, h) in &shapes {
-        scale = scale
-            .max(3.0 / h.max(1.0e-4))
-            .max(min_span / w.max(1.0e-4))
-            .max(min_span / d.max(1.0e-4));
-    }
-    shapes
-        .into_iter()
-        .map(|(w, d, h)| (w * scale, d * scale, h * scale))
-        .collect()
+    let height = (base_h * (0.80 + 0.55 * height_scale)).clamp(3.0, 6.0);
+    (width, length, height)
 }
 
 fn rect_overlaps(
@@ -9162,7 +9128,10 @@ pub fn region_complex_plan_for_frame(
     }
     let drafts = plan_edge_drafts(seed, &inputs);
     let adjacency = plan_adjacency(&inputs, &drafts);
-    let dims: Vec<(f32, f32, f32)> = plan_region_dims(&inputs, frame);
+    let dims: Vec<(f32, f32, f32)> = inputs
+        .iter()
+        .map(|input| region_dims(input, frame))
+        .collect();
     let wall_thickness = (frame.pitch * 0.065).clamp(0.34, 0.48);
     let mut placed: Vec<Option<PlacedRegion>> = vec![None; inputs.len()];
     let n = inputs.len();
@@ -18845,7 +18814,7 @@ mod tests {
     }
 
     #[test]
-    fn region_complex_dims_preserve_measured_shape_and_portal_kind_law() {
+    fn portal_kind_law_derives_width_from_aperture_without_fabricating_open() {
         let seed = topology_seed();
         let options = UnfoldOptions {
             observed_projection: false,
@@ -18855,35 +18824,9 @@ mod tests {
         let high = [8.0, 4.0, 8.0];
         let frame = derive_seed_frame(&seed, options, origin, high);
         let plan = region_complex_plan_for_frame(&seed, &frame).expect("plan");
-        let biome = seed.biome.as_ref().expect("biome");
-        for node in &plan.nodes {
-            let region = &biome.regions[node.region];
-            let detail = region.detail.expect("detail");
-            let aspect = detail.aspect;
-            assert!(
-                (node.width / node.length - aspect).abs() < 1.0e-3,
-                "chamber aspect {} != measured {}",
-                node.width / node.length,
-                aspect
-            );
-        }
-        // Heights share one global scale (no per-region clamp distortion).
-        let base = &biome.regions[plan.nodes[0].region];
-        let scale = plan.nodes[0].height / base.extent[2].max(1.0e-4);
-        for node in &plan.nodes {
-            let region = &biome.regions[node.region];
-            let expected = region.extent[2] * scale;
-            if node.ceiling_level.is_none() {
-                assert!(
-                    (node.height - expected).abs() < 1.0e-3,
-                    "height {} != proportional {}",
-                    node.height,
-                    expected
-                );
-            }
-        }
-        // Portal kind law derives opening width from measured aperture when
-        // the portal relation has no direct width.
+        // Portal kind law derives effective opening width from measured
+        // aperture when the relation has no direct width; only direct width
+        // can mark an open portal.
         let mut edge = plan.edges[0].clone();
         edge.portal.width_share = 0.0;
         edge.portal.measured = true;

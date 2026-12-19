@@ -1308,15 +1308,16 @@ banks and wall features drive banner/emblem dressing for every material form,
 because anchors, extents and materials come from the seed; with no such
 features no furniture or dressing is fabricated. One closure law serves every
 capture subspace.
-**Measured shape and portal law.** Chamber dimensions are one global scale
-over each region's measured extent/aspect/height shape (plane area and measured
-aspect reconciled), raised only enough to preserve portal headroom and shared
-boundary overlap, so chamber extent/aspect/height distributions preserve the
-source. Portal kind classification derives effective opening width from
-measured aperture via one shared `opening_width_share` law when no direct
-width exists (wide vs door); only direct measured width/height can mark an open
-portal, so derived kinds never fabricate full-height openings. `portal_build`
-uses the same width law for fallback geometry.
+**Portal width and kind law.** Portal kind classification derives effective
+opening width from measured aperture via one shared `opening_width_share` law
+when no direct width exists (wide vs door); only direct measured width/height
+can mark an open portal, so derived kinds never fabricate full-height openings
+and portal geometry stays control-compatible. `portal_build` uses the same
+width law for fallback geometry. A proportional one-scale chamber-dimension
+law over measured extents was probed and rejected: it improved extent W1 but
+moved cameras too close to surfaces (`hf 0.404 -> 0.196`) and collapsed the
+q2_console seed-control margins (`+0.0013/+0.0038/+0.0039`); chamber dimensions
+stay on the frame-derived extent law.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

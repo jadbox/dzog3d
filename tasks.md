@@ -1588,20 +1588,24 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `render_density_similarity 0.673->0.613` regressed. Not promoted;
     canonical Q2 artifacts unchanged (`0.7368`, heldout `0.1793`). Doom II
     spatial clip reviewed and recorded (`out/1376`, `out/1377`).
-  - Progress (2026-12-18, measured chamber shape + portal law):
-    `plan_region_dims` uses one global scale over measured extent/aspect/height
-    shapes (no per-region clamp distortion); `opening_width_share` derives
-    effective opening width from measured aperture when no direct width exists,
-    and `edge_portal_kind`/`portal_build` share it. Open-portal classification
-    requires direct measured width/height so derived kinds never fabricate
-    full-height openings; a probe with derived open gates failed seed-control
-    margins (`+0.0013/+0.0038/+0.0039`); direct-gated law restores control
-    margins (`+0.0314/+0.0339/+0.0340/+0.0952` on q2_console controls).
-    `node.extent` order fixed in toroidal splices. Test
-    `region_complex_dims_preserve_measured_shape_and_portal_kind_law`; full
-    `rheo-dzog` 567/567. Also fixed feature-material overflow fallback to
-    compare normalized reflectance albedo (`candidate_material.albedo`), and
-    feature raw chroma test `feature_materials_preserve_un_lifted_chroma_ratio`.
+  - Progress (2026-12-18, portal kind law + dimension probe rejected):
+    `opening_width_share` derives effective opening width from measured
+    aperture when no direct width exists, and `edge_portal_kind`/`portal_build`
+    share it. Open-portal classification requires direct measured width/height
+    so derived kinds never fabricate full-height openings; direct-gated law
+    keeps q2_console seed-control margins green
+    (`+0.0146/+0.0267/+0.0275/+0.0877`). Test
+    `portal_kind_law_derives_width_from_aperture_without_fabricating_open`
+    (`rheo-dzog` 567/567). A proportional one-scale chamber-dimension law was
+    probed and reverted: extent_match `0.6336 -> 1.0` and portal_non_cyclic
+    `0.6154 -> 0.6923`, but surface `0.7132 -> 0.6801` (`hf 0.404 -> 0.195`),
+    objects `0.7361 -> 0.7095`, overall probe `0.7194` < canonical `0.7368`,
+    and matched control gap rose `0.6017 -> 0.6243` (margins
+    `+0.0013/+0.0038/+0.0039` FAIL). Only the safe portal kind law and
+    toroidal `node.extent` order fix are kept. Also fixed feature-material
+    overflow fallback to compare normalized reflectance albedo
+    (`candidate_material.albedo`), and feature raw chroma test
+    `feature_materials_preserve_un_lifted_chroma_ratio`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
