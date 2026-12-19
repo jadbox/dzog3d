@@ -1256,11 +1256,17 @@ through triangulation and resolves the field atlas tile by seed material
 index; observed carriers compile measured material p-sets (albedo, spatial
 form, optics, coverage, confidence) directly rather than through descriptor
 profiles, preserving carrier provenance. Observed material p-set interning
-merges two records only when albedo, roughness, emission class and measured
+merges two records only when albedo, roughness, emission class, measured
 spatial form statistics (band energy, edge density, contrast, orientation
-anisotropy) agree, so equal-reflectance supports with distinct measured forms
-keep separate field tiles; near the 256-material budget the interning falls
-back to albedo/roughness merge so the world record stays within its bounds.
+anisotropy) and measured support-band radiance (`MeasuredRadiance`: luma mean
+within `0.06`, luma std within `0.10`) agree, so equal-reflectance supports
+with distinct measured forms or brightness (e.g. a lit ceiling grid versus a
+mid-grey wall/accent p-set) keep separate field tiles; near the 256-material
+budget the interning falls back to albedo/roughness merge so the world record
+stays within its bounds. Support material colours are averaged from the
+un-lifted source pixels of the selected modal bin (lifted colours remain only
+for palette-invariant matching), so de-lit reflectance preserves the source
+chromatic ratio instead of compressing it under gamma lift.
 Metric support patches sampled from pose/depth observer views additionally
 carry `MeasuredRadiance` (display-referred mean RGB, luma mean/std, sample
 count) beside their de-lit reflectance p-set, so world-space brightness and
@@ -1282,6 +1288,14 @@ instead of only a fixed pendant lamp. The field atlas samples on the
 world-projected plane frame at the physical swatch period; inferred carriers
 never claim a field tile or observed page, and the provenance gate precedes
 every observed atlas read.
+**Template-free measured closure.** A region node carrying measured support
+radiance emits only its shell, portals, material/form assignment, measured
+ceiling light field and seed-driven feature/object carriers (re-labelled
+`InferredClosure`); fixed columns, ducts, racks, pipes, vents and pilasters are
+descriptor-template fallback for legacy seeds without measured support. This
+is the first cut of generic seed-driven continuation: one closure law serves
+every capture subspace, and measured worlds no longer receive hardcoded
+corridor dressing.
 **Witness availability and observed projection (2026-12-18, X0).** Witness
 radiance and the observed depth pass are declared only when witness slots
 exist; disabling witness warp also disables the observed depth pass. With no

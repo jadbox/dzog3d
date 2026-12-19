@@ -84,6 +84,11 @@ const ACCENT_MIN_SHARE: f32 = 0.02;
 /// bright pixel cluster from one room cannot dominate the global light rig
 /// (the closure applies `OBSERVED_LUMINAIRE_EMISSION_GAIN` to lamp cues).
 const FEATURE_EMISSION_MAX: f32 = 0.18;
+/// Two measured support bands with the same de-lit reflectance still keep
+/// separate material p-sets when their world-space radiance means/std differ
+/// beyond these tolerances (e.g. a lit ceiling grid vs a mid-grey wall).
+const RADIANCE_LUMA_MERGE_TOLERANCE: f32 = 0.06;
+const RADIANCE_STD_MERGE_TOLERANCE: f32 = 0.10;
 const WALL_COVERAGE_DISTANCE: f32 = 55.0;
 /// A support pixel enters the residual mask when its lifted colour differs
 /// from the support's surface p-set by more than this measured distance.
@@ -159,6 +164,10 @@ pub struct ObservedRoomSet {
 struct BinStat {
     count: u64,
     sum: [f64; 3],
+    /// Mean of the un-lifted source pixels in this bin. `sum` keeps the
+    /// gamma-lifted colours used for palette-invariant matching; material
+    /// reflectance preserves the source chromatic ratio from `raw_sum`.
+    raw_sum: [f64; 3],
 }
 
 impl BinStat {
@@ -166,14 +175,18 @@ impl BinStat {
         Self {
             count: 0,
             sum: [0.0; 3],
+            raw_sum: [0.0; 3],
         }
     }
 
-    fn add(&mut self, rgb: [u8; 3]) {
+    fn add(&mut self, lifted: [u8; 3], raw: [u8; 3]) {
         self.count += 1;
-        self.sum[0] += rgb[0] as f64;
-        self.sum[1] += rgb[1] as f64;
-        self.sum[2] += rgb[2] as f64;
+        self.sum[0] += lifted[0] as f64;
+        self.sum[1] += lifted[1] as f64;
+        self.sum[2] += lifted[2] as f64;
+        self.raw_sum[0] += raw[0] as f64;
+        self.raw_sum[1] += raw[1] as f64;
+        self.raw_sum[2] += raw[2] as f64;
     }
 
     fn mean(&self) -> [f32; 3] {
@@ -185,6 +198,18 @@ impl BinStat {
             (self.sum[0] * inv) as f32,
             (self.sum[1] * inv) as f32,
             (self.sum[2] * inv) as f32,
+        ]
+    }
+
+    fn raw_mean(&self) -> [f32; 3] {
+        if self.count == 0 {
+            return [0.0; 3];
+        }
+        let inv = 1.0 / self.count as f64;
+        [
+            (self.raw_sum[0] * inv) as f32,
+            (self.raw_sum[1] * inv) as f32,
+            (self.raw_sum[2] * inv) as f32,
         ]
     }
 }
@@ -749,8 +774,9 @@ fn add_band(
             if pixel_excluded(mask, frame.width, x, y) {
                 continue;
             }
-            let lifted = lift_rgb(frame.at(x, y));
-            bins[quant512(lifted)].add(lifted);
+            let raw = frame.at(x, y);
+            let lifted = lift_rgb(raw);
+            bins[quant512(lifted)].add(lifted, raw);
         }
     }
 }
@@ -820,6 +846,7 @@ fn pixel_luma(rgb: [u8; 3]) -> f64 {
 #[derive(Clone, Copy, Default)]
 struct BandStat {
     pixels: u64,
+    rgb_sum: [f64; 3],
     luma_sum: f64,
     luma_sum2: f64,
     dx_sum: f64,
@@ -853,8 +880,12 @@ impl BandStat {
                 if pixel_excluded(mask, frame.width, x, y) {
                     continue;
                 }
-                let l = pixel_luma(frame.at(x, y));
+                let rgb = frame.at(x, y);
+                let l = pixel_luma(rgb);
                 self.pixels += 1;
+                self.rgb_sum[0] += rgb[0] as f64;
+                self.rgb_sum[1] += rgb[1] as f64;
+                self.rgb_sum[2] += rgb[2] as f64;
                 self.luma_sum += l;
                 self.luma_sum2 += l * l;
                 let right_ok = x + 1 < x1 && !pixel_excluded(mask, frame.width, x + 1, y);
@@ -905,6 +936,28 @@ impl BandStat {
                 }
             }
         }
+    }
+
+    /// Display-referred support-band radiance (mean RGB/luma/std) measured over
+    /// the same masked pixels as the spatial-form statistics.
+    fn measured_radiance(&self) -> Option<MeasuredRadiance> {
+        if self.pixels == 0 {
+            return None;
+        }
+        let n = self.pixels as f64;
+        let mean_channel = |sum: f64| (sum / n / 255.0).clamp(0.0, 1.0) as f32;
+        let luma_mean = (self.luma_sum / n).clamp(0.0, 255.0);
+        let luma_var = (self.luma_sum2 / n - luma_mean * luma_mean).max(0.0);
+        Some(MeasuredRadiance {
+            mean_rgb: [
+                mean_channel(self.rgb_sum[0]),
+                mean_channel(self.rgb_sum[1]),
+                mean_channel(self.rgb_sum[2]),
+            ],
+            luma_mean: (luma_mean / 255.0).clamp(0.0, 1.0) as f32,
+            luma_std: (luma_var.sqrt() / 255.0).clamp(0.0, 1.0) as f32,
+            samples: self.pixels.min(u32::MAX as u64) as u32,
+        })
     }
 
     fn to_spatial_form(self) -> SpatialFormStats {
@@ -2576,12 +2629,14 @@ fn intern_observed_material(
     set: &mut ObservedRoomSet,
     mut material: SeedMaterial,
     spatial: SpatialFormStats,
+    radiance: Option<MeasuredRadiance>,
     holdout: Option<SpatialFormStats>,
     emission: f32,
     coverage: f32,
     support: u32,
     material_support: &mut Vec<u32>,
     material_spatial: &mut Vec<SpatialFormStats>,
+    material_radiance: &mut Vec<Option<MeasuredRadiance>>,
     material_holdout: &mut Vec<Option<SpatialFormStats>>,
     material_emission: &mut Vec<f32>,
     material_coverage: &mut Vec<f32>,
@@ -2600,13 +2655,24 @@ fn intern_observed_material(
             && (lhs.contrast - rhs.contrast).abs() <= 0.12
             && (lhs.orientation_anisotropy - rhs.orientation_anisotropy).abs() <= 0.80
     };
+    let radiance_close = |lhs: Option<MeasuredRadiance>, rhs: Option<MeasuredRadiance>| -> bool {
+        match (lhs, rhs) {
+            (Some(a), Some(b)) => {
+                (a.luma_mean - b.luma_mean).abs() <= RADIANCE_LUMA_MERGE_TOLERANCE
+                    && (a.luma_std - b.luma_std).abs() <= RADIANCE_STD_MERGE_TOLERANCE
+            }
+            _ => true,
+        }
+    };
     let near_budget = set.materials.len() >= MAX_SEED_MATERIALS.saturating_sub(4);
     let existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
         candidate.form == material.form
             && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.015)
             && (candidate.roughness - material.roughness).abs() <= 0.04
             && (emission > 0.0) == (material_emission[idx] > 0.0)
-            && (near_budget || spatial_form_close(&material_spatial[idx], &spatial))
+            && (near_budget
+                || (spatial_form_close(&material_spatial[idx], &spatial)
+                    && radiance_close(material_radiance[idx], radiance)))
     });
     if let Some(index) = existing {
         let i = index as u16;
@@ -2616,12 +2682,16 @@ fn intern_observed_material(
         if material_holdout[index].is_none() {
             material_holdout[index] = holdout;
         }
+        if material_radiance[index].is_none() {
+            material_radiance[index] = radiance;
+        }
         return i;
     }
     let index = set.materials.len() as u16;
     set.materials.push(material);
     material_support.push(support);
     material_spatial.push(spatial);
+    material_radiance.push(radiance);
     material_holdout.push(holdout);
     material_emission.push(emission);
     material_coverage.push(coverage.clamp(0.0, 1.0));
@@ -2825,6 +2895,7 @@ pub fn observe_world_with_observer(
     };
     let mut material_support: Vec<u32> = Vec::new();
     let mut material_spatial: Vec<SpatialFormStats> = Vec::new();
+    let mut material_radiance: Vec<Option<MeasuredRadiance>> = Vec::new();
     let mut material_holdout: Vec<Option<SpatialFormStats>> = Vec::new();
     let mut material_emission: Vec<f32> = Vec::new();
     let mut material_coverage: Vec<f32> = Vec::new();
@@ -3170,30 +3241,65 @@ pub fn observe_world_with_observer(
         // Accent/trim shares the wall band support and its measured structure.
         let accent_stats = wall_stats;
         let coverage = (cluster.len() as f32 / valid_total).clamp(0.0, 1.0);
-        let mut wall_material = material_from_radiance(wall_colour, wall_weight);
+        // Reflectance chroma comes from the un-lifted source pixels of the
+        // selected modal bins; the lifted means above stay for matching.
+        let wall_raw = wall_bins[wall_bin].raw_mean();
+        let accent_raw = if wall_bins[accent_bin].count > 0 {
+            wall_bins[accent_bin].raw_mean()
+        } else {
+            accent_colour
+        };
+        let floor_raw = if floor_bins[floor_bin].count > 0 {
+            floor_bins[floor_bin].raw_mean()
+        } else {
+            floor_colour
+        };
+        let ceil_raw = if ceil_bins[ceil_bin].count > 0 {
+            ceil_bins[ceil_bin].raw_mean()
+        } else {
+            ceil_colour
+        };
+        let mut wall_material = material_from_radiance(wall_raw, wall_weight);
         wall_material.form = wall_form;
-        let accent_material = material_from_radiance(accent_colour, accent_weight);
-        let floor_material = material_from_radiance(floor_colour, floor_weight);
-        let ceil_material = material_from_radiance(ceil_colour, ceil_weight);
+        let accent_material = material_from_radiance(accent_raw, accent_weight);
+        let floor_material = material_from_radiance(floor_raw, floor_weight);
+        let ceil_material = material_from_radiance(ceil_raw, ceil_weight);
+        let wall_radiance = wall_stat.measured_radiance();
+        // Accent/trim shares the wall band's measured radiance statistics; its
+        // mean colour comes from the accent bin so chroma stays honest.
+        let accent_radiance = wall_radiance.map(|radiance| MeasuredRadiance {
+            mean_rgb: [
+                (accent_raw[0] / 255.0).clamp(0.0, 1.0),
+                (accent_raw[1] / 255.0).clamp(0.0, 1.0),
+                (accent_raw[2] / 255.0).clamp(0.0, 1.0),
+            ],
+            ..radiance
+        });
+        let floor_radiance = floor_stat.measured_radiance();
+        let ceil_radiance = ceil_stat.measured_radiance();
         let wall_material = intern_observed_material(
-            &mut set, wall_material, wall_stats, wall_holdout, 0.0, coverage,
+            &mut set, wall_material, wall_stats, wall_radiance, wall_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
-            &mut material_holdout, &mut material_emission, &mut material_coverage,
+            &mut material_radiance, &mut material_holdout, &mut material_emission,
+            &mut material_coverage,
         );
         let accent_material = intern_observed_material(
-            &mut set, accent_material, accent_stats, wall_holdout, 0.0, coverage,
+            &mut set, accent_material, accent_stats, accent_radiance, wall_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
-            &mut material_holdout, &mut material_emission, &mut material_coverage,
+            &mut material_radiance, &mut material_holdout, &mut material_emission,
+            &mut material_coverage,
         );
         let floor_material = intern_observed_material(
-            &mut set, floor_material, floor_stats, floor_holdout, 0.0, coverage,
+            &mut set, floor_material, floor_stats, floor_radiance, floor_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
-            &mut material_holdout, &mut material_emission, &mut material_coverage,
+            &mut material_radiance, &mut material_holdout, &mut material_emission,
+            &mut material_coverage,
         );
         let ceil_material = intern_observed_material(
-            &mut set, ceil_material, ceil_stats, ceil_holdout, 0.0, coverage,
+            &mut set, ceil_material, ceil_stats, ceil_radiance, ceil_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
-            &mut material_holdout, &mut material_emission, &mut material_coverage,
+            &mut material_radiance, &mut material_holdout, &mut material_emission,
+            &mut material_coverage,
         );
         set.rooms.push(SeedRoom {
             wall: wall_material,
@@ -3389,11 +3495,13 @@ pub fn observe_world_with_observer(
                 candidate_material,
                 draft.spatial_form,
                 None,
+                None,
                 draft.emission,
                 draft.weight,
                 draft.pixel_count,
                 &mut material_support,
                 &mut material_spatial,
+                &mut material_radiance,
                 &mut material_holdout,
                 &mut material_emission,
                 &mut material_coverage,
@@ -6136,6 +6244,7 @@ mod tests {
         };
         let mut material_support = Vec::new();
         let mut material_spatial = Vec::new();
+        let mut material_radiance = Vec::new();
         let mut material_holdout = Vec::new();
         let mut material_emission = Vec::new();
         let mut material_coverage = Vec::new();
@@ -6160,11 +6269,13 @@ mod tests {
                 base,
                 spatial,
                 None,
+                None,
                 0.0,
                 1.0,
                 4,
                 &mut material_support,
                 &mut material_spatial,
+                &mut material_radiance,
                 &mut material_holdout,
                 &mut material_emission,
                 &mut material_coverage,
@@ -6177,6 +6288,69 @@ mod tests {
         assert_ne!(
             first, distinct,
             "distinct measured spatial forms with equal albedo keep separate material p-sets"
+        );
+        assert_eq!(set.materials.len(), 2);
+    }
+
+    #[test]
+    fn material_interning_preserves_measured_radiance_differences() {
+        let mut set = ObservedRoomSet {
+            materials: Vec::new(),
+            rooms: Vec::new(),
+            features: Vec::new(),
+        };
+        let mut material_support = Vec::new();
+        let mut material_spatial = Vec::new();
+        let mut material_radiance = Vec::new();
+        let mut material_holdout = Vec::new();
+        let mut material_emission = Vec::new();
+        let mut material_coverage = Vec::new();
+        let base = material_from_radiance([105.0, 110.0, 92.0], 1.0);
+        let spatial = SpatialFormStats {
+            band_energy: [0.13, 0.21, 0.30, 0.36],
+            edge_density: 0.024,
+            contrast: 0.098,
+            orientation_anisotropy: 0.03,
+            roughness: 0.44,
+            ..Default::default()
+        };
+        let dim = MeasuredRadiance {
+            mean_rgb: [0.30, 0.324, 0.245],
+            luma_mean: 0.314,
+            luma_std: 0.11,
+            samples: 512,
+        };
+        let bright = MeasuredRadiance {
+            mean_rgb: [0.431, 0.452, 0.343],
+            luma_mean: 0.44,
+            luma_std: 0.186,
+            samples: 512,
+        };
+        let mut intern = |radiance: MeasuredRadiance| {
+            intern_observed_material(
+                &mut set,
+                base,
+                spatial,
+                Some(radiance),
+                None,
+                0.0,
+                1.0,
+                4,
+                &mut material_support,
+                &mut material_spatial,
+                &mut material_radiance,
+                &mut material_holdout,
+                &mut material_emission,
+                &mut material_coverage,
+            )
+        };
+        let wall = intern(dim);
+        let repeated = intern(dim);
+        let ceiling = intern(bright);
+        assert_eq!(wall, repeated, "equal measured radiance merges");
+        assert_ne!(
+            wall, ceiling,
+            "identical de-lit reflectance with distinct measured radiance keeps a separate p-set"
         );
         assert_eq!(set.materials.len(), 2);
     }

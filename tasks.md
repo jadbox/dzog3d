@@ -1468,6 +1468,27 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     corridor with white tiled wall, cylindrical pillars and ceiling grid, no
     holes/ghosting/z-fighting; remaining mismatch: source green panels vs
     light grey panels and heavy columns (still template geometry).
+  - Progress (2026-12-18, radiance-driven p-set split + raw chroma):
+    `BandStat::measured_radiance` measures display-referred support-band
+    RGB/luma/std; `intern_observed_material` now keeps equal-reflectance p-sets
+    separate when measured radiance differs (luma mean tolerance `0.06`, std
+    `0.10`, near-budget fallback preserved). Material colours now average the
+    un-lifted source pixels of the selected modal bin, preserving chromatic
+    ratio (`Doom II` wall albedo `[0.41,0.429,0.361]` -> `[0.403,0.436,0.311]`).
+    Doom II x61 (`work/doom2_x61_rad4`): 3 regions, **16 materials** (ceiling
+    p-sets split from wall/accent/floor in all regions: mats `[0,1,2,3]`,
+    `[0,1,2,4]`, `[0,1,2,5]`); 6 s observed-start clip
+    `out/1374_doom2_x61_seedclosure_6s.mp4` (180 frames, 30 fps, walk 0.64 m/s)
+    and sheet `out/1375_doom2_x61_seedclosure_sheet.png`, settled exposure
+    `0.264`. Rheo pair review (observed frame vs late inferred frame): inferred
+    side coherent, no critical defects; residual mismatch is the minimalist
+    light-grey tiled room vs gritty green/grey industrial corridor. Rheo
+    `inspect_media` video mode hit its 16k-token server limit on 4 s / 2.5 s
+    cuts, so review used a 2-frame pair and single frames. Tests
+    `material_interning_preserves_measured_radiance_differences` added;
+    `rheo-dzog` 564/564, `dzog-seed` 50/50, `x5_biome_place_gate` 7/7
+    (`q2_console` 18/40, `wolf3d_f6` 12/69, `raptor_2d_f6` 4/17),
+    `source_fidelity_gate` pass=True (`0.7368` Q2, `0.7174` Wolf).
 - [ ] **X6.4c — Emissive/feature/object p-sets across domains.** Promote large
   structured bright residuals (ceiling light grids, wall strips, windows, 2D
   glow cards) into measured emissive/object records with deterministic budget
@@ -1482,6 +1503,21 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   measured emission/light/object distributions, depth-gated sky). Delete the
   `panel_here`/stone-bay template branches; 2D planar, 3D game and film
   captures use the same closure law selected by `CaptureModel`.
+  - Progress (2026-12-18, first cut): `template_dressing = !measured_node`
+    gates fixed columns, ducts, racks, monitor stacks, vents, pipes and
+    pilasters off whenever a node carries measured support radiance; measured
+    worlds instead emit shell/portals/node materials/forms, measured ceiling
+    light fields and seed feature/object carriers (features re-labelled
+    `InferredClosure`; extension features enabled for measured worlds).
+    Doom II x61 `rad4` clip `out/1374_doom2_x61_seedclosure_6s.mp4` is a clean
+    column-free corridor continuation (sheet
+    `out/1375_doom2_x61_seedclosure_sheet.png`; Rheo pair/frame review:
+    coherent, no holes, floating geometry, z-fighting or ghosting). All 564
+    `rheo-dzog` tests and X5 7/7 stay green. Remaining: legacy
+    `panel_here`/stone-bay branches still exist for non-radiance seeds, and
+    feature-driven bank/stack dressing is skipped on measured nodes; source
+    green panel pattern/colour still differs from inferred light-grey tech
+    panels (fidelity mismatch named by Rheo).
 - [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
   and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
   on held-out source statistics, no observed pixels on inferred geometry),

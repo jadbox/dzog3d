@@ -11704,6 +11704,13 @@ fn inferred_surface_closure_on_plan(
             neighbors: [u16::MAX; 4],
         };
         let panel_here = node.material_form == crate::observed_level::MATERIAL_FORM_PANEL;
+        // A node whose observed region carries world-space support radiance
+        // has measured form/features/light; fixed columns, ducts, racks,
+        // pipes and pilasters are descriptor-template dressing only for
+        // legacy seeds with no measured support. Measured-world closure is
+        // driven by the seed's own form, radiance and feature records.
+        let measured_node = node.support_radiance.iter().any(Option::is_some);
+        let template_dressing = !measured_node;
         let k = node.k;
         let (u_lo, u_hi, f0, f1) = node_interior_bounds_for_node(plan, node);
         let v_mid = 0.5 * (f0 + f1);
@@ -11721,7 +11728,7 @@ fn inferred_surface_closure_on_plan(
         let column_u_l = node.u_center - column_inset;
         let column_u_r = node.u_center + column_inset;
         let column_sides = 12usize;
-        let free_columns = panel_here && hw >= 1.4;
+        let free_columns = template_dressing && panel_here && hw >= 1.4;
         if free_columns {
             for center_u in [column_u_l, column_u_r] {
                 for side in 0..column_sides {
@@ -11797,7 +11804,7 @@ fn inferred_surface_closure_on_plan(
             push(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv0, cy), wp(u_lo, bv0, cy)], neg_v, 14, rib_material, 0.0);
             push(&mut out, [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, cy), wp(u_lo, bv1, cy)], n_v, 14, rib_material, 0.0);
         }
-        if panel_here && has_ceiling && room_h > 2.2 {
+        if template_dressing && panel_here && has_ceiling && room_h > 2.2 {
             let duct_u = node.u_center - bank_side * (hw - 0.72);
             let duct_y = cy - 0.40;
             let da = wp(duct_u, f0 + 0.22, duct_y);
@@ -11840,7 +11847,7 @@ fn inferred_surface_closure_on_plan(
                 margin,
             )
         };
-        if panel_here {
+        if template_dressing && panel_here {
             let bank_sites: Vec<(f32, f32, f32, u16, i32)> = if floor_features.is_empty() {
                 let bank_len = max_bank_len(None);
                 vec![(v_mid, bank_len, bank_side, theme.accent, k * 97 + 3)]
@@ -11906,7 +11913,7 @@ fn inferred_surface_closure_on_plan(
                 );
             }
         }
-        if panel_here {
+        if template_dressing && panel_here {
             let stack_sites: Vec<(f32, f32, i32)> = if wall_features.is_empty() {
                 vec![(v_mid, -bank_side, k * 101 + 7)]
             } else {
@@ -11940,7 +11947,7 @@ fn inferred_surface_closure_on_plan(
                 }
             }
         }
-        if panel_here {
+        if template_dressing && panel_here {
             for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
                 let mut vc = v_mid + if side == 0 { -0.17 } else { 0.17 } * room_len;
                 let mut region_lo = f0 + 0.22;
@@ -11982,7 +11989,7 @@ fn inferred_surface_closure_on_plan(
                 let _ = &mut region_hi;
             }
         }
-        if panel_here {
+        if template_dressing && panel_here {
             for (side, wall_u, inward) in [(0usize, u_lo, 1.0f32), (1usize, u_hi, -1.0f32)] {
                 let pipe_v = f0 + if side == 0 { 0.34 } else { room_len - 0.34 };
                 let pu = wall_u + inward * 0.14;
@@ -12008,7 +12015,7 @@ fn inferred_surface_closure_on_plan(
             }
         }
         let mut placed_wall_spans: Vec<(f32, f32, f32)> = Vec::new();
-        if !panel_here {
+        if template_dressing && !panel_here {
             let pil_v = f0 + (room_len * 0.20);
             let pil_v2 = f1 - (room_len * 0.20);
             let pilaster_spans: Vec<(f32, f32)> = if room_len > 2.6 {
@@ -12388,7 +12395,14 @@ fn inferred_surface_closure_on_plan(
                     node.region,
                     &mut used_objects,
                 );
-                sites.push((*feature, object_index));
+                let mut site = *feature;
+                if measured_node {
+                    // Measured-world closure carriers live on inferred
+                    // architecture: label them InferredClosure and never
+                    // inherit observed origin.
+                    site.provenance = ProvenanceRecord::inferred_closure(0);
+                }
+                sites.push((site, object_index));
             }
             if let Some(biome) = seed.biome.as_ref() {
                 for &object_index in &node.objects {
@@ -12413,7 +12427,11 @@ fn inferred_surface_closure_on_plan(
                             half_extent: object.half_extent,
                             emission: object.emission,
                             weight: object.weight,
-                            provenance: object.provenance,
+                            provenance: if measured_node {
+                                ProvenanceRecord::inferred_closure(0)
+                            } else {
+                                object.provenance
+                            },
                         },
                         Some(object_index),
                     ));
@@ -13342,11 +13360,18 @@ fn architecture_plan(
             } else if observed_nodes.is_empty() {
                 Vec::new()
             } else {
+                let has_measured_radiance = seed.biome.as_ref().is_some_and(|biome| {
+                    biome.regions.iter().any(|region| {
+                        region.detail.as_ref().is_some_and(|detail| {
+                            detail.support_radiance.iter().any(Option::is_some)
+                        })
+                    })
+                });
                 inferred_surface_closure_for_unobserved_nodes(
                     seed,
                     options,
                     &frame,
-                    false,
+                    has_measured_radiance,
                     &observed_nodes,
                 )
                 .0
