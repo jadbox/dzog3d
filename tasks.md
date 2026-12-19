@@ -989,6 +989,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     features (three emissive support-1 features at `.18` fail the `.25` rule;
     all 55 support-2 features measure emission `0`; old world had two
     support-2 `.18` luminaires). Identity 27/27 and source controls stay green.
+    Emission source is `finalize_world_track`/`finalize_mask_process`
+    `((mean_luma - 0.55) * 3.0).clamp(0, FEATURE_EMISSION_MAX)`; fresh
+    support-2 residual components all fall below the `0.61` luma needed for
+    the `.1` support-2 luminaire rule, so raising closure recall requires
+    measuring luminaire emission from bright residual pixels/radiance rather
+    than the component mean luma.
     X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the
