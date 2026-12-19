@@ -2696,7 +2696,7 @@ fn intern_observed_material(
     let near_budget = set.materials.len() >= MAX_SEED_MATERIALS.saturating_sub(4);
     let existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
         candidate.form == material.form
-            && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.015)
+            && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.04)
             && (candidate.roughness - material.roughness).abs() <= 0.04
             && (emission > 0.0) == (material_emission[idx] > 0.0)
             && (near_budget
@@ -3510,7 +3510,7 @@ pub fn observe_world_with_observer(
                 .map(|i| (material_spatial[idx].band_energy[i] - draft.spatial_form.band_energy[i]).abs())
                 .sum();
             candidate.form == candidate_material.form
-                && (0..3).all(|c| (candidate.albedo[c] - candidate_material.albedo[c]).abs() <= 0.015)
+                && (0..3).all(|c| (candidate.albedo[c] - candidate_material.albedo[c]).abs() <= 0.04)
                 && (candidate.roughness - candidate_material.roughness).abs() <= 0.04
                 && (draft.emission > 0.0) == (material_emission[idx] > 0.0)
                 && band_diff <= 0.25

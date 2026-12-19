@@ -1526,7 +1526,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     overflow matching and object residual targets use un-lifted source colour
     so emissive/coloured object p-sets keep chromatic ratio
     (`feature_materials_preserve_un_lifted_chroma_ratio`, `rheo-dzog`
-    566/566, `x5_biome_place_gate` 7/7 with counts unchanged).
+    567/567). Raw feature chroma initially raised p-set counts past the X5
+    dedup bound (`q2_console` 48, `wolf3d` 89); normalized-reflectance interning
+    tolerance `0.015 -> 0.04` restores deterministic dedup:
+    `x5_biome_place_gate` 7/7 (`q2_console` 18/32, `wolf3d_f6` 12/57,
+    `raptor_2d_f6` 4/16). Feature-material overflow fallback now compares
+    `candidate_material.albedo` (normalized reflectance), not raw radiance.
 - [ ] **X6.5 — Generic seed-driven inferred continuation.** Rewrite
   `inferred_surface_closure_on_plan` to emit shells, apertures, per-support
   materials/lighting and fixture placements strictly from seed invariants
@@ -1597,15 +1602,16 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     (`+0.0146/+0.0267/+0.0275/+0.0877`). Test
     `portal_kind_law_derives_width_from_aperture_without_fabricating_open`
     (`rheo-dzog` 567/567). A proportional one-scale chamber-dimension law was
-    probed and reverted: extent_match `0.6336 -> 1.0` and portal_non_cyclic
-    `0.6154 -> 0.6923`, but surface `0.7132 -> 0.6801` (`hf 0.404 -> 0.195`),
-    objects `0.7361 -> 0.7095`, overall probe `0.7194` < canonical `0.7368`,
-    and matched control gap rose `0.6017 -> 0.6243` (margins
-    `+0.0013/+0.0038/+0.0039` FAIL). Only the safe portal kind law and
-    toroidal `node.extent` order fix are kept. Also fixed feature-material
-    overflow fallback to compare normalized reflectance albedo
-    (`candidate_material.albedo`), and feature raw chroma test
-    `feature_materials_preserve_un_lifted_chroma_ratio`.
+    probed and reverted: extent_match `0.6336 -> 1.0`, but surface detail/hf
+    collapsed (`0.821->0.614`, `0.404->0.079`) and matched control gap rose
+    `0.6017 -> 0.6243` (margins `+0.0013/+0.0038/+0.0039` FAIL). Current
+    template-free probe `world_build/q2_x6_cur_probe2` (frame dims, safe
+    portal kind, template deletion): heldout pass=True, Q2 gap `0.17929`,
+    controls margins `+0.0146/+0.0267/+0.0275/+0.0877`; source fidelity Q2
+    `0.7194` (level `0.7671`, surface `0.6801`, objects `0.7095`,
+    portal_non_cyclic `0.6923`) vs canonical `0.7368`, not promoted;
+    canonical artifacts unchanged. Feature-material overflow fallback compares
+    normalized reflectance albedo (`candidate_material.albedo`).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

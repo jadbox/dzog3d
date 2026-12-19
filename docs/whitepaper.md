@@ -1256,10 +1256,11 @@ through triangulation and resolves the field atlas tile by seed material
 index; observed carriers compile measured material p-sets (albedo, spatial
 form, optics, coverage, confidence) directly rather than through descriptor
 profiles, preserving carrier provenance. Observed material p-set interning
-merges two records only when albedo, roughness, emission class, measured
-spatial form statistics (band energy, edge density, contrast, orientation
-anisotropy) and measured support-band radiance (`MeasuredRadiance`: luma mean
-within `0.06`, luma std within `0.10`) agree, so equal-reflectance supports
+merges two records only when albedo (normalized reflectance channel difference
+`<= 0.04`), roughness, emission class, measured spatial form statistics (band
+energy, edge density, contrast, orientation anisotropy) and measured
+support-band radiance (`MeasuredRadiance`: luma mean within `0.06`, luma std
+within `0.10`) agree, so equal-reflectance supports
 with distinct measured forms or brightness (e.g. a lit ceiling grid versus a
 mid-grey wall/accent p-set) keep separate field tiles; near the 256-material
 budget the interning falls back to albedo/roughness merge so the world record
