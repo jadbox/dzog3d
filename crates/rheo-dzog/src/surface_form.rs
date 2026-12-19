@@ -105,7 +105,7 @@ pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
         0.72,
         0.0,
         0.52,
-        prior_spatial([0.30, 0.35, 0.22, 0.12], 0.55, 0.38, 0.34, 0.52, 0.52, 0.55, 0.72),
+        prior_spatial([0.10, 0.20, 0.34, 0.36], 0.55, 0.38, 0.34, 0.52, 0.52, 0.55, 0.72),
     ),
     prior(
         SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
@@ -150,7 +150,7 @@ pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
         0.36,
         0.15,
         0.62,
-        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.36),
+        prior_spatial([0.08, 0.16, 0.36, 0.40], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.36),
     ),
     prior(
         SURFACE_FORM_DESCRIPTOR_SCREEN,
@@ -159,7 +159,7 @@ pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
         0.28,
         0.10,
         0.62,
-        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.28),
+        prior_spatial([0.08, 0.16, 0.36, 0.40], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.28),
     ),
     prior(
         SURFACE_FORM_DESCRIPTOR_RIB,
@@ -186,7 +186,7 @@ pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
         0.58,
         0.20,
         0.62,
-        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.58),
+        prior_spatial([0.08, 0.16, 0.36, 0.40], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.58),
     ),
     prior(
         SURFACE_FORM_DESCRIPTOR_MACHINE,
@@ -195,7 +195,7 @@ pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
         0.42,
         0.35,
         0.62,
-        prior_spatial([0.20, 0.30, 0.28, 0.16], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.42),
+        prior_spatial([0.08, 0.16, 0.36, 0.40], 0.30, 0.42, 0.30, 0.62, 0.45, 0.45, 0.42),
     ),
     prior(
         SURFACE_FORM_DESCRIPTOR_DOOR,
@@ -1441,6 +1441,24 @@ mod tests {
         assert_eq!(actor_form.observed_page_slot(), Some(11));
         assert_eq!(actor_form.provenance.origin, Origin::Observed);
         assert_eq!(actor_form.emission, 0.3);
+    }
+
+    #[test]
+    fn descriptor_priors_share_high_band_architecture_envelope() {
+        for descriptor in [
+            SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
+            SURFACE_FORM_DESCRIPTOR_WALL_PANEL,
+            SURFACE_FORM_DESCRIPTOR_SCREEN,
+            SURFACE_FORM_DESCRIPTOR_VENT,
+            SURFACE_FORM_DESCRIPTOR_MACHINE,
+        ] {
+            let prior = surface_form_prior(descriptor).expect("prior");
+            let b = prior.spatial.band_energy;
+            assert!(
+                b[3] > b[0] && b[2] > b[1] && b[3] >= b[1],
+                "descriptor {descriptor} must carry the high-band envelope: {b:?}"
+            );
+        }
     }
 
     #[test]

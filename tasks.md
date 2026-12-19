@@ -1656,10 +1656,16 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     High-band descriptor profile rebalance (masonry `[.10,.20,.34,.36]`,
     panel `[.08,.16,.36,.40]`) recovered detail `0.942 -> 0.969`, hf
     `0.272 -> 0.279`, density `0.727 -> 0.741`, overall
-    `0.7454 -> 0.7488`; renderer/rheo tests 283/568 pass. Rejected probes:
-    mild extent law (height CV norm + aspect alpha .25) raised extent_match
-    `0.6336 -> 0.7325` but dropped overall `0.7454 -> 0.7401`; shader fine
-    octave+tone `0.7446`; albedo saturation `0.7455`; contrast retune `0.7456`. Doom II blend-envelope visual:
+    `0.7454 -> 0.7488`; renderer/rheo tests 283/568 pass. `surface_form.rs`
+    descriptor priors (masonry/panel/screen/vent/machine) now mirror the same
+    high-band envelope (test
+    `descriptor_priors_share_high_band_architecture_envelope`; rheo-dzog
+    569/569). Rejected probes: mild extent law (height CV norm + aspect alpha
+    .25) raised extent_match `0.6336 -> 0.7325` but dropped overall
+    `0.7454 -> 0.7401`; shader fine octave+tone `0.7446`; albedo saturation
+    `0.7455`; ambient/light contrast retune `0.7456`; display toe/contrast
+    curve `0.7478`; ssaa1/fps30 `0.7418`; stronger descriptor bands `0.7488`;
+    default/trim profile boost `0.7487`; global exposure scale `<=0.7331`. Doom II blend-envelope visual:
     `out/1384_doom2_x61_blendform_6s.mp4` + sheet
     `out/1385_doom2_x61_blendform_sheet.png`; Rheo f120 coherent
     corridor/counter/pillar/ceiling grid, no critical defects reported.
