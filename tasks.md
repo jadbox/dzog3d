@@ -274,6 +274,20 @@
   f80/f100: no large missing shell but f80 still reads underexposed and walls
   remain golden-yellow block/grid mosaic; material coherence with the source
   industrial room is still open.
+  *I4 free-action probe + ledger pass (2026-12-19):* added headless
+  free-action/intervention probe to `free_roam_gate.py`: hidden portal pose
+  rendered with deterministic introduced light `0,0.12,-0.12,0,0.12,-0.95,30`
+  vs zero-intensity repeat control on the same source/world digest. Measured
+  mean abs delta **1.221**, max abs delta **139.0**, zero control **0.0**,
+  same world digest true → **free_actions true**. Full I4 report now
+  **pass=true**, reachable_fraction 1.0, all nine checks true. Coherence ledger
+  `observed_span_full/ledger.json` rerun: **pass=true**, I1/I2/I3/I4/I5 all
+  true, digest `6a0b30b4f7d5e13e5c57a01d4e09715f23a02bac8b79fd3d816a6ec46e61e883`.
+  Remaining critical gaps before C4 promotion: inferred material/tone still
+  golden-yellow block/grid vs source industrial room, frame-63 handoff pop
+  (6 s clip max adjacent MAE 29.2) remains, continuation probe uses basic
+  black/luma envelope not full p-set scoring, and cross-domain I1–I5 re-gate
+  (Wolf/Doom/Raptor/corpus) is not run.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
