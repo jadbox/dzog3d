@@ -1288,6 +1288,38 @@ contact sign, seam, memory and controls.
       the `0.50 m` scene swap into inferred closure. `rheo-dzog` 559/559 pass
       (`inferred_wall_lamps_clear_pilasters` pass), `source_fidelity_gate`
       `pass=True` (`0.7368`), `x5_biome_place_gate` 7/7 pass, storage `4.8G`.
+    - **`1368` root cause + `motor_chain` observer-mask fix (2026-12-18,
+      `170ca99d`):** Investigated why `out/1368` collapsed Doom II MAP01 into
+      a 1-room olive box after `t=0.5 s`: `motor_chain.rs` ran correspondence
+      matching on unmasked `frames/` and ignored `work/observer_masks/`. On
+      Doom II (`top 80% MAE = 44.19`, `bot 20% HUD MAE = 6.29`), 49/59 long
+      edges locked onto the static status bar and shotgun, collapsing
+      `cam 0..15` to `[0,0,0] ± 0.07 m` (`route_translation_m = 0.070 m`,
+      `baseline_ratio = 0.0127`), which made `capture.rs` misclassify Doom II
+      as `OrthogonalExtrusion`, `unfoldment.rs` reject all `6,135` observed
+      quads, and the `0.50 m` handoff swap the `909,342`-tri `DMESH4` leaf
+      for a 1-room box. Filtered correspondences in both `motor_chain.rs`
+      matching sites by `work/observer_masks/<name>.png` (fallback to frame
+      alpha `< 128`). Re-ran `dzog-gen` on Doom II (`--start 6.3 --duration
+      0.5 --fps 40`, `/mnt/storage/opencode/doom2_probe_masked/`):
+      - `route_translation_m`: `0.070 -> 0.886 m` (`7.085 m` total travel)
+      - `baseline_ratio`: `0.0127 -> 0.2380` (`capture`: **`Full3D` 0.767**)
+      - depth calibration residual: `0.0159 -> 0.0020` (`8×` tighter)
+      - `projection_path`: `inferred_surface_closure -> observed_contact`
+        (`planar_rejection: None`, `residual 0.0497`, `39,816` regions, `3`
+        rooms)
+      - held-out probe: SSIM `0.5196 -> 0.5904`, MS-SSIM `0.3248 -> 0.4560`,
+        MAE `28.19 -> 23.23`, gap `0.5372 -> 0.4617`, **`repeat_pose_delta`
+        `0.04 -> 0.0` (`pass=True`)**.
+      Saved `out/1370_doom2_masked_obs_start_6s.mp4` +
+      `out/1371_doom2_masked_sheet.png`: coherent multi-room corridor, zero
+      pink box overlap, zero shards/voids/ghosting. Honest remaining gaps:
+      `0.50 m` handoff still swaps from photo-textured `DMESH4` corridor
+      (yellow light strips + dotted white ceiling) to a ceilingless inferred
+      olive corridor (bright dotted ceiling misread as open sky), and `f=12`
+      still shows the masked leaf edge prior to cutoff. `motor_chain` 6/6 pass,
+      `source_fidelity_gate` `pass=True` (`0.7368`), `x5_biome_place_gate` 7/7
+      pass, storage `5.1G`.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
