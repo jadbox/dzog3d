@@ -891,14 +891,17 @@ and on the observed provenance channel, never relabelled. The renderer's
 `gi.z` flag tells the direct Holon trace that a role-tagged pack is an
 architecture complex and skips leftover observed atom cells; `gi.w` hides the
 observed leaf once the walker leaves the near-view pocket. The handoff is one
-shared state (`ObservedHandoff`): at 0.50 m from the first certified view (or
-0.001 m for a flat-depth capture, or immediately under the explicit
+shared state (`ObservedHandoff`): at the measured observed envelope (minimum
+0.50 m, or 0.001 m for a flat-depth capture, or immediately under the explicit
 inferred-start diagnostic) the observed leaf is hidden, display identity is
-off, and observed witness/depth slots are withheld. The earlier 0.12-0.95 m
-CPU alpha dissolve was retired after it double-exposed observed footage onto
-inferred bricks; there is no alpha crossfade — the measured depth carrier is
-the continuous handoff, and the shared state is emitted per frame as a
-`handoff` trace event and recorded in the run manifest. Registered evidence
+off, and observed witness/depth slots are withheld. Over the final 0.30 m
+before the boundary the aligned observed and inferred carriers cross-dissolve
+using the inferred carrier's calibrated exposure and the observed-start-room
+material grounding; the transition value is emitted per frame in the
+`handoff` trace event and recorded in the run manifest. Inferred continuation
+triangles inherit the observed-start room's wall/accent/floor/ceiling
+material p-sets by role so remote whole-video regions cannot import an
+unrelated palette into the immediate continuation. Registered evidence
 playback keeps observed traffic at recorded views; custom free-roam poses and
 walk obey the distance handoff. Headless and the window adapter call the same
 function; the window observed GPU/CPU passes and witness slots are gated by its
