@@ -12,8 +12,8 @@ use sha2::{Digest, Sha256};
 
 use crate::implicate::{ImplicateSeed, SeedFeature, SeedMaterial};
 use crate::observed_world::{
-    AppearanceFace, AppearanceRecord, MaterialAppearance, ObservedFeature, ObservedMaterial,
-    ObservedWorld, SpatialFormStats,
+    AppearanceFace, AppearanceOrder, AppearanceRecord, MaterialAppearance, ObservedFeature,
+    ObservedMaterial, ObservedWorld, SpatialFormStats,
 };
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
@@ -315,6 +315,9 @@ pub struct SurfaceCarrierSample {
     pub emission: f32,
     pub form_scale: f32,
     pub spatial: Option<SpatialFormStats>,
+    /// Measured appearance order carried from the observed material p-set;
+    /// synthesized on inferred carriers, never an observed page read.
+    pub order: Option<AppearanceOrder>,
     pub appearance: Option<AppearanceRecord>,
     pub coverage: Option<f32>,
     pub confidence: Option<f32>,
@@ -386,6 +389,10 @@ pub struct SurfaceForm {
     pub form: u32,
     pub form_scale: f32,
     pub spatial: SpatialFormStats,
+    /// Compact measured appearance order (palette + field), synthesized into
+    /// inferred carriers without sampling an observed page.
+    #[serde(default, skip_serializing_if = "AppearanceOrder::is_identity")]
+    pub order: AppearanceOrder,
     pub appearance: AppearanceRecord,
     pub coverage: f32,
     pub confidence: f32,
@@ -489,6 +496,7 @@ impl SurfaceForm {
             ),
             appearance: AppearanceRecord::observed_reflectance(1.0, slot),
             prior_spatial_form: None,
+            order: Default::default(),
         });
         Self::assemble(
             material.albedo,
@@ -498,6 +506,7 @@ impl SurfaceForm {
             material.form,
             detail.spatial_form.periodicity_scale,
             detail.spatial_form,
+            detail.order,
             detail.appearance,
             detail.coverage,
             detail.confidence,
@@ -539,6 +548,7 @@ impl SurfaceForm {
             material.form,
             form_scale,
             spatial,
+            AppearanceOrder::default(),
             // An inferred form owns no observed page or atlas slot.
             AppearanceRecord::observed_reflectance(0.0, 0),
             0.0,
@@ -633,6 +643,7 @@ impl SurfaceForm {
             descriptor,
             form_scale,
             spatial,
+            sample.order.unwrap_or_default(),
             appearance,
             coverage,
             confidence.clamp(0.0, 1.0),
@@ -718,6 +729,7 @@ impl SurfaceForm {
             material_form,
             form_scale,
             spatial,
+            AppearanceOrder::default(),
             AppearanceRecord::observed_reflectance(0.0, 0),
             0.0,
             0.0,
@@ -753,6 +765,7 @@ impl SurfaceForm {
         form: u32,
         form_scale: f32,
         spatial: SpatialFormStats,
+        order: AppearanceOrder,
         appearance: AppearanceRecord,
         coverage: f32,
         confidence: f32,
@@ -767,6 +780,7 @@ impl SurfaceForm {
             form,
             form_scale,
             spatial,
+            order,
             appearance,
             coverage,
             confidence,
@@ -881,6 +895,7 @@ impl SurfaceForm {
             return Err("surface form scalar field is invalid".into());
         }
         self.spatial.validate()?;
+        self.order.validate()?;
         self.appearance.validate()?;
         if let Err(error) = self.provenance.validate() {
             // Observer viewport/held support is measured observer evidence
@@ -1011,6 +1026,7 @@ mod tests {
                 ),
                 appearance: AppearanceRecord::observed_reflectance(0.8, 5),
                 prior_spatial_form: None,
+                order: Default::default(),
             }),
         }
     }
@@ -1118,6 +1134,7 @@ mod tests {
                 ),
                 appearance: AppearanceRecord::observed_reflectance(coverage, slot),
                 prior_spatial_form: None,
+                order: Default::default(),
             }),
         }
     }
@@ -1396,6 +1413,7 @@ mod tests {
             emission: 0.0,
             form_scale: 0.0,
             spatial: None,
+            order: None,
             appearance: None,
             coverage: None,
             confidence: None,
@@ -1492,6 +1510,7 @@ mod tests {
                 emission: 0.0,
                 form_scale: 0.0,
                 spatial: None,
+                order: None,
                 appearance: None,
                 coverage: None,
                 confidence: None,
@@ -1677,4 +1696,39 @@ mod tests {
             SurfaceFormDocument::from_world(&world).digest().unwrap()
         );
     }
+    #[test]
+    fn appearance_order_survives_observed_and_inferred_carrier_compile() {
+        use crate::observed_world::AppearanceOrder;
+        let order = AppearanceOrder {
+            palette: [[0.05, 0.05, 0.6], [0.3, 0.3, 0.8], [0.02, 0.02, 0.3], [0.4, 0.4, 0.4]],
+            weights: [0.5, 0.3, 0.15, 0.05],
+            field: [[1.0; 4]; 4],
+        };
+        let mut material = observed_material(9, 0.4, 0.5, [0.05, 0.05, 0.7], 0.2, 7, 0.9);
+        material.appearance.as_mut().unwrap().order = order;
+        let observed = SurfaceForm::from_observed_material(5, &material);
+        assert_eq!(observed.order, order);
+        observed.validate().unwrap();
+        let carrier = SurfaceForm::from_carrier(&SurfaceCarrierSample {
+            slot: 5,
+            role: 2,
+            material_form: 0,
+            descriptor: None,
+            albedo: [0.05, 0.05, 0.7],
+            roughness: 0.5,
+            metallic: 0.0,
+            emission: 0.0,
+            form_scale: 0.3,
+            spatial: None,
+            order: Some(order),
+            appearance: None,
+            coverage: None,
+            confidence: None,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        assert_eq!(carrier.order, order);
+        assert_eq!(carrier.observed_page_slot(), None);
+        carrier.validate().unwrap();
+    }
+
 }

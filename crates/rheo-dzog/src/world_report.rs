@@ -847,6 +847,7 @@ mod tests {
                     provenance: observed_evidence_provenance(),
                     appearance: AppearanceRecord::observed_reflectance(1.0, 0),
                     prior_spatial_form: None,
+                    order: Default::default(),
                 }),
             }],
             features: Vec::new(),

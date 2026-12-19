@@ -846,6 +846,7 @@ mod tests {
                         1.0, 0,
                     ),
                     prior_spatial_form: None,
+                    order: Default::default(),
                 }),
             }],
             features: vec![

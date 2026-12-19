@@ -390,6 +390,8 @@ struct SurfaceForm {
     seed: vec4<u32>,       // seed, provenance origin, producer, generation
     appearance: vec4<u32>, // face, field atlas tile, flags|atlas_owner<<1, mip_bias|mip_owner<<16
     uv: vec4<f32>,         // u scale, v scale, angle, detail_gain
+    order_palette: array<vec4<f32>, 4>, // measured palette rgb + area weight
+    order_field: array<vec4<f32>, 4>,   // 4x4 measured relative-luminance field
 };
 @group(0) @binding(44) var<storage, read> surface_forms: array<SurfaceForm, SURFACE_FORM_SLOTS>;
 
@@ -3389,6 +3391,18 @@ fn surface_form_default() -> SurfaceForm {
         vec4<u32>(0u, 2u, 2u, 0u),
         vec4<u32>(0u, SURFACE_ATLAS_NONE, 0u, 0u),
         vec4<f32>(1.0, 1.0, 0.0, 1.0),
+        array<vec4<f32>, 4>(
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+        ),
+        array<vec4<f32>, 4>(
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+        ),
     );
 }
 
@@ -3649,6 +3663,18 @@ fn surface_fallback_form(hit: Hit) -> SurfaceForm {
         vec4<u32>(seed, form_origin, form_producer, form_generation),
         vec4<u32>(0u, SURFACE_ATLAS_NONE, 0u, 0u),
         vec4<f32>(1.0, 1.0, 0.0, 1.0),
+        array<vec4<f32>, 4>(
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+            vec4<f32>(1.0, 1.0, 1.0, 0.0),
+        ),
+        array<vec4<f32>, 4>(
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+            vec4<f32>(1.0, 1.0, 1.0, 1.0),
+        ),
     );
 }
 
@@ -4385,7 +4411,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> MicroTerms {
     let joint = (1.0 - smoothstep(joint_half - aa, joint_half + aa, edge)) * period;
     let cell_id = vec2<f32>(floor(su), row) + vec2<f32>(f32(form.seed.x % 251u), 17.0);
     let cell_hash = hash21(cell_id);
-    let tone = mix(1.0, 0.80 + 0.40 * cell_hash, period * detail_fade(fp_cells));
+    let tone = mix(1.0, 0.72 + 0.56 * cell_hash, period * detail_fade(fp_cells));
     let mottle_freq = clamp(pitch / max(form.relief.x, 0.05), 0.05, 8.0);
     let mottle_keep = detail_fade(fp_cells * mottle_freq);
     let mottle = (value_noise2(s * mottle_freq + vec2<f32>(f32(form.seed.x % 997u), 3.0)) - 0.5)
@@ -4447,6 +4473,60 @@ fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32) -> f32 {
     return clamp(h, 0.0, 1.0);
 }
 
+/// Measured appearance order helpers (X6.7a). A form with all zero palette
+/// weights is unmeasured; otherwise the palette and 4x4 field synthesize the
+/// surface from measured invariants and never read an observed page.
+fn measured_order_active(form: SurfaceForm) -> bool {
+    let w = form.order_palette[0].a + form.order_palette[1].a
+        + form.order_palette[2].a + form.order_palette[3].a;
+    return w > 1.0e-4;
+}
+
+fn measured_palette_pick(form: SurfaceForm, pick: f32) -> vec3<f32> {
+    var palette = form.order_palette;
+    let p = clamp(pick, 0.0, 0.9999);
+    let w0 = palette[0].a;
+    let w1 = w0 + palette[1].a;
+    let w2 = w1 + palette[2].a;
+    if (p < w0) { return palette[0].rgb; }
+    if (p < w1) { return palette[1].rgb; }
+    if (p < w2) { return palette[2].rgb; }
+    return palette[3].rgb;
+}
+
+fn measured_order_cell(form: SurfaceForm, s: vec2<f32>) -> f32 {
+    let row = floor(s.y);
+    let stagger = 0.5 * clamp(form.stats.x, -1.0, 1.0);
+    let su = s.x + row * stagger;
+    return hash21(vec2<f32>(
+        floor(su) + f32(form.seed.x % 251u),
+        row + f32(form.seed.x % 53u),
+    ));
+}
+
+fn measured_order_contrast(form: SurfaceForm) -> f32 {
+    var palette = form.order_palette;
+    let base = palette[0].rgb;
+    var spread = 0.0;
+    for (var i = 1u; i < 4u; i = i + 1u) {
+        let d = abs(palette[i].rgb - base);
+        spread = max(spread, (d.x + d.y + d.z) / 3.0);
+    }
+    return spread;
+}
+
+fn measured_field_luma(form: SurfaceForm, s: vec2<f32>) -> f32 {
+    var field = form.order_field;
+    let cell = fract(s * 0.25) * 4.0;
+    let ix = min(u32(max(floor(cell.x), 0.0)), 3u);
+    let iy = min(u32(max(floor(cell.y), 0.0)), 3u);
+    let row = field[iy];
+    if (ix == 0u) { return row.x; }
+    if (ix == 1u) { return row.y; }
+    if (ix == 2u) { return row.z; }
+    return row.w;
+}
+
 struct MicroSurface {
     albedo: vec3<f32>,
     normal: vec3<f32>,
@@ -4500,8 +4580,8 @@ fn evaluate_micro_surface(
     let detail_gain = clamp(form.uv.w, 0.0, 1.0);
     var albedo = form.albedo.rgb * terms.tone;
     albedo *= 1.0 + contrast * (0.35 * terms.wave + 0.22 * terms.mottle) * detail_gain;
-    albedo *= 1.0 + contrast * 5.2 * terms.grain;
-    albedo *= 1.0 - 0.22 * edge_d * terms.joint * (1.0 - 0.70 * terms.plate_mode) * detail_gain;
+    albedo *= 1.0 + contrast * 5.2 * terms.grain * (1.0 - 0.10 * terms.lattice);
+    albedo *= 1.0 - 0.55 * edge_d * terms.joint * (1.0 - 0.70 * terms.plate_mode) * detail_gain;
     albedo *= 1.0 - (0.12 + 0.12 * terms.plate_mode) * terms.plate + 0.14 * terms.rivet;
     albedo *= 1.0 + 0.45 * terms.streak;
     let cell_hash = hash21(vec2<f32>(floor(s.x) + f32(form.seed.x % 97u), floor(s.y)));
@@ -4512,6 +4592,20 @@ fn evaluate_micro_surface(
         * detail_fade(footprint / max(pitch * 0.5, 1.0e-3));
     albedo = albedo * soften_ao(1.0 - CAVITY_GAIN * relief_gain * cavity);
     albedo *= 1.0 + RELIEF_TINT_GAIN * (h0 - 0.5) * relief_gain * detail_gain;
+
+    // Measured appearance order: inferred carriers synthesize palette cells
+    // and the measured 4x4 luminance field. Observed evidence keeps its page
+    // path; unmeasured legacy forms have zero palette weights and are untouched.
+    if (!surface_origin_writes_evidence(form) && measured_order_active(form)) {
+        let order_cell = measured_order_cell(form, s);
+        var pattern = measured_palette_pick(form, order_cell);
+        pattern *= measured_field_luma(form, s);
+        let seam = clamp(terms.joint * 1.35, 0.0, 1.0);
+        pattern *= 1.0 - 0.72 * seam;
+        pattern *= 0.86 + 0.14 * terms.tone;
+        let order_mix = clamp(detail_fade(footprint / max(pitch, 0.02)), 0.0, 1.0);
+        albedo = mix(albedo, pattern, order_mix);
+    }
 
     // Synthetic material pattern forms from the same material record. The
     // compiled SurfaceForm still owns relief/normal/provenance and observed

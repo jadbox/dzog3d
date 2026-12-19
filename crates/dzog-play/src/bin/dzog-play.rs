@@ -162,6 +162,21 @@ fn parse(args: &[String]) -> Result<PlayOptions, String> {
             }
             ("--record", Some(value)) => options.record = Some(PathBuf::from(value)),
             ("--record-video", Some(value)) => options.record_video = Some(PathBuf::from(value)),
+            ("--preview", Some(value)) => options.preview = Some(PathBuf::from(value)),
+            ("--appearance-overlay", Some(value)) => {
+                options.appearance_overlay = Some(PathBuf::from(value));
+            }
+            ("--studio", _) => {
+                options.studio = true;
+                index += 1;
+                continue;
+            }
+            ("--studio-control", Some(value)) => {
+                options.studio = true;
+                let path = PathBuf::from(value);
+                options.studio_control = Some(path.clone());
+                options.cli_config.control.path = Some(path);
+            }
             ("--manifest", Some(value)) => options.manifest = Some(PathBuf::from(value)),
             ("--trace", Some(value)) => options.trace = Some(PathBuf::from(value)),
             ("--pose", Some(value)) => options.pose = Some(PathBuf::from(value)),

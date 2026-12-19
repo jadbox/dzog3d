@@ -27,7 +27,7 @@ use crate::implicate::{
     feature_provenance_code, feature_provenance_from,
 };
 use crate::observed_world::{
-    MeasuredRadiance,
+    MeasuredRadiance, AppearanceOrder,
     AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy,
     MAX_TRACK_SAMPLES, OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact,
     ObservedFeature, ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry,
@@ -36,6 +36,7 @@ use crate::observed_world::{
     observed_evidence_provenance,
 };
 use crate::provenance::{Origin, ProvenanceRecord};
+use crate::tuning::AppearanceConfig;
 use crate::residual_refine::{
     MaterialTarget, ObjectTarget, ResidualConfig, refine_observed_world_with_objects_and_holdout,
 };
@@ -1315,8 +1316,10 @@ fn pixel_luma(rgb: [u8; 3]) -> f64 {
 
 /// Per-support-band spatial statistics measured directly from source pixels.
 /// This is a form measurement (edge energy, orientation, scale bands,
-/// roughness/relief), not a hue or brightness category.
-#[derive(Clone, Copy, Default)]
+/// roughness/relief), not a hue or brightness category. The RGB histogram and
+/// 4x4 cell sums preserve measured appearance order (palette + field) as a
+/// compact invariant, never a source page.
+#[derive(Clone, Copy)]
 struct BandStat {
     pixels: u64,
     rgb_sum: [f64; 3],
@@ -1332,6 +1335,35 @@ struct BandStat {
     grad_n: f64,
     scale_sum: [f64; 4],
     scale_n: [f64; 4],
+    hist_count: [f64; 64],
+    hist_rgb: [[f64; 3]; 64],
+    field_rgb: [[f64; 3]; 16],
+    field_weight: [f64; 16],
+}
+
+impl Default for BandStat {
+    fn default() -> Self {
+        Self {
+            pixels: 0,
+            rgb_sum: [0.0; 3],
+            luma_sum: 0.0,
+            luma_sum2: 0.0,
+            dx_sum: 0.0,
+            dx_n: 0.0,
+            dy_sum: 0.0,
+            dy_n: 0.0,
+            lap_sum: 0.0,
+            lap_n: 0.0,
+            grad_sum: 0.0,
+            grad_n: 0.0,
+            scale_sum: [0.0; 4],
+            scale_n: [0.0; 4],
+            hist_count: [0.0; 64],
+            hist_rgb: [[0.0; 3]; 64],
+            field_rgb: [[0.0; 3]; 16],
+            field_weight: [0.0; 16],
+        }
+    }
 }
 
 impl BandStat {
@@ -1359,6 +1391,20 @@ impl BandStat {
                 self.rgb_sum[0] += rgb[0] as f64;
                 self.rgb_sum[1] += rgb[1] as f64;
                 self.rgb_sum[2] += rgb[2] as f64;
+                let cell_x = ((x - x0) * 4 / (x1 - x0).max(1)).min(3);
+                let cell_y = ((y - y0) * 4 / (y1 - y0).max(1)).min(3);
+                let cell = cell_y * 4 + cell_x;
+                for channel in 0..3 {
+                    self.field_rgb[cell][channel] += rgb[channel] as f64;
+                }
+                self.field_weight[cell] += 1.0;
+                let bin = ((rgb[0] as usize / 64).min(3) << 4)
+                    | ((rgb[1] as usize / 64).min(3) << 2)
+                    | (rgb[2] as usize / 64).min(3);
+                self.hist_count[bin] += 1.0;
+                for channel in 0..3 {
+                    self.hist_rgb[bin][channel] += rgb[channel] as f64;
+                }
                 self.luma_sum += l;
                 self.luma_sum2 += l * l;
                 let right_ok = x + 1 < x1 && !pixel_excluded(mask, frame.width, x + 1, y);
@@ -1431,6 +1477,208 @@ impl BandStat {
             luma_std: (luma_var.sqrt() / 255.0).clamp(0.0, 1.0) as f32,
             samples: self.pixels.min(u32::MAX as u64) as u32,
         })
+    }
+
+    /// Accumulate appearance order only for pixels close to one measured
+    /// material's modal reflectance colour, so a wall p-set does not absorb a
+    /// cyan door or gray floor from the same screen band.
+    fn add_rect_order(
+        &mut self,
+        frame: &RoomFrame,
+        x0: usize,
+        x1: usize,
+        y0: usize,
+        y1: usize,
+        mask: Option<&[bool]>,
+        target: [f32; 3],
+        tolerance: f32,
+    ) {
+        if x1 <= x0 || y1 <= y0 {
+            return;
+        }
+        for y in y0..y1 {
+            for x in x0..x1 {
+                if pixel_excluded(mask, frame.width, x, y) {
+                    continue;
+                }
+                let rgb = frame.at(x, y);
+                let close = (0..3)
+                    .map(|c| (rgb[c] as f32 - target[c]).abs())
+                    .fold(0.0f32, f32::max)
+                    <= tolerance;
+                if !close {
+                    continue;
+                }
+                self.pixels += 1;
+                for channel in 0..3 {
+                    self.rgb_sum[channel] += rgb[channel] as f64;
+                }
+                let cell_x = ((x - x0) * 4 / (x1 - x0).max(1)).min(3);
+                let cell_y = ((y - y0) * 4 / (y1 - y0).max(1)).min(3);
+                let cell = cell_y * 4 + cell_x;
+                for channel in 0..3 {
+                    self.field_rgb[cell][channel] += rgb[channel] as f64;
+                }
+                self.field_weight[cell] += 1.0;
+                let bin = ((rgb[0] as usize / 64).min(3) << 4)
+                    | ((rgb[1] as usize / 64).min(3) << 2)
+                    | (rgb[2] as usize / 64).min(3);
+                self.hist_count[bin] += 1.0;
+                for channel in 0..3 {
+                    self.hist_rgb[bin][channel] += rgb[channel] as f64;
+                }
+            }
+        }
+    }
+
+    /// Compact measured appearance order: four deterministic RGB clusters
+    /// (absolute de-lit reflectance palette + area shares) and a 4x4 relative
+    /// luminance field over the support band. No source page/pixel is stored.
+    fn measured_order(&self) -> AppearanceOrder {
+        if self.pixels == 0 {
+            return AppearanceOrder::default();
+        }
+        let n = self.pixels as f64;
+        let overall_luma = if self.luma_sum > 1.0e-9 {
+            self.luma_sum / n
+        } else {
+            0.2126 * self.rgb_sum[0] / n
+                + 0.7152 * self.rgb_sum[1] / n
+                + 0.0722 * self.rgb_sum[2] / n
+        };
+        let mut bins: Vec<(usize, f64, [f64; 3])> = Vec::new();
+        for (index, &count) in self.hist_count.iter().enumerate() {
+            if count > 0.0 {
+                let mean = [
+                    self.hist_rgb[index][0] / count,
+                    self.hist_rgb[index][1] / count,
+                    self.hist_rgb[index][2] / count,
+                ];
+                bins.push((index, count, mean));
+            }
+        }
+        if bins.is_empty() {
+            return AppearanceOrder::default();
+        }
+        // Deterministic weighted farthest-first seeds, then Lloyd updates.
+        bins.sort_by(|a, b| {
+            b.1.total_cmp(&a.1)
+                .then_with(|| a.0.cmp(&b.0))
+        });
+        let mut centers: Vec<[f64; 3]> = vec![bins[0].2];
+        while centers.len() < 4 {
+            let mut best = None::<(f64, usize, [f64; 3])>;
+            for &(index, count, colour) in &bins {
+                let min_d = centers
+                    .iter()
+                    .map(|center| {
+                        (0..3)
+                            .map(|c| (colour[c] - center[c]).powi(2))
+                            .sum::<f64>()
+                    })
+                    .fold(f64::INFINITY, f64::min);
+                let score = count * min_d;
+                if best.is_none_or(|(s, _, _)| score > s + 1.0e-9) {
+                    best = Some((score, index, colour));
+                }
+            }
+            let Some((score, _, colour)) = best else { break };
+            if score <= 1.0e-9 {
+                break;
+            }
+            centers.push(colour);
+        }
+        let k = centers.len();
+        let mut assign = vec![0usize; bins.len()];
+        for _ in 0..6 {
+            for (slot, &(_, _, colour)) in bins.iter().enumerate() {
+                let mut best = 0usize;
+                let mut best_d = f64::INFINITY;
+                for (ci, center) in centers.iter().enumerate() {
+                    let d: f64 = (0..3).map(|c| (colour[c] - center[c]).powi(2)).sum();
+                    if d < best_d - 1.0e-9 {
+                        best_d = d;
+                        best = ci;
+                    }
+                }
+                assign[slot] = best;
+            }
+            let mut sums = vec![[0.0f64; 3]; k];
+            let mut counts = vec![0.0f64; k];
+            for (slot, &(_, count, colour)) in bins.iter().enumerate() {
+                let ci = assign[slot];
+                counts[ci] += count;
+                for c in 0..3 {
+                    sums[ci][c] += colour[c] * count;
+                }
+            }
+            for ci in 0..k {
+                if counts[ci] > 0.0 {
+                    for c in 0..3 {
+                        centers[ci][c] = sums[ci][c] / counts[ci];
+                    }
+                }
+            }
+        }
+        let mut clusters: Vec<(f64, [f64; 3])> = vec![(0.0, [0.0; 3]); k];
+        for (slot, &(_, count, colour)) in bins.iter().enumerate() {
+            let ci = assign[slot];
+            clusters[ci].0 += count;
+            for c in 0..3 {
+                clusters[ci].1[c] += colour[c] * count;
+            }
+        }
+        let mut entries: Vec<(f64, [f32; 3])> = clusters
+            .into_iter()
+            .filter(|(weight, _)| *weight > 0.0)
+            .map(|(weight, sum)| {
+                let colour = [
+                    ((sum[0] / weight).clamp(0.0, 255.0) / 255.0) as f32,
+                    ((sum[1] / weight).clamp(0.0, 255.0) / 255.0) as f32,
+                    ((sum[2] / weight).clamp(0.0, 255.0) / 255.0) as f32,
+                ];
+                (weight, colour)
+            })
+            .collect();
+        entries.sort_by(|a, b| {
+            b.0.total_cmp(&a.0)
+                .then_with(|| a.1[0].total_cmp(&b.1[0]))
+                .then_with(|| a.1[1].total_cmp(&b.1[1]))
+                .then_with(|| a.1[2].total_cmp(&b.1[2]))
+        });
+        let total_weight: f64 = entries.iter().map(|(weight, _)| *weight).sum();
+        let mut palette = AppearanceOrder::default().palette;
+        let mut weights = [0.0f32; 4];
+        for (slot, (weight, colour)) in entries.into_iter().take(4).enumerate() {
+            palette[slot] = colour;
+            weights[slot] = (weight / total_weight.max(1.0)).clamp(0.0, 1.0) as f32;
+        }
+        let weight_sum: f32 = weights.iter().sum();
+        if weight_sum > 1.0e-4 {
+            for weight in &mut weights {
+                *weight /= weight_sum;
+            }
+        }
+        let overall = overall_luma.max(1.0);
+        let mut field = [[1.0f32; 4]; 4];
+        for cell_y in 0..4 {
+            for cell_x in 0..4 {
+                let cell = cell_y * 4 + cell_x;
+                let weight = self.field_weight[cell];
+                if weight > 0.0 {
+                    let r = self.field_rgb[cell][0] / weight;
+                    let g = self.field_rgb[cell][1] / weight;
+                    let b = self.field_rgb[cell][2] / weight;
+                    let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                    field[cell_y][cell_x] = (luma / overall).clamp(0.25, 2.5) as f32;
+                }
+            }
+        }
+        AppearanceOrder {
+            palette,
+            weights,
+            field,
+        }
     }
 
     fn to_spatial_form(self) -> SpatialFormStats {
@@ -3220,6 +3468,8 @@ fn intern_observed_material(
     material_holdout: &mut Vec<Option<SpatialFormStats>>,
     material_emission: &mut Vec<f32>,
     material_coverage: &mut Vec<f32>,
+    material_order: &mut Vec<AppearanceOrder>,
+    order: AppearanceOrder,
 ) -> u16 {
     material.roughness = spatial.roughness;
     // Never merge an emissive feature/material onto a non-emissive surface.
@@ -3265,6 +3515,9 @@ fn intern_observed_material(
         if material_radiance[index].is_none() {
             material_radiance[index] = radiance;
         }
+        if material_order[index].is_identity() && !order.is_identity() {
+            material_order[index] = order;
+        }
         return i;
     }
     let index = set.materials.len() as u16;
@@ -3275,7 +3528,135 @@ fn intern_observed_material(
     material_holdout.push(holdout);
     material_emission.push(emission);
     material_coverage.push(coverage.clamp(0.0, 1.0));
+    material_order.push(order);
     index
+}
+
+/// Measure an appearance order for one support band from pixels close to the
+/// selected material's raw colour. The 4x4 field uses each frame's normalized
+/// band rectangle; filtering keeps neighboring support p-sets out of the
+/// palette without storing a source page.
+fn measure_cluster_order(
+    cluster: &[usize],
+    valid: &[ValidFrame],
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    band: u8,
+    target: [f32; 3],
+    tolerance: f32,
+    config: &AppearanceConfig,
+) -> AppearanceOrder {
+    let mut stat = BandStat::default();
+    for &slot in cluster {
+        let item = &valid[slot];
+        let frame = &frames[item.index];
+        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+        let h = item.y1.saturating_sub(item.y0);
+        let (y0, y1) = match band {
+            0 => (item.y0 + (h * 88) / 100, item.y1),
+            2 => (item.y0, (item.y0 + (h * 10) / 100).max(item.y0 + 1)),
+            _ => (item.y0 + (h * 30) / 100, item.y0 + (h * 70) / 100),
+        };
+        stat.add_rect_order(
+            frame, item.x0, item.x1, y0, y1, mask, target, tolerance,
+        );
+    }
+    if stat.pixels == 0 {
+        return AppearanceOrder::default();
+    }
+    // Second pass: remove the measured 4x4 low-frequency field from the
+    // palette samples. A flat gray floor with a depth/light gradient then has
+    // one palette cluster (no tile pattern), while brick/stone texture keeps
+    // its local dark-mortar/light-block contrast inside each cell.
+    let n = stat.pixels as f64;
+    let overall = 0.2126 * stat.rgb_sum[0] / n
+        + 0.7152 * stat.rgb_sum[1] / n
+        + 0.0722 * stat.rgb_sum[2] / n;
+    let cell_luma: [f64; 16] = std::array::from_fn(|cell| {
+        let weight = stat.field_weight[cell];
+        if weight > 0.0 {
+            let r = stat.field_rgb[cell][0] / weight;
+            let g = stat.field_rgb[cell][1] / weight;
+            let b = stat.field_rgb[cell][2] / weight;
+            0.2126 * r + 0.7152 * g + 0.0722 * b
+        } else {
+            overall
+        }
+    });
+    let mut hist_count = [0.0f64; 64];
+    let mut hist_rgb = [[0.0f64; 3]; 64];
+    for &slot in cluster {
+        let item = &valid[slot];
+        let frame = &frames[item.index];
+        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+        let h = item.y1.saturating_sub(item.y0);
+        let (y0, y1) = match band {
+            0 => (item.y0 + (h * 88) / 100, item.y1),
+            2 => (item.y0, (item.y0 + (h * 10) / 100).max(item.y0 + 1)),
+            _ => (item.y0 + (h * 30) / 100, item.y0 + (h * 70) / 100),
+        };
+        for y in y0..y1 {
+            for x in item.x0..item.x1 {
+                if pixel_excluded(mask, frame.width, x, y) {
+                    continue;
+                }
+                let rgb = frame.at(x, y);
+                let close = (0..3)
+                    .map(|c| (rgb[c] as f32 - target[c]).abs())
+                    .fold(0.0f32, f32::max)
+                    <= tolerance;
+                if !close {
+                    continue;
+                }
+                let cell_x = ((x - item.x0) * 4 / (item.x1 - item.x0).max(1)).min(3);
+                let cell_y = ((y - item.y0) * 4 / (item.y1 - item.y0).max(1)).min(3);
+                let cell = cell_y * 4 + cell_x;
+                let gain = if cell_luma[cell] > 1.0 {
+                    let lo = f64::from(config.order_normalize_gain[0]);
+                    let hi = f64::from(config.order_normalize_gain[1]);
+                    (overall / cell_luma[cell]).clamp(lo, hi)
+                } else {
+                    1.0
+                };
+                let norm = [
+                    (rgb[0] as f64 * gain).clamp(0.0, 255.0),
+                    (rgb[1] as f64 * gain).clamp(0.0, 255.0),
+                    (rgb[2] as f64 * gain).clamp(0.0, 255.0),
+                ];
+                let bin = ((norm[0] as usize / 64).min(3) << 4)
+                    | ((norm[1] as usize / 64).min(3) << 2)
+                    | (norm[2] as usize / 64).min(3);
+                hist_count[bin] += 1.0;
+                for channel in 0..3 {
+                    hist_rgb[bin][channel] += norm[channel];
+                }
+            }
+        }
+    }
+    stat.hist_count = hist_count;
+    stat.hist_rgb = hist_rgb;
+    let order = stat.measured_order();
+    activate_order(order, config)
+}
+
+/// Apply the validated activation gates to a measured appearance order.
+fn activate_order(order: AppearanceOrder, config: &AppearanceConfig) -> AppearanceOrder {
+    if order.is_identity() {
+        return order;
+    }
+    let base = order.palette[0];
+    let contrast = order.palette[1..]
+        .iter()
+        .map(|c| {
+            ((c[0] - base[0]).abs() + (c[1] - base[1]).abs() + (c[2] - base[2]).abs()) / 3.0
+        })
+        .fold(0.0f32, f32::max);
+    let nonbase = (1.0 - order.weights[0]).max(0.0);
+    if contrast < config.order_contrast_min || nonbase < config.order_nonbase_min {
+        AppearanceOrder::default()
+    } else {
+        order
+    }
 }
 
 /// Observe the whole source video into the versioned `ObservedWorld`
@@ -3295,6 +3676,22 @@ pub fn observe_world_with_observer(
     frames: &[RoomFrame],
     frame_masks: &[Option<Vec<bool>>],
     views: &[ObserverView],
+) -> Result<ObservedWorld, String> {
+    observe_world_with_observer_config(
+        frames,
+        frame_masks,
+        views,
+        &AppearanceConfig::default(),
+    )
+}
+
+/// As [`observe_world_with_observer`] with validated generic appearance-order
+/// tuning (filter tolerance, field normalization range, activation gates).
+pub fn observe_world_with_observer_config(
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    views: &[ObserverView],
+    appearance: &AppearanceConfig,
 ) -> Result<ObservedWorld, String> {
     if frames.is_empty() {
         return Err("observed level: no frames supplied".into());
@@ -3478,6 +3875,7 @@ pub fn observe_world_with_observer(
     let mut material_holdout: Vec<Option<SpatialFormStats>> = Vec::new();
     let mut material_emission: Vec<f32> = Vec::new();
     let mut material_coverage: Vec<f32> = Vec::new();
+    let mut material_order: Vec<AppearanceOrder> = Vec::new();
     let valid_total = valid.len() as f32;
     let mut raw_geom: Vec<[f32; 3]> = Vec::new();
     let mut room_drafts: Vec<ObservedRoomDraft> = Vec::new();
@@ -3857,6 +4255,38 @@ pub fn observe_world_with_observer(
         let floor_material = material_from_radiance(floor_raw, floor_weight);
         let ceil_material = material_from_radiance(ceil_raw, ceil_weight);
         let wall_radiance = wall_stat.measured_radiance();
+        let tolerance = appearance.order_filter_tolerance;
+        let wall_order = measure_cluster_order(
+            cluster,
+            &valid,
+            &frames,
+            &frame_masks,
+            1,
+            wall_raw,
+            tolerance,
+            appearance,
+        );
+        let accent_order = wall_order;
+        let floor_order = measure_cluster_order(
+            cluster,
+            &valid,
+            &frames,
+            &frame_masks,
+            0,
+            floor_raw,
+            tolerance,
+            appearance,
+        );
+        let ceil_order = measure_cluster_order(
+            cluster,
+            &valid,
+            &frames,
+            &frame_masks,
+            2,
+            ceil_raw,
+            tolerance,
+            appearance,
+        );
         // Accent/trim shares the wall band's measured radiance statistics; its
         // mean colour comes from the accent bin so chroma stays honest.
         let accent_radiance = wall_radiance.map(|radiance| MeasuredRadiance {
@@ -3873,25 +4303,25 @@ pub fn observe_world_with_observer(
             &mut set, wall_material, wall_stats, wall_radiance, wall_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
             &mut material_radiance, &mut material_holdout, &mut material_emission,
-            &mut material_coverage,
+            &mut material_coverage, &mut material_order, wall_order,
         );
         let accent_material = intern_observed_material(
             &mut set, accent_material, accent_stats, accent_radiance, wall_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
             &mut material_radiance, &mut material_holdout, &mut material_emission,
-            &mut material_coverage,
+            &mut material_coverage, &mut material_order, accent_order,
         );
         let floor_material = intern_observed_material(
             &mut set, floor_material, floor_stats, floor_radiance, floor_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
             &mut material_radiance, &mut material_holdout, &mut material_emission,
-            &mut material_coverage,
+            &mut material_coverage, &mut material_order, floor_order,
         );
         let ceil_material = intern_observed_material(
             &mut set, ceil_material, ceil_stats, ceil_radiance, ceil_holdout, 0.0, coverage,
             cluster.len() as u32, &mut material_support, &mut material_spatial,
             &mut material_radiance, &mut material_holdout, &mut material_emission,
-            &mut material_coverage,
+            &mut material_coverage, &mut material_order, ceil_order,
         );
         set.rooms.push(SeedRoom {
             wall: wall_material,
@@ -4123,6 +4553,8 @@ pub fn observe_world_with_observer(
                 &mut material_holdout,
                 &mut material_emission,
                 &mut material_coverage,
+                &mut material_order,
+                AppearanceOrder::default(),
             );
             if set.materials.len() == before {
                 merged_features += 1;
@@ -4284,6 +4716,7 @@ pub fn observe_world_with_observer(
                     index.min(u16::MAX as usize) as u16,
                 ),
                 prior_spatial_form: None,
+                order: material_order.get(index).copied().unwrap_or_default(),
             })
         })
         .collect();
@@ -4694,6 +5127,7 @@ pub fn refresh_observed_world_features(
                         index.min(u16::MAX as usize) as u16,
                     ),
                     prior_spatial_form: None,
+                    order: Default::default(),
                 });
             world.materials.push(material);
             appended_materials += 1;
@@ -7301,6 +7735,7 @@ mod tests {
         let mut material_holdout = Vec::new();
         let mut material_emission = Vec::new();
         let mut material_coverage = Vec::new();
+        let mut material_order = Vec::new();
         let base = material_from_radiance([105.0, 110.0, 92.0], 1.0);
         let smooth = SpatialFormStats {
             band_energy: [0.50, 0.20, 0.10, 0.20],
@@ -7332,6 +7767,8 @@ mod tests {
                 &mut material_holdout,
                 &mut material_emission,
                 &mut material_coverage,
+                &mut material_order,
+                AppearanceOrder::default(),
             )
         };
         let first = intern(smooth);
@@ -7358,6 +7795,7 @@ mod tests {
         let mut material_holdout = Vec::new();
         let mut material_emission = Vec::new();
         let mut material_coverage = Vec::new();
+        let mut material_order = Vec::new();
         let base = material_from_radiance([105.0, 110.0, 92.0], 1.0);
         let spatial = SpatialFormStats {
             band_energy: [0.13, 0.21, 0.30, 0.36],
@@ -7395,6 +7833,8 @@ mod tests {
                 &mut material_holdout,
                 &mut material_emission,
                 &mut material_coverage,
+                &mut material_order,
+                AppearanceOrder::default(),
             )
         };
         let wall = intern(dim);
@@ -7622,6 +8062,58 @@ mod tests {
             }
         }
         assert!(seen.iter().all(|visited| *visited), "contact graph is connected");
+    }
+
+    #[test]
+    fn appearance_order_captures_blue_block_wall_and_keeps_gray_floor_flat() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([90, 90, 105], [110, 110, 110], [55, 55, 55]);
+            let tones = [[20, 20, 150], [35, 35, 190], [10, 10, 90]];
+            for y in 52..105 {
+                for x in 32..288 {
+                    let row = y / 8;
+                    let col = (x + 4 * (row % 2)) / 12;
+                    let mortar = y % 8 == 0 || (x + 4 * (row % 2)) % 12 == 0;
+                    frame.rgb[y * frame.width + x] = if mortar {
+                        [8, 8, 48]
+                    } else {
+                        tones[((row * 5 + col * 3) % 3) as usize]
+                    };
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("synthetic brick world");
+        let wall = world
+            .materials
+            .iter()
+            .find_map(|material| {
+                let order = material.appearance.as_ref()?.order;
+                (!order.is_identity()).then_some(order)
+            })
+            .expect("measured wall order");
+        assert!(wall.weights.iter().sum::<f32>() > 0.98);
+        assert!(wall.palette.iter().any(|c| c[2] > c[0] + 0.15 && c[2] > c[1] + 0.15));
+        assert!(wall.field.iter().flatten().all(|v| v.is_finite() && *v >= 0.25));
+        // Flat gray floor under a vertical brightness gradient must not turn
+        // its low-frequency field into a high-contrast tile palette.
+        let floor_materials: Vec<_> = world
+            .regions
+            .iter()
+            .filter_map(|region| world.materials.get(region.materials[2] as usize))
+            .collect();
+        for material in floor_materials {
+            let Some(order) = material.appearance.as_ref().map(|a| a.order) else { continue };
+            if order.is_identity() {
+                continue;
+            }
+            assert!(
+                order.weights[0] > 0.55 || order.palette.iter().all(|c| (c[0] - c[2]).abs() < 0.2),
+                "flat floor order should be dominated by one neutral cluster: {:?}",
+                order
+            );
+        }
     }
 
     #[test]

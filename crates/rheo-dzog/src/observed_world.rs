@@ -137,6 +137,75 @@ impl SpatialFormStats {
     }
 }
 
+/// Compact measured appearance order over a support region (X6.7a).
+///
+/// This is a field/order invariant, not a source page: four deterministic
+/// colour clusters (absolute de-lit reflectance albedo + area share), plus a
+/// 4x4 relative-luminance field measured over the support band. Inferred
+/// carriers synthesize their pattern from this order; no observed page or
+/// tile is sampled. `weights` all zero marks an unmeasured/identity order.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct AppearanceOrder {
+    /// Absolute reflectance palette colours (same normalization as albedo).
+    pub palette: [[f32; 3]; 4],
+    /// Area shares of the four palette clusters; sum is 1 when measured.
+    pub weights: [f32; 4],
+    /// 4x4 relative-luminance field over the support region (1.0 = mean).
+    pub field: [[f32; 4]; 4],
+}
+
+impl Default for AppearanceOrder {
+    fn default() -> Self {
+        Self {
+            palette: [[0.42; 3]; 4],
+            weights: [0.0; 4],
+            field: [[1.0; 4]; 4],
+        }
+    }
+}
+
+impl AppearanceOrder {
+    pub fn is_identity(&self) -> bool {
+        self.weights.iter().all(|weight| *weight <= 1.0e-6)
+            && self
+                .field
+                .iter()
+                .flatten()
+                .all(|value| (*value - 1.0).abs() <= 1.0e-4)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        if self
+            .palette
+            .iter()
+            .flatten()
+            .any(|value| !value.is_finite() || *value < 0.0 || *value > 4.0)
+        {
+            return Err("appearance order palette is invalid".into());
+        }
+        if self
+            .weights
+            .iter()
+            .any(|weight| !weight.is_finite() || *weight < 0.0 || *weight > 1.0)
+        {
+            return Err("appearance order weights are invalid".into());
+        }
+        let sum: f32 = self.weights.iter().sum();
+        if sum > 1.0e-4 && (sum - 1.0).abs() > 0.02 {
+            return Err("appearance order weights must sum to one".into());
+        }
+        if self
+            .field
+            .iter()
+            .flatten()
+            .any(|value| !value.is_finite() || *value < 0.1 || *value > 4.0)
+        {
+            return Err("appearance order field is invalid".into());
+        }
+        Ok(())
+    }
+}
+
 /// Material p-set detail: optics, measured form statistics, coverage,
 /// provenance and the appearance face/ownership contract.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -152,6 +221,10 @@ pub struct MaterialAppearance {
     /// legacy records and on forms the residual pass skipped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prior_spatial_form: Option<SpatialFormStats>,
+    /// Compact measured appearance order (palette + field). Absent/identity on
+    /// legacy records; never a source page.
+    #[serde(default, skip_serializing_if = "AppearanceOrder::is_identity")]
+    pub order: AppearanceOrder,
 }
 
 impl MaterialAppearance {
@@ -173,6 +246,7 @@ impl MaterialAppearance {
         }
         self.provenance.validate()?;
         self.appearance.validate()?;
+        self.order.validate()?;
         Ok(())
     }
 }
@@ -1147,6 +1221,62 @@ impl ObservedWorld {
         before.saturating_sub(self.features.len())
     }
 
+    /// Confidence budget for observed feature p-sets: retain the top
+    /// `share` fraction by measured confidence (deterministic original-order
+    /// tie break) and resynchronise each region's support counts and refs.
+    /// Low-confidence transient tracks are the first to go; stable, repeated
+    /// feature p-sets survive. Returns the number of dropped features.
+    pub fn retain_feature_confidence_share(&mut self, share: f32) -> usize {
+        if self.features.is_empty() {
+            return 0;
+        }
+        let share = if share.is_finite() { share.clamp(0.0, 1.0) } else { 1.0 };
+        let keep = ((self.features.len() as f32) * share).floor() as usize;
+        let mut order: Vec<usize> = (0..self.features.len()).collect();
+        order.sort_by(|&a, &b| {
+            self.features[b]
+                .confidence
+                .total_cmp(&self.features[a].confidence)
+                .then_with(|| a.cmp(&b))
+        });
+        let mut keep_mask = vec![false; self.features.len()];
+        for &index in order.iter().take(keep) {
+            keep_mask[index] = true;
+        }
+        let before = self.features.len();
+        let old = std::mem::take(&mut self.features);
+        self.features = old
+            .into_iter()
+            .zip(keep_mask)
+            .filter_map(|(feature, keep)| keep.then_some(feature))
+            .collect();
+        for (room_index, region) in self.regions.iter_mut().enumerate() {
+            let mut counts = [0usize; 3];
+            let mut max_emission = 0.0f32;
+            let mut refs: Vec<u16> = Vec::new();
+            for (index, feature) in self.features.iter().enumerate() {
+                if feature.region as usize != room_index {
+                    continue;
+                }
+                max_emission = max_emission.max(feature.emission.max(0.0));
+                let surface_owned = feature.object.as_ref().is_none_or(|object| {
+                    !object.observer_attached
+                        && object.attachment == ObjectAttachment::Surface
+                });
+                if surface_owned {
+                    counts[(feature.support as usize).min(2)] += 1;
+                    refs.push(index.min(u16::MAX as usize) as u16);
+                }
+            }
+            region.features_by_support = counts;
+            region.max_feature_emission = max_emission;
+            if let Some(support) = region.support.as_mut() {
+                support.feature_refs = refs;
+            }
+        }
+        before.saturating_sub(self.features.len())
+    }
+
     /// Gap-safe temporal persistence filter over measured place labels:
     /// within each uninterrupted valid segment, each frame takes the majority
     /// label of its `±radius` valid neighbours (ties keep the current label,
@@ -1687,6 +1817,7 @@ mod tests {
                 provenance: observed_evidence_provenance(),
                 appearance: AppearanceRecord::observed_reflectance(1.0, 0),
                 prior_spatial_form: None,
+                order: Default::default(),
             }),
         };
         let support = || {
@@ -1953,6 +2084,27 @@ mod tests {
         let back = ObservedWorld::decode(&wire).expect("decode");
         assert_eq!(back.regions[0].contact, [1, u16::MAX, u16::MAX, u16::MAX]);
         back.validate().expect("canonical world validates");
+    }
+
+    #[test]
+    fn retain_feature_confidence_share_keeps_stable_tracks_and_resyncs_refs() {
+        let mut w = world();
+        let mut low = w.features[0].clone();
+        low.support = 0;
+        low.confidence = 0.05;
+        low.provenance = observed_evidence_provenance();
+        let mut high = w.features[0].clone();
+        high.support = 2;
+        high.confidence = 0.9;
+        w.features = vec![low, high];
+        let dropped = w.retain_feature_confidence_share(0.5);
+        assert_eq!(dropped, 1);
+        assert_eq!(w.features.len(), 1);
+        assert_eq!(w.features[0].support, 2);
+        assert!((w.features[0].confidence - 0.9).abs() < 1.0e-6);
+        assert_eq!(w.regions[0].features_by_support, [0, 0, 1]);
+        assert_eq!(w.regions[0].support.as_ref().unwrap().feature_refs, vec![0]);
+        w.validate().expect("pruned world validates");
     }
 
     #[test]

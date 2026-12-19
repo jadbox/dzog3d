@@ -52,17 +52,14 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         return vec4<f32>(grey, dg, mix(grey, dg, 0.5), 1.0);
     }
     if (density_params.mode.y > 0.5) {
-        // Surface: density wins where its crossing exists; traced
-        // scaffold in reconstruction bundles is placeholder geometry
-        // (dzog-gen primitives) that sits in front of the density
-        // surface — depth-ordering measured 70.38 vs 35.58 (ledger
-        // 9.39), so carrier precedence stays unconditional until
-        // traced content is reconstruction-grade. Misses fall back
-        // to the carrier background (champion semantics).
+        // Surface: density wins wherever its crossing exists. A miss has no
+        // density surface to present (e.g. outside the captured support), so
+        // it falls through to the traced scene instead of painting the
+        // carrier background over valid architecture.
         if (d.a < 65504.0) {
             return vec4<f32>(d.rgb, 1.0);
         }
-        return vec4<f32>(density_params.bg.rgb, 1.0);
+        return base;
     }
     // Volumetric: premultiplied linear density over carrier background.
     return vec4<f32>(d.rgb + d.a * density_params.bg.rgb, 1.0);

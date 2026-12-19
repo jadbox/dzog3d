@@ -751,6 +751,7 @@ pub struct RunConfig {
     pub control: ControlConfig,
     pub autowalk: AutowalkConfig,
     pub generator: GeneratorConfig,
+    pub appearance: rheo_dzog::tuning::AppearanceConfig,
 }
 
 impl RunConfig {
@@ -778,6 +779,9 @@ impl RunConfig {
         self.control.validate()?;
         self.autowalk.validate()?;
         self.generator.validate()?;
+        self.appearance
+            .validate()
+            .map_err(|message| ConfigError::new("appearance", message))?;
         Ok(())
     }
 }
@@ -2319,6 +2323,27 @@ mod tests {
             ("RHEO_TOROIDAL_PERIOD", "1.0"),
         ]);
         assert!(bad.validate().is_err());
+    }
+
+    #[test]
+    fn appearance_runtime_config_validates_and_overrides() {
+        let defaults = rheo_dzog::tuning::AppearanceConfig::default();
+        defaults.validate().unwrap();
+        let params: RunConfig = serde_json::from_str(
+            r#"{"appearance":{"order_filter_tolerance":90.0,"order_normalize_gain":[0.5,2.0],"order_contrast_min":0.02,"order_nonbase_min":0.05}}"#,
+        )
+        .expect("appearance params");
+        params.validate().unwrap();
+        assert_eq!(params.appearance.order_filter_tolerance, 90.0);
+        assert_eq!(params.appearance.order_normalize_gain, [0.5, 2.0]);
+        let bad: RunConfig = serde_json::from_str(
+            r#"{"appearance":{"order_filter_tolerance":0.0}}"#,
+        )
+        .expect("bad params parse");
+        assert!(bad.validate().is_err());
+        let unknown: Result<RunConfig, _> =
+            serde_json::from_str(r#"{"appearance":{"unknown":1}}"#);
+        assert!(unknown.is_err());
     }
 
 }

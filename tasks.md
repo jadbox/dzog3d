@@ -21,6 +21,12 @@
 - **Priority lock (2026-12-18):** Grand 10x visual workstream **X0–X6 is the
   single top-priority plan**; X0/X1 are active. G0–G9 truth closure is
   secondary: **G0/G1/G2/G4/G7 `[x]`**; **G5/G6/G8/G9 `[~]`**; **G3 `[ ]`**.
+- **Active identity slice (2026-12-19):** X0–X6 showcase gates are numbered
+  closed, but user visual review found Q2/Wolf only ~5% familiar. **X6.7
+  (measured appearance order + observed span + flush carriers) is now the
+  active top priority**; X6.3 (multi-window observed span) and X6.7a/f run in
+  parallel. X6.2b is observed-rim only; X6.4b/c feed X6.7; X6.5 must consume
+  X6.7; X6.6 promotion now requires X6.7d.
 - **F0–F6: 25/25 tasks checked**; **G0–G9 truth-closure plan** remains open
   only as secondary truth-closure follow-up (no new capability; held-out
   inverse evidence and structural one-field enforcement).
@@ -1339,7 +1345,8 @@ contact sign, seam, memory and controls.
         `doom2_probe`, `doom2_probe_masked`, `q2_clip90_certified` (storage
         `4.8G`).
       - [ ] **X6.2 — Watertight `FormSpec` observed shells +
-        `project_form_page`:** replace confetti `observed_contact` cell patches
+        `project_form_page`:** (observed rim only; does not address inferred
+        visual identity) replace confetti `observed_contact` cell patches
         (`mean_patch_m2 = 0.05–0.09 m²`) with plane-intersection-clipped closed
         room polygons ($P_i \wedge P_j$) carrying alpha-aware observed pages on
         `Observed` quads only (`whitepaper.md` §3.1.4), eliminating the
@@ -1378,10 +1385,14 @@ contact sign, seam, memory and controls.
           DoomII's grooved panel corridor classifies as masonry — the panel
           vs masonry classifier is a detail-ratio heuristic, not enough for
           X6.4 material fidelity.
-      - [ ] **X6.3 — Multi-window certified `motor_chain` chaining:** run
+      - [ ] **X6.3 — Multi-window certified `motor_chain` chaining (identity
+        priority, 2026-12-19):** run
         overlapping observer-masked certified windows (`170ca99d`) stitched into
         one pose graph / `RegionComplexPlan` seed so worlds enfold multi-room
-        walkthroughs instead of 0.5–0.8 s snippets.
+        walkthroughs instead of 0.5–0.8 s snippets. This is the existing task
+        with the highest identity leverage because observed pages stay on
+        observed geometry; it extends the exact-source span, not the inferred
+        world. Run beside X6.7.
       - [ ] **X6.4 — Seed-measured lighting/material fidelity + cross-game
         re-gate:** route observed emissive features directly into
         `architecture_lights`, carry measured spectral/edge stats into inferred
@@ -1431,7 +1442,8 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   reflectance p-set and measured world-space radiance (`MeasuredRadiance`:
   mean RGB, luma mean/std, sample count) so bright ceilings/lights/windows are
   not collapsed into wall reflectance by the `0.42` normalization; preserve
-  2D/planar fallback when depth/pose is absent.
+  2D/planar fallback when depth/pose is absent. Dual appearance fixes
+  brightness/mood; identity requires the measured grammar of X6.7a.
   - Progress (2026-12-18): added `MeasuredRadiance` and optional
     `SurfacePatch.measured_radiance` (`observed_world.rs`, validated and
     serde legacy-safe); `attach_observer_support` accumulates world-space
@@ -1512,6 +1524,9 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   ratio form classifier with measured multi-statistic form classification
   (band energies, orientation, periodicity, component scale). Observer
   masks/actor separation stay enforced; no HUD/page leakage.
+  Feature/object p-sets must carry measured silhouette/outline, aspect,
+  orientation and support attachment depth (X6.7b); area/luma residuals alone
+  produce floating rectangular panels, not objects.
   - Progress (2026-12-18): raised tracked residual cap
     `FEATURE_MAX_PER_SUPPORT` `6 -> 12` (materials stay interned under the
     256-material budget); `x5_biome_place_gate` 7/7 with
@@ -1551,6 +1566,10 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   measured emission/light/object distributions, depth-gated sky). Delete the
   `panel_here`/stone-bay template branches; 2D planar, 3D game and film
   captures use the same closure law selected by `CaptureModel`.
+  **Identity rule (2026-12-19):** inferred closure consumes the measured
+  appearance grammar and carrier shapes of X6.7; stochastic hash grain/lattice
+  and generic box shells are fallback only, never the primary wall/floor/door
+  appearance. Coherent generic rooms are not a fidelity success.
   - Progress (2026-12-18, first cut): `template_dressing = !measured_node`
     gates fixed columns, ducts, racks, monitor stacks, vents, pipes and
     pilasters off whenever a node carries measured support radiance; measured
@@ -1611,6 +1630,11 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   on held-out source statistics, no observed pixels on inferred geometry),
   `x3_stream`, `x4_freeroam`, `x5_biome_place`, plus shuffled-motors/
   flat-heat/single-scale/observed-only controls and Rheo clip review.
+  **Promotion rule (2026-12-19):** scalar source fidelity is necessary, not
+  sufficient. Promotion also requires the visual identity gate X6.7d
+  (region-matched palette/motif/layout evidence, landmark-room coverage and
+  blind side-by-side recognizability review); a high score with generic rooms
+  is a rejection.
   - Progress (2026-12-18, non-destructive Q2 probe): rebuilt
     `world_build/q2_x6_cur_probe` from `q2_x6_f6w_probe/fixed_base.lvl` with
     current code (`rebuild_world.py --clip`), isolated heldout
@@ -1812,6 +1836,41 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     neutral sky-aperture illuminant (`0.8342`), sky-aperture gain `0.5/0.25`
     (`0.8399/0.8353`), FXAA off (`0.8402`). X6.2b/X6.4b/X6.4c/X6.5/X6.6 remain
     open for their deeper cross-domain/Doom II scope.
+  - Cross-domain progress (2026-12-19, Wolf canonical promotion — density
+    precedence + feature budget): diagnosed Wolf blank/frozen calibration:
+    the coarse density grid (`[20,18,29]`, voxel `0.238`) shadowed the exact
+    architecture carrier while `density_comp.wgsl` painted its constant
+    background on every miss, so the lighting probe read `160.51` at every
+    exposure. Fix: (1) density grids coarser than the shared support cell
+    (`voxel > support_cell * 1.01`) are envelope priors and yield to exact
+    architecture; (2) surface-mode density misses fall through to the traced
+    scene instead of the constant background; (3) observed-contact extension
+    adds its emitted feature count to `diagnostics.feature_quads` (closure
+    recall `0.8 -> 1.0`); (4) added
+    `ObservedWorld::retain_feature_confidence_share` + `dzog-gen world
+    prune-features --keep SHARE` (top confidence fraction, deterministic ties,
+    region support refs resynchronised; test
+    `retain_feature_confidence_share_keeps_stable_tracks_and_resyncs_refs`).
+    Fresh colour-aware Wolf re-observation (10 regions / 34 materials / 170
+    features) + top `0.53` confidence budget (90 features) rebuilt as
+    `world_build/wolf_x6_tc53`: source fidelity **pass=True**, Wolf **overall
+    0.7863** (was canonical `0.7174`; `level 0.7970`, `surface 0.7636`,
+    `objects 0.8002`; detail `0.842`, hf `0.474`, chroma `0.715`, luma
+    `0.684`, form `.8`, precision `.247`, recall `.822`, density `.795`,
+    closure `1.0`), controls margin `+0.0109`; held-out **pass=True** (Q2 gap
+    `0.1793`, Wolf `0.5436`, Raptor 2D `0.7045`; seed controls
+    `+0.0246/+0.0423/+0.0436/+0.0926`). **Visual promotion rejected:** user
+    review of `pair.png` found it not close to Wolfenstein; the probe frames
+    read as noisy gray/teal sci-fi concrete with flat mounted panels, route
+    covers regions `0,3,5,6,4,9` and misses blue-brick `r1/r2/r7`, material
+    albedos are mostly gray/teal (only `r1/r2` blue; `r6/r7` cyan), render
+    chroma is 21.5% teal vs 2% source and hf is .474 of source. Canonical Wolf
+    artifacts were restored from `truth_closure/backup_wolf_before_ca`
+    (bundle old, clip old, source `0.7174`, heldout `0.5430`); probe retained
+    only in `world_build/wolf_x6_tc53` as engine-fix/metric reference. Next
+    Wolf work must target visual identity (block-texture blue/cyan walls,
+    flat gray floor/ceiling, route coverage of blue regions) before
+    re-promotion. Doom II seed-control bundles remain to add.
   - Cross-domain progress (2026-12-19, colour-aware wall classification):
     `observed_level::analysis_wall_texture` now measures texture detail per
     RGB channel against each channel's own floored std and lets the most
@@ -1886,6 +1945,89 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     .478); tolerance restored to 0.005. New rich observed world remains
     future work for a coherent world/frame/truth rebuild, not a simple
     section swap.
+
+- [ ] **X6.7 — Visual identity from measured appearance order + observed
+  span (2026-12-19 decision, re-grounded in the 2026-12-14 plan and book
+  ch. 15).** The Q2 (`0.8551`) and Wolf (`0.7863`) probes pass coherence and
+  global-statistics gates yet read as only ~5% familiar to the source games.
+  **Original plan alignment:** the 2026-12-14 spirit document already fixed
+  the law: exact observed start first (masked source frame at source pose),
+  observed pages pinned on observed regions only, then the *same seed
+  contact/motor/aperture grammar* unfolded to infinity with the video's own
+  materials and light; Workstream 0/C/G2 carries spatial material p-sets,
+  FormSpec scales, harmonic appearance bands and the four distinction
+  heatmaps (`H_geo/H_mat/H_ap/H_scale`); HUD/viewmodel are observer-attached
+  substructures on their own support, never world surfaces. **Theory
+  alignment (book ch. 15):** a p-set is a field integrated over an extended
+  region (`e_i^p = ∫_{R_i} φ^p dμ`), field and region are dual, contact
+  matrix `C_ij` defines explicate locality, and order is the recurrence of
+  similar differences/different similarities. Inferred appearance must
+  therefore unfold measured *order* over the support region (field basis,
+  repeated cell/motif differences, palette field, contact/motor relation),
+  not mint generic hash noise from eight scalar moments. X6.2b fixes the
+  observed rim only; X6.4b/c add more moments; X6.5 removes templates but
+  still invents generic rooms; X6.6 grades statistics. **Falsifier:** any
+  promoted clip whose walls/floors/doors/motifs do not read as the source
+  game in a blind side-by-side review; any inferred carrier that samples an
+  observed page; any promotion from a score alone; any claimed identity
+  carried only by scalar moments + procedural hash.
+  - [ ] **X6.7a — Measured appearance order/field over the support region.**
+    Extend the material p-set / `SurfaceForm` from scalar moments to preserve
+    the measured field order over the support: harmonic appearance bands /
+    low-order field basis (`α(h_i, P_i)`), dominant palette clusters with area
+    fractions, periodic cell/block pitch, joint/mortar width and colour,
+    motif orientation/phase, small occupancy/edge-layout grid and per-cell
+    tone distribution. The record stores measured invariants, never a source
+    page; inferred carriers synthesize tiles from this order with
+    `InferredClosure` provenance and replace hash-grain/lattice as the
+    primary periodic-surface pattern. Test pinning: Wolf-like blue field with
+    light mortar, cyan doors, flat gray floor/ceiling and black sky separate
+    from a generic gray/teal surface; Q2-like dark rusted riveted panel layout
+    and orange accents from synthetic patches; field/order round-trip and
+    provenance validation.
+  - [ ] **X6.7b — Measured feature/object silhouette + flush attachment.**
+    Feature/object p-sets carry a compact measured silhouette/occupancy mask,
+    aspect, orientation, support-plane attachment depth and bevel/recess cue.
+    Renderer emits seated, flush or recessed carriers with the measured
+    outline instead of protruding solid rectangles; no floating panels.
+    Test: attachment depth never exceeds the measured recess/bevel, silhouette
+    occupancy matches the measured mask, and wall-mounted carriers cannot
+    protrude beyond the declared depth.
+  - [ ] **X6.7c — Measured proportions + observed span + landmark route
+    coverage.** Use measured room/corridor extents, portal
+    width/height/offset and FormSpec scales for plan dimensions (revisit the
+    square-footprint metric compromise where it harms identity); keep the
+    exact observed start (X0 gate) and require showcase clips to report the
+    observed-vs-inferred frame/surface share; choose routes by measured
+    material/contact salience so representative high-chroma/landmark regions
+    are visited (Wolf blue-brick `r1/r2/r7`; Q2 red/neutral/dark rooms).
+    Selection is a generic salience law, never a game-name branch. Extend the
+    observed span via X6.2b + X6.3 so more of the showcase is exact source,
+    not inferred.
+  - [ ] **X6.7d — Visual identity gate.** Add a gate that produces matched
+    source/render side-by-side sheets per region and measures exact
+    observed-start error (X0 floor), observed-vs-inferred share,
+    region-matched palette/field layout, structured tile/motif similarity,
+    contact/motor relation parity and landmark/high-chroma coverage, plus an
+    advisory blind recognizability verdict (Rheo `inspect_media` + human
+    review). Controls: frame-shuffled, single-region, generic closure and
+    other-game renders must fail. Promotion requires this gate alongside
+    `source_fidelity_gate`, which stays a necessary statistical check.
+  - [ ] **X6.7e — Re-gate and re-promote.** Rebuild Q2, Wolf3D, Raptor and
+    Doom II with field/order + silhouette carriers, inspect pairs, and require
+    the visual identity gate, source/held-out/controls and x3/x4/x5 all green
+    before promoting any new canonical clip. Start with Wolf: blue block
+    walls, cyan doors, gray floor/ceiling, black sky, real-3D GI closure and
+    visited blue regions visible in the clip.
+  - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan
+    Workstream 0).** Render measured viewport HUD/crosshair/status bars and
+    the held weapon/pistol as camera-local observer substructures with their
+    own support, motors, appearance pages and provenance, composed over the
+    world without `if HUD` / `if weapon` renderer branches. Never bake them
+    into world seed geometry, pages, contacts or GI. This restores a major
+    source-recognition cue without violating world/observer separation;
+    tests pin zero world-seed/page/GI leakage and counterfactual HUD/viewmodel
+    hide/show parity.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
@@ -3247,3 +3389,6 @@ attested measurement.
   silently changes world law; no gate that parses human log text.
 - No fidelity claim from mean colour, diversity counts or a screenshot that is
   not backed by the measured source-fidelity report and controls.
+- No visual-identity claim from a scalar source-fidelity score alone; promotion
+  requires the X6.7d side-by-side identity gate, and a metric pass with generic
+  rooms is a rejection.

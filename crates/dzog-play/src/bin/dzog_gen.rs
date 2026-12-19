@@ -46,6 +46,7 @@ fn real_main() -> Result<(), String> {
         let mut video: Option<PathBuf> = None;
         let mut out: Option<PathBuf> = None;
         let mut work: Option<PathBuf> = None;
+        let mut params: Option<PathBuf> = None;
         let mut width = 320usize;
         let mut index = 1usize;
         while index < args.len() {
@@ -62,6 +63,13 @@ fn real_main() -> Result<(), String> {
                         .get(index + 1)
                         .and_then(|v| v.parse().ok())
                         .unwrap_or(width);
+                    index += 2;
+                }
+                "--params" => {
+                    params = args.get(index + 1).map(PathBuf::from);
+                    if params.is_none() {
+                        return Err("--observe-world: --params needs a JSON file".into());
+                    }
                     index += 2;
                 }
                 other if !other.starts_with('-') && video.is_none() => {
@@ -82,7 +90,18 @@ fn real_main() -> Result<(), String> {
             std::env::temp_dir().join(format!("dzog_observe_world_{}", std::process::id()))
         });
         std::fs::create_dir_all(&work).map_err(|e| format!("{}: {e}", work.display()))?;
-        let world = observe_video_world(&video, &work, width.min(320).max(64))?;
+        let appearance = match params.as_deref() {
+            Some(path) => dzog_play::config::load_params_config(path)
+                .map_err(|error| format!("observe-world params: {error}"))?
+                .appearance,
+            None => rheo_dzog::tuning::AppearanceConfig::default(),
+        };
+        let world = observe_video_world(
+            &video,
+            &work,
+            width.min(320).max(64),
+            &appearance,
+        )?;
         std::fs::write(&out, world.encode()?).map_err(|e| format!("{}: {e}", out.display()))?;
         println!(
             "dzog-gen observe-world: {} regions, {} materials, {} features, {} valid / {} sampled frames -> {}",
@@ -136,6 +155,39 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         std::fs::write(out, world.encode()?).map_err(|e| format!("{out}: {e}"))?;
         println!(
             "dzog-gen world smooth: radius {radius}, {changed} labels changed, {dropped} unobserved features dropped -> {out}"
+        );
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("world")
+        && args.get(1).map(String::as_str) == Some("prune-features")
+    {
+        let input = args
+            .get(2)
+            .ok_or("usage: dzog-gen world prune-features <in.lvl|world.json> <out.json> [--keep SHARE]")?;
+        let out = args
+            .get(3)
+            .ok_or("usage: dzog-gen world prune-features <in.lvl|world.json> <out.json> [--keep SHARE]")?;
+        let share = args
+            .windows(2)
+            .find(|w| w[0] == "--keep")
+            .and_then(|w| w[1].parse::<f32>().ok())
+            .unwrap_or(1.0);
+        let bytes = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
+        let world_bytes = if bytes.first().is_some_and(|b| *b == b'{') {
+            bytes
+        } else {
+            rheo_bundle::read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION)
+                .map_err(|e| format!("{input}: observed world section: {e}"))?
+                .to_vec()
+        };
+        let mut world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+        let before = world.features.len();
+        let dropped = world.retain_feature_confidence_share(share);
+        world.validate()?;
+        std::fs::write(out, world.encode()?).map_err(|e| format!("{out}: {e}"))?;
+        println!(
+            "dzog-gen world prune-features: keep {share:.2}, {before} -> {} features ({dropped} dropped) -> {out}",
+            world.features.len()
         );
         return Ok(());
     }
@@ -702,7 +754,12 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     {
         let stage = std::time::Instant::now();
         let scan_width = width.min(320).max(64);
-        let world = observe_video_world(&video, &work, scan_width)?;
+        let world = observe_video_world(
+            &video,
+            &work,
+            scan_width,
+            &rheo_dzog::tuning::AppearanceConfig::default(),
+        )?;
         let world_path = work.join("observed_world.json");
         std::fs::write(&world_path, world.encode()?)
             .map_err(|e| format!("{}: {e}", world_path.display()))?;
@@ -2053,6 +2110,7 @@ fn build_material_tiles(
                         "relief": appearance.spatial_form.relief,
                         "roughness": appearance.spatial_form.roughness,
                     },
+                    "order": appearance.order,
                 })
             });
         entries.push(serde_json::json!({
@@ -2347,6 +2405,7 @@ fn observe_video_world(
     video: &Path,
     work: &Path,
     scan_width: usize,
+    appearance: &rheo_dzog::tuning::AppearanceConfig,
 ) -> Result<rheo_dzog::observed_world::ObservedWorld, String> {
     let views = load_observer_views(work);
     if !views.is_empty() {
@@ -2363,7 +2422,12 @@ fn observe_video_world(
             frames.len(),
             masks.iter().filter(|mask| mask.is_some()).count()
         );
-        return rheo_dzog::observed_level::observe_world_with_observer(&frames, &masks, &views);
+        return rheo_dzog::observed_level::observe_world_with_observer_config(
+            &frames,
+            &masks,
+            &views,
+            appearance,
+        );
     }
     let frames = load_video_scan_frames(video, work, scan_width)?;
     let masks = scan_observer_masks(&frames);
@@ -2372,7 +2436,12 @@ fn observe_video_world(
         frames.len(),
         masks.iter().filter(|mask| mask.is_some()).count()
     );
-    rheo_dzog::observed_level::observe_world_with_observer(&frames, &masks, &[])
+    rheo_dzog::observed_level::observe_world_with_observer_config(
+        &frames,
+        &masks,
+        &[],
+        appearance,
+    )
 }
 
 /// One observer pass: screen-stable HUD/overlay masks computed on the same
@@ -2604,7 +2673,13 @@ fn observe_video_room_set(
     work: &Path,
     scan_width: usize,
 ) -> Result<rheo_dzog::observed_level::ObservedRoomSet, String> {
-    Ok(observe_video_world(video, work, scan_width)?.project_room_set()?)
+    Ok(observe_video_world(
+        video,
+        work,
+        scan_width,
+        &rheo_dzog::tuning::AppearanceConfig::default(),
+    )?
+    .project_room_set()?)
 }
 
 fn list_frames(dir: &Path) -> Result<Vec<PathBuf>, String> {

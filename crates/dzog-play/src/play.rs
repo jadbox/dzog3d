@@ -79,6 +79,17 @@ pub struct PlayOptions {
     pub height: u32,
     pub record: Option<PathBuf>,
     pub record_video: Option<PathBuf>,
+    /// Fast preview directory: renders a small frame set without AV1 encoding.
+    /// Preview warm-up defaults to 8 frames unless `diagnostic.warmup` is set.
+    pub preview: Option<PathBuf>,
+    /// Runtime measured-appearance overlay (observed-world v2 JSON or
+    /// field-materials JSON) applied to the loaded bundle without repacking.
+    pub appearance_overlay: Option<PathBuf>,
+    /// Persistent control-file studio: render on `shot`/`pose` commands without
+    /// restarting the process (control JSON path from `--studio-control` /
+    /// `control.path`).
+    pub studio: bool,
+    pub studio_control: Option<PathBuf>,
     /// Render a still from this pose instead of the bundle camera. The pose is
     /// `{position, yaw, pitch, fov_deg}`; it is an observer projection, not a
     /// second camera type.
@@ -576,6 +587,10 @@ impl Default for PlayOptions {
             height: 360,
             record: None,
             record_video: None,
+            preview: None,
+            appearance_overlay: None,
+            studio: false,
+            studio_control: None,
             pose: None,
             poses: None,
             fps: 30.0,
@@ -978,6 +993,7 @@ pub struct ObservedMaterialPset {
     pub coverage: f32,
     pub confidence: f32,
     pub spatial: Option<rheo_dzog::observed_world::SpatialFormStats>,
+    pub order: rheo_dzog::observed_world::AppearanceOrder,
 }
 
 pub struct FieldTextureUpload {
@@ -1087,6 +1103,18 @@ fn parse_spatial_form_stats(
     Some(stats)
 }
 
+fn parse_appearance_order(
+    value: Option<&serde_json::Value>,
+) -> rheo_dzog::observed_world::AppearanceOrder {
+    let Some(value) = value else {
+        return rheo_dzog::observed_world::AppearanceOrder::default();
+    };
+    match serde_json::from_value::<rheo_dzog::observed_world::AppearanceOrder>(value.clone()) {
+        Ok(order) if order.validate().is_ok() => order,
+        _ => rheo_dzog::observed_world::AppearanceOrder::default(),
+    }
+}
+
 fn parse_field_material_psets(
     meta: Option<&serde_json::Value>,
 ) -> Vec<Option<ObservedMaterialPset>> {
@@ -1144,6 +1172,7 @@ fn parse_field_material_psets(
             coverage: scalar("coverage", 1.0),
             confidence: scalar("confidence", 1.0),
             spatial: parse_spatial_form_stats(observed.get("spatial_form")),
+            order: parse_appearance_order(observed.get("order")),
         });
     }
     psets
@@ -8898,6 +8927,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 mip_owner: 0,
                 sample_before_form: true,
             };
+            let order = pset.map(|pset| pset.order).unwrap_or_default();
             let sample = SurfaceCarrierSample {
                 slot: t.material,
                 role: t.role,
@@ -8909,6 +8939,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 emission,
                 form_scale: t.form_scale,
                 spatial,
+                order: Some(order),
                 appearance: Some(appearance),
                 coverage: Some(coverage),
                 confidence: Some(confidence),
@@ -8916,6 +8947,10 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
             };
             forms.push(SurfaceForm::from_carrier(&sample));
         } else {
+            let order = field
+                .and_then(|field| field.observed_pset(t.material as usize))
+                .map(|pset| pset.order)
+                .unwrap_or_default();
             let input = ArchitectureSurfaceInput {
                 role: t.role,
                 material_form: t.form,
@@ -8929,6 +8964,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 closure,
                 field_atlas: None,
                 spatial: t.spatial,
+                order: Some(order),
             };
             forms.push(rheo_dzog_render::room::architecture_surface_form(&input)?);
         }
@@ -9912,7 +9948,14 @@ fn record(
         || config.config.legacy.no_holon == Some(true);
     // One field atlas load feeds both the architecture form compile (per
     // material field tile) and the renderer texture upload.
-    let field_texture_upload = runtime_field_texture;
+    let mut field_texture_upload = runtime_field_texture;
+    if let Some(path) = options.appearance_overlay.as_deref() {
+        let field = field_texture_upload
+            .as_mut()
+            .ok_or("appearance overlay requires a bundle field_materials section")?;
+        let applied = apply_appearance_overlay(field, &options.bundle, path)?;
+        eprintln!("appearance overlay: {applied} material p-sets from {}", path.display());
+    }
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
     let mut bundle_arch_fit = rheo_dzog::unfoldment::ArchFit::default();
@@ -10429,8 +10472,29 @@ fn record(
             };
             let cut = split_z as usize * layer * 4;
             let gain = grid.gain_with(density_cfg.gain);
+            // A density field coarser than the shared support lattice is an
+            // envelope prior, not an authoritative visible surface: exact
+            // architecture stays primary instead of being shadowed by the
+            // coarse march. High-resolution observed fields (voxel <= support
+            // cell) keep their existing carrier precedence.
+            let support_cell = authored
+                .options
+                .holon_pack
+                .as_ref()
+                .map(|pack| pack.support_cell)
+                .filter(|cell| cell.is_finite() && *cell > 0.0);
+            let coarse_density = support_cell.is_some_and(|cell| grid.voxel > cell * 1.01);
+            if coarse_density {
+                eprintln!(
+                    "density carrier: voxel {:.3} coarser than support cell {:.3}; exact architecture remains primary",
+                    grid.voxel,
+                    support_cell.unwrap_or(0.0)
+                );
+            }
             if density_cfg.bypass != Some(true) {
-                density_grid = Some((grid, gain));
+                if !coarse_density {
+                    density_grid = Some((grid, gain));
+                }
                 None
             } else {
                 let all_f32 = &grid.data;
@@ -11177,19 +11241,27 @@ fn record(
         .path
         .as_ref()
         .map(|path| path.to_string_lossy().into_owned());
+    if options.studio && control.is_none() {
+        return Err("studio: --studio-control <control.json> (or control.path) is required".into());
+    }
     let mut control_last = String::new();
     let mut controlled: Option<rheo_dzog_render::room::RoomCamera> = None;
     let mut pending_shot: Option<String> = None;
     // `--record-video` owns its frames: an explicit `--record` may name them,
     // otherwise they live in a sibling `.frames` directory that is removed once
     // the encode is done (`RHEO_KEEP_FRAMES=1` keeps them for a QA diff).
-    let record_dir = options.record.clone().or_else(|| {
-        options.record_video.as_ref().map(|video| {
-            let mut dir = video.clone().into_os_string();
-            dir.push(".frames");
-            PathBuf::from(dir)
-        })
-    });
+    let preview_mode = options.preview.is_some();
+    let record_dir = options
+        .preview
+        .clone()
+        .or_else(|| options.record.clone())
+        .or_else(|| {
+            options.record_video.as_ref().map(|video| {
+                let mut dir = video.clone().into_os_string();
+                dir.push(".frames");
+                PathBuf::from(dir)
+            })
+        });
     if let Some(dir) = record_dir.as_ref() {
         std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
     }
@@ -11559,12 +11631,20 @@ fn record(
     // Pre-roll: the field starts cold, so the first second of a clip is its
     // convergence, not the scene. Step and render it before recording so the
     // delivered frames begin converged.
-    let warmup = if record_dir.is_some() || options.record_video.is_some() {
+    let warmup = if options.studio {
+        diagnostics.warmup.unwrap_or(8)
+    } else if preview_mode {
+        diagnostics.warmup.unwrap_or(8)
+    } else if record_dir.is_some() || options.record_video.is_some() {
         diagnostics.warmup.unwrap_or(90)
     } else {
         0
     };
-    let total_frames = total_frames + warmup;
+    let total_frames = if options.studio {
+        u32::MAX / 2
+    } else {
+        total_frames + warmup
+    };
     let mut mover_trace: Vec<(u32, [f32; 3], bool)> = Vec::new();
     let mut previous_enemy_health = i32::MAX;
     // The taken supports, so a sprite can leave with the thing it depicts.
@@ -11584,12 +11664,42 @@ fn record(
     let mut clock = crate::scene_runtime::FrameClock::new(options.fps);
     let mut last_handoff = crate::scene_runtime::ObservedHandoff::default();
     for frame in 0..total_frames {
+        // Studio: after the warm-up pre-roll, wait for a new control command
+        // instead of burning frames. The command is applied by the shared
+        // control block below; `shot` writes a still and `quit` exits.
+        if options.studio && frame >= warmup {
+            if let Some(path) = control.as_deref() {
+                let ready_path = format!("{path}.ready");
+                if frame == warmup {
+                    let ready = serde_json::json!({
+                        "ready": true,
+                        "bundle": options.bundle.to_string_lossy(),
+                        "frame": frame - warmup,
+                        "width": options.width,
+                        "height": options.height,
+                        "ssaa": options.ssaa,
+                    });
+                    let _ = std::fs::write(
+                        &ready_path,
+                        serde_json::to_string_pretty(&ready).unwrap_or_default(),
+                    );
+                    eprintln!("studio: ready (control {path}, ready {ready_path})");
+                }
+                loop {
+                    let text = std::fs::read_to_string(path).unwrap_or_default();
+                    if !text.trim().is_empty() && text != control_last {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+            }
+        }
         let dt = clock.advance();
         process_timeline
             .sync_frame_clock(&clock)
             .map_err(|error| format!("process clock: {error}"))?;
         let mut pose_exposure_override: Option<f32> = None;
-        if let Some(path) = control.as_ref() {
+        if let Some(path) = control.as_ref().filter(|_| !options.studio || frame >= warmup) {
             if let Ok(text) = std::fs::read_to_string(path) {
                 if text != control_last {
                     control_last = text.clone();
@@ -13336,9 +13446,18 @@ fn record(
         }
     }
     if let (Some(dir), Some(video)) = (record_dir.as_ref(), options.record_video.as_ref()) {
-        encode_video(dir, video, options.fps)?;
-        if diagnostics.keep_frames != Some(true) {
-            let _ = std::fs::remove_dir_all(dir);
+        if preview_mode {
+            eprintln!("preview: kept {} frames without encode", options.frames);
+        } else {
+            encode_video(dir, video, options.fps)?;
+            if diagnostics.keep_frames != Some(true) {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+        }
+    }
+    if preview_mode {
+        if let Some(dir) = record_dir.as_ref() {
+            println!("preview: {} frames -> {}", options.frames, dir.display());
         }
     }
     let bundle_bytes = std::fs::read(&options.bundle).ok();
@@ -13608,6 +13727,118 @@ fn record(
 }
 
 
+/// Apply a runtime measured-appearance overlay to the loaded field material
+/// p-sets without repacking the bundle. Supports either an observed-world v2
+/// JSON (mapped through the bundle's `field_materials.observed_material`) or a
+/// `rheo-field-materials/1` JSON. Inferred carriers still synthesize from the
+/// measured order and never sample an observed page.
+pub(crate) fn apply_appearance_overlay(
+    field: &mut FieldTextureUpload,
+    bundle: &Path,
+    path: &Path,
+) -> Result<usize, String> {
+    let bytes = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if value.get("schema").and_then(|v| v.as_str()) == Some("rheo-field-materials/1") {
+        field.observed_psets = parse_field_material_psets(Some(&value));
+        return Ok(field.observed_psets.iter().flatten().count());
+    }
+    let world = rheo_dzog::observed_world::ObservedWorld::decode(&bytes)
+        .map_err(|error| format!("appearance overlay: {error}"))?;
+    let bundle_bytes = std::fs::read(bundle)
+        .map_err(|error| format!("appearance overlay bundle {}: {error}", bundle.display()))?;
+    let meta = read_section(&bundle_bytes, "field_materials")
+        .ok()
+        .and_then(|raw| serde_json::from_slice::<serde_json::Value>(&raw).ok());
+    let mut mapped = false;
+    let mut applied = 0usize;
+    if let Some(entries) = meta
+        .as_ref()
+        .and_then(|value| value.get("materials"))
+        .and_then(|value| value.as_array())
+    {
+        for (index, entry) in entries.iter().enumerate() {
+            let seed_material = entry
+                .get("material")
+                .and_then(|value| value.as_u64())
+                .map(|value| value as usize)
+                .unwrap_or(index);
+            let Some(world_material) = entry
+                .get("observed_material")
+                .and_then(|value| value.as_u64())
+                .map(|value| value as usize)
+            else {
+                continue;
+            };
+            let Some(material) = world.materials.get(world_material) else {
+                continue;
+            };
+            let Some(appearance) = material.appearance.as_ref() else {
+                continue;
+            };
+            if field.observed_psets.len() <= seed_material {
+                field.observed_psets.resize(seed_material + 1, None);
+            }
+            let entry_pset = field.observed_psets[seed_material].get_or_insert(ObservedMaterialPset {
+                albedo: material.albedo,
+                roughness: material.roughness,
+                metallic: appearance.metallic,
+                emission: appearance.emission,
+                coverage: appearance.coverage,
+                confidence: appearance.confidence,
+                spatial: Some(appearance.spatial_form),
+                order: appearance.order,
+            });
+            entry_pset.albedo = material.albedo;
+            entry_pset.roughness = material.roughness;
+            entry_pset.metallic = appearance.metallic;
+            entry_pset.emission = appearance.emission;
+            entry_pset.coverage = appearance.coverage;
+            entry_pset.confidence = appearance.confidence;
+            entry_pset.spatial = Some(appearance.spatial_form);
+            entry_pset.order = appearance.order;
+            mapped = true;
+            applied += 1;
+        }
+    }
+    if !mapped {
+        // Fallback for bundles without the structured material map: align by
+        // material index up to the world's material count.
+        for (index, material) in world.materials.iter().enumerate() {
+            let Some(appearance) = material.appearance.as_ref() else {
+                continue;
+            };
+            if field.observed_psets.len() <= index {
+                field.observed_psets.resize(index + 1, None);
+            }
+            let entry_pset = field.observed_psets[index].get_or_insert(ObservedMaterialPset {
+                albedo: material.albedo,
+                roughness: material.roughness,
+                metallic: appearance.metallic,
+                emission: appearance.emission,
+                coverage: appearance.coverage,
+                confidence: appearance.confidence,
+                spatial: Some(appearance.spatial_form),
+                order: appearance.order,
+            });
+            entry_pset.albedo = material.albedo;
+            entry_pset.roughness = material.roughness;
+            entry_pset.metallic = appearance.metallic;
+            entry_pset.emission = appearance.emission;
+            entry_pset.coverage = appearance.coverage;
+            entry_pset.confidence = appearance.confidence;
+            entry_pset.spatial = Some(appearance.spatial_form);
+            entry_pset.order = appearance.order;
+            applied += 1;
+        }
+        if world.materials.is_empty() {
+            return Err("appearance overlay world has no materials".into());
+        }
+    }
+    Ok(applied)
+}
+
 pub(crate) fn encode_video(dir: &Path, video: &Path, fps: f32) -> Result<(), String> {
     if let Some(parent) = video.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -13626,14 +13857,19 @@ pub(crate) fn encode_video(dir: &Path, video: &Path, fps: f32) -> Result<(), Str
             "-i",
             "anullsrc=r=44100:cl=stereo",
             "-c:v",
-            "libsvtav1",
-            // Quality is a delivery constant: SVT's CRF 35 turns brick joints
-            // and mortar into blocks that crawl with motion. CRF 22 keeps the
-            // rendered detail the engine actually made.
-            "-crf",
-            "22",
+            "av1_nvenc",
+            // Quality is a delivery constant: CQ 22 keeps brick joints and
+            // mortar from turning into crawling blocks. NVENC p6 measured
+            // equal/better SSIM than SVT-AV1 preset 6 CRF 22 on fresh engine
+            // frames while encoding ~2.4x faster on the RTX 4090.
             "-preset",
-            "6",
+            "p6",
+            "-rc",
+            "vbr",
+            "-cq",
+            "22",
+            "-b:v",
+            "0",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -15021,6 +15257,7 @@ mod overlay_tests {
             coverage: 0.6,
             confidence: 0.75,
             spatial: Some(spatial),
+            order: Default::default(),
         };
         let field = FieldTextureUpload {
             rgba: Vec::new(),

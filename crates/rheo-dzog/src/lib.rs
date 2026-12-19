@@ -78,6 +78,7 @@ pub mod teacher;
 pub mod topology;
 pub mod transition;
 pub mod transport_moment;
+pub mod tuning;
 pub mod unfoldment;
 pub mod volumetric;
 

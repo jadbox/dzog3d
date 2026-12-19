@@ -1568,6 +1568,7 @@ mod tests {
                     sample_before_form: true,
                 },
                 prior_spatial_form: None,
+                order: Default::default(),
             }),
         };
         let detail = |attachment, temporal, observer_attached| ObjectDetail {

@@ -100,6 +100,7 @@ fn material_form(
             emission: material.emission.max(emission),
             form_scale: material.form.scale,
             spatial: None,
+            order: None,
             appearance: None,
             coverage: None,
             confidence: None,

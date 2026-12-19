@@ -1358,7 +1358,66 @@ shared support authority whenever the support path covers at least `0.40` of
 the paced target; below that the measured chamber-spine route fallback keeps
 the 6 s showcase traversing representative measured rooms (Q2 support ratio
 `0.113`, route fallback; `q2_console` walk fixture ratio `0.495`, support
-authority). Inferred closure role-8 luminaires take
+authority). **Cross-domain carrier precedence and feature budget.** A density field
+coarser than the shared support lattice is an envelope prior, not an
+authoritative visible surface: when `density.voxel > support_cell * 1.01`
+(Wolf canonical: `0.238 > 0.125`), the exact architecture carrier remains
+primary instead of being shadowed by a coarse density march; a density miss in
+surface mode now falls through to the traced scene rather than painting the
+constant carrier background. This removes the flat/blank Wolf probe frame and
+restores exposure calibration (`probe` responds across exposures instead of
+staying constant). Observed feature sets carry a measured confidence budget
+(`ObservedWorld::retain_feature_confidence_share`, `dzog-gen world
+prune-features --keep SHARE`): the top confidence fraction is retained with
+deterministic original-order ties and region support refs resynchronised
+(Wolf: top `0.53` -> 90 stable features from 170). A fresh colour-aware
+re-observation of Wolf3D (`wolf_1280c` 300 frames, 10 regions/34 materials)
+with the density and feature-budget laws reaches canonical source-fidelity
+`0.7863` (`level 0.7970`, `surface 0.7636`, `objects 0.8002`; detail `0.842`,
+hf `0.474`, chroma `0.715`, luma `0.684`, form agreement `0.8`, precision
+`0.247`, recall `0.822`, density `0.795`, closure `1.0`), held-out gap
+`0.5436` and source controls margin `+0.0109` on the isolated probe
+(`world_build/wolf_x6_tc53`). **Visual promotion rejected:** the probe frames
+still read as noisy gray/teal sci-fi concrete with flat mounted panels, not
+Wolfenstein's saturated block-textured walls, cyan doors and flat gray
+floor/ceiling; the route also never visits the blue-brick regions (`r1/r2/r7`).
+Canonical Wolf artifacts were restored to the pre-probe backup and the probe
+kept only as a metric/engine-fix reference (`0.7863` is not a visual fidelity
+claim). Needed next: chromatic block-texture carrier (not stochastic grain),
+measured wolf-style wall/door/floor palette separation, and route coverage of
+the high-chroma regions before re-promotion.
+**Visual identity is measured field order, not scalar moments (2026-12-19
+decision).** Grounded in the 2026-12-14 plan and book ch. 15: a p-set is a
+field integrated over an extended region (`e_i^p = ∫_{R_i} φ^p dμ`); field and
+region are dual, the contact matrix `C_ij` defines explicate locality, and
+order is the recurrence of similar differences/different similarities. Global
+statistics (albedo, band energy, edge/contrast, anisotropy, periodicity,
+component scale) and descriptor priors are necessary controls, not identity: a
+generic gray/teal concrete world can match them while bearing almost no
+resemblance to the source game. Recognizability lives in measured order over
+the support region: harmonic appearance bands / field basis `α(h_i, P_i)`, the
+four distinction heatmaps (`H_geo/H_mat/H_ap/H_scale`), palette clusters and
+their spatial layout, periodic cell/block pitch, joint/mortar width and
+colour, motif orientation/phase, occupancy/edge layout, measured proportions
+and object silhouettes (e.g. Wolf3D's blue block walls with light mortar, cyan
+doors, flat gray floor/ceiling and black sky; Q2's rusted riveted panels,
+vents and orange accents). The seed therefore preserves one compact measured
+order/field record per material p-set and compact measured
+silhouette/attachment records for feature carriers. Inferred closure unfolds
+surfaces and carriers from this measured order with `InferredClosure`
+provenance; stochastic hash grain/lattice and generic box shells are fallback
+only, and no inferred carrier may sample an observed page. Observed pages stay
+legal only on observed geometry; the exact observed start (masked source frame
+at source pose) remains the first identity gate, and multi-window observed
+span extends the exact-source region. HUD and held viewmodel are
+observer-attached substructures on their own support and provenance, never
+baked into world seed/pages/contacts/GI. Promotion requires a visual identity
+gate beside the statistical source-fidelity gate: matched source/render
+side-by-side sheets, exact observed-start error, observed-vs-inferred share,
+region-matched palette/field/motif layout and contact/motor parity,
+landmark/high-chroma coverage controls and blind recognizability review. A
+score pass with generic rooms is not a fidelity success.
+Inferred closure role-8 luminaires take
 the node's most chromatic measured support p-set chromaticity while keeping
 the seed lamp luma (`measured_lamp_color`), so direct light hue varies per
 measured room without a per-game hue prior. A measured top-band feature in an

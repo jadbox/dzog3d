@@ -2051,6 +2051,7 @@ fn arch_surface_form_spatial(
         emission,
         form_scale,
         spatial,
+        order: None,
         appearance: None,
         coverage: None,
         confidence: None,
@@ -12571,17 +12572,55 @@ fn route_path_steps(
             roots.push(node.id);
         }
     }
+    // Branch priority is the strongest observed transition anywhere in the
+    // child's subtree, not only the parent-edge weight: a branch whose inner
+    // contact relation is strongest carries the clearest measured place
+    // pairing and is traversed first (deterministic edge/node tie-breaks).
+    fn branch_strength(
+        node: usize,
+        children: &[Vec<usize>],
+        plan: &RegionComplexPlan,
+        memo: &mut [Option<f32>],
+    ) -> f32 {
+        if let Some(value) = memo[node] {
+            return value;
+        }
+        memo[node] = Some(0.0);
+        let mut best = 0.0f32;
+        for &child in children.get(node).map(Vec::as_slice).unwrap_or(&[]) {
+            let edge = plan.nodes[child].parent_edge;
+            let own = edge.and_then(|id| plan.edges.get(id)).map_or(0.0, |e| e.weight);
+            best = best.max(own).max(branch_strength(child, children, plan, memo));
+        }
+        memo[node] = Some(best);
+        best
+    }
+    let mut strengths = vec![None; plan.nodes.len()];
+    for node in 0..plan.nodes.len() {
+        branch_strength(node, &children, plan, &mut strengths);
+    }
+    let strength = |node: usize| strengths.get(node).and_then(|v| *v).unwrap_or(0.0);
+    let snapshot = children.clone();
     for list in &mut children {
-        // Match the plan's preorder law: traverse strongest observed contact
-        // relation (C_ij weight) first, tie-broken by edge id and node id.
-        list.sort_by(|a, b| {
-            let edge_a = plan.nodes[*a].parent_edge.unwrap_or(usize::MAX);
-            let edge_b = plan.nodes[*b].parent_edge.unwrap_or(usize::MAX);
+        list.sort_by(|&a, &b| {
+            let edge_a = plan.nodes[a].parent_edge.unwrap_or(usize::MAX);
+            let edge_b = plan.nodes[b].parent_edge.unwrap_or(usize::MAX);
             let w_a = plan.edges.get(edge_a).map_or(0.0, |e| e.weight);
             let w_b = plan.edges.get(edge_b).map_or(0.0, |e| e.weight);
-            w_b.total_cmp(&w_a)
+            let sa = if snapshot.get(a).is_some_and(|c| !c.is_empty()) {
+                strength(a)
+            } else {
+                w_a
+            };
+            let sb = if snapshot.get(b).is_some_and(|c| !c.is_empty()) {
+                strength(b)
+            } else {
+                w_b
+            };
+            sb.total_cmp(&sa)
+                .then_with(|| w_b.total_cmp(&w_a))
                 .then_with(|| edge_a.cmp(&edge_b))
-                .then_with(|| a.cmp(b))
+                .then_with(|| a.cmp(&b))
         });
     }
     roots.sort_by_key(|id| if *id == plan.root { (0usize, *id) } else { (1usize, *id) });
@@ -13184,6 +13223,7 @@ fn architecture_plan(
             let toroidal_period = options
                 .toroidal_period_m
                 .filter(|period| period.is_finite() && *period > 1.0);
+            let mut extension_features = 0usize;
             let mut extension = if let Some(period) = toroidal_period {
                 match diagnostics.plan.as_ref() {
                     Some(plan) => {
@@ -13195,15 +13235,16 @@ fn architecture_plan(
                             high,
                             &observed_nodes,
                         );
-                        inferred_surface_closure_on_plan(
+                        let (quads, features, _) = inferred_surface_closure_on_plan(
                             seed,
                             options,
                             &frame,
                             &tiled,
                             false,
                             Some(&observed),
-                        )
-                        .0
+                        );
+                        extension_features += features;
+                        quads
                     }
                     None => Vec::new(),
                 }
@@ -13217,14 +13258,15 @@ fn architecture_plan(
                         })
                     })
                 });
-                inferred_surface_closure_for_unobserved_nodes(
+                let (quads, features, _) = inferred_surface_closure_for_unobserved_nodes(
                     seed,
                     options,
                     &frame,
                     has_measured_radiance || !seed.features.is_empty(),
                     &observed_nodes,
-                )
-                .0
+                );
+                extension_features += features;
+                quads
             };
             if let Some(plan) = diagnostics.plan.as_ref()
                 && observed_nodes.iter().any(|owned| *owned)
@@ -13289,7 +13331,8 @@ fn architecture_plan(
                     quad.provenance.origin == Origin::Observed
                         && quad.provenance.producer != ProducerRelation::SeedContact
                 })
-                .count();
+                .count()
+                + extension_features;
             let observed_kept = observed.len();
             let extension_count = extension.len();
             observed.extend(extension);
