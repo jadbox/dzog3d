@@ -1580,7 +1580,14 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     + sheet `out/1379_doom2_x61_cleanclosure_sheet.png` (180 frames/30 fps,
     settled exposure `0.165`); Rheo f120: coherent olive-green tiled corridor,
     no holes/z-fighting/ghosting/floating geometry; remaining mismatch is
-    sparse bare walls vs source panels/light strips.
+    sparse bare walls vs source panels/light strips. Restored seed-driven
+    monitor stacks for form-unmeasured/panel wall features (banner dressing
+    for measured door/timber forms): clip
+    `out/1380_doom2_x61_seeddressing_6s.mp4` + sheet
+    `out/1381_doom2_x61_seeddressing_sheet.png`, settled exposure `0.260`;
+    Rheo f120: coherent reception desk/console, wall monitor stack with
+    light stripes, ceiling light grid, no holes/z-fighting/ghosting/floating
+    geometry (detail richness recovered vs clean clip).
 - [ ] **X6.6 — Cross-domain fidelity gates.** Re-gate Q2, Wolf3D, Raptor 2D
   and Doom II on `heldout_truth_gate`, `source_fidelity_gate` (target `>=0.85`
   on held-out source statistics, no observed pixels on inferred geometry),
@@ -1611,9 +1618,10 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     collapsed (`0.821->0.614`, `0.404->0.079`) and matched control gap rose
     `0.6017 -> 0.6243` (margins `+0.0013/+0.0038/+0.0039` FAIL). Current
     template-free probe `world_build/q2_x6_cur_probe2` (frame dims, safe
-    portal kind, template deletion): heldout pass=True, Q2 gap `0.17929`,
-    controls margins `+0.0146/+0.0267/+0.0275/+0.0877`; source fidelity Q2
-    `0.7194` (level `0.7671`, surface `0.6801`, objects `0.7095`,
+    portal kind, template deletion + seed monitor stacks): heldout
+    pass=True, Q2 gap `0.17929`, controls margins
+    `+0.0224/+0.0356/+0.0363/+0.0956`; source fidelity Q2 `0.7179`
+    (level `0.7671`, surface `0.6730`, objects `0.7127`, `hf 0.204`,
     portal_non_cyclic `0.6923`) vs canonical `0.7368`, not promoted;
     canonical artifacts unchanged. Feature-material overflow fallback compares
     normalized reflectance albedo (`candidate_material.albedo`).

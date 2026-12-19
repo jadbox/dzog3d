@@ -7710,6 +7710,87 @@ fn closure_detail_material(seed: &ImplicateSeed, ordinal: i32) -> u16 {
     pick.min(count - 1) as u16
 }
 
+/// Tall stacked wall display: dark ribbed frame with a column of sampled
+/// seed-material monitors and small indicator lamps.
+fn closure_monitor_stack(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    frame: &SeedFrame,
+    wall_u: f32,
+    inward: f32,
+    v_center: f32,
+    floor_y: f32,
+    ceil_y: f32,
+    mat_rib: u16,
+    ordinal: i32,
+) {
+    let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
+    let n_u = closure_n_u(frame);
+    let inward_n = closure_scale(n_u, inward);
+    let half_w = 0.53;
+    let bottom = floor_y + 1.15;
+    let top = (ceil_y - 0.65).min(bottom + 2.45);
+    if top - bottom < 1.2 {
+        return;
+    }
+    let frame_u = wall_u + inward * 0.18;
+    let (fu0, fu1) = if wall_u <= frame_u { (wall_u, frame_u) } else { (frame_u, wall_u) };
+    closure_box(out, seed, frame, fu0, fu1, v_center - half_w, v_center + half_w, bottom - 0.08, top + 0.08, mat_rib, 17, 0.0);
+    let face_u = frame_u + inward * 0.015;
+    let rows = 4usize;
+    let row_h = (top - bottom) / rows as f32;
+    for row in 0..rows {
+        let y0 = bottom + row as f32 * row_h + 0.07;
+        let y1 = bottom + (row + 1) as f32 * row_h - 0.07;
+        let mat = closure_detail_material(seed, ordinal * 67 + 19 + row as i32);
+        closure_emit(
+            out,
+            seed,
+            [
+                wp(face_u, v_center - half_w + 0.11, y0),
+                wp(face_u, v_center + half_w - 0.11, y0),
+                wp(face_u, v_center + half_w - 0.11, y1),
+                wp(face_u, v_center - half_w + 0.11, y1),
+            ],
+            inward_n,
+            13,
+            mat,
+            0.20,
+        );
+    }
+    // Small lamp/status bar at the bottom of the stack.
+    let y_stat = bottom - 0.12;
+    closure_box(
+        out,
+        seed,
+        frame,
+        fu0,
+        fu1,
+        v_center - half_w * 0.7,
+        v_center + half_w * 0.7,
+        y_stat - 0.05,
+        y_stat + 0.05,
+        mat_rib,
+        17,
+        0.0,
+    );
+    let stat_u = frame_u + inward * 0.02;
+    closure_emit(
+        out,
+        seed,
+        [
+            wp(stat_u, v_center - half_w * 0.55, y_stat - 0.025),
+            wp(stat_u, v_center + half_w * 0.55, y_stat - 0.025),
+            wp(stat_u, v_center + half_w * 0.55, y_stat + 0.025),
+            wp(stat_u, v_center - half_w * 0.55, y_stat + 0.025),
+        ],
+        inward_n,
+        13,
+        closure_detail_material(seed, ordinal * 71 + 5),
+        0.14,
+    );
+}
+
 /// Wall-mounted industrial console station: stepped cabinet, sloped
 /// monitor/control deck, tall ribbed service pylon and sampled seed-material
 /// indicator strips. Built entirely from seed material p-sets and inferred
@@ -11651,8 +11732,56 @@ fn inferred_surface_closure_on_plan(
                 }
                 obstacles
             };
+            let is_screen_feature = |f: &SeedFeature| -> bool {
+                seed.materials
+                    .get(f.material as usize)
+                    .is_none_or(|m| {
+                        m.form == 0 || m.form == crate::observed_level::MATERIAL_FORM_PANEL
+                    })
+            };
+            // Form-unmeasured/panel wall features drive stacked monitor
+            // displays; measured door/timber/other feature forms keep the
+            // portal-safe banner/emblem dressing.
+            for (slot, feature) in wall_features.iter().enumerate() {
+                if !is_screen_feature(feature) {
+                    continue;
+                }
+                let side = if feature.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
+                let desired_v =
+                    f0 + (0.5 + feature.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len;
+                let obstacles = obstacles_for_side(side, 0.06);
+                let mut obstacles = obstacles;
+                for &(placed_side, b0, b1) in &placed_wall_spans {
+                    if placed_side * side > 0.0 {
+                        obstacles.push((b0 - 0.06, b1 + 0.06));
+                    }
+                }
+                let Some((stack_v, stack_len)) =
+                    wall_clear_site(f0 + 0.30, f1 - 0.30, desired_v, 1.06, &obstacles)
+                else {
+                    continue;
+                };
+                if stack_len < 1.06 - 1.0e-4 {
+                    continue;
+                }
+                placed_wall_spans.push((side, stack_v - 0.5 * stack_len, stack_v + 0.5 * stack_len));
+                let stack_wall_u = if side > 0.0 { u_hi } else { u_lo };
+                closure_monitor_stack(
+                    &mut out,
+                    seed,
+                    frame,
+                    stack_wall_u,
+                    -side,
+                    stack_v,
+                    floor_y,
+                    cy,
+                    rib_material,
+                    k * 101 + 7 + slot as i32 * 11,
+                );
+            }
             let banner_sites: Vec<(f32, f32, u16)> = wall_features
                 .iter()
+                .filter(|f| !is_screen_feature(f))
                 .map(|f| {
                     let side = if f.anchor[0] >= 0.0 { 1.0 } else { -1.0 };
                     let v = f0 + (0.5 + f.anchor[0].clamp(-0.35, 0.35) * 0.85) * room_len;
