@@ -1365,7 +1365,19 @@ contact sign, seam, memory and controls.
           Doom II x61 `observed_world`: all 3 regions measured `wall_form = 0`,
           material 0 grey-green `[0.41,0.43,0.36]` (`edge 0.02`,
           `aniso 0.03`), so inferred closure falls into generic stone bays
-          instead of panel corridor + ceiling lights (`X6.4`).
+          instead of panel corridor + ceiling lights (`X6.4`). Rheo
+          `inspect_media` on `1372` frame 0 vs frame 48 confirms source-like
+          corridor (metal doors, yellow lights, white ceiling grid, HUD/weapon
+          observer face) -> sterile grey industrial room (grey panels, bright
+          floor, dim walls, no yellow ceiling lights), no black holes or
+          z-fighting. Removing the observed-luminaire lamp suppression in
+          `inferred_surface_closure_impl` added only 11 inferred lamp quads
+          (`197 -> 208`) and looked identical, while breaking two inferred
+          object-closure tests; reverted (`rheo-dzog` 560/560 pass). Observed
+          wall detail measured `0.313–0.320` (> `0.18` panel prior), so
+          DoomII's grooved panel corridor classifies as masonry — the panel
+          vs masonry classifier is a detail-ratio heuristic, not enough for
+          X6.4 material fidelity.
       - [ ] **X6.3 — Multi-window certified `motor_chain` chaining:** run
         overlapping observer-masked certified windows (`170ca99d`) stitched into
         one pose graph / `RegionComplexPlan` seed so worlds enfold multi-room
