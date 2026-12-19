@@ -108,9 +108,11 @@ are recorded in manifests with per-field provenance. Iteration examples:
   `dzog-gen --observe-world --params <file>`.
 - `feature_carriers:false` isolates measured surfaces from feature/luminaire
   carriers for diagnostics only (never for promotion).
-- `fit.ambient_contrast` / `fit.light_contrast` override the architecture
-  ambient (default 1.50) and direct-light (default 4.63) contrast multipliers
-  while keeping the lighting-closure exposure calibration.
+- `fit.ambient_contrast` / `fit.light_contrast` override the adaptive
+  architecture lighting contrast (measured order-field/texture ratio selects
+  ambient-dominant vs direct-contrast defaults, up to 1.50/4.63) while keeping
+  the lighting-closure exposure calibration. The chosen ratio/flatness is
+  logged as `measured shading: ...`.
 
 ## Measured clip cost (1280x720, ssaa2, 6 s, 144 frames)
 

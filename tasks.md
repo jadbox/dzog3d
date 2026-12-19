@@ -1972,23 +1972,21 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
   observed page; any promotion from a score alone; any claimed identity
   carried only by scalar moments + procedural hash.
   - [ ] **X6.7a — Measured appearance order/field over the support region.**
-    *Progress 2026-12-19:* run-level face palette extraction separates dark
-    mortar at the measured 18% brightness quantile (colour-family gate keeps
-    saturated/neutral families apart), preserves contiguous face-run means as
-    3 face clusters + explicit mortar colour, and measures aspect, gap-derived
-    joint half-width, width variation, course-height variation, block-tone and
-    within-block texture contrast. Synthesis is a bonded, staggered masonry
-    field with separate width/course jitter, measured dark mortar, carved
-    edge bevel and band-limited stone texture; flat/unimodal supports stay one
-    measured cluster with no lattice. Wolf probe: blue palette faces
-    `[.40,.56]B` with dark mortar `.22`; gray faces `[.37,.56]` with mortar
-    `.18`; Q2 observer-pass probe yields 7 patterned orders (dark blue-gray
-    panels, aspect 0.75-3.0, mortar `.14-.16`) confirming generality. Runtime
-    `fit.light_contrast≈0` (ambient-dominant) now matches Wolf source luma:
-    gray frame `.31` vs source `.30`, blue frame `.14-.15` vs source
-    `.15-.20`. Runtime `feature_carriers:false` isolates surfaces.
-    Remaining: harmonic/occupancy grid for exact tile motifs, adaptive
-    lighting-contrast law from measured source shading, feature
+    *Progress 2026-12-19:* face palette is sampled per contiguous face run
+    (area-weighted), with dark mortar separated at the 18% brightness quantile
+    and explicit in slot 3; chroma-family gating uses zero-mean chroma so gray
+    never enters cyan/blue walls. Order measures aspect, gap-derived joint
+    half-width, width variation, course-height variation, block-tone and
+    within-block texture contrast; smooth floor/ceiling bands stay flat when
+    texture contrast is insufficient (no fake masonry). Inferred synthesis is
+    a bonded, staggered ashlar field with separate width/course jitter,
+    measured dark mortar, carved edge bevel and band-limited stone texture.
+    Adaptive lighting: measured field/texture ratio selects ambient/direct
+    contrast (Wolf ratio `0.14` -> flatness 1.0, ambient 1.0, light ~0;
+    Q2 observer probe ratio `2.52` -> flatness 0.0, retained 1.5/4.63).
+    Wolf adaptive preview luma: gray `.30` vs source `.30`, blue `.14-.16`
+    vs source `.15-.20`; flat gray floor/ceiling now measured flat. Remaining:
+    occupancy/harmonic motif grid for exact tile layouts, feature
     silhouette/flush carriers (X6.7b), exact observed start/proportions,
     visual identity gate and re-promotion.
     Extend the material p-set / `SurfaceForm` from scalar moments to preserve

@@ -1410,6 +1410,11 @@ area shares, the 4x4 luminance field, motif aspect/stagger/joint half-width
 measured from dark gaps, block-width and course-height variation, and
 within-block tone/texture contrast; flat/unimodal supports collapse to one
 cluster with no lattice rather than falling back to a procedural grid.
+Architecture lighting contrast is also measured rather than fixed: the
+weighted low-frequency order-field std divided by within-face texture contrast
+(flat fullbright sources score low, sources with real light pools score high)
+selects ambient-dominant or direct-contrast lighting, while explicit `fit`
+overrides still win.
 Inferred closure unfolds surfaces and carriers from this measured order with
 `InferredClosure` provenance; stochastic hash grain/lattice and generic box
 shells are fallback only, and no inferred carrier may sample an observed page. Observed pages stay

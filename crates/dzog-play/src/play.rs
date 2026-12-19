@@ -9304,6 +9304,53 @@ fn seed_world_luma(seed: Option<&ImplicateSeed>) -> Option<f32> {
     (weight_sum > 1.0e-6 && sum > 1.0e-6).then(|| (sum / weight_sum) as f32 * 255.0)
 }
 
+/// Measured shading contrast of the observed world: weighted low-frequency
+/// order-field std divided by measured surface texture contrast. A fullbright
+/// flat-lit source (many textured surfaces, near-uniform field) scores low and
+/// selects ambient-dominant architecture lighting; a source with real light
+/// pools / gradients scores high and keeps the direct-light contrast. Returns
+/// `(ratio, flatness in [0, 1])`.
+fn measured_shading_flatness(
+    seed: &ImplicateSeed,
+    field: Option<&FieldTextureUpload>,
+) -> Option<(f32, f32)> {
+    let field = field?;
+    let mut ratio_sum = 0.0f64;
+    let mut weight_sum = 0.0f64;
+    for (index, material) in seed.materials.iter().enumerate() {
+        let weight = material.weight.max(0.0) as f64;
+        if weight <= 0.0 {
+            continue;
+        }
+        let Some(pset) = field.observed_pset(index) else {
+            continue;
+        };
+        let order = pset.order;
+        if order.is_identity() || order.structure[2] <= 0.0 {
+            continue;
+        }
+        let count = 16.0f32;
+        let mean = order.field.iter().flatten().sum::<f32>() / count;
+        let variance = order
+            .field
+            .iter()
+            .flatten()
+            .map(|value| (*value - mean).powi(2))
+            .sum::<f32>()
+            / count;
+        let field_std = variance.max(0.0).sqrt();
+        let texture = order.texture[1].max(0.05);
+        ratio_sum += weight * f64::from(field_std / texture);
+        weight_sum += weight;
+    }
+    if weight_sum <= 1.0e-6 {
+        return None;
+    }
+    let ratio = (ratio_sum / weight_sum) as f32;
+    let flatness = ((0.95 - ratio) / 0.70).clamp(0.0, 1.0);
+    Some((ratio, flatness))
+}
+
 fn observed_bundle_world_luma(views: &[ObservedView]) -> Option<f32> {
     let mut lumas: Vec<f32> = views
         .iter()
@@ -9968,6 +10015,19 @@ fn record(
             .ok_or("appearance overlay requires a bundle field_materials section")?;
         let applied = apply_appearance_overlay(field, &options.bundle, path)?;
         eprintln!("appearance overlay: {applied} material p-sets from {}", path.display());
+    }
+    let mut adaptive_ambient_contrast = ARCH_AMBIENT_CONTRAST;
+    let mut adaptive_light_contrast = ARCH_LIGHT_CONTRAST;
+    if let Some((ratio, flatness)) = runtime_seed
+        .as_ref()
+        .and_then(|seed| measured_shading_flatness(seed, field_texture_upload.as_ref()))
+    {
+        adaptive_ambient_contrast = ARCH_AMBIENT_CONTRAST - 0.5 * flatness;
+        let direct_remnant = (1.0 - flatness).powi(3);
+        adaptive_light_contrast = (ARCH_LIGHT_CONTRAST * direct_remnant).max(0.001);
+        eprintln!(
+            "measured shading: field/texture ratio {ratio:.2} -> flatness {flatness:.2}; architecture ambient contrast {adaptive_ambient_contrast:.2}, light contrast {adaptive_light_contrast:.2}"
+        );
     }
     // Per-seed solver result lives next to the bundle (`<stem>.fit.json`) or
     // at RHEO_ARCH_FIT; env RHEO_FIT_* overrides still win for solver trials.
@@ -11818,7 +11878,7 @@ fn record(
                     .config
                     .fit
                     .ambient_contrast
-                    .unwrap_or(ARCH_AMBIENT_CONTRAST);
+                    .unwrap_or(adaptive_ambient_contrast);
                 scene.options.ambient = [
                     bundle_arch_fit.ambient[0] * ambient_contrast,
                     bundle_arch_fit.ambient[1] * ambient_contrast,
@@ -12649,7 +12709,7 @@ fn record(
             );
             renderer.set_architecture_light_gain(
                 bundle_arch_fit.light_gain
-                    * config.config.fit.light_contrast.unwrap_or(ARCH_LIGHT_CONTRAST),
+                    * config.config.fit.light_contrast.unwrap_or(adaptive_light_contrast),
             );
             renderer.set_architecture_bounce_gain(bundle_arch_fit.bounce_gain);
             renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
@@ -12690,7 +12750,7 @@ fn record(
                     sky_origin[2] + stream.options.dims[2] as f32 * stream.options.cell,
                 ];
                 let source_gain = bundle_arch_fit.light_gain
-                    * config.config.fit.light_contrast.unwrap_or(ARCH_LIGHT_CONTRAST);
+                    * config.config.fit.light_contrast.unwrap_or(adaptive_light_contrast);
                 let sky_lights = rheo_dzog::unfoldment::open_sky_aperture_lights(
                     &stream.seed,
                     stream.options,
@@ -12776,7 +12836,7 @@ fn record(
     {
         let base_ambient = scene.options.ambient;
         let base_light = bundle_arch_fit.light_gain
-            * config.config.fit.light_contrast.unwrap_or(ARCH_LIGHT_CONTRAST);
+            * config.config.fit.light_contrast.unwrap_or(adaptive_light_contrast);
         let mut exposure = 1.0f32;
         renderer.set_observed_hidden_now(&queue, true);
         renderer.set_display_identity(false);
@@ -16039,6 +16099,66 @@ mod lighting_closure_tests {
         }
         let masked = observed_view_central_luma(&rgba, w, h).expect("masked luma");
         assert!((masked - 128.0).abs() < 0.5, "masked luma {masked}");
+    }
+
+    #[test]
+    fn measured_shading_flatness_separates_flat_source_from_light_pools() {
+        use rheo_dzog::implicate::{SeedBounds, SeedMaterial};
+        use rheo_dzog::observed_world::AppearanceOrder;
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds { min: [-1.0; 3], max: [1.0; 3] },
+            1,
+            [0u8; 32],
+        )
+        .unwrap();
+        for _ in 0..2 {
+            seed.materials.push(SeedMaterial {
+                albedo: [0.4; 3],
+                roughness: 0.5,
+                form: 0,
+                weight: 1.0,
+            });
+        }
+        let order_with_field = |field: [[f32; 4]; 4]| AppearanceOrder {
+            palette: [[0.4; 3]; 4],
+            weights: [0.5, 0.2, 0.1, 0.2],
+            field,
+            structure: [1.3, 0.5, 0.1, 0.2],
+            texture: [0.15, 0.2, 0.05, 0.0],
+        };
+        let pset = |order| ObservedMaterialPset {
+            albedo: [0.4; 3],
+            roughness: 0.5,
+            metallic: 0.0,
+            emission: 0.0,
+            coverage: 1.0,
+            confidence: 1.0,
+            spatial: None,
+            order,
+        };
+        let flat = FieldTextureUpload {
+            rgba: Vec::new(),
+            width: 0,
+            height: 0,
+            thresholds: [0.0; 2],
+            legacy: false,
+            material_tiles: Vec::new(),
+            observed_psets: vec![Some(pset(order_with_field([[1.0; 4]; 4])))],
+        };
+        let (_, flatness) = measured_shading_flatness(&seed, Some(&flat)).expect("flat ratio");
+        assert!(flatness > 0.99, "flat source flatness {flatness}");
+        let pooled = FieldTextureUpload {
+            observed_psets: vec![Some(pset(order_with_field([
+                [0.5, 1.4, 1.1, 0.7],
+                [0.6, 1.5, 1.2, 0.8],
+                [0.5, 1.3, 1.0, 0.7],
+                [0.4, 1.2, 1.1, 0.6],
+            ])))],
+            ..flat
+        };
+        let (ratio, flatness) = measured_shading_flatness(&seed, Some(&pooled)).expect("pooled ratio");
+        assert!(ratio > 1.0 && flatness == 0.0, "pooled ratio {ratio} flatness {flatness}");
     }
 
     fn clamp_f(v: f32, lo: f32, hi: f32) -> f32 {

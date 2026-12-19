@@ -1388,12 +1388,19 @@ fn order_colour_close(rgb: [u8; 3], target: [f32; 3], tolerance: f32) -> bool {
     // Brightness family spans dark mortar through highlighted faces; the
     // colour-family term rejects foreign hues/neutrals without cutting the
     // dark joint pixels away from the measured mortar population.
+    let tsat = (tmax - tmin) / tmax;
     let lo = (tmax - tolerance * 2.4).max(tmax * 0.04);
-    let hi = tmax + tolerance * 2.0;
+    // Saturated materials keep bright highlights; neutral materials use a
+    // tight upper brightness family so a gray floor cannot absorb a brighter
+    // neutral wall shown in the same support band.
+    let hi = if tsat > 0.25 {
+        tmax + tolerance * 2.0
+    } else {
+        tmax + tolerance * 0.55
+    };
     if rmax < lo || rmax > hi {
         return false;
     }
-    let tsat = (tmax - tmin) / tmax;
     let rsat = (rmax - rmin) / rmax;
     if tsat > 0.25 {
         let tmean = (target[0] + target[1] + target[2]) / 3.0;
@@ -1540,13 +1547,16 @@ impl BandStat {
         mask: Option<&[bool]>,
         target: [f32; 3],
         tolerance: f32,
+        floor_band: bool,
     ) {
         if x1 <= x0 || y1 <= y0 {
             return;
         }
         for y in y0..y1 {
             for x in x0..x1 {
-                if pixel_excluded(mask, frame.width, x, y) {
+                if pixel_excluded(mask, frame.width, x, y)
+                    || (floor_band && !floor_order_sample_x(frame.width, x))
+                {
                     continue;
                 }
                 let rgb = frame.at(x, y);
@@ -3553,6 +3563,15 @@ fn histogram_palette(
 const ORDER_DARK_QUANTILE: f32 = 0.18;
 const ORDER_MORTAR_MIN_SEPARATION: f32 = 0.10;
 
+/// Floor bands in first-person captures carry the observer-attached viewmodel
+/// in the bottom centre. Mask that region for floor motif sampling (the left
+/// and right floor quadrants still provide the measured support); no role or
+/// game branch.
+fn floor_order_sample_x(width: usize, x: usize) -> bool {
+    let rel = x as f32 / width.max(1) as f32;
+    !(0.36..=0.64).contains(&rel)
+}
+
 /// Measure the spatial order of a repeating surface motif: cell aspect, joint
 /// width from measured dark gaps, block-width and course-height variation,
 /// block-to-block tone variation and within-block texture contrast. Dark
@@ -3600,7 +3619,9 @@ fn measure_order_structure(
         let mut values = Vec::new();
         for y in y0..y1 {
             for x in x0..x1 {
-                if pixel_excluded(mask, frame.width, x, y) {
+                if pixel_excluded(mask, frame.width, x, y)
+                    || (band == 0 && !floor_order_sample_x(frame.width, x))
+                {
                     continue;
                 }
                 let rgb = frame.at(x, y);
@@ -3732,7 +3753,11 @@ fn measure_order_structure(
             }
         }
     }
-    if aspects.is_empty() || mortar_halves.is_empty() {
+    // A motif must be supported across enough frames of the region cluster;
+    // one or two contaminated/oblique frames cannot turn a flat floor or
+    // ceiling into a patterned surface.
+    let min_frames = (cluster.len() / 3).max(2);
+    if aspects.len() < min_frames || mortar_halves.is_empty() {
         return ([0.0; 4], [0.0; 4]);
     }
     let aspect = sorted_percentile(&mut aspects, 0.85, 1.0).clamp(0.75, 3.0);
@@ -3780,7 +3805,17 @@ fn measure_cluster_order(
                 _ => config.wall_band,
             },
         );
-        stat.add_rect_order(frame, item.x0, item.x1, y0, y1, mask, target, tolerance);
+        stat.add_rect_order(
+            frame,
+            item.x0,
+            item.x1,
+            y0,
+            y1,
+            mask,
+            target,
+            tolerance,
+            band == 0,
+        );
     }
     if stat.pixels == 0 {
         return AppearanceOrder::default();
@@ -3828,7 +3863,9 @@ fn measure_cluster_order(
         let mut values: Vec<f32> = Vec::new();
         for y in y0..y1 {
             for x in item.x0..item.x1 {
-                if pixel_excluded(mask, frame.width, x, y) {
+                if pixel_excluded(mask, frame.width, x, y)
+                    || (band == 0 && !floor_order_sample_x(frame.width, x))
+                {
                     continue;
                 }
                 let rgb = frame.at(x, y);
@@ -3977,7 +4014,15 @@ fn measure_cluster_order(
     );
     order.structure = structure;
     order.texture = texture;
-    activate_order(order, config)
+    let mut order = activate_order(order, config);
+    // Horizontal support bands (floor/ceiling) are easily contaminated by a
+    // wall edge in close-to-wall frames without depth poses. Smooth horizontal
+    // planes with insufficient measured within-face texture stay flat rather
+    // than inventing masonry there.
+    if band != 1 && !order.is_identity() && order.texture[1] < 0.25 {
+        order = flatten_order(order);
+    }
+    order
 }
 
 /// Collapse a measured order to a single measured flat colour (palette mean)
