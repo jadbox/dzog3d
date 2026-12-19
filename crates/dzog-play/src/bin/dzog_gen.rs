@@ -2492,6 +2492,11 @@ fn load_observer_views(work: &Path) -> Vec<rheo_dzog::observed_level::ObserverVi
     let masks_dir = work.join("observer_masks");
     let mut views = Vec::new();
     for camera in &evidence.cameras {
+        // The observed seed is fit from the fit split only; holdout cameras
+        // remain unseen truth for held-out projection/coherence evaluation.
+        if camera.split != rheo_evidence::Split::Fit {
+            continue;
+        }
         let frame_path = frames_dir.join(&camera.name);
         let Ok(frame_bytes) = std::fs::read(&frame_path) else {
             continue;
