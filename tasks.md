@@ -66,7 +66,14 @@
   (300/75, source `d82db504438c…`, digest `dd461dea…`), `doom2` (20 frames,
   5 heldout fallback, source `5a003312cdc7…`, digest `54507e10…`).
   Raptor source seed video is not present in `sources/`; recover from corpus
-  before freezing. Cold build started after clean for C1 rebuild.
+  before freezing. Cold build completed in 2m24s; `motor_chain` added. Fixed
+  `rheo-track::observer::mask_frame_file` to decode image content by magic
+  bytes (not `.jpg` extension); new integration test
+  `frame_content_decode` confirmed red-before and green after via Rheo
+  `change`. Pose maps now bind exact observed view/mask paths and heldout
+  flags; added `scripts/observed_span_capture.py` to extract all bundle OBSV
+  views and render at every certified pose. Q2 clean rebuild in progress
+  (`world_build/q2_clean`).
 - [ ] **C1 — Observed-span source-seed reconstruction (I1).** Extend
   `observed_start_gate` to every certified observed pose/clock; render
   observed pages/geometry/light from the seed with masked pixel-aligned

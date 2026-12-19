@@ -123,7 +123,7 @@ def main() -> int:
                 "pose": view["pose"],
             }
         )
-    pose_map = {"schema": SCHEMA_POSE_MAP, "pairs": pairs}
+    pose_map = {"schema": SCHEMA_POSE_MAP, "seed_heldout": False, "pairs": pairs}
     pose_map_path = out / "pose_map.json"
     pose_map_path.write_text(json.dumps(pose_map, indent=2) + "\n")
 
