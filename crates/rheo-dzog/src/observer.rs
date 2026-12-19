@@ -660,7 +660,11 @@ impl ObserverAttachment {
 /// Named priors for source-paced demo walking: the observed capture's mean
 /// optical-flow magnitude (pixels/frame at the observer cadence) maps to a
 /// source-like metric walk speed; clamped to a sane room-traversal pace.
-pub const SOURCE_WALK_FLOW_GAIN: f32 = 1.2;
+/// Flow magnitude is a low-cadence (6 fps) scan statistic and under-reads the
+/// source player's true traversal speed; 1.68 maps the Q2 observer flow to a
+/// ~5 m/s room-traversal pace so a short showcase route reaches a
+/// representative span of distinct measured rooms instead of one branch.
+pub const SOURCE_WALK_FLOW_GAIN: f32 = 1.68;
 pub const SOURCE_WALK_MIN_SPEED: f32 = 1.0;
 pub const SOURCE_WALK_MAX_SPEED: f32 = 8.0;
 /// Fallback source pace when no observer flow is present.

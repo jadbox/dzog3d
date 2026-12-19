@@ -1706,6 +1706,19 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     below retained (e.g. 24/44/68 coef 4.0 surface `0.8600`; 18/34/52 surface
     `0.8531`), and longer 10 s clip test (surface `0.8875` but route slice
     mismatch lowered density to `0.536`).
+  - Progress (2026-12-19, X6.6 source-paced route coverage): calibrated
+    `SOURCE_WALK_FLOW_GAIN 1.2 -> 1.68` (~5 m/s Q2 pace) so the 6 s showcase
+    traverses red/dark/neutral measured regions instead of one warm branch;
+    `q2_x6_cur_probe2` re-gated **overall 0.8220** (`level 0.8036`, `surface
+    0.9118`, `objects 0.7388`; detail `0.993`, hf `0.881`, luma `0.955`,
+    chroma `0.649`, density `0.684`), source-fidelity **pass=True**
+    (Q2 0.8220, Wolf 0.7174), held-out gap `0.1793`, controls margins
+    `+0.0242/+0.0426/+0.0439/+0.0926`; rheo-dzog 576, render 284, dzog-seed
+    50, dzog-play 175/176 (pre-existing carrier failure), x5 7/7. Rejected
+    probes: 6 m/s pacing overall `0.8178` (density `0.550`), lookahead clamp
+    2.0 at 6 m/s `0.8131`, deepest-first route order `0.7666`, subtree-size
+    coverage route order `0.8057` normal / `0.8147` at 5 m/s, and luma-residual
+    feature mask (broke door-form test, reverted).
   - Progress (2026-12-19, improved structural observer + richer fresh world):
     `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
     descriptor with deterministic farthest-first centroid clustering,
