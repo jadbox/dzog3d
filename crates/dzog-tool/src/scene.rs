@@ -291,7 +291,32 @@ pub fn prune_far_points(evidence: &mut Evidence, factor: f32) -> usize {
     let span = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
         .sqrt()
         .max(1.0e-3);
-    let limit = factor.max(1.0) * span;
+    // A rotation-only or 2-D raycaster capture has a tiny observer baseline
+    // while its depth fields still measure a scene metres away. Anchor the
+    // scale to the nearer quartile of finite point radii as well, so genuine
+    // near geometry survives when the path span is near zero; the far
+    // triangulation artefacts still lie many scene radii out.
+    let mut radii: Vec<f32> = evidence
+        .points
+        .iter()
+        .map(|point| {
+            let d = [
+                point.xyz[0] - centre[0],
+                point.xyz[1] - centre[1],
+                point.xyz[2] - centre[2],
+            ];
+            (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+        })
+        .filter(|distance| distance.is_finite())
+        .collect();
+    radii.sort_by(f32::total_cmp);
+    let near = if radii.is_empty() {
+        0.0
+    } else {
+        radii[((radii.len() - 1) as f32 * 0.25).floor() as usize]
+    };
+    let scale = span.max(near).max(1.0e-3);
+    let limit = factor.max(1.0) * scale;
     let before = evidence.points.len();
     evidence.points.retain(|point| {
         let d = [
@@ -3213,6 +3238,56 @@ mod tests {
         let dropped = prune_far_points(&mut evidence, 20.0);
         assert_eq!(dropped, 1, "only the far artefact is dropped");
         assert_eq!(evidence.points.len(), 1);
+    }
+
+    /// A rotation-only or 2-D raycaster capture has almost no observer
+    /// baseline but still measures a scene metres away. The far-point gate
+    /// must anchor to the near scene radius rather than dropping every
+    /// measured surface because the path span is tiny.
+    #[test]
+    fn a_low_baseline_capture_keeps_near_depth_points() {
+        use rheo_evidence::{CameraPose, Evidence, EvidencePoint, Gauge, Provenance, Split};
+        let mut evidence = Evidence::new(
+            "low baseline",
+            "0..1 s",
+            Gauge {
+                scale_m_per_unit: 1.0,
+                camera_height_m: 1.6,
+            },
+        );
+        for index in 0..5 {
+            evidence.cameras.push(CameraPose {
+                name: format!("f_{index:04}.png"),
+                split: Split::Fit,
+                center: [index as f32 * 0.002, 0.0, 0.0],
+                quaternion: [1.0, 0.0, 0.0, 0.0],
+                covariance: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        for xyz in [
+            [0.0, 0.0, 2.0],
+            [1.5, 0.0, 2.0],
+            [0.0, 0.5, 1.5],
+            [1.0e12, 0.0, 0.0],
+        ] {
+            evidence.points.push(EvidencePoint {
+                xyz,
+                rgb: [128, 128, 128],
+                covariance: None,
+                observations: Vec::new(),
+                reprojection_error: None,
+                normal: None,
+                provenance: Provenance::Observed,
+            });
+        }
+        let dropped = prune_far_points(&mut evidence, 20.0);
+        assert_eq!(dropped, 1, "only the far artefact is dropped");
+        assert_eq!(
+            evidence.points.len(),
+            3,
+            "near scene survives a nearly static capture"
+        );
     }
 
     /// A static observer with a bad registration jump must keep the static
