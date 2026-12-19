@@ -152,6 +152,36 @@
   proving the fallback route leaves observed geometry coverage. C2/C3 remains
   open on seed-grounded continuation appearance, free-roam coverage/actions,
   and I4 report.
+  *C3 free-roam follow-up (2026-12-19):* measured observed support now merges
+  with the Holon pack inside the 5 m observed envelope (measured walkable/
+  ground stays authoritative there; pack owns outside), and headless/window
+  handoff uses the measured observed view envelope (farthest certified view
+  from the first, min 0.5 m; Q2 2.07 m) instead of the fixed 0.5 m pocket.
+  Support walk is now the default whenever a non-trivial support path exists
+  (route spine fallback only if support path < 1 m): new 320×180 144-frame
+  walk on `q2_clean3` has `walk.authority=support`, `route_fallback=false`,
+  `path=6.25 m`, `reached=true`, `clearance=.5625`, `poses=39`,
+  `observed_frames=98/144 (.681)` with `handoff.hidden=true` at
+  `moved_distance=2.07 m`. The I4 gate `scripts/free_roam_gate.py` now runs and
+  emits `truth_closure/free_roam.json`: support grid 18,032 cells, walkable
+  2,221, reachable 2,221 (**reachable_fraction 1.0**, single connected
+  component, spawn `[.101,.094]`); checks true for one-support,
+  clock-continuity, provenance-single-channel, free-look (means
+  `[34.56,44.2,43.09]`, yaw deltas `[28.21,24.86]`), window-headless parity
+  test; **false** for temporal-stability (handoff pop max adjacent MAE `25.57`
+  vs median `10.0`), free-actions, portal-traversal, continuation-coherence
+  (pending). Coherence ledger rerun with free-roam+conformance:
+  `observed_span_full/ledger.json` digest `69f45610153a…` — I1/I2/I3/I5 pass,
+  **I4 measured false**. Inference appearance: smooth panel gate widened to
+  low-chroma supports with modest measured block-tone variation
+  (`order_texture.x` .30–.55), turning the blue-gray Q2 wall from block mosaic
+  to smooth panels (frames 24–100 MAE ~9.3 vs old; shader test passes), but
+  Rheo review of observed f80 vs inferred f105 still reports the inferred side
+  as incoherent vertical brown/black bars; route/support continuation still
+  walks into mismatched seed chamber geometry and the handoff pop remains.
+  Next C2/C3 work: align continuation geometry/lighting to the observed room
+  and remove the handoff pop; wire headless actions/portal traversal and
+  continuation p-set scoring into the I4 gate.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
