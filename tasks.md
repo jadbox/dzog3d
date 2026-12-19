@@ -202,6 +202,24 @@
   align/cull inferred chamber walls and feature carriers where observed room
   is open (or add a lawful portal connecting observed support to the seed
   chamber), then re-run I4 temporal/continuation checks.
+  *Continuation cull/portal attempt + bounded walk (2026-12-19):* culling
+  inferred walls inside the 5 m observed-open support mask removed 1,565
+  inferred triangles and opened a corridor, but exposed ~40% black void behind
+  the root chamber wall (the seed continuation lies along -Z through its
+  portal, not +X through the observed room wall); route-stop goal experiments
+  left observed coverage early (22–24% black holes) and entered dark warm
+  blocky chambers. Both reverted. Instead the default observed-start walk now
+  targets the measured observed view envelope inset by the 0.35 m body radius
+  (Q2 path 3.5 m, 23 poses, clearance 1.8125); 144-frame clip stays
+  **144/144 observed frames**, handoff hidden false (moved 1.780 < envelope
+  2.07), max adjacent MAE 5.58 vs median 2.43. Rheo review of f0 vs f143:
+  same coherent industrial room, end frame motion-streaked but not blocky/
+  void. I4 gate rerun: **temporal_stability now true** (max adjacent MAE
+  11.20 vs median 8.15, max black .0184), reachable_fraction 1.0, support walk
+  authority support; **free_actions, portal_traversal, continuation_coherence
+  remain false**, I4 measured false. Ledger digest updated to
+  `cd7a6d800c7e…` (I1/I2/I3/I5 pass). Next: build the lawful observed→seed
+  chamber portal along -Z and re-enable continuation past the envelope.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
