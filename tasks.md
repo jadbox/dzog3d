@@ -1665,7 +1665,9 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `0.7454 -> 0.7401`; shader fine octave+tone `0.7446`; albedo saturation
     `0.7455`; ambient/light contrast retune `0.7456`; display toe/contrast
     curve `0.7478`; ssaa1/fps30 `0.7418`; stronger descriptor bands `0.7488`;
-    default/trim profile boost `0.7487`; global exposure scale `<=0.7331`. Doom II blend-envelope visual:
+    default/trim profile boost `0.7487`; global exposure scale `<=0.7331`;
+    per-node measured light emitter scaling `0.7477` (exposure closure
+    neutralizes global mean). Doom II blend-envelope visual:
     `out/1384_doom2_x61_blendform_6s.mp4` + sheet
     `out/1385_doom2_x61_blendform_sheet.png`; Rheo f120 coherent
     corridor/counter/pillar/ceiling grid, no critical defects reported.
