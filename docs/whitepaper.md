@@ -89,6 +89,11 @@ frozen negative controls; no scalar override:**
    view target (clamped 0.02..8), preventing dark corridor poses from
    collapsing to black while preserving the observed-start exposure. Explicit
    free-roam goal/distance overrides still exercise arbitrary continuation.
+   The I4 gate measures portal traversal with an explicit stop-1 route goal,
+   continuation coherence on post-handoff portal frames (black fraction and
+   mean luma), and free actions/interventions with a deterministic introduced
+   light at a hidden portal pose against a zero-intensity repeat control on
+   the same source/world digest (threshold >=0.5 mean abs delta, control <=0.05).
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
