@@ -891,7 +891,9 @@ fn main() -> Result<(), String> {
         .unwrap_or(width as f64);
     let scale_used = width as f64 / full_width.max(1.0);
     let mut frames: Vec<(String, Vec<u8>)> = Vec::new();
+    let mut world_masks: Vec<Option<Vec<bool>>> = Vec::new();
     let mut frame_size = (0usize, 0usize);
+    let observer_masks_dir = work.join("observer_masks");
     for (name, _) in &cameras[..count] {
         let path = work.join("frames").join(name);
         let bytes = std::fs::read(&path)
@@ -901,7 +903,29 @@ fn main() -> Result<(), String> {
         let height = (image.height() as f64 * width as f64 / image.width() as f64).round() as u32;
         let small = image.resize_exact(width as u32, height.max(2), FilterType::Triangle);
         let luma = small.to_luma8();
-        frame_size = (luma.width() as usize, luma.height() as usize);
+        let (sw, sh) = (luma.width() as usize, luma.height() as usize);
+        frame_size = (sw, sh);
+        // Load observer mask (white = world, black = HUD/viewmodel) so static
+        // observer pixels never lock feature matching or zero-parallax checks.
+        let mask_path = observer_masks_dir.join(format!("{name}.png"));
+        let mask = if mask_path.is_file() {
+            std::fs::read(&mask_path)
+                .ok()
+                .and_then(|raw| image::load_from_memory(&raw).ok())
+                .map(|m| {
+                    m.resize_exact(sw as u32, sh as u32, FilterType::Nearest)
+                        .to_luma8()
+                        .into_raw()
+                        .into_iter()
+                        .map(|v| v >= 128)
+                        .collect::<Vec<bool>>()
+                })
+        } else {
+            let rgba = small.to_rgba8();
+            let has_alpha_cutout = rgba.pixels().any(|p| p[3] < 128);
+            has_alpha_cutout.then(|| rgba.pixels().map(|p| p[3] >= 128).collect())
+        };
+        world_masks.push(mask);
         frames.push((name.clone(), luma.into_raw()));
     }
 
@@ -933,8 +957,24 @@ fn main() -> Result<(), String> {
             let cells_x = 12usize;
             let cells_y = 8usize;
             let per_cell = (max_points / (cells_x * cells_y)).max(8);
+            let is_world = |view: usize, x: f32, y: f32| -> bool {
+                let Some(mask) = world_masks[view].as_ref() else {
+                    return true;
+                };
+                let xi = x.round() as isize;
+                let yi = y.round() as isize;
+                xi >= 0
+                    && yi >= 0
+                    && (xi as usize) < frame_size.0
+                    && (yi as usize) < frame_size.1
+                    && mask[yi as usize * frame_size.0 + xi as usize]
+            };
             let mut buckets: Vec<Vec<(Correspondence, f32)>> = vec![Vec::new(); cells_x * cells_y];
-            for c in correspondences.iter().filter(|c| c.score > 1.0) {
+            for c in correspondences.iter().filter(|c| {
+                c.score > 1.0
+                    && is_world(a, c.from[0], c.from[1])
+                    && is_world(b, c.to[0], c.to[1])
+            }) {
                 let cx_i = ((c.from[0] as usize) * cells_x / frame_size.0).min(cells_x - 1);
                 let cy_i = ((c.from[1] as usize) * cells_y / frame_size.1).min(cells_y - 1);
                 buckets[cy_i * cells_x + cx_i].push((*c, c.score));
@@ -1589,8 +1629,24 @@ fn main() -> Result<(), String> {
             let cells_x = 12usize;
             let cells_y = 8usize;
             let per_cell = (max_points / (cells_x * cells_y)).max(8);
+            let is_world = |view: usize, x: f32, y: f32| -> bool {
+                let Some(mask) = world_masks[view].as_ref() else {
+                    return true;
+                };
+                let xi = x.round() as isize;
+                let yi = y.round() as isize;
+                xi >= 0
+                    && yi >= 0
+                    && (xi as usize) < frame_size.0
+                    && (yi as usize) < frame_size.1
+                    && mask[yi as usize * frame_size.0 + xi as usize]
+            };
             let mut buckets: Vec<Vec<(Correspondence, f32)>> = vec![Vec::new(); cells_x * cells_y];
-            for c in correspondences.iter().filter(|c| c.score > 1.0) {
+            for c in correspondences.iter().filter(|c| {
+                c.score > 1.0
+                    && is_world(index, c.from[0], c.from[1])
+                    && is_world(index + 1, c.to[0], c.to[1])
+            }) {
                 let cx_i = ((c.from[0] as usize) * cells_x / frame_size.0).min(cells_x - 1);
                 let cy_i = ((c.from[1] as usize) * cells_y / frame_size.1).min(cells_y - 1);
                 buckets[cy_i * cells_x + cx_i].push((*c, c.score));
