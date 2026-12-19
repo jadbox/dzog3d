@@ -316,6 +316,42 @@
     }
 
     #[test]
+    fn measured_order_organic_scale_round_trips_and_zero_is_rectangular_control() {
+        use rheo_dzog::observed_world::AppearanceOrder;
+        use rheo_dzog::tuning::{AppearanceConfig, AppearanceOrderStyle};
+        let order = AppearanceOrder {
+            palette: [[0.4, 0.4, 0.4], [0.55, 0.55, 0.55], [0.25, 0.25, 0.25], [0.18, 0.18, 0.18]],
+            weights: [0.5, 0.2, 0.05, 0.25],
+            field: [[1.0; 4]; 4],
+            structure: [1.3, 0.5, 0.12, 0.4],
+            texture: [0.2, 0.5, 0.2, 0.72],
+        };
+        let mut input = arch(10, 0);
+        input.order = Some(order);
+        let mut cfg = AppearanceConfig::default();
+        let gpu = compile_architecture_surface_form(&input).expect("default organic");
+        assert_eq!(gpu.order_texture[3], 0.72);
+        assert_eq!(gpu.order_style2[3], 1.0);
+        cfg.style = AppearanceOrderStyle {
+            organic_scale: 0.0,
+            ..AppearanceOrderStyle::default()
+        };
+        let form = architecture_surface_form_with_appearance(&input, &cfg).expect("control form");
+        let control = compile_surface_form(&form).expect("control gpu");
+        assert_eq!(control.order_style2[3], 0.0);
+        assert_eq!(control.order_texture[3], 0.72);
+        cfg.style.organic_scale = 1.5;
+        let elevated = architecture_surface_form_with_appearance(&input, &cfg).expect("elevated");
+        assert_eq!(compile_surface_form(&elevated).expect("gpu").order_style2[3], 1.5);
+        let mut bad = cfg.style;
+        bad.organic_scale = 4.5;
+        assert!(bad.validate().is_err());
+        let shader = room_shader_source();
+        assert!(shader.contains("form.order_style2.w"));
+        assert!(shader.contains("corner_r = organic"));
+    }
+
+    #[test]
     fn door_arch_form_is_distinct_without_hue_and_observed_passes_through() {
         use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
         use rheo_dzog::unfoldment::{

@@ -26,11 +26,13 @@
   lighting contrast from measured order-field/texture ratio. Wolf preview
   luma grey `.30` vs source `.30`, blue `.14-.16` vs source `.15-.20`; Q2
   observer probe retains direct contrast (`ratio 2.52`).
+- **X6.7g complete:** measured mortar-gap irregularity (`texture[3]`), organic
+  domain warp/chipped rounded corners/displaced micro-relief with
+  `style.organic_scale` control; clean-grid control stays rectangular.
 - **Open identity gaps:** exact symbolic motif/occupancy layout, organic
-  non-angular surface geometry and relief, organic feature silhouettes and
-  doors/lamps, portals/ceiling/exposure closure, exact observed start and
-  proportions, HUD/viewmodel support, public-scale throughput, visual gate
-  and re-promotion.
+  feature silhouettes and doors/lamps, portals/ceiling/exposure closure,
+  exact observed start and proportions, HUD/viewmodel support, public-scale
+  throughput, visual gate and re-promotion.
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
@@ -772,17 +774,21 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     source-recognition cue without violating world/observer separation;
     tests pin zero world-seed/page/GI leakage and counterfactual HUD/viewmodel
     hide/show parity.
-  - [ ] **X6.7g — Organic surface and shape synthesis (no clean angular
-    lattice).** Extend measured order beyond rectangular grids: measure
-    irregular block outlines/chipped corners, mortar-gap curvature, rounded/
-    beveled edge width, per-block occupancy masks, relief/roughness variation
-    and organic silhouettes for doors, lamps, trim and fixtures. Renderer emits
-    seated organic carriers — bevelled/rounded/chipped blocks, non-rectangular
-    occupancy layouts, displaced/ridged micro-relief and organically outlined
-    features — instead of straight-edged rectangles and square lattices. The
-    record stores invariants only (never a source page). Tests pin irregular
-    synthetic rubble/brick masks and occupancy/edge metrics; controls reject
-    rectangular-only generic synthesis. Same law for 2D/3D, stone, metal, wood.
+  - [x] **X6.7g — Organic surface geometry and relief (no clean angular
+    lattice).** Measure mortar-gap/edge irregularity per material order
+    (`texture[3]`), then synthesize organically: coherent domain warp bends
+    courses and block boundaries, measured organic strength rounds/chips
+    block corners and cuts non-rectangular face occupancy, and organic micro-
+    relief displaces normals/height; `style.organic_scale` controls it
+    (zero = rectangular control). The record stores invariants only (never a
+    source page). Tests pin clean-grid vs ragged-mask organic metric and the
+    compiled organic control; feature/object organic silhouettes live in
+    X6.7b. Same law for 2D/3D stone/metal/wood.
+    *Progress:* `appearance_order_measures_organic_gap_irregularity_over_clean_grid`
+    (clean `<0.2`, ragged `> clean+0.15`), renderer
+    `measured_order_organic_scale_round_trips_and_zero_is_rectangular_control`;
+    Wolf preview shows hand-hewn wavy mortar/chipped stone borders with
+    organic values `0.45-0.72`; shader parse/layout tests green.
   - [ ] **X6.7h — Symbolic motif layout: harmonic bands + occupancy/edge
     grid.** For each material p-set recover the repeating motif in a rectified
     support frame where pose/depth exists (periodic statistics fallback

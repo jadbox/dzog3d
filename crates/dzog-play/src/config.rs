@@ -2376,6 +2376,7 @@ mod tests {
         params.appearance.style.cell_scale = [1.8, 1.8];
         params.appearance.style.seam_darkening = 0.92;
         params.appearance.style.texel_mix = 0.45;
+        params.appearance.style.organic_scale = 0.75;
         let resolved = resolve_layers(ConfigLayers {
             params: Some(params.clone()),
             env: Some(RunConfig::default()),
@@ -2390,6 +2391,9 @@ mod tests {
         let mut bad = params.clone();
         bad.appearance.style.cell_scale = [0.0, 1.0];
         assert!(bad.validate().is_err());
+        let mut bad_organic = params.clone();
+        bad_organic.appearance.style.organic_scale = 5.0;
+        assert!(bad_organic.validate().is_err());
         let mut bad_band = params;
         bad_band.appearance.wall_band = [0.8, 0.2];
         assert!(bad_band.validate().is_err());

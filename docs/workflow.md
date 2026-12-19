@@ -93,7 +93,8 @@ accept a validated `RunConfig` JSON. Generic appearance-order knobs live under
     "field_strength":1.0,
     "tone_mix":0.14,
     "pattern_gain":1.0,
-    "texel_mix":0.0
+    "texel_mix":0.0,
+    "organic_scale":1.0
   }
 }}
 ```
@@ -102,8 +103,9 @@ Defaults preserve the compiled behavior and are pinned in Rust tests. Values
 are recorded in manifests with per-field provenance. Iteration examples:
 - `closure_dressing:false` + `feature_wall_depth:0.012` isolates measured
   feature carriers (no generated console banks/monitor stacks).
-- `style.cell_scale`/`seam_darkening`/`texel_mix` tune measured order synthesis
-  without recompiling or rebuilding the world.
+- `style.cell_scale`/`seam_darkening`/`texel_mix`/`organic_scale` tune measured
+  order synthesis without recompiling or rebuilding the world
+  (`organic_scale:0` is the rectangular-grid control).
 - `wall_band`/`floor_band`/`ceiling_band` tune support-band segmentation in
   `dzog-gen --observe-world --params <file>`.
 - `feature_carriers:false` isolates measured surfaces from feature/luminaire

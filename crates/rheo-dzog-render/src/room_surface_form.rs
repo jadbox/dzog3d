@@ -43,7 +43,7 @@ pub struct SurfaceFormGpu {
     pub order_field: [[f32; 4]; 4],
     /// cell_scale x/y, seam_darkening, field_strength.
     pub order_style: [f32; 4],
-    /// tone_mix, pattern_gain, texel_mix, reserved.
+    /// tone_mix, pattern_gain, texel_mix, organic_scale.
     pub order_style2: [f32; 4],
     /// aspect, stagger, joint half-width, cell size variation.
     pub order_structure: [f32; 4],
@@ -1963,7 +1963,7 @@ pub fn compile_surface_form(
             form.order_style.tone_mix,
             form.order_style.pattern_gain,
             form.order_style.texel_mix,
-            0.0,
+            form.order_style.organic_scale,
         ],
         order_structure: order.structure,
         order_texture: order.texture,

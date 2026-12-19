@@ -1408,9 +1408,13 @@ face palette clusters sampled per contiguous face run (area-weighted), a
 separately measured dark mortar colour from the lowest brightness quantile,
 area shares, the 4x4 luminance field, motif aspect/stagger/joint half-width
 measured from dark gaps, block-width and course-height variation, and
-within-block tone/texture contrast; flat/unimodal supports collapse to one
-cluster with no lattice rather than falling back to a procedural grid.
-Architecture lighting contrast is also measured rather than fixed: the
+within-block tone/texture contrast and organic mortar-gap/edge irregularity;
+organic synthesis domain-warps courses, rounds/chips block corners, cuts
+non-rectangular face occupancy and displaces micro-relief by the measured
+irregularity (`style.organic_scale`, zero = rectangular control). Flat/unimodal
+supports collapse to one cluster with no lattice rather than falling back to a
+procedural grid. Architecture lighting contrast is also measured rather than
+fixed: the
 weighted low-frequency order-field std divided by within-face texture contrast
 (flat fullbright sources score low, sources with real light pools score high)
 selects ambient-dominant or direct-contrast lighting, while explicit `fit`

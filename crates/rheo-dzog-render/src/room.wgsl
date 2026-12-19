@@ -4387,6 +4387,7 @@ struct MicroTerms {
     order_tex: f32,
     order_edge: f32,
     order_mortar: f32,
+    order_organic: f32,
 };
 
 struct OrderLayout {
@@ -4442,10 +4443,28 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     tone_var = clamp(tone_var, 0.0, 1.0);
     tex_var = clamp(tex_var, 0.0, 1.0);
     row_var = clamp(row_var, 0.0, 0.45);
+    var organic_base = clamp(form.order_texture.w, 0.0, 1.0);
+    if (form.order_structure.x <= 0.0) {
+        organic_base = 0.16;
+    }
+    let organic = clamp(
+        organic_base * clamp(form.order_style2.w, 0.0, 4.0),
+        0.0,
+        1.6,
+    );
+    let org_seed = vec2<f32>(
+        f32(form.seed.x % 131u) * 0.37,
+        f32(form.seed.x % 79u) * 0.53,
+    );
+    // Coherent domain warp bends mortar courses and block boundaries;
+    // measured organic irregularity controls how hand-hewn/ragged they read.
+    let warp_a = value_noise2(s * 1.35 + org_seed) - 0.5;
+    let warp_b = value_noise2(s * 1.35 + org_seed + vec2<f32>(11.7, 5.3)) - 0.5;
+    let s_org = s + vec2<f32>(warp_a, warp_b) * organic * 0.16;
 
     // Four-row macro cell with normalized jittered row heights.
-    let gy = floor(s.y * 0.25);
-    let ly = s.y - gy * 4.0;
+    let gy = floor(s_org.y * 0.25);
+    let ly = s_org.y - gy * 4.0;
     var hs = array<f32, 4>(1.0, 1.0, 1.0, 1.0);
     var hsum = 0.0;
     for (var k = 0u; k < 4u; k = k + 1u) {
@@ -4473,7 +4492,7 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     let v_local = clamp((ly - row_start) / max(row_h, 0.001), 0.0, 0.9999);
 
     // Running-bond stagger plus a measured block-width phase per row.
-    let bx = s.x / aspect + row * stagger
+    let bx = s_org.x / aspect + row * stagger
         + (order_block_hash(form.seed.x, row, 19.0) - 0.5) * width_var * 0.35;
 
     // Four-column macro cell per row with normalized jittered widths.
@@ -4510,7 +4529,16 @@ fn measured_order_shape(form: SurfaceForm, s: vec2<f32>, fp_cells: f32) -> Order
     // the mortar gap has an approximately uniform physical thickness.
     let du = min(u_local, 1.0 - u_local) * col_w;
     let dv = min(v_local, 1.0 - v_local) * row_h;
-    let edge = min(du, dv);
+    let edge_noise = value_noise2(s * vec2<f32>(7.1, 6.3) + org_seed + vec2<f32>(3.7, 8.1)) - 0.5;
+    let corner_hash = order_block_hash(form.seed.x, col * 13.0 + row * 29.0, 41.0);
+    let corner_r = organic * (0.06 + 0.11 * corner_hash);
+    let corner_reach = max(corner_r * 1.6, 0.01);
+    let corner_w = (1.0 - smoothstep(0.0, corner_reach, du))
+        * (1.0 - smoothstep(0.0, corner_reach, dv));
+    let edge = max(
+        0.0,
+        min(du, dv) - corner_w * corner_r * 1.5 + edge_noise * organic * 0.085,
+    );
     let aa = clamp(fp_cells * 0.75, 0.002, 0.30);
     let joint = 1.0 - smoothstep(max(mortar_w - aa, 0.0), mortar_w + aa, edge);
     let block_hash = hash21(
@@ -4619,10 +4647,13 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     let lattice = select(period, 1.0 - order.flat, order_active);
     let plate = select(generic_plate, 0.0, order_active);
     let rivet = select(generic_rivet, 0.0, order_active);
+    let order_org_base = select(0.16, clamp(form.order_texture.w, 0.0, 1.0), form.order_structure.x > 0.0);
+    let order_organic = select(0.0, clamp(order_org_base * clamp(form.order_style2.w, 0.0, 4.0), 0.0, 1.6), order_active)
+        * (1.0 - order.flat);
     return MicroTerms(
         wave * detail_gain, joint, tone, mottle * detail_gain, lattice,
         plate, rivet, streak, select(plate_mode, 0.0, order_active), grain * detail_gain,
-        order.hash, order.flat, order.tex_var, order.edge, order.mortar,
+        order.hash, order.flat, order.tex_var, order.edge, order.mortar, order_organic,
     );
 }
 
@@ -4633,9 +4664,11 @@ fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: b
     let wave_amp = contrast * 0.34 * (1.0 - 0.85 * terms.order_flat);
     let joint_depth = (0.25 + 0.55 * edge_d) * terms.lattice * (1.0 - 0.72 * terms.plate_mode);
     let plate_depth = (0.10 + 0.22 * terms.plate_mode) * terms.plate;
+    let organic_bump = (terms.wave * 0.65 + terms.mottle * 0.55)
+        * 0.16 * terms.order_organic * (1.0 - terms.order_flat);
     let h = 0.5 + terms.wave * wave_amp + (terms.tone - 1.0) * 0.18 * (1.0 - 0.60 * terms.plate_mode)
         - terms.joint * joint_depth - plate_depth
-        - terms.rivet * (0.12 + 0.12 * terms.plate_mode);
+        - terms.rivet * (0.12 + 0.12 * terms.plate_mode) + organic_bump;
     return clamp(h, 0.0, 1.0);
 }
 

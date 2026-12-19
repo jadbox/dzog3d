@@ -24,6 +24,8 @@ pub struct AppearanceOrderStyle {
     pub pattern_gain: f32,
     /// Sub-cell texel palette variation (0..1); adds pixel-art mottling.
     pub texel_mix: f32,
+    /// Multiplier for measured organic edge/chip/joint irregularity (0..4).
+    pub organic_scale: f32,
 }
 
 impl Default for AppearanceOrderStyle {
@@ -35,6 +37,7 @@ impl Default for AppearanceOrderStyle {
             tone_mix: 0.14,
             pattern_gain: 1.0,
             texel_mix: 0.0,
+            organic_scale: 1.0,
         }
     }
 }
@@ -62,6 +65,9 @@ impl AppearanceOrderStyle {
         }
         if !self.texel_mix.is_finite() || !(0.0..=1.0).contains(&self.texel_mix) {
             return Err("order style texel_mix must be in [0, 1]".into());
+        }
+        if !self.organic_scale.is_finite() || !(0.0..=4.0).contains(&self.organic_scale) {
+            return Err("order style organic_scale must be in [0, 4]".into());
         }
         Ok(())
     }

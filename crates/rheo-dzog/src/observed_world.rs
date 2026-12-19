@@ -158,7 +158,8 @@ pub struct AppearanceOrder {
     #[serde(default)]
     pub structure: [f32; 4],
     /// Measured motif texture response:
-    /// `[block tone variation, within-block texture contrast, reserved, reserved]`.
+    /// `[block tone variation, within-block texture contrast, course-height
+    /// variation, organic contour/edge irregularity]`.
     #[serde(default)]
     pub texture: [f32; 4],
 }

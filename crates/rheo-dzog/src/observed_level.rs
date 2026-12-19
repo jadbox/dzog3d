@@ -1417,7 +1417,7 @@ fn order_colour_close(rgb: [u8; 3], target: [f32; 3], tolerance: f32) -> bool {
         ];
         let tnorm = (tvec[0] * tvec[0] + tvec[1] * tvec[1] + tvec[2] * tvec[2]).sqrt();
         let rnorm = (rvec[0] * rvec[0] + rvec[1] * rvec[1] + rvec[2] * rvec[2]).sqrt();
-        if tnorm < 1.0e-3 || rnorm < 0.42 * tnorm {
+        if tnorm < 1.0e-3 || rnorm < (0.12 * tnorm).max(1.5) {
             return false;
         }
         let dot = tvec[0] * rvec[0] + tvec[1] * rvec[1] + tvec[2] * rvec[2];
@@ -3595,6 +3595,7 @@ fn measure_order_structure(
     let mut row_vars: Vec<f32> = Vec::new();
     let mut tone_vars: Vec<f32> = Vec::new();
     let mut texture_vars: Vec<f32> = Vec::new();
+    let mut edge_vars: Vec<f32> = Vec::new();
     let mut mortar_halves: Vec<f32> = Vec::new();
     for &slot in cluster {
         let item = &valid[slot];
@@ -3722,6 +3723,13 @@ fn measure_order_structure(
         row_vars.push(((q75v - q25v) / (2.0 * med_v)).clamp(0.0, 0.50));
         let med_gap_h = sorted_median(&mut h_gaps, 1.0).max(0.5);
         let med_gap_v = sorted_median(&mut v_gaps, 1.0).max(0.5);
+        let q25g_h = sorted_percentile(&mut h_gaps, 0.25, med_gap_h);
+        let q75g_h = sorted_percentile(&mut h_gaps, 0.75, med_gap_h);
+        let q25g_v = sorted_percentile(&mut v_gaps, 0.25, med_gap_v);
+        let q75g_v = sorted_percentile(&mut v_gaps, 0.75, med_gap_v);
+        let gap_variation = 0.5
+            * ((q75g_h - q25g_h) / med_gap_h + (q75g_v - q25g_v) / med_gap_v);
+        edge_vars.push((gap_variation / 2.2).clamp(0.0, 1.0));
         let joint_h = med_gap_h / (2.0 * (med_h + med_gap_h));
         let joint_v = med_gap_v / (2.0 * (med_v + med_gap_v));
         mortar_halves.push((0.5 * (joint_h + joint_v)).clamp(0.02, 0.18));
@@ -3769,9 +3777,10 @@ fn measure_order_structure(
     let row_var = sorted_median(&mut row_vars, 0.08).clamp(0.05, 0.32);
     let tone = sorted_median(&mut tone_vars, 0.15).clamp(0.05, 0.45);
     let tex = sorted_median(&mut texture_vars, 0.15).clamp(0.05, 0.85);
+    let organic = sorted_median(&mut edge_vars, 0.20).clamp(0.0, 1.0);
     (
         [aspect, stagger, mortar_half, width_var],
-        [tone, tex, row_var, 0.0],
+        [tone, tex, row_var, organic],
     )
 }
 
@@ -4080,6 +4089,7 @@ fn activate_order(mut order: AppearanceOrder, config: &AppearanceConfig) -> Appe
     order.texture[0] = order.texture[0].clamp(0.04, 0.45);
     order.texture[1] = order.texture[1].clamp(0.04, 0.85);
     order.texture[2] = order.texture[2].clamp(0.05, 0.32);
+    order.texture[3] = order.texture[3].clamp(0.0, 1.0);
     order
 }
 
@@ -8559,6 +8569,81 @@ mod tests {
             assert!(order.structure.iter().all(|v| *v == 0.0), "flat floor has no motif: {:?}", order.structure);
         }
         assert!(measured_floors > 0, "floor order should be measured, not identity");
+    }
+
+    #[test]
+    fn appearance_order_measures_organic_gap_irregularity_over_clean_grid() {
+        let appearance = AppearanceConfig {
+            order_contrast_min: 0.0,
+            order_nonbase_min: 0.0,
+            ..AppearanceConfig::default()
+        };
+        let make = |ragged: bool| -> AppearanceOrder {
+            let mut frames = Vec::new();
+            for _ in 0..4 {
+                let mut frame = synthetic_room([90, 90, 105], [110, 110, 110], [55, 55, 55]);
+                for y in 52..106 {
+                    for x in 32..288 {
+                        let cy = y - 52;
+                        let row = cy / 8;
+                        let wy = cy % 8;
+                        let sx = x - 32 + (row % 2) * 6;
+                        let col = sx / 12;
+                        let wx = sx % 12;
+                        let mut face = wy >= 1 && wx >= 1;
+                        if ragged && face {
+                            // Chipped/rounded corners and ragged edge bites
+                            // widen the mortar gap non-uniformly.
+                            let top_bite = ((row * 7 + col * 11) % 5 == 0) && wy <= 3 && (wx <= 2 || wx >= 9);
+                            let side_bite = ((row * 5 + col * 3) % 7 == 0) && wx <= 3 && (wy <= 1 || wy >= 6);
+                            let edge_bite = ((row * 13 + col * 17) % 11 == 0)
+                                && (wy == 1 || wy == 6 || wx == 1 || wx == 10)
+                                && ((x * 3 + y * 5) % 4 == 0);
+                            if top_bite || side_bite || edge_bite {
+                                face = false;
+                            }
+                        }
+                        frame.rgb[y * frame.width + x] = if face {
+                            let shade = if ragged && ((row * 3 + col * 5) % 6 == 0) {
+                                [56, 56, 220]
+                            } else if (row + col) % 3 == 0 {
+                                [24, 24, 140]
+                            } else {
+                                [12, 12, 70]
+                            };
+                            shade
+                        } else {
+                            [4, 4, 16]
+                        };
+                    }
+                }
+                frames.push(frame);
+            }
+            let masks = vec![None; frames.len()];
+            let world = observe_world_with_observer_config(&frames, &masks, &[], &appearance)
+                .expect("synthetic brick world");
+            world
+                .materials
+                .iter()
+                .find_map(|material| {
+                    let order = material.appearance.as_ref()?.order;
+                    (order.structure[0] > 0.0).then_some(order)
+                })
+                .expect("patterned wall order")
+        };
+        let clean = make(false);
+        let ragged = make(true);
+        assert!(
+            clean.texture[3] < 0.2,
+            "clean rectangular bricks should measure low organic irregularity: {:?}",
+            clean.texture
+        );
+        assert!(
+            ragged.texture[3] > clean.texture[3] + 0.15,
+            "chipped/ragged mortar gaps must measure more organic than a clean grid: clean {:?} ragged {:?}",
+            clean.texture,
+            ragged.texture
+        );
     }
 
     #[test]
