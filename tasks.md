@@ -1751,6 +1751,16 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     measured-contrast envelope scaling `0.7989` (hf .629); earlier sky-cool /
     ambient-contrast probes. Pruned stale `/tmp/opencode/heldout_*` scratch
     (tmpfs had reached 100%); storage `/mnt/storage/opencode` 7.8G.
+  - Probe notes (2026-12-19, X6.6 smoothing-window sweep): segmented
+    majority radius 3 remains best (probe `.8366`); radius 2 `.8268`, r4
+    `.8161`, r5 `.8221`; bridging smoothing across unknown gaps r3 `.8357`
+    (lower density `.689`), r4 `.8114`, r5 `.8214`; island-fill and median
+    variants `<= .8297`. Grain spectral redistribution: 24/44/68 cycles/pitch
+    at coef 5.2 `.8362` (detail `.891`, hf `.965`, density `.774`), at coef
+    4.7 `.8342` (detail `.951`, hf `.860`, density `.782`); retained
+    32/54/78 coef 5.2 (`detail .981`, `hf .886`, `density .766`). Further
+    gains require measured-contrast/regional light localization or coherent
+    fresh-world rebuild, not these sweeps.
   - Progress (2026-12-19, X6.6 chronology persistence refinement): added
     `ObservedWorld::smooth_place_chronology` (gap-safe ±3 majority over valid
     place segments; ties keep current label, refused frames stay unknown) and
