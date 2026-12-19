@@ -9321,6 +9321,47 @@ fn observed_view_central_luma(
     (count > 0).then(|| (sum / count as f64) as f32)
 }
 
+/// Masked central RGB mean over one observed view (same crop as
+/// `observed_view_central_luma`), used for the ambient tint closure so inferred
+/// continuation lighting inherits the observed room colour cast.
+fn observed_view_central_rgb(
+    rgba: &[u8],
+    width: usize,
+    height: usize,
+) -> Option<[f32; 3]> {
+    if width < 16 || height < 16 || rgba.len() != width * height * 4 {
+        return None;
+    }
+    let x0 = (width as f32 * 0.10).floor() as usize;
+    let x1 = (width as f32 * 0.90).ceil().min(width as f32) as usize;
+    let y0 = (height as f32 * 0.08).floor() as usize;
+    let y1 = (height as f32 * 0.70).ceil().min(height as f32) as usize;
+    if x1 <= x0 + 8 || y1 <= y0 + 8 {
+        return None;
+    }
+    let mut sum = [0.0f64; 3];
+    let mut count = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let at = (y * width + x) * 4;
+            if rgba[at + 3] < 128 {
+                continue;
+            }
+            for c in 0..3 {
+                sum[c] += rgba[at + c] as f64;
+            }
+            count += 1;
+        }
+    }
+    (count > 0).then(|| {
+        [
+            (sum[0] / count as f64) as f32,
+            (sum[1] / count as f64) as f32,
+            (sum[2] / count as f64) as f32,
+        ]
+    })
+}
+
 /// Bundle-level observed world luma: the median central-world luma over all
 /// observed views. Exposure is one observation-domain property of the bundle,
 /// not a pose-local nearest-frame lookup; a single dark or bright capture
@@ -9395,6 +9436,34 @@ fn measured_shading_flatness(
     let ratio = (ratio_sum / weight_sum) as f32;
     let flatness = ((0.95 - ratio) / 0.70).clamp(0.0, 1.0);
     Some((ratio, flatness))
+}
+
+/// Chromaticity tint of the ambient fill from one measured observed RGB
+/// mean. Total ambient energy is preserved; only the channel mix moves toward
+/// the observed room's colour cast.
+fn observed_ambient_tint(base: [f32; 3], rgb: Option<[f32; 3]>) -> [f32; 3] {
+    let Some(rgb) = rgb else {
+        return base;
+    };
+    let target_sum = rgb[0] + rgb[1] + rgb[2];
+    let base_sum: f32 = base.iter().sum();
+    if !(target_sum > 1.0e-4 && base_sum > 1.0e-4) {
+        return base;
+    }
+    let mut tinted = base;
+    for c in 0..3 {
+        let target_share = (rgb[c] / target_sum).max(1.0e-4);
+        let base_share = (base[c] / base_sum).max(1.0e-4);
+        tinted[c] = base[c] * (target_share / base_share).clamp(0.25, 4.0);
+    }
+    let tuned_sum: f32 = tinted.iter().sum();
+    if tuned_sum > 1.0e-6 {
+        let scale = base_sum / tuned_sum;
+        for value in &mut tinted {
+            *value *= scale;
+        }
+    }
+    tinted
 }
 
 fn observed_bundle_world_luma(views: &[ObservedView]) -> Option<f32> {
@@ -13009,12 +13078,28 @@ fn record(
         && config.config.fit.ambient_b.is_none()
         && !still_exposures.iter().any(Option::is_some);
     if calibration_allowed
-        && let Some(target) = seed_world_luma(runtime_seed.as_ref())
+        && let Some(target) = observed_field
+            .views
+            .first()
+            .and_then(|view| {
+                observed_view_central_luma(&view.rgba, view.width, view.height)
+            })
             .or_else(|| observed_bundle_world_luma(&observed_field.views))
+            .or_else(|| seed_world_luma(runtime_seed.as_ref()))
     {
         let base_ambient = scene.options.ambient;
         let base_light = bundle_arch_fit.light_gain
             * config.config.fit.light_contrast.unwrap_or(adaptive_light_contrast);
+        let target_rgb = observed_field.views.first().and_then(|view| {
+            observed_view_central_rgb(&view.rgba, view.width, view.height)
+        });
+        let calibrated_ambient = observed_ambient_tint(base_ambient, target_rgb);
+        if let Some(rgb) = target_rgb {
+            eprintln!(
+                "lighting closure: observed start RGB {:?} -> ambient tint {:?} (base {:?})",
+                rgb, calibrated_ambient, base_ambient
+            );
+        }
         let mut exposure = 1.0f32;
         renderer.set_observed_hidden_now(&queue, true);
         renderer.set_display_identity(false);
@@ -13049,7 +13134,7 @@ fn record(
         // Settle the field's GI cascade before measuring: the first rendered
         // frames of a cold world are its convergence, not its scene (measured:
         // Q2 central luma 67 -> 107 -> 107.8 over three renders).
-        scene.options.ambient = base_ambient;
+        scene.options.ambient = calibrated_ambient;
         scene.options.exposure = exposure;
         renderer.set_architecture_light_gain(base_light);
         for _ in 0..3 {
@@ -13060,7 +13145,7 @@ fn record(
             let mut sum = 0.0f32;
             for pose in &probe_poses {
                 scene.camera = pose.clone();
-                scene.options.ambient = base_ambient;
+                scene.options.ambient = calibrated_ambient;
                 scene.options.exposure = exposure;
                 renderer.set_architecture_light_gain(base_light);
                 renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
@@ -16391,6 +16476,34 @@ mod lighting_closure_tests {
         }
         let masked = observed_view_central_luma(&rgba, w, h).expect("masked luma");
         assert!((masked - 128.0).abs() < 0.5, "masked luma {masked}");
+    }
+
+    #[test]
+    fn observed_ambient_tint_preserves_energy_and_follows_observed_chroma() {
+        let base = [0.04, 0.05, 0.035];
+        let rgb = [30.0, 36.0, 41.0];
+        let tinted = observed_ambient_tint(base, Some(rgb));
+        let base_sum: f32 = base.iter().sum();
+        let tinted_sum: f32 = tinted.iter().sum();
+        assert!((tinted_sum - base_sum).abs() < 1.0e-5);
+        assert!(tinted[2] > base[2], "blue ambient must rise for a cool source");
+        assert!(tinted[0] < base[0], "red ambient must fall for a cool source");
+        assert_eq!(observed_ambient_tint(base, None), base);
+        let (w, h) = (32usize, 32usize);
+        let mut rgba = vec![0u8; w * h * 4];
+        for y in 0..h {
+            for x in 0..w {
+                let at = (y * w + x) * 4;
+                rgba[at] = 30;
+                rgba[at + 1] = 36;
+                rgba[at + 2] = 41;
+                rgba[at + 3] = 255;
+            }
+        }
+        let measured = observed_view_central_rgb(&rgba, w, h).expect("central rgb");
+        assert!((measured[0] - 30.0).abs() < 0.5);
+        assert!((measured[1] - 36.0).abs() < 0.5);
+        assert!((measured[2] - 41.0).abs() < 0.5);
     }
 
     #[test]
