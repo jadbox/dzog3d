@@ -83,7 +83,11 @@ frozen negative controls; no scalar override:**
    whenever a non-trivial support path exists (route spine is a near-zero-path
    fallback only). Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
-   than discrete vector motif blocks.
+   than discrete vector motif blocks. Inferred display exposure closes on the
+   first observed view's masked central luma (observed start is the source
+   truth for handoff continuity), and the ambient fill's chromaticity is
+   tinted toward that view's measured central RGB mean with total ambient
+   energy preserved.
 5. **I5 — Holomovement conformance.** One seed/Field–Region Complex;
    field-region duality round-trip; contact matrix consistency; partial
    groupoid motor composition/closure; idempotent camera/observer projection;
