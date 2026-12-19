@@ -9003,6 +9003,8 @@ struct StreamState {
     pack: Arc<rheo_dzog::holon::HolonPack>,
     slides: usize,
     route: rheo_dzog::unfoldment::RouteReport,
+    observed_surface_triangles: usize,
+    inferred_surface_triangles: usize,
 }
 
 /// Copy the rendered color texture into a readback buffer and resample it to
@@ -10405,6 +10407,8 @@ fn record(
                 pack,
                 slides: 0,
                 route,
+                observed_surface_triangles: 0,
+                inferred_surface_triangles: 0,
             }),
             arch_forms,
             arch_carriers,

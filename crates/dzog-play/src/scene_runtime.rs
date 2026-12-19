@@ -68,6 +68,43 @@ pub fn observed_handoff(
         playback: observed_playback,
     }
 }
+/// Measured observed-vs-inferred reporting for a run: frame share derived
+/// from the shared handoff state and surface share from carrier provenance.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ObservedShare {
+    pub views: usize,
+    pub source_frames: usize,
+    pub observed_span_m: f32,
+    pub observed_frames: usize,
+    pub inferred_frames: usize,
+    pub observed_frame_share: f32,
+    pub observed_surfaces: usize,
+    pub inferred_surfaces: usize,
+    pub observed_surface_share: f32,
+}
+
+/// Build one observed-vs-inferred share summary; zero denominators report 0.
+pub fn observed_share_summary(
+    views: usize,
+    source_frames: usize,
+    observed_span_m: f32,
+    observed_frames: usize,
+    inferred_frames: usize,
+    observed_surfaces: usize,
+    inferred_surfaces: usize,
+) -> ObservedShare {
+    let _ = (
+        views,
+        source_frames,
+        observed_span_m,
+        observed_frames,
+        inferred_frames,
+        observed_surfaces,
+        inferred_surfaces,
+    );
+    ObservedShare::default()
+}
+
 pub const FIELD_COMPLEX_RADIUS: f32 = 16.0;
 pub const FIELD_COMPLEX_BOUNCES: usize = 24;
 

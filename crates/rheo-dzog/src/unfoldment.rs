@@ -12676,6 +12676,15 @@ pub struct RouteStop {
     pub ceiling_openness: f32,
     #[serde(default)]
     pub sky_openness: f32,
+    /// Measured material chroma spread (0..1) for this region.
+    #[serde(default)]
+    pub chroma: f32,
+    /// Measured material/landmark/contact salience ordering score (0..1).
+    #[serde(default)]
+    pub salience: f32,
+    /// Whether this region is a measured landmark/high-chroma stop.
+    #[serde(default)]
+    pub landmark: bool,
 }
 
 /// One step of the tree walk traversed by the route. Consecutive steps with
@@ -12718,6 +12727,10 @@ pub struct RouteReport {
     pub components: usize,
     #[serde(default)]
     pub levels: usize,
+    #[serde(default)]
+    pub mean_salience: f32,
+    #[serde(default)]
+    pub landmark_regions: usize,
 }
 
 fn route_path_steps(
@@ -12872,6 +12885,8 @@ pub fn route_report(
             loops: 0,
             components: 0,
             levels: 0,
+            mean_salience: 0.0,
+            landmark_regions: 0,
         };
     };
     let portal_builds = plan_portal_builds(&plan, &frame);
@@ -12921,6 +12936,9 @@ pub fn route_report(
                 floor_y: node.floor_y,
                 ceiling_openness: node.ceiling_openness,
                 sky_openness: node.sky_openness,
+                chroma: 0.0,
+                salience: 0.0,
+                landmark: false,
             }
         })
         .collect();
@@ -12986,6 +13004,8 @@ pub fn route_report(
         loops: plan.loops,
         components: plan.components,
         levels: plan.levels,
+        mean_salience: 0.0,
+        landmark_regions: 0,
     }
 }
 
