@@ -2570,11 +2570,25 @@ fn intern_observed_material(
 ) -> u16 {
     material.roughness = spatial.roughness;
     // Never merge an emissive feature/material onto a non-emissive surface.
+    // Distinct supports with the same normalized albedo (e.g. a bright ceiling
+    // grid and a mid-grey wall both normalized to reflectance 0.42) keep
+    // separate p-sets when their measured spatial forms differ.
+    let spatial_form_close = |lhs: &SpatialFormStats, rhs: &SpatialFormStats| -> bool {
+        let band_diff: f32 = (0..4)
+            .map(|i| (lhs.band_energy[i] - rhs.band_energy[i]).abs())
+            .sum();
+        band_diff <= 0.25
+            && (lhs.edge_density - rhs.edge_density).abs() <= 0.08
+            && (lhs.contrast - rhs.contrast).abs() <= 0.12
+            && (lhs.orientation_anisotropy - rhs.orientation_anisotropy).abs() <= 0.80
+    };
+    let near_budget = set.materials.len() >= MAX_SEED_MATERIALS.saturating_sub(4);
     let existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
         candidate.form == material.form
             && (0..3).all(|c| (candidate.albedo[c] - material.albedo[c]).abs() <= 0.015)
             && (candidate.roughness - material.roughness).abs() <= 0.04
             && (emission > 0.0) == (material_emission[idx] > 0.0)
+            && (near_budget || spatial_form_close(&material_spatial[idx], &spatial))
     });
     if let Some(index) = existing {
         let i = index as u16;
@@ -3338,10 +3352,16 @@ pub fn observe_world_with_observer(
         candidate_material.form = draft.form;
         candidate_material.roughness = draft.spatial_form.roughness;
         let matching_existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
+            let band_diff: f32 = (0..4)
+                .map(|i| (material_spatial[idx].band_energy[i] - draft.spatial_form.band_energy[i]).abs())
+                .sum();
             candidate.form == candidate_material.form
                 && (0..3).all(|c| (candidate.albedo[c] - candidate_material.albedo[c]).abs() <= 0.015)
                 && (candidate.roughness - candidate_material.roughness).abs() <= 0.04
                 && (draft.emission > 0.0) == (material_emission[idx] > 0.0)
+                && band_diff <= 0.25
+                && (material_spatial[idx].edge_density - draft.spatial_form.edge_density).abs() <= 0.08
+                && (material_spatial[idx].contrast - draft.spatial_form.contrast).abs() <= 0.12
         });
         let material = if matching_existing.is_some() || set.materials.len() < MAX_SEED_MATERIALS {
             let before = set.materials.len();
@@ -6026,6 +6046,60 @@ mod tests {
         )
         .expect("same-place world");
         assert_eq!(same_world.regions.len(), 1, "palette change in one place stays one place");
+    }
+
+    #[test]
+    fn material_interning_preserves_measured_spatial_form_differences() {
+        let mut set = ObservedRoomSet {
+            materials: Vec::new(),
+            rooms: Vec::new(),
+            features: Vec::new(),
+        };
+        let mut material_support = Vec::new();
+        let mut material_spatial = Vec::new();
+        let mut material_holdout = Vec::new();
+        let mut material_emission = Vec::new();
+        let mut material_coverage = Vec::new();
+        let base = material_from_radiance([105.0, 110.0, 92.0], 1.0);
+        let smooth = SpatialFormStats {
+            band_energy: [0.50, 0.20, 0.10, 0.20],
+            edge_density: 0.02,
+            contrast: 0.08,
+            orientation_anisotropy: 0.10,
+            ..Default::default()
+        };
+        let gridded = SpatialFormStats {
+            band_energy: [0.10, 0.40, 0.40, 0.10],
+            edge_density: 0.12,
+            contrast: 0.25,
+            orientation_anisotropy: 0.80,
+            ..Default::default()
+        };
+        let mut intern = |spatial: SpatialFormStats| {
+            intern_observed_material(
+                &mut set,
+                base,
+                spatial,
+                None,
+                0.0,
+                1.0,
+                4,
+                &mut material_support,
+                &mut material_spatial,
+                &mut material_holdout,
+                &mut material_emission,
+                &mut material_coverage,
+            )
+        };
+        let first = intern(smooth);
+        let repeated = intern(smooth);
+        let distinct = intern(gridded);
+        assert_eq!(first, repeated, "identical observed spatial forms must merge");
+        assert_ne!(
+            first, distinct,
+            "distinct measured spatial forms with equal albedo keep separate material p-sets"
+        );
+        assert_eq!(set.materials.len(), 2);
     }
 
 }

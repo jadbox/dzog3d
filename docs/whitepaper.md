@@ -1255,7 +1255,12 @@ atom-local observed microquads on their measured planes. Observed material ident
 through triangulation and resolves the field atlas tile by seed material
 index; observed carriers compile measured material p-sets (albedo, spatial
 form, optics, coverage, confidence) directly rather than through descriptor
-profiles, preserving carrier provenance. The field atlas samples on the
+profiles, preserving carrier provenance. Observed material p-set interning
+merges two records only when albedo, roughness, emission class and measured
+spatial form statistics (band energy, edge density, contrast, orientation
+anisotropy) agree, so equal-reflectance supports with distinct measured forms
+keep separate field tiles; near the 256-material budget the interning falls
+back to albedo/roughness merge so the world record stays within its bounds. The field atlas samples on the
 world-projected plane frame at the physical swatch period; inferred carriers
 never claim a field tile or observed page, and the provenance gate precedes
 every observed atlas read.

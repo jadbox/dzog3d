@@ -1388,6 +1388,19 @@ contact sign, seam, memory and controls.
         `SurfaceForm` rows, and re-gate Q2 + Doom II + Wolf3D together on
         `heldout_truth_gate`, `source_fidelity_gate` (`-> 0.85`), `x3/x4/x5`,
         and Rheo visual review.
+        - Progress (`X6.4a`, 2026-12-18): `observed_level.rs`
+          `intern_observed_material` now refuses to merge materials whose
+          measured spatial forms differ (band-energy L1 `<= 0.25`, edge
+          `<= 0.08`, contrast `<= 0.12`, anisotropy `<= 0.80`), with a
+          near-budget albedo fallback so 64-region scan worlds stay within the
+          256-material record bound. New test
+          `material_interning_preserves_measured_spatial_form_differences`
+          pins merge identical / keep distinct. `x5_biome_place_gate.py`
+          7/7 pass (`q2_console` 18/24, `wolf3d_f6` 12/54, `raptor_2d_f6`
+          4/14); clip90 `--observe-world` stays at 256/256. Doom II x61 still
+          merges ceiling onto wall material (`materials [0,0,1,0]`): the
+          top-10%-of-window ceiling band samples dark ceiling framing, not
+          the bright light grid; `1372` look unchanged (honest).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on

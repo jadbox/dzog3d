@@ -42,10 +42,12 @@ def main() -> int:
     )
     test_sec = time.perf_counter() - started
     result_line = next((l for l in cargo.stdout.splitlines() if l.startswith("test result:")), "")
+    passed_match = re.search(r"(\d+) passed", result_line)
+    observed_passed = int(passed_match.group(1)) if passed_match else 0
     check(
         "observed_level spatial-place/palette/observer tests pass",
         cargo.returncode == 0
-        and "24 passed" in result_line
+        and observed_passed >= 24
         and "spatial_places_are_pose_driven_not_palette_driven" in cargo.stdout
         and "dark_colored_rooms_stay_distinct_in_lifted_extraction" in cargo.stdout
         and "observer_masks_become_separate_attached_or_free_processes" in cargo.stdout,
