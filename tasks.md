@@ -971,7 +971,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     Footprint gating keeps metric captures unscaled (mixed metric/planar
     worlds like legacy `q2_console` stay gauge-free) while planar masonry
     uses its wall-height footprint; X3 re-gated **21/21 pass=True**
-    (`shuffled_motors` divergence `.0153 >= .01`). X4 boundary sweep now
+    (`shuffled_motors` divergence `.0153 >= .01`). Rejected Q2 planar
+    footprint scales: `3.0` (X4 boundary luma `3.41`, walk route-fallback;
+    identity rectangular-control margin `.009 < .01`), `4.0` (source
+    overall `.7888`), `4.5` (X4 passed 12/12 but source controls margin
+    `.0083 < .01`, overall `.7879`); canonical Q2 stays gauge-free.
+    X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the
     world axis; re-gated on promoted Q2 canonical **12/12 pass=True**
