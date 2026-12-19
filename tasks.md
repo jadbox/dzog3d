@@ -976,6 +976,13 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     identity rectangular-control margin `.009 < .01`), `4.0` (source
     overall `.7888`), `4.5` (X4 passed 12/12 but source controls margin
     `.0083 < .01`, overall `.7879`); canonical Q2 stays gauge-free.
+    Rejected Q2 fidelity probes (2026-12-19): field-atlas tile `128 -> 256`
+    (source `.7990`, hf `.417` unchanged, identity `.598` unchanged — page
+    resolution is not the smoothness bottleneck); measured-shading flatness
+    from field CV instead of field/texture ratio (Q2 flatness `.98 -> .30`;
+    source `.7948`, palette `.561` fails `.58`, objects `.715`). Canonical Q2
+    remains `.798866`; cross-domain `.85` recovery still needs a deeper
+    material/lighting fix.
     X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the
