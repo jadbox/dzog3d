@@ -760,10 +760,10 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     Wolf adaptive preview luma: gray `.30` vs source `.30`, blue `.14-.16`
     vs source `.15-.20`; flat gray floor/ceiling now measured flat. Landed
     under X6.7h (symbolic motif grid + harmonic basis), X6.7g (organic
-    surface/relief) and X6.7j (portal/ceiling/exposure closure). Remaining:
-    feature silhouettes (X6.7b), public-scale capture (X6.7i), exact observed
-    start/proportions (X6.7c), visual identity gate (X6.7d) and re-promotion
-    (X6.7e). Pinning tests landed: `appearance_order_separates_wolf_blue_wall_door_and_flat_supports`
+    surface/relief), X6.7j (portal/ceiling/exposure closure), X6.7b (feature
+    silhouettes), X6.7c (proportions/observed share/salience routes) and X6.7d
+    (paired visual identity gate). Remaining: public-scale capture (X6.7i),
+    HUD/viewmodel support (X6.7f) and re-promotion (X6.7e). Pinning tests landed: `appearance_order_separates_wolf_blue_wall_door_and_flat_supports`
     and `appearance_order_measures_rusted_panel_rivets_and_orange_trim` separate
     blue-block/cyan-door/flat-supports and rusted-panel/orange-trim orders from
     gray/teal controls; `appearance_order_symbolic_grid_roundtrips_and_keeps_defaults_absent`
