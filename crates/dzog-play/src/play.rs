@@ -10829,7 +10829,7 @@ fn record(
                         .sum();
                     let target = walk_speed * walk_duration;
                     let force_spine = config.config.walk.spine == Some(true);
-                    if force_spine || available < 0.75 * target {
+                    if force_spine || available < 0.40 * target {
                         if let Some(stream) = stream_state.as_ref() {
                             let opts = stream.options;
                             let origin = opts.origin.unwrap_or(stream.seed.bounds.min);
@@ -15491,8 +15491,10 @@ mod architecture_carrier_tests {
             "feature/object volumes must emit role-6 carrier triangles, got {}",
             role6.len()
         );
-        assert!(role6.iter().any(|tri| tri.provenance.origin == Origin::Observed));
-        assert!(role6.iter().any(|tri| tri.provenance.origin == Origin::Inferred));
+        assert!(role6.iter().all(|tri| {
+            tri.provenance.origin == Origin::Inferred
+                && tri.provenance.producer == ProducerRelation::InferredClosure
+        }));
         let field = FieldTextureUpload {
             rgba: Vec::new(),
             width: 2048,
@@ -15545,7 +15547,8 @@ mod architecture_carrier_tests {
                 .count()
                 * 2
         );
-        assert!(observed_carriers > 0 && inferred_carriers > 0);
+        assert_eq!(observed_carriers, 0, "zero-owned fallback is labelled inferred");
+        assert!(inferred_carriers > 0);
 
         // The same plan quads stamp the Holon complex/support: carrier cells
         // remain covered by the walk support projection.

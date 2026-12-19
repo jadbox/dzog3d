@@ -13221,7 +13221,7 @@ fn architecture_plan(
                     seed,
                     options,
                     &frame,
-                    has_measured_radiance,
+                    has_measured_radiance || !seed.features.is_empty(),
                     &observed_nodes,
                 )
                 .0
@@ -13236,6 +13236,18 @@ fn architecture_plan(
                     plan,
                     &observed_nodes,
                 ));
+            }
+            // An unobserved/zero-owned extension is inferred continuation even
+            // when it carries a seed feature p-set: relabel every carrier so
+            // observed provenance never leaks onto inferred closure geometry.
+            for quad in &mut extension {
+                if quad.provenance.origin != Origin::Inferred
+                    || quad.provenance.producer != ProducerRelation::InferredClosure
+                {
+                    quad.provenance = crate::provenance::ProvenanceRecord::inferred_closure(
+                        quad.provenance.generation,
+                    );
+                }
             }
             diagnostics.observed_nodes =
                 observed_nodes.iter().filter(|owned| **owned).count();

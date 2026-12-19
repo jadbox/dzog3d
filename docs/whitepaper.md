@@ -1313,16 +1313,47 @@ collapsed inferred detail (`detail 0.77 -> 0.66`, `hf 0.20 -> 0.17`). With the
 prior envelope and high-band-weighted panel/masonry descriptor bands
 (`masonry [0.10,0.20,0.34,0.36]`, `panel [0.08,0.16,0.36,0.40]`, mirrored in
 the `surface_form` descriptor priors for panel/screen/vent/machine), the
-template-free Q2 probe reaches overall `0.8366` (`level 0.8330`, `surface
-0.9078`, `objects 0.7578`; `detail 0.981`, `hf 0.886`, `luma 0.956`,
-`chroma 0.630`, `density 0.766`), while seed-control margins stay green
-(`+0.0242/+0.0427/+0.0440/+0.0926`). The world chronology carries a gap-safe
-temporal persistence filter (`ObservedWorld::smooth_place_chronology`,
-`dzog-gen world smooth`, radius 3): within each uninterrupted valid segment a
-frame takes its ±3 majority place label, ties keep the current label and
-refused frames stay unknown; on the retained Q2 world 54 of 300 labels refine,
-chronology skill rises `0.0419 -> 0.2257`, and source-frame-balanced detection
-density rises `0.706 -> 0.766`. Inferred closure role-8 luminaires take
+template-free Q2 probe reaches overall `0.8551` (`level 0.8440`, `surface
+0.9238`, `objects 0.7879`; `detail 0.982`, `hf 0.992`, `luma 0.946`,
+`chroma 0.614`, `density 0.747`, precision `0.462`, recall `0.660`), while
+seed-control margins stay green (`+0.0242/+0.0427/+0.0440/+0.0926`). The
+world chronology carries a gap-safe temporal persistence filter
+(`ObservedWorld::smooth_place_chronology`, `dzog-gen world smooth`, radius 3):
+within each uninterrupted valid segment a frame takes its ±3 majority place
+label, ties keep the current label and refused frames stay unknown; on the
+retained Q2 world 54 of 300 labels refine, chronology skill rises
+`0.0419 -> 0.2257`, and source-frame-balanced detection density rises
+`0.706 -> 0.766`. **Observed feature refresh and contact wire
+canonicalisation.** A persistent world keeps its measured places, supporting
+materials, extents and contacts while re-extracting feature p-sets on its
+final chronology (`observed_level::refresh_observed_world_features`;
+`dzog-gen world refresh-features <frames-dir> <in> <out> [--per-support N]`):
+each support band runs the one tracked-residual extractor on the retained
+region's assigned frames, deduplicates anchors within `0.08`, caps the
+strongest tracks per region/support (default 12), and interns new feature
+p-sets inside the 256-material budget. On the Q2 probe this refreshes features
+`79 -> 191` (materials `131 -> 212`) without changing region geometry or
+contacts, raising detection precision `0.198 -> 0.462`, recall `0.684 ->
+0.660`, high-frequency ratio `0.886 -> 0.992`, continuity `0.973 -> 0.979`,
+and surface `0.908 -> 0.924`. `ObservedWorld` wire encoding emits absent
+contact slots as the region's own zero-weight id while decode canonicalizes
+self slots back to `u16::MAX`; the raw bundle therefore carries no phantom
+`65535` neighbour and closure/source contact-graph Jaccard rises `0.961 ->
+1.000`. `reconcile_feature_chronology` drops features owned by regions with
+no valid chronology frame and resynchronises support counts. When a connected
+observed projection owns zero plan nodes, the extension falls back to labelled
+inferred closure and relabels every extension carrier (including seed feature
+p-sets) `InferredClosure`, so observed provenance never leaks onto inferred
+geometry. The promoted
+canonical Q2 bundle (`909451ff89ec…`) and 6 s clip (`226c4da69e41…`,
+AV1/yuv420p+AAC-LC) pass `x6_showcase_gate` 5/5 with held-out gap `0.1793`
+(controls `+0.0242/+0.0427/+0.0440/+0.0926`), source fidelity Q2 `0.8551`,
+Wolf `0.7174`, and `x3`/`x4`/`x5` green. Support-first walking uses the
+shared support authority whenever the support path covers at least `0.40` of
+the paced target; below that the measured chamber-spine route fallback keeps
+the 6 s showcase traversing representative measured rooms (Q2 support ratio
+`0.113`, route fallback; `q2_console` walk fixture ratio `0.495`, support
+authority). Inferred closure role-8 luminaires take
 the node's most chromatic measured support p-set chromaticity while keeping
 the seed lamp luma (`measured_lamp_color`), so direct light hue varies per
 measured room without a per-game hue prior. A measured top-band feature in an

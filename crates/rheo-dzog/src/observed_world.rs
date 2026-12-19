@@ -1080,16 +1080,71 @@ impl ObservedWorld {
     }
 
     /// Versioned JSON encoding used as the bundle `observed/world` section.
+    /// Absent contact slots are emitted as the region's own id (zero-weight
+    /// self reference) rather than `u16::MAX`, so consumers that treat every
+    /// raw slot as a node never see a phantom 65535 neighbour.
     pub fn encode(&self) -> Result<Vec<u8>, String> {
         self.validate()?;
-        serde_json::to_vec(self).map_err(|error| format!("observed world encode: {error}"))
+        let mut wire = self.clone();
+        for region in &mut wire.regions {
+            let id = region.id;
+            for neighbor in &mut region.contact {
+                if *neighbor == u16::MAX {
+                    *neighbor = id;
+                }
+            }
+        }
+        serde_json::to_vec(&wire).map_err(|error| format!("observed world encode: {error}"))
     }
 
+    /// Inverse of `encode`: validates bounds and chronological slots on load,
+    /// and canonicalises absent self-contact slots to `u16::MAX` in memory.
     pub fn decode(bytes: &[u8]) -> Result<Self, String> {
-        let world: Self = serde_json::from_slice(bytes)
+        let mut world: Self = serde_json::from_slice(bytes)
             .map_err(|error| format!("observed world decode: {error}"))?;
+        for region in &mut world.regions {
+            let id = region.id;
+            for neighbor in &mut region.contact {
+                if *neighbor == id {
+                    *neighbor = u16::MAX;
+                }
+            }
+        }
         world.validate()?;
         Ok(world)
+    }
+
+    /// Drop features owned by regions that hold no valid chronology frame
+    /// after persistence filtering, and resynchronise each region's measured
+    /// support counts. A feature can only be observed where its place is
+    /// still present in the final chronology. Returns dropped features.
+    pub fn reconcile_feature_chronology(&mut self) -> usize {
+        let mut present = vec![false; self.regions.len()];
+        for &slot in &self.chronology {
+            if slot != u16::MAX && (slot as usize) < present.len() {
+                present[slot as usize] = true;
+            }
+        }
+        let before = self.features.len();
+        self.features.retain(|feature| {
+            present
+                .get(feature.region as usize)
+                .copied()
+                .unwrap_or(false)
+        });
+        for region in &mut self.regions {
+            let mut counts = [0usize; 3];
+            let mut max_emission = 0.0f32;
+            for feature in &self.features {
+                if feature.region == region.id {
+                    counts[(feature.support as usize).min(2)] += 1;
+                    max_emission = max_emission.max(feature.emission.max(0.0));
+                }
+            }
+            region.features_by_support = counts;
+            region.max_feature_emission = max_emission;
+        }
+        before.saturating_sub(self.features.len())
     }
 
     /// Gap-safe temporal persistence filter over measured place labels:
@@ -1859,6 +1914,45 @@ mod tests {
         assert_eq!(metrics.isolated_regions, 0);
         assert_eq!(metrics.max_degree, 3);
         assert!((metrics.chronology_contact_coverage - 0.8).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn reconcile_feature_chronology_drops_unobserved_region_features() {
+        let mut w = world();
+        let mut second = w.features[0].clone();
+        second.region = 1;
+        second.support = 0;
+        second.emission = 0.2;
+        w.features.push(second);
+        w.chronology = vec![0, 0, u16::MAX, u16::MAX];
+        w.regions[0].features_by_support = [0, 1, 0];
+        w.regions[1].features_by_support = [1, 0, 0];
+        let dropped = w.reconcile_feature_chronology();
+        assert_eq!(dropped, 1, "only region-0 feature survives");
+        assert_eq!(w.regions[0].features_by_support, [0, 1, 0]);
+        assert_eq!(w.regions[0].max_feature_emission, 0.1);
+        assert_eq!(w.regions[1].features_by_support, [0, 0, 0]);
+        assert_eq!(w.regions[1].max_feature_emission, 0.0);
+        assert_eq!(w.features.len(), 1);
+        assert_eq!(w.features[0].region, 0);
+    }
+
+    #[test]
+    fn encode_replaces_absent_contact_sentinels_with_self_and_decode_restores() {
+        let mut w = world();
+        w.regions[0].contact = [1, u16::MAX, u16::MAX, u16::MAX];
+        w.regions[0].contact_weights = [1.0, 0.0, 0.0, 0.0];
+        w.regions[1].contact = [0, u16::MAX, u16::MAX, u16::MAX];
+        w.regions[1].contact_weights = [1.0, 0.0, 0.0, 0.0];
+        let wire = w.encode().expect("encode");
+        let raw: serde_json::Value = serde_json::from_slice(&wire).expect("json");
+        let contacts = raw["regions"][0]["contact"].as_array().expect("contact slots");
+        assert_eq!(contacts[0].as_u64(), Some(1));
+        assert!(contacts[1..].iter().all(|v| v.as_u64() == Some(0)));
+        assert!(contacts.iter().all(|v| v.as_u64() != Some(u16::MAX as u64)));
+        let back = ObservedWorld::decode(&wire).expect("decode");
+        assert_eq!(back.regions[0].contact, [1, u16::MAX, u16::MAX, u16::MAX]);
+        back.validate().expect("canonical world validates");
     }
 
     #[test]

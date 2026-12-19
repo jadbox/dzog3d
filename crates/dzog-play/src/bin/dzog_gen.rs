@@ -131,10 +131,69 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         };
         let mut world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
         let changed = world.smooth_place_chronology(radius);
+        let dropped = world.reconcile_feature_chronology();
         world.validate()?;
         std::fs::write(out, world.encode()?).map_err(|e| format!("{out}: {e}"))?;
         println!(
-            "dzog-gen world smooth: radius {radius}, {changed} labels changed -> {out}"
+            "dzog-gen world smooth: radius {radius}, {changed} labels changed, {dropped} unobserved features dropped -> {out}"
+        );
+        return Ok(());
+    }
+    if args.first().map(String::as_str) == Some("world")
+        && args.get(1).map(String::as_str) == Some("refresh-features")
+    {
+        let frames_dir = args
+            .get(2)
+            .ok_or("usage: dzog-gen world refresh-features <frames-dir> <in.lvl|world.json> <out.json> [--per-support K]")?;
+        let input = args
+            .get(3)
+            .ok_or("usage: dzog-gen world refresh-features <frames-dir> <in.lvl|world.json> <out.json> [--per-support K]")?;
+        let out = args
+            .get(4)
+            .ok_or("usage: dzog-gen world refresh-features <frames-dir> <in.lvl|world.json> <out.json> [--per-support K]")?;
+        let per_support = args
+            .windows(2)
+            .find(|w| w[0] == "--per-support")
+            .and_then(|w| w[1].parse::<usize>().ok())
+            .unwrap_or(12);
+        let bytes = std::fs::read(input).map_err(|e| format!("{input}: {e}"))?;
+        let world_bytes = if bytes.first().is_some_and(|b| *b == b'{') {
+            bytes
+        } else {
+            rheo_bundle::read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION)
+                .map_err(|e| format!("{input}: observed world section: {e}"))?
+                .to_vec()
+        };
+        let mut world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+        let paths = list_frames(Path::new(frames_dir))?;
+        if paths.is_empty() {
+            return Err(format!("{frames_dir}: no frames found"));
+        }
+        let mut frames = Vec::with_capacity(paths.len());
+        for path in &paths {
+            let image = image::open(path)
+                .map_err(|e| format!("{}: {e}", path.display()))?
+                .to_rgb8();
+            let (width, height) = image.dimensions();
+            frames.push(rheo_dzog::observed_level::RoomFrame {
+                width: width as usize,
+                height: height as usize,
+                rgb: image.pixels().map(|p| [p[0], p[1], p[2]]).collect(),
+            });
+        }
+        let masks = scan_observer_masks(&frames);
+        let before = world.features.len();
+        let after = rheo_dzog::observed_level::refresh_observed_world_features(
+            &mut world,
+            &frames,
+            &masks,
+            per_support,
+        )?;
+        std::fs::write(out, world.encode()?).map_err(|e| format!("{out}: {e}"))?;
+        println!(
+            "dzog-gen world refresh-features: cap {per_support}/support, {before} -> {after} features, {} materials ({} regions) -> {out}",
+            world.materials.len(),
+            world.regions.len(),
         );
         return Ok(());
     }

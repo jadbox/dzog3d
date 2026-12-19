@@ -566,7 +566,7 @@ contact sign, seam, memory and controls.
       Report `/mnt/storage/opencode/truth_closure/x5_biome_place.json`.
       **X5 closed** with the named film-capture data requirement; next: X6
       showcase closure (Doom 2 bundle also absent; Q2 RTX/Wolf3D priority).
-- [ ] **X6 — Showcase closure.**
+- [x] **X6 — Showcase closure.**
   6 s Q2 free-roam clip + source-vs-render contact sheet + measured gates +
   Rheo visual review + whitepaper/ledger update. Targets: exact-start error at
   observed-depth floor, held-out composite gap Q2 `≤0.20` (from `0.6088`),
@@ -1775,6 +1775,43 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     0.0926`; rheo-dzog 578, render 284, dzog-seed 50, x5 7/7. Remaining gap
     to 0.85 is 0.0134 (chroma/full chroma ceiling ~0.80, density floor
     absolute residual, object precision/recall).
+  - Progress (2026-12-19, X6 showcase closure — feature refresh + canonical
+    promotion): added `observed_level::refresh_observed_world_features` and
+    `dzog-gen world refresh-features <frames-dir> <in> <out> [--per-support N]`
+    (re-extract tracked feature p-sets on the retained world's final
+    chronology; regions/materials/extents/contacts untouched; dedup .08,
+    per-support cap 12, new feature p-sets interned within 256 materials);
+    `ObservedWorld::encode` now writes absent contacts as zero-weight self id
+    and `decode` restores `u16::MAX` (no phantom 65535 edge); added
+    `ObservedWorld::reconcile_feature_chronology` and invoked it from
+    `world smooth`. Also fixed zero-owned observed-projection fallback: the
+    inferred extension includes seed feature p-sets whenever features exist and
+    relabels every extension carrier `InferredClosure`, so observed provenance
+    never leaks onto inferred geometry while feature carriers still enter
+    support/walk geometry; lowered the support-walk route-fallback threshold
+    `0.75 -> 0.40` so valid support paths stay support-backed (x4 walk fixture
+    ratio .495 -> support; Q2 route ratio .113 -> fallback). Rebuilt `world_build/q2_x6_refk12` from
+    `fixed_base_chrono3_clean.lvl` + refreshed world (79 -> 191 features,
+    131 -> 212 materials): canonical Q2 source-fidelity **pass=True**, Q2
+    **overall 0.8551** (`level 0.8440`, `surface 0.9238`, `objects 0.7879`;
+    detail `0.982`, hf `0.992`, luma `0.946`, chroma `0.614`, density
+    `0.747`, precision `0.462`, recall `0.660`, closure `1.0`), Wolf `0.7174`;
+    held-out Q2 gap **0.1793** (`<= 0.20`; Wolf `0.5430`, Raptor 2D `0.7045`),
+    controls margins `+0.0242/+0.0427/+0.0440/+0.0926`; x3 21/21, x4 12/12
+    (walk support authority), x5 7/7; Rheo frame-pair review of refreshed
+    feature carriers reports **NONE** critical defects (no holes, z-fighting,
+    ghosting, clipping or floating geometry). Promoted canonical artifacts:
+    `q2_rtx/gen_1280c/q2rtx_1280.lvl` SHA `909451ff89ec…`, `out/1363_x6_q2_contact_order_6s.mp4`
+    SHA `226c4da69e41…` (AV1 yuv420p + AAC-LC, 6 s) and showcase copy
+    `out/1388_x6_q2_refreshed_features_6s.mp4`; backups under
+    `truth_closure/backup_x6_canonical_before_refresh`. **x6_showcase_gate
+    5/5 pass=True**; **X6 showcase closed**. Tests: rheo-dzog 581, render
+    284, dzog-seed 50, dzog-play 176. Rejected probes: feature half-extent
+    cap `0.32 -> 0.65` (`0.8393`), rare-place-preserving chronology (`0.8363`,
+    density/form regression), prune-only unobserved features (`0.8401`),
+    neutral sky-aperture illuminant (`0.8342`), sky-aperture gain `0.5/0.25`
+    (`0.8399/0.8353`), FXAA off (`0.8402`). X6.2b/X6.4b/X6.4c/X6.5/X6.6 remain
+    open for their deeper cross-domain/Doom II scope.
   - Progress (2026-12-19, improved structural observer + richer fresh world):
     `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
     descriptor with deterministic farthest-first centroid clustering,

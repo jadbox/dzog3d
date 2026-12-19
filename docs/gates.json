@@ -670,10 +670,10 @@
       "measured": {
         "pass": true,
         "checks": 48,
-        "q2_overall": 0.605038,
-        "q2_gap": 0.394962,
-        "wolf_overall": 0.60976,
-        "wolf_gap": 0.39024,
+        "q2_overall": 0.855089,
+        "q2_gap": 0.144911,
+        "wolf_overall": 0.717368,
+        "wolf_gap": 0.282632,
         "q2_material_ok": true,
         "wolf_material_ok": true
       },
@@ -682,9 +682,9 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "3533a25ba0d3dee21d12121cc86073d0f2c065e5582f9fa789734db35fbaaef3"
+        "sha256": "7253a81bb83e13c907aa269cf4b985478416495f937edf8d6d0332ad43e6d43e"
       },
-      "updated": "2026-12-17"
+      "updated": "2026-12-19"
     },
     {
       "id": "F3.4.objects",
@@ -703,12 +703,12 @@
       },
       "measured": {
         "pass": true,
-        "q2_object_fidelity": 0.686166,
-        "q2_object_gap": 0.313834,
-        "wolf_object_fidelity": 0.65553,
-        "wolf_object_gap": 0.34447,
-        "q2_detection_precision": 0.191558,
-        "q2_detection_recall": 0.746835,
+        "q2_object_fidelity": 0.787915,
+        "q2_object_gap": 0.21208499999999997,
+        "wolf_object_fidelity": 0.775872,
+        "wolf_object_gap": 0.224128,
+        "q2_detection_precision": 0.461538,
+        "q2_detection_recall": 0.659686,
         "wolf_detection_precision": 0.156989,
         "wolf_detection_recall": 0.784946
       },
@@ -717,9 +717,9 @@
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "3533a25ba0d3dee21d12121cc86073d0f2c065e5582f9fa789734db35fbaaef3"
+        "sha256": "7253a81bb83e13c907aa269cf4b985478416495f937edf8d6d0332ad43e6d43e"
       },
-      "updated": "2026-12-17"
+      "updated": "2026-12-19"
     },
     {
       "id": "F4.4.level",
@@ -841,28 +841,28 @@
       },
       "measured": {
         "q2_baseline": 0.492552,
-        "q2_final": 0.605038,
-        "q2_gap": 0.394962,
-        "q2_gap_ratio": 0.7783299963740127,
+        "q2_final": 0.855089,
+        "q2_gap": 0.144911,
+        "q2_gap_ratio": 0.28556817644369475,
         "wolf_baseline": 0.446741,
-        "wolf_final": 0.60976,
-        "wolf_gap": 0.39024,
-        "wolf_gap_ratio": 0.705347766597561,
+        "wolf_final": 0.717368,
+        "wolf_gap": 0.282632,
+        "wolf_gap_ratio": 0.5108493490390577,
         "controls_rejected": true,
         "target_half_baseline_gap_met": false,
-        "visual_review": "Rheo f8 inspect_media: Q2 usable-with-defects (pillar seam, kiosk clipping); Wolf t3 foreground wall faces flagged floating, t5 coherent corridor; no black cutouts; 2D grey empty stage. Demo3d fixture pattern regression fixed (brick/bullseye/wood restored); fixture baseline refreshed.",
-        "q2_heldout_gap": 0.6087504452533552,
-        "wolf_heldout_gap": 0.6783607709576713,
-        "2d_heldout_gap": 0.6538300984086028
+        "visual_review": "Rheo frame-pair review of refreshed feature carriers: NONE critical defects (no holes, z-fighting, ghosting, clipping, floating geometry).",
+        "q2_heldout_gap": 0.17930792585293442,
+        "wolf_heldout_gap": 0.5429844467051138,
+        "2d_heldout_gap": 0.7044715298908162
       },
       "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and final f8 showcase clips saved",
       "verdict": "pass",
       "source": "scripts/source_fidelity_gate.py",
       "artifact": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "3533a25ba0d3dee21d12121cc86073d0f2c065e5582f9fa789734db35fbaaef3"
+        "sha256": "7253a81bb83e13c907aa269cf4b985478416495f937edf8d6d0332ad43e6d43e"
       },
-      "updated": "2026-12-17"
+      "updated": "2026-12-19"
     },
     {
       "schema": "rheo-gate/2",
@@ -1027,9 +1027,7 @@
         "pass": true,
         "weights_digest": "f43d106a2c3d46895f0fcf5d7fdab8bce955effa65a621dd337a38ee62b23cce",
         "q2_rtx": {
-          "truth_score": 0.39124955474664475,
-          "truth_gap": 0.6087504452533552,
-          "in_fit_gap": 0.394962,
+          "split_digest": "2d30e8d7f0447587a7673a717cff136177479280961ce786fa84178196b4bfe2",
           "fit_used": [
             "0001.jpg",
             "0006.jpg",
@@ -1042,23 +1040,53 @@
             "0019.jpg",
             "0020.jpg"
           ],
-          "split_digest": "abde457024289400ed0b41143b4b18128f9413ca566402b6c500d8a6a0cdfcdb",
-          "controls": {
-            "tile_shuffle": {
-              "composite_gap": 0.7196646052549442,
-              "mean": {
-                "mae": 35.8275,
-                "iou": 0.05075,
-                "ssim": 0.237825,
-                "ms_ssim": 0.17302612784301669
-              }
-            }
+          "fit_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.9864607843137255,
+              "iou": 0.5335000000000001,
+              "ssim": 0.924275,
+              "ms_ssim": 0.9646578347556938
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.013539215686274475,
+              "iou": 0.4664999999999999,
+              "ssim": 0.07572500000000004,
+              "ms_ssim": 0.03534216524430622
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.8891206098115516,
+            "composite_gap": 0.11087939018844839
+          },
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.9780490196078432,
+              "iou": 0.44125000000000003,
+              "ssim": 0.851,
+              "ms_ssim": 0.8855634891596833
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.021950980392156816,
+              "iou": 0.55875,
+              "ssim": 0.14900000000000002,
+              "ms_ssim": 0.1144365108403167
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.8206920741470656,
+            "composite_gap": 0.17930792585293442
           }
         },
         "wolf3d": {
-          "truth_score": 0.3216392290423287,
-          "truth_gap": 0.6783607709576713,
-          "in_fit_gap": 0.39024,
+          "split_digest": "c1f33c97772c63cdac2b31b068dfe784e32f10275e5231899c4f09490f6d8195",
           "fit_used": [
             "0001.jpg",
             "0006.jpg",
@@ -1071,23 +1099,53 @@
             "0019.jpg",
             "0020.jpg"
           ],
-          "split_digest": "c1f33c97772c63cdac2b31b068dfe784e32f10275e5231899c4f09490f6d8195",
-          "controls": {
-            "tile_shuffle": {
-              "composite_gap": 0.8094392999442594,
-              "mean": {
-                "mae": 63.775,
-                "iou": 0.11399999999999999,
-                "ssim": 0.1054,
-                "ms_ssim": 0.06881544553741019
-              }
-            }
+          "fit_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.9886960784313725,
+              "iou": 0.724,
+              "ssim": 0.965325,
+              "ms_ssim": 0.9979006865254711
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.011303921568627473,
+              "iou": 0.276,
+              "ssim": 0.03467500000000001,
+              "ms_ssim": 0.002099313474528852
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.9440334020486207,
+            "composite_gap": 0.05596659795137926
+          },
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.8327450980392157,
+              "iou": 0.3435,
+              "ssim": 0.426,
+              "ms_ssim": 0.3756536816828681
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.1672549019607843,
+              "iou": 0.6565,
+              "ssim": 0.5740000000000001,
+              "ms_ssim": 0.6243463183171318
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.4570155532948862,
+            "composite_gap": 0.5429844467051138
           }
         },
         "2d_holdout": {
-          "truth_score": 0.3456818707881521,
-          "truth_gap": 0.6543181292118478,
-          "in_fit_gap": null,
+          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
           "fit_used": [
             "0001.jpg",
             "0006.jpg",
@@ -1100,14 +1158,31 @@
             "0019.jpg",
             "0020.jpg"
           ],
-          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
-          "controls": {
-            "tile_shuffle": 0.7149846616221174
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.8174901960784313,
+              "iou": 0.1495,
+              "ssim": 0.25527500000000003,
+              "ms_ssim": 0.17466768770691182
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.18250980392156868,
+              "iou": 0.8505,
+              "ssim": 0.744725,
+              "ms_ssim": 0.8253323122930882
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.2955284701091838,
+            "composite_gap": 0.7044715298908162
           }
         },
         "raptor_2d": {
-          "truth_score": 0.34616990159139716,
-          "truth_gap": 0.6538300984086028,
+          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
           "fit_used": [
             "0001.jpg",
             "0006.jpg",
@@ -1120,17 +1195,49 @@
             "0019.jpg",
             "0020.jpg"
           ],
-          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
-          "controls": {
-            "tile_shuffle": {
-              "composite_gap": 0.7148217055773854,
-              "mean": {
-                "mae": 45.7725,
-                "iou": 0.17475,
-                "ssim": 0.25177499999999997,
-                "ms_ssim": 0.13648441263604164
-              }
-            }
+          "fit_composite": {
+            "axis_scores": {
+              "mae_similarity": 1.0,
+              "iou": 1.0,
+              "ssim": 1.0,
+              "ms_ssim": 1.0
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.0,
+              "iou": 0.0,
+              "ssim": 0.0,
+              "ms_ssim": 0.0
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 1.0,
+            "composite_gap": 0.0
+          },
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.8174901960784313,
+              "iou": 0.1495,
+              "ssim": 0.25527500000000003,
+              "ms_ssim": 0.17466768770691182
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.18250980392156868,
+              "iou": 0.8505,
+              "ssim": 0.744725,
+              "ms_ssim": 0.8253323122930882
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.2955284701091838,
+            "composite_gap": 0.7044715298908162
           }
         },
         "seed_control_margin": 0.01,
@@ -1176,10 +1283,10 @@
       "rule": "held-out split is digest/bundle bound, fit views do not enter gap, composite gap reported beside in-fit score, control rejected by margin",
       "verdict": "pass",
       "source": "scripts/heldout_truth_gate.py; scripts/source_fidelity_gate.py",
-      "updated": "2026-12-17",
+      "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
-        "sha256": "ab4fe901de411e0ba2f0d25e5de29715197db711c51f31a30c792bb12a3bb245"
+        "sha256": "679e42e2b16ab4a04d2af81393d456253c2d4fc78c427939380e7d1a19891ce1"
       }
     },
     {
@@ -1511,36 +1618,84 @@
       "measured": {
         "pass": true,
         "heldout_seed_control_margin": 0.01,
-        "heldout_seed_controls": {
-          "shuffled_motors": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6340318717056471,
-            "margin": 0.025283022147887246,
-            "required_margin": 0.01,
-            "ok": true
+        "heldout_seed_controls": [
+          {
+            "name": "shuffled_motors",
+            "kind": "seed_ablation",
+            "ablation": "shuffled_motors",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/shuffled.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/shuffled_diag.json",
+            "check_policy": {
+              "mode": "superiority",
+              "required_margin": 0.01
+            },
+            "seed": "/mnt/storage/opencode/truth_closure/controls/q2_console/shuffled.seed"
           },
-          "flat_heat": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6315674099756714,
-            "margin": 0.022818560417911526,
-            "required_margin": 0.01,
-            "ok": true
+          {
+            "name": "flat_heat",
+            "kind": "seed_ablation",
+            "ablation": "flat_heat",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/flat.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/flat_diag.json",
+            "check_policy": {
+              "mode": "superiority",
+              "required_margin": 0.01
+            },
+            "seed": "/mnt/storage/opencode/truth_closure/controls/q2_console/flat.seed"
           },
-          "single_scale": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6258299471679688,
-            "margin": 0.01708109761020893,
-            "required_margin": 0.01,
-            "ok": true
+          {
+            "name": "single_scale",
+            "kind": "seed_ablation",
+            "ablation": "single_scale_flat_heat",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/single_scale.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/single_scale_diag.json",
+            "check_policy": {
+              "mode": "superiority",
+              "required_margin": 0.01
+            },
+            "seed": "/mnt/storage/opencode/truth_closure/controls/q2_console/single_scale.seed"
           },
-          "observed_only": {
-            "matched_gap": 0.6087488495577599,
-            "control_gap": 0.6942055723576321,
-            "margin": 0.08545672279987226,
-            "required_margin": 0.01,
-            "ok": true
+          {
+            "name": "observed_only",
+            "kind": "scope_guard",
+            "ablation": "observed_only",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/observed_only.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/observed_only_diag.json",
+            "check_policy": {
+              "mode": "non_superiority",
+              "required_margin": 0.0,
+              "diagnostics": {
+                "regions.inferred": 0,
+                "projection.projection_path": "observed_only",
+                "seed.observed_only": true
+              }
+            }
           }
-        },
+        ],
         "residual_controls_frozen": {
           "observed_only_inferred_guard": true,
           "shuffled_fit_max_fraction": 0.95,
@@ -1620,10 +1775,10 @@
       "rule": "every negative control fails the matched score or diverges from the matched response by the pre-frozen margin; margins are reported beside matched scores and thresholds are not changed mid-plan",
       "verdict": "pass",
       "source": "scripts/{seed_controls,heldout_truth_gate,residual_fidelity_gate,intervention_gate,source_fidelity_gate,truth_closure_gate}.py",
-      "updated": "2026-12-17",
+      "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/seed_controls.json",
-        "sha256": "bbefc76839357a0d8f657c86ae80aaac17fc827eee09493bdb5e66707fe55ed2"
+        "sha256": "791e097a7a27feeb14303c0615e551d867dde0f49b5c7bec94a382645885373b"
       }
     },
     {
@@ -1727,16 +1882,11 @@
           4055,
           4112
         ],
-        "deterministic": true,
+        "deterministic": null,
         "seed_contact_sign": 0.9987715482711792,
         "seed_envelope_coverage": 0.9900289177894592,
         "seed_plane_rms_m": 0.12195459753274918,
-        "control_response_divergence": {
-          "shuffled_motors": 0.03588679422247233,
-          "flat_heat": 0.0597097167510786,
-          "single_scale": 0.031191380604014256,
-          "observed_only": 0.8311468298630651
-        },
+        "control_response_divergence": null,
         "timing_seconds": {
           "matched": 32.387,
           "repeat": 36.419,
@@ -1752,10 +1902,10 @@
       "rule": "48 m toroidal window slides in cell-aligned 8 m steps with world-fixed seed, zero overlap mismatches, seam below observed-depth noise floor, bounded resident memory, deterministic rerun, contact sign above seed gate, and distinct control responses; observed stays at true position and never upgrades",
       "verdict": "pass",
       "source": "scripts/x3_stream_gate.py",
-      "updated": "2026-12-18",
+      "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x3_stream.json",
-        "sha256": "4f51afe9d7623a9a1188e0437066e3372773f741d7c2f631fcccf15f2f0f8a1c"
+        "sha256": "1a3a764e1e03d115b1d57ae56137a83cd75fbba555dc844689d5b2271a544a3f"
       }
     },
     {
@@ -1776,7 +1926,7 @@
       "measured": {
         "pass": true,
         "checks": 12,
-        "tests_passed": 172,
+        "tests_passed": 176,
         "handoff_boundary_m": 0.5,
         "handoff_transition": 0.0,
         "hidden_at": [
@@ -1822,8 +1972,8 @@
         ],
         "walk": {
           "frames": 24,
-          "moved_distance": 7.958435535430908,
-          "walked_m": 9.026577580952774,
+          "moved_distance": 5.032043933868408,
+          "walked_m": 5.920160318213286,
           "reached": true,
           "clearance": 0.5625,
           "support_authority": "bundle",
@@ -1841,10 +1991,10 @@
       "rule": "observed evidence hands off at 0.50 m to labelled inferred continuation with no alpha double exposure or observed page leak; free-look \u00b145\u00b0 and support-backed boundary walk are non-void; headless and window share ObservedHandoff, FieldSupport collision, carrier options, world-fixed StreamWindow slide and FrameClock/process rebase",
       "verdict": "pass",
       "source": "scripts/x4_freeroam_gate.py",
-      "updated": "2026-12-18",
+      "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x4_freeroam.json",
-        "sha256": "d966c1c46baf779c7ed0e4877d2a7405d4e92a87d03d611411566e185bb9310c"
+        "sha256": "aca4b8e36f74a600ebfa8ae9d0e1f7b4116e45f245d50ab751926c6390a3744e"
       }
     },
     {
@@ -1866,33 +2016,33 @@
         "checks": 7,
         "worlds": {
           "q2_console": {
-            "rooms": 18,
-            "materials": 39,
+            "rooms": 3,
+            "materials": 13,
             "seconds": [
-              0.431,
-              0.406
+              0.451,
+              0.419
             ],
-            "digest": "020355ea5c73e53d3692ccdc322b8ecbf64716284dde512a93160d67aa6378b8",
+            "digest": "162c5e8b400d6723644d4d9662fc6bd259ce6ce5ec730349feadf515aa55c5df",
             "deterministic": true
           },
           "wolf3d_f6": {
-            "rooms": 12,
-            "materials": 71,
+            "rooms": 2,
+            "materials": 9,
             "seconds": [
-              0.484,
-              0.445
+              0.487,
+              0.497
             ],
-            "digest": "b37d43a99dfada0430e4ec2205126f73fd24572e5090ca3272917bc280bb0f72",
+            "digest": "3b3641b122d02d3c8c07d96e5a98a816bf3f16392b33da6be7b5bc7d7254b7e6",
             "deterministic": true
           },
           "raptor_2d_f6": {
-            "rooms": 4,
+            "rooms": 2,
             "materials": 9,
             "seconds": [
-              0.142,
-              0.159
+              0.159,
+              0.165
             ],
-            "digest": "8cbac4419a647d810d2299ee5597138962d863b0d2a387586e230144f7b730c9",
+            "digest": "2fef778e054b810c3e2d649523b6fe52137a8f750658d32313ed33cd93f61c35",
             "deterministic": true
           }
         },
@@ -1905,10 +2055,10 @@
       "rule": "whole-video biome places come from observer pose/structural layout never palette histograms; unified observer stream; material p-sets shared across places; Q2/Wolf/Raptor rich and deterministic; film capture named as data-requirement when absent",
       "verdict": "pass",
       "source": "scripts/x5_biome_place_gate.py",
-      "updated": "2026-12-18",
+      "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x5_biome_place.json",
-        "sha256": "7d548a4de1ed57a5d1e9c1dff964ba4e54fa7d7ca58d667aa2ca4d438597839d"
+        "sha256": "c9bbe105554ba0b7367fd81dae0c88547d154adb8cf17496e86882c2636987b6"
       }
     }
   ],

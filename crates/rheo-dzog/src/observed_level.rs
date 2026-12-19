@@ -4446,6 +4446,314 @@ pub fn observe_world_with_observer(
     Ok(world)
 }
 
+/// Re-extract object/feature p-sets on a retained observed world using its
+/// final place chronology. Region layout, materials, extents, contacts and
+/// camera-derived support stay untouched; only features (and any new feature
+/// materials they need inside the 256-material budget) are refreshed from the
+/// same source frames. Each region/support keeps at most `per_support_cap`
+/// strongest tracks after anchor dedup. Returns the refreshed feature count.
+pub fn refresh_observed_world_features(
+    world: &mut ObservedWorld,
+    frames: &[RoomFrame],
+    frame_masks: &[Option<Vec<bool>>],
+    per_support_cap: usize,
+) -> Result<usize, String> {
+    if frames.len() != world.frame_count || world.chronology.len() != frames.len() {
+        return Err("observed feature refresh: frame count does not match world chronology".into());
+    }
+    if world.regions.is_empty() || per_support_cap == 0 {
+        return Err("observed feature refresh: world has no regions or zero cap".into());
+    }
+    let mut valid: Vec<ValidFrame> = Vec::new();
+    for (index, frame) in frames.iter().enumerate() {
+        if world.chronology[index] == u16::MAX {
+            continue;
+        }
+        let Some((x0, x1, y0, y1)) = world_bounds(frame) else {
+            continue;
+        };
+        valid.push(ValidFrame { index, x0, x1, y0, y1 });
+    }
+    if valid.is_empty() {
+        return Err("observed feature refresh: no valid frames".into());
+    }
+    let n_regions = world.regions.len();
+    let slot_room: Vec<usize> = valid
+        .iter()
+        .map(|item| (world.chronology[item.index] as usize).min(n_regions - 1))
+        .collect();
+    let mut global_floor: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+    let mut global_ceil: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+    for (slot, item) in valid.iter().enumerate() {
+        let frame = &frames[item.index];
+        let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+        let h = item.y1 - item.y0;
+        let floor_y0 = item.y0 + (h * 88) / 100;
+        let ceil_y1 = item.y0 + (h * 10) / 100;
+        add_band(frame, item.x0, item.x1, floor_y0, item.y1, &mut global_floor, mask);
+        add_band(
+            frame,
+            item.x0,
+            item.x1,
+            item.y0,
+            ceil_y1.max(item.y0 + 1),
+            &mut global_ceil,
+            mask,
+        );
+        let _ = slot;
+    }
+    let global_floor_colour = sorted_bins(&global_floor)
+        .first()
+        .map(|i| global_floor[*i].mean())
+        .unwrap_or([110.0; 3]);
+    let global_ceil_colour = sorted_bins(&global_ceil)
+        .first()
+        .map(|i| global_ceil[*i].mean())
+        .unwrap_or([55.0; 3]);
+    let mut pending: Vec<FeatureDraft> = Vec::new();
+    for room_index in 0..n_regions {
+        let cluster: Vec<usize> = slot_room
+            .iter()
+            .enumerate()
+            .filter(|(_, room)| **room == room_index)
+            .map(|(slot, _)| slot)
+            .collect();
+        if cluster.is_empty() {
+            continue;
+        }
+        let mut wall_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+        let mut floor_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+        let mut ceil_bins: [BinStat; QUANT_BINS] = std::array::from_fn(|_| BinStat::new());
+        for &slot in &cluster {
+            let item = &valid[slot];
+            let frame = &frames[item.index];
+            let mask = frame_masks.get(item.index).and_then(|mask| mask.as_deref());
+            let h = item.y1 - item.y0;
+            let wall_y0 = item.y0 + (h * 30) / 100;
+            let wall_y1 = item.y0 + (h * 70) / 100;
+            let floor_y0 = item.y0 + (h * 88) / 100;
+            let ceil_y1 = item.y0 + (h * 10) / 100;
+            add_band(frame, item.x0, item.x1, wall_y0, wall_y1, &mut wall_bins, mask);
+            add_band(frame, item.x0, item.x1, floor_y0, item.y1, &mut floor_bins, mask);
+            add_band(
+                frame,
+                item.x0,
+                item.x1,
+                item.y0,
+                ceil_y1.max(item.y0 + 1),
+                &mut ceil_bins,
+                mask,
+            );
+        }
+        let wall_surface_colour = sorted_bins(&wall_bins)
+            .first()
+            .map(|i| wall_bins[*i].mean())
+            .unwrap_or([110.0; 3]);
+        let floor_colour = sorted_bins(&floor_bins)
+            .first()
+            .map(|i| floor_bins[*i].mean())
+            .unwrap_or(global_floor_colour);
+        let ceil_colour = sorted_bins(&ceil_bins)
+            .first()
+            .map(|i| ceil_bins[*i].mean())
+            .unwrap_or(global_ceil_colour);
+        pending.extend(extract_support_feature_drafts(
+            &cluster,
+            &valid,
+            frames,
+            frame_masks,
+            room_index,
+            1,
+            wall_surface_colour,
+            global_floor_colour,
+            global_ceil_colour,
+        ));
+        pending.extend(extract_support_feature_drafts(
+            &cluster,
+            &valid,
+            frames,
+            frame_masks,
+            room_index,
+            0,
+            floor_colour,
+            global_floor_colour,
+            global_ceil_colour,
+        ));
+        pending.extend(extract_support_feature_drafts(
+            &cluster,
+            &valid,
+            frames,
+            frame_masks,
+            room_index,
+            2,
+            ceil_colour,
+            global_floor_colour,
+            global_ceil_colour,
+        ));
+    }
+    if frame_masks.iter().any(|mask| {
+        mask.as_ref()
+            .is_some_and(|pixels| pixels.iter().any(|v| *v))
+    }) {
+        pending.extend(extract_mask_process_drafts(
+            &valid,
+            frames,
+            frame_masks,
+            &slot_room,
+        ));
+    }
+    let pending = dedup_feature_drafts(pending);
+    let mut ranked = pending;
+    ranked.sort_by(|a, b| {
+        let sa = a.weight * (0.5 + a.confidence);
+        let sb = b.weight * (0.5 + b.confidence);
+        sb.total_cmp(&sa)
+            .then_with(|| a.region_index.cmp(&b.region_index))
+            .then_with(|| a.support.cmp(&b.support))
+            .then_with(|| a.anchor[0].total_cmp(&b.anchor[0]))
+            .then_with(|| a.anchor[1].total_cmp(&b.anchor[1]))
+    });
+    let mut counts: std::collections::BTreeMap<(usize, u16), usize> =
+        std::collections::BTreeMap::new();
+    let mut kept: Vec<FeatureDraft> = Vec::new();
+    for draft in ranked {
+        let entry = counts
+            .entry((draft.region_index, draft.support))
+            .or_insert(0);
+        if *entry >= per_support_cap {
+            continue;
+        }
+        *entry += 1;
+        kept.push(draft);
+    }
+    kept.sort_by(|a, b| {
+        a.region_index
+            .cmp(&b.region_index)
+            .then_with(|| a.support.cmp(&b.support))
+            .then_with(|| {
+                let sa = a.weight * (0.5 + a.confidence);
+                let sb = b.weight * (0.5 + b.confidence);
+                sb.total_cmp(&sa)
+            })
+            .then_with(|| a.anchor[0].total_cmp(&b.anchor[0]))
+            .then_with(|| a.anchor[1].total_cmp(&b.anchor[1]))
+    });
+    let mut features: Vec<ObservedFeature> = Vec::with_capacity(kept.len());
+    let mut appended_materials = 0usize;
+    for draft in kept {
+        let mut candidate_material = material_from_radiance(draft.colour_raw, draft.weight);
+        candidate_material.form = draft.form;
+        candidate_material.roughness = draft.spatial_form.roughness;
+        let matching_existing = world.materials.iter().enumerate().position(|(idx, candidate)| {
+            let appearance = candidate.appearance.as_ref();
+            let stats = appearance.map(|a| a.spatial_form).unwrap_or_default();
+            let emission = appearance.map(|a| a.emission).unwrap_or(0.0);
+            let band_diff: f32 = (0..4)
+                .map(|i| (stats.band_energy[i] - draft.spatial_form.band_energy[i]).abs())
+                .sum();
+            candidate.form == candidate_material.form
+                && (0..3).all(|c| (candidate.albedo[c] - candidate_material.albedo[c]).abs() <= 0.04)
+                && (candidate.roughness - candidate_material.roughness).abs() <= 0.04
+                && (draft.emission > 0.0) == (emission > 0.0)
+                && band_diff <= 0.25
+                && (stats.edge_density - draft.spatial_form.edge_density).abs() <= 0.08
+                && (stats.contrast - draft.spatial_form.contrast).abs() <= 0.12
+                && idx < MAX_SEED_MATERIALS
+        });
+        let material = if let Some(index) = matching_existing {
+            index as u16
+        } else if world.materials.len() < MAX_SEED_MATERIALS {
+            let index = world.materials.len();
+            let coverage = draft.weight.clamp(0.0, 1.0);
+            let confidence = draft.confidence.clamp(0.0, 1.0);
+            let material = ObservedMaterial::from_seed(candidate_material, draft.pixel_count.max(1))
+                .with_appearance(MaterialAppearance {
+                    metallic: 0.0,
+                    emission: draft.emission,
+                    spatial_form: draft.spatial_form,
+                    coverage,
+                    confidence,
+                    provenance: observed_evidence_provenance(),
+                    appearance: AppearanceRecord::observed_reflectance(
+                        coverage,
+                        index.min(u16::MAX as usize) as u16,
+                    ),
+                    prior_spatial_form: None,
+                });
+            world.materials.push(material);
+            appended_materials += 1;
+            index as u16
+        } else {
+            let mut best = 0u16;
+            let mut best_d = f32::INFINITY;
+            let want_em = draft.emission > 0.0;
+            for (candidate, m) in world.materials.iter().enumerate() {
+                let cand_em = m.appearance.as_ref().map(|a| a.emission).unwrap_or(0.0);
+                let penalty = if (cand_em > 0.0) == want_em { 0.0 } else { 10.0 };
+                let d = penalty
+                    + (0..3)
+                        .map(|c| (m.albedo[c] - candidate_material.albedo[c]).powi(2))
+                        .sum::<f32>();
+                if d < best_d {
+                    best_d = d;
+                    best = candidate as u16;
+                }
+            }
+            best
+        };
+        features.push(ObservedFeature {
+            region: draft.region_index as u16,
+            support: draft.support,
+            material,
+            anchor: draft.anchor,
+            half_extent: draft.half_extent,
+            emission: draft.emission,
+            weight: draft.weight,
+            support_count: draft.pixel_count.max(1),
+            confidence: draft.confidence.clamp(0.0, 1.0),
+            provenance: draft.provenance,
+            object: Some(draft.object),
+            track: draft.track,
+        });
+    }
+    if appended_materials > 0 {
+        world.merge_policy.requested = world
+            .merge_policy
+            .requested
+            .saturating_add(appended_materials);
+        world.merge_policy.retained = world
+            .merge_policy
+            .retained
+            .saturating_add(appended_materials);
+    }
+    world.features = features;
+    for (room_index, region) in world.regions.iter_mut().enumerate() {
+        let mut counts = [0usize; 3];
+        let mut max_emission = 0.0f32;
+        let mut refs: Vec<u16> = Vec::new();
+        for (index, feature) in world.features.iter().enumerate() {
+            if feature.region as usize != room_index {
+                continue;
+            }
+            let surface_owned = feature.object.as_ref().is_none_or(|object| {
+                !object.observer_attached && object.attachment == ObjectAttachment::Surface
+            });
+            max_emission = max_emission.max(feature.emission.max(0.0));
+            if surface_owned {
+                counts[(feature.support as usize).min(2)] += 1;
+                refs.push(index.min(u16::MAX as usize) as u16);
+            }
+        }
+        region.features_by_support = counts;
+        region.max_feature_emission = max_emission;
+        if let Some(support) = region.support.as_mut() {
+            support.feature_refs = refs;
+        }
+    }
+    world.validate()?;
+    Ok(world.features.len())
+}
+
 fn attach_observer_support(
     world: &mut ObservedWorld,
     view_regions: &[usize],
@@ -5315,6 +5623,47 @@ mod tests {
             }
         }
         RoomFrame { width, height, rgb }
+    }
+
+    #[test]
+    fn refresh_features_preserves_regions_and_replaces_feature_set() {
+        let mut frames = Vec::new();
+        for _ in 0..3 {
+            let mut frame = synthetic_room([110, 96, 82], [112, 112, 112], [55, 55, 55]);
+            for y in 60..74 {
+                for x in 140..156 {
+                    frame.rgb[y * frame.width + x] = [235, 220, 160];
+                }
+            }
+            frames.push(frame);
+        }
+        let mut world = observe_world(&frames).unwrap();
+        let materials_before = world.materials.len();
+        let geometry_before: Vec<(u16, [u16; 4], [u16; 4], [f32; 3])> = world
+            .regions
+            .iter()
+            .map(|r| (r.id, r.materials, r.contact, r.extent))
+            .collect();
+        let chronology_before = world.chronology.clone();
+        let masks = vec![None; frames.len()];
+        let refreshed = refresh_observed_world_features(&mut world, &frames, &masks, 2)
+            .expect("feature refresh");
+        assert!(refreshed > 0, "bright wall patch yields a tracked feature");
+        assert_eq!(world.chronology, chronology_before);
+        assert!(world.materials.len() >= materials_before);
+        assert!(world.materials.len() <= MAX_SEED_MATERIALS);
+        let geometry_after: Vec<(u16, [u16; 4], [u16; 4], [f32; 3])> = world
+            .regions
+            .iter()
+            .map(|r| (r.id, r.materials, r.contact, r.extent))
+            .collect();
+        assert_eq!(geometry_after, geometry_before);
+        for region in &world.regions {
+            assert!(region.features_by_support.iter().sum::<usize>() <= 6);
+        }
+        let encoded = world.encode().unwrap();
+        let decoded = ObservedWorld::decode(&encoded).unwrap();
+        assert_eq!(decoded, world);
     }
 
     #[test]
