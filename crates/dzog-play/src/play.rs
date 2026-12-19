@@ -9915,6 +9915,48 @@ fn cinematic_walk_poses(
     poses
 }
 
+/// Blend a route-fallback path from the certified first observed view into the
+/// route spine over the same intro window as the support walk. Frame 0 is the
+/// exact observed start pose; the route pose is recovered by the end of the
+/// intro. This keeps showcase/free-roam clips from bypassing the observed seed
+/// when the collision support path is too short for the support walk.
+fn blend_route_observed_start(
+    poses: &mut [rheo_dzog_render::room::RoomCamera],
+    first: Option<&ObservedView>,
+    speed: f32,
+) {
+    let Some(first) = first else { return };
+    let Some(origin) = poses.first() else { return };
+    let offset = [
+        first.position[0] - origin.position[0],
+        first.position[1] - origin.position[1],
+        first.position[2] - origin.position[2],
+    ];
+    let speed = speed.max(0.2);
+    let mut arc = 0.0f32;
+    let mut previous = origin.position;
+    for pose in poses.iter_mut() {
+        let base_yaw = pose.yaw;
+        let base_pitch = pose.pitch;
+        let base_fov = pose.fov_deg;
+        let step = [
+            pose.position[0] - previous[0],
+            pose.position[1] - previous[1],
+            pose.position[2] - previous[2],
+        ];
+        arc += step[0].hypot(step[1]).hypot(step[2]);
+        previous = pose.position;
+        let u = (arc / speed / WALK_INTRO_BLEND_S).clamp(0.0, 1.0);
+        let w = u * u * (3.0 - 2.0 * u);
+        pose.position[0] += offset[0] * (1.0 - w);
+        pose.position[1] += offset[1] * (1.0 - w);
+        pose.position[2] += offset[2] * (1.0 - w);
+        pose.yaw = wrap_angle(first.yaw + wrap_angle(base_yaw - first.yaw) * w);
+        pose.pitch = first.pitch * (1.0 - w) + base_pitch * w;
+        pose.fov_deg = first.fov_deg + (base_fov - first.fov_deg) * w;
+    }
+}
+
 fn source_walk_speed(
     bundle: &Path,
     record: Option<&rheo_dzog::observer::ObserverRecord>,
@@ -11193,6 +11235,11 @@ fn record(
                                             }
                                         }
                                     }
+                                    blend_route_observed_start(
+                                        &mut poses,
+                                        observed_views.first(),
+                                        walk_speed,
+                                    );
                                     let start = poses[0].clone();
                                     eprintln!(
                                         "walk: source-paced route fallback ({:.1} m support path < {:.1} m target), {:.1} m over {} waypoints ({} nodes, portals via {})",
@@ -16492,6 +16539,63 @@ mod walk_camera_tests {
             );
             assert!(support.walkable_at(pose.position[0], pose.position[2]));
         }
+    }
+
+    #[test]
+    fn route_fallback_blends_from_exact_observed_start() {
+        use rheo_dzog_render::room::RoomCamera;
+        let first = ObservedView {
+            name: "first".into(),
+            position: [0.0, 0.864, 0.0],
+            yaw: 1.719,
+            pitch: 0.025,
+            fov_deg: 58.7,
+            roll: 0.0,
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
+        };
+        let base_yaw = 0.25f32;
+        let mut poses: Vec<RoomCamera> = (0..90)
+            .map(|k| RoomCamera {
+                position: [0.8 + k as f32 * 0.1, 0.396, -0.12],
+                yaw: base_yaw,
+                pitch: 0.0,
+                fov_deg: 60.0,
+            })
+            .collect();
+        let route_start = poses[0].position;
+        blend_route_observed_start(&mut poses, Some(&first), 5.0);
+        assert_eq!(poses[0].position, first.position);
+        assert!((poses[0].yaw - first.yaw).abs() < 1.0e-6);
+        assert!((poses[0].pitch - first.pitch).abs() < 1.0e-6);
+        assert!((poses[0].fov_deg - first.fov_deg).abs() < 1.0e-6);
+        let mut max_step = 0.0f32;
+        for pair in poses.windows(2) {
+            let d = [
+                pair[1].position[0] - pair[0].position[0],
+                pair[1].position[1] - pair[0].position[1],
+                pair[1].position[2] - pair[0].position[2],
+            ];
+            max_step = max_step.max(d[0].hypot(d[1]).hypot(d[2]));
+        }
+        // 0.1 m spine steps plus the decaying start offset stay well below a
+        // visible pop (the support-walk test uses 0.12 at a slower speed).
+        assert!(max_step < 0.20, "observed intro popped: {max_step}");
+        // Past the intro arc the route spine pose is exact again.
+        let end = poses.last().unwrap();
+        assert!((end.position[0] - (route_start[0] + 89.0 * 0.1)).abs() < 1.0e-4);
+        assert!((end.position[1] - route_start[1]).abs() < 1.0e-4);
+        assert!((end.position[2] - route_start[2]).abs() < 1.0e-4);
+        assert!((end.yaw - base_yaw).abs() < 1.0e-4);
+        assert!(end.pitch.abs() < 1.0e-4);
+        assert!((end.fov_deg - 60.0).abs() < 1.0e-4);
     }
 
     #[test]

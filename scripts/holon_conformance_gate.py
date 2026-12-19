@@ -287,6 +287,10 @@ rust_test("observed-contact projection gate passes and rejects tampered provenan
 rust_test("observed-seed projection parity matches the Holon complex", "rheo-dzog", "observed_seed_subspace_projection_parity_matches_holon_complex")
 rust_test("Workstream 0 conformance falsifiers (plane/aperture tracks, seed-invariant observed geometry, deterministic unobserved closure, video-swap changes inferred world, provenance)", "rheo-dzog", "conformance_")
 rust_test("observed carrier rejects inferred/unlawful provenance and round-trips", "dzog-play", "architecture_provenance_rejects_unlawful_pair_and_round_trips_carrier")
+rust_test("contacts are symmetric and never upgrade provenance", "rheo-dzog", "contacts_are_symmetric_and_never_upgrade")
+rust_test("motor relations weight production closure", "rheo-dzog", "production_motor_coherence_and_flat_heat_weight_the_frame")
+rust_test("observer record projection is deterministic and idempotent", "rheo-dzog", "record_is_deterministic_and_idempotent")
+rust_test("renderer gates observed pages off inferred supports", "rheo-dzog-render", "surface_provenance_gates_observed_pages_before_sampling")
 
 report = {
     "schema": "holon-conformance-gate/2",
@@ -296,6 +300,72 @@ report = {
 }
 OUT.mkdir(parents=True, exist_ok=True)
 (OUT / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+by_label = {c["label"]: c["ok"] for c in checks}
+
+
+def labels_ok(labels: list[str]) -> bool:
+    return all(by_label.get(label, False) for label in labels)
+
+
+coherence_checks = {
+    "one_seed_support": labels_ok([
+        "production unfold uses the one observed-world builder and raw observer fallback",
+        "visibility/shadow/GI/walk/edit share one support authority (single-world source)",
+        "single-world invariant gate passes (no second support)",
+    ]),
+    "field_region_duality_roundtrip": labels_ok([
+        "observed projection: seed planes and aperture p-sets drive observed quads/gate",
+        "observed-seed-only projection is parity-gated against the Holon complex",
+        "observed-contact projection gate passes and rejects tampered provenance",
+        "observed-seed projection parity matches the Holon complex",
+    ]),
+    "contact_matrix_consistent": labels_ok([
+        "contacts are symmetric and never upgrade provenance",
+        "observed-contact projection gate passes and rejects tampered provenance",
+    ]),
+    "motor_groupoid_closure": labels_ok([
+        "motor relations weight production closure",
+        "Workstream 0 conformance falsifiers (plane/aperture tracks, seed-invariant observed geometry, deterministic unobserved closure, video-swap changes inferred world, provenance)",
+    ]),
+    "observer_idempotent_projection": labels_ok([
+        "observer record projection is deterministic and idempotent",
+        "observed-seed projection parity matches the Holon complex",
+    ]),
+    "provenance_join": labels_ok([
+        "provenance records carry origin/producer/generation and validate lawfully",
+        "every primitive carries explicit provenance (ArchQuad/ArchTriangle/SeedFeature/HolonRegion)",
+        "observed carrier rejects inferred/non-observed geometry",
+        "observed carrier rejects inferred/unlawful provenance and round-trips",
+    ]),
+    "no_observed_pages_on_inferred": labels_ok([
+        "renderer gates observed pages off inferred supports",
+        "observed carrier rejects inferred/non-observed geometry",
+    ]),
+    "no_game_branches": labels_ok([
+        "renderer: no Actor/Cell/Sprite identity/type branch on the renderer path",
+        "renderer: explicit SurfaceForm table carrier, no role 10/11/12 or descriptor shading branches",
+        "unfoldment: no TemplateGrammar / axis-count / saturation builder on production path",
+        "lawful projection regression gate passes",
+    ]),
+    "closure_max_entropy_only": labels_ok([
+        "inference closure is labelled InferredClosure and reads the biome contact order",
+        "underdetermined closure carries only named priors and no palette-hue thresholds",
+        "Workstream 0 conformance falsifiers (plane/aperture tracks, seed-invariant observed geometry, deterministic unobserved closure, video-swap changes inferred world, provenance)",
+    ]),
+}
+coherence_report = {
+    "schema": "rheo-conformance-report/1",
+    "harness": "scripts/holon_conformance_gate.py",
+    "checks": coherence_checks,
+    "pass": bool(all(coherence_checks.values()) and report["pass"]),
+    "evidence": {label: by_label[label] for label in sorted(by_label)},
+}
+coherence_out = Path(os.environ.get(
+    "CONFORMANCE_COHERENCE_OUT",
+    "/mnt/storage/opencode/truth_closure/holon_conformance.json",
+))
+coherence_out.parent.mkdir(parents=True, exist_ok=True)
+coherence_out.write_text(json.dumps(coherence_report, indent=2) + "\n")
 passed = sum(1 for c in checks if c["ok"])
 failed = [c for c in checks if not c["ok"]]
 lines = [

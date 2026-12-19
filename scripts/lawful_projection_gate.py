@@ -14,6 +14,9 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 UNFOLD = (ROOT / "crates/rheo-dzog/src/unfoldment.rs").read_text()
+# Production checks exclude the cfg(test) module: test assertions may call
+# luma()/chroma() helpers without creating production role thresholds.
+UNFOLD_PROD = UNFOLD.split("#[cfg(test)]\nmod tests {", 1)[0]
 IMPLICATE = (ROOT / "crates/rheo-dzog/src/implicate.rs").read_text()
 OBSERVED = (ROOT / "crates/rheo-dzog/src/observed_level.rs").read_text()
 WGSL = (ROOT / "crates/rheo-dzog-render/src/room.wgsl").read_text()
@@ -30,11 +33,11 @@ def check(label, ok, detail=""):
 print("lawful projection gate (§7 falsifiers 19-23)")
 # 20: no axis/saturation builder switch; closure phase comes from seed p-set heat.
 for token in ("axis_count", "sat_sum"):
-    check(f"unfoldment: no `{token}` builder threshold", token not in UNFOLD)
+    check(f"unfoldment: no `{token}` builder threshold", token not in UNFOLD_PROD)
 check(
     "unfoldment: closure phase from seed H_a/H_m/H_s p-set relation",
-    all(t in UNFOLD for t in ("heat_aperture_mean", "heat_material_mean", "heat_scale_mean", "enclosed"))
-    and "open_phase" not in UNFOLD,
+    all(t in UNFOLD_PROD for t in ("heat_aperture_mean", "heat_material_mean", "heat_scale_mean", "enclosed"))
+    and "open_phase" not in UNFOLD_PROD,
 )
 # 22: no palette-hue role scoring in unfoldment.rs.
 hue_patterns = [
@@ -47,9 +50,9 @@ hue_patterns = [
 ]
 hits = []
 for pat in hue_patterns:
-    hits += re.findall(pat, UNFOLD)
+    hits += re.findall(pat, UNFOLD_PROD)
 check("unfoldment: no palette-hue/luma/chroma role thresholds", not hits, ",".join(sorted(set(hits))))
-check("unfoldment: roles from spatial material p-sets", all(t in UNFOLD for t in ("weighted_mode", "orientation_pure", "mat_wall_dark", "mat_floor", "mat_ceil", "heat_material_sum")))
+check("unfoldment: roles from spatial material p-sets", all(t in UNFOLD_PROD for t in ("weighted_mode", "orientation_pure", "mat_wall_dark", "mat_floor", "mat_ceil", "heat_material_sum")))
 # 22: explicit surface-form carrier; no role/type shading branches.
 check(
     "shader: explicit SurfaceForm carrier (arch_form table index, no semantic role)",
@@ -66,7 +69,7 @@ for token in ("q2_arch_bounce", "arch_sky_visibility", "arch4.z", "set_architect
     check(f"production: no `{token}`", token not in source)
 check("shader: arch sky uses one hemisphere visibility operator", "hemisphere_visibility(p, n, false)" in WGSL)
 # 23: measured form-scale plumbing + authored fallback.
-check("unfoldment/play: FormSpec form_scale propagated to carrier", "form_scale" in UNFOLD and "form_scale" in PLAY)
+check("unfoldment/play: FormSpec form_scale propagated to carrier", "form_scale" in UNFOLD_PROD and "form_scale" in PLAY)
 check("shader: one pitch law from form_scale", "let form_scale = hit.lm_uv.x;" in WGSL or "form_scale" in WGSL)
 check(
     "observed level: seed carries ordered room set; no one-room level",
@@ -78,7 +81,7 @@ check(
         t in OBSERVED
         for t in ("observe_room_set", "SeedRoom", "ROOM_SECTION_MAGIC", "WALL_PLANK_ANISOTROPY")
     )
-    and "room_theme_index" in UNFOLD
+    and "room_theme_index" in UNFOLD_PROD
     and "observed/world" in GEN
     and '"observed/world"' in BUNDLE
     and "rheo-observed-world/2" in (ROOT / "crates/rheo-dzog/src/observed_world.rs").read_text(),
@@ -93,7 +96,7 @@ check(
 check(
     "observed level: room footprint/portal/feature closure is adaptive",
     all(
-        token in UNFOLD
+        token in UNFOLD_PROD
         for token in (
             "cell_hash01",
             "boundary_jitter",
@@ -115,8 +118,8 @@ check(
             "neighbor is outside rooms",
         )
     )
-    and "seed.features" in UNFOLD
-    and "seed.rooms[a].neighbors.contains" in UNFOLD
+    and "seed.features" in UNFOLD_PROD
+    and "seed.rooms[a].neighbors.contains" in UNFOLD_PROD
     and "pixel_footprint" in WGSL
     and "detail_fade" in WGSL
     and "fwidth(hit.tex_uv" in WGSL,
@@ -135,7 +138,7 @@ check(
     and "else if (role == 12u)" not in WGSL
     and "else if (role == 11u)" not in WGSL
     and "else if (role == 10u)" not in WGSL
-    and "surface_form_descriptor" in UNFOLD
+    and "surface_form_descriptor" in UNFOLD_PROD
     and "compile_architecture_surface_form" in ROOM,
 )
 check(
@@ -152,7 +155,7 @@ check(
     and "surface_page_sample" in WGSL
     and "if (!observed_support" in WGSL
     and "surface_form_for_hit" in WGSL
-    and "Observed wall micro-form" in UNFOLD
+    and "Observed wall micro-form" in UNFOLD_PROD
     and "MaterialForm::WOOD" in OBSERVED,
 )
 # 19: projection parity / support / wedge tests present.
