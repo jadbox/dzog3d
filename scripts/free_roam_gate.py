@@ -187,6 +187,62 @@ def main() -> int:
                    float(np.abs(look_frames[2] - look_frames[1]).mean())]
     free_look_ok = proc.returncode == 0 and all(m > 5.0 for m in look_means) and all(d > 0.5 for d in look_deltas)
 
+    # 2b. Portal traversal probe: explicit seed-route stop 1 goal. The route is
+    # followed only to measure whether the support walk crosses the portal;
+    # continuation visual coherence is scored separately on the resulting frames.
+    diag_path = bundle.parent / "diagnostics.json"
+    portal_center = None
+    if diag_path.exists():
+        diag = json.loads(diag_path.read_text())
+        stops = (diag.get("route") or {}).get("stops") or []
+        if len(stops) > 1:
+            portal_center = stops[1].get("center")
+    portal_trace = None
+    portal_frames = []
+    portal_ok = False
+    continuation_ok = False
+    portal_metrics = {}
+    if portal_center is not None:
+        params_path = tmp / "portal_params.json"
+        params_path.write_text(json.dumps({"walk": {"goal": portal_center}}))
+        pproc, pman, ptrace, pdir = run_play(
+            bundle, tmp / "portal", frames=96, walk=True, warmup=0, fps=24.0,
+            env_extra={"RHEO_WARMUP": "0", "RHEO_WALK_GOAL": ",".join(str(v) for v in portal_center)})
+        if pproc.returncode == 0:
+            portal_trace = [json.loads(line) for line in ptrace.read_text().splitlines() if line.strip()]
+            visits = [e for e in portal_trace if e.get("event") == "route_visit"]
+            portal_ok = len({e.get("region") for e in visits}) >= 2
+            pm = json.loads(pman.read_text())
+            pwalk = pm.get("walk") or {}
+            portal_metrics["walk"] = {
+                "authority": pwalk.get("authority"),
+                "route_fallback": bool(pwalk.get("route_fallback")),
+                "path": pwalk.get("path"),
+                "reached": pwalk.get("reached"),
+                "poses": pwalk.get("poses"),
+            }
+            portal_metrics["visited_regions"] = [e.get("region") for e in visits]
+            portal_frames = [load_rgb(pdir / f"frame_{i:04d}.png") for i in range(96)]
+            p_black = [float((f.sum(axis=2) < 3).mean()) for f in portal_frames]
+            p_means = [float(f.mean()) for f in portal_frames]
+            # Continuation starts at first hidden handoff event.
+            hidden = [e for e in portal_trace if e.get("event") == "handoff" and bool(e.get("hidden"))]
+            start = int(hidden[0].get("frame", 0)) if hidden else 96
+            cont = portal_frames[start:]
+            c_black = p_black[start:]
+            c_means = p_means[start:]
+            portal_metrics["continuation"] = {
+                "start_frame": start,
+                "frames": len(cont),
+                "max_black_fraction": round(max(c_black), 4) if c_black else 0.0,
+                "mean_luma": round(float(np.mean(c_means)), 2) if c_means else 0.0,
+            }
+            continuation_ok = bool(
+                cont
+                and max(c_black) <= 0.15
+                and float(np.mean(c_means)) >= 18.0
+            )
+
     # 3. Window/headless shared-clock parity unit test.
     parity = subprocess.run(
         ["cargo", "test", "-q", "--profile", "fast", "-p", "dzog-play", "--lib",
@@ -203,14 +259,14 @@ def main() -> int:
         "free_look": bool(free_look_ok),
         # Headless input/actions and continuation p-set scoring are not wired.
         "free_actions": False,
-        "portal_traversal": False,
+        "portal_traversal": bool(portal_ok),
         "window_headless_parity": bool(parity_ok),
         # A pop at handoff larger than the local motion median is unstable.
         "temporal_stability": bool(
             all(math.isfinite(v) and v > 3.0 for v in frame_means)
             and max(black_fracs) < 0.25
             and max_jump <= max(5.0, 2.0 * median_diff)),
-        "continuation_coherence": False,
+        "continuation_coherence": bool(continuation_ok),
     }
     passed = all(checks[k] for k in REQUIRED_CHECKS) and reachable_fraction >= 1.0
     report = {
@@ -238,7 +294,8 @@ def main() -> int:
         "free_look": {"means": [round(v, 2) for v in look_means],
                       "yaw_deltas": [round(v, 3) for v in look_deltas]},
         "window_headless_parity_test": bool(parity_ok),
-        "pending": ["free_actions", "portal_traversal", "continuation_coherence"],
+        "portal": portal_metrics,
+        "pending": [k for k, v in checks.items() if not v],
     }
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
