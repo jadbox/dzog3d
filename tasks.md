@@ -253,6 +253,27 @@
   false** (threshold max black ≤.15, mean ≥18). I4 still false on
   free_actions + continuation_coherence; ledger digest updated to
   `8b948fd4c8cc…` (I1/I2/I3/I5 pass).
+  *Ambient persistence + auto-exposure continuation (2026-12-19):* fixed a
+  real lighting bug: `scene` is cloned each frame, so the calibrated ambient
+  tint was being reset on every frame; `calibrated_ambient_fill` now persists.
+  Added damped per-frame inferred auto-exposure
+  (`damped_inferred_exposure`, test
+  `damped_inferred_exposure_tracks_observed_luma_target`) toward the first
+  observed view's central luma. Default observed-start walk now targets route
+  stop 1 through the seed portal (10.25 m support path, 115 poses, clearance
+  1.4375), with observed envelope inset by 0.35 body radius; handoff at frame
+  63 (observed 63/144). On the 6 s clip, auto-exposure lifts the dark corridor:
+  f63 mean 46.8 → f80 mean **29.6 / black .008** (was 12.1 / .192), f90
+  33.7 / .002, f100 31.9 / .004, f120 28.4 / .021, f143 30.1 / .011; max
+  adjacent MAE 29.2 at handoff remains. `free_roam_gate.py` rerun:
+  **portal_traversal true** (regions [0,3,0]), **temporal_stability true**,
+  **continuation_coherence true** (explicit portal probe after handoff: 74
+  frames, max black **.0947** ≤ .15, mean luma **30.46** ≥ 18); only
+  **free_actions false** remains, so I4 still false. Coherence ledger digest
+  updated to `51accf142d33…` (I1/I2/I3/I5 pass). Rheo review of inferred
+  f80/f100: no large missing shell but f80 still reads underexposed and walls
+  remain golden-yellow block/grid mosaic; material coherence with the source
+  industrial room is still open.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
