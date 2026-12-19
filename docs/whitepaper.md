@@ -90,10 +90,13 @@ frozen negative controls; no scalar override:**
    collapsing to black while preserving the observed-start exposure. Explicit
    free-roam goal/distance overrides still exercise arbitrary continuation.
    The I4 gate measures portal traversal with an explicit stop-1 route goal,
-   continuation coherence on post-handoff portal frames (black fraction and
-   mean luma), and free actions/interventions with a deterministic introduced
-   light at a hidden portal pose against a zero-intensity repeat control on
-   the same source/world digest (threshold >=0.5 mean abs delta, control <=0.05).
+   continuation coherence on post-handoff portal frames by full p-set
+   distribution similarity against the frozen source-seed manifest (luma/chroma/
+   orientation histograms, spectral bands, detail norm, coherence, luma std/mean;
+   threshold >=0.58, black/luma diagnostics reported), and free
+   actions/interventions with a deterministic introduced light at a hidden
+   portal pose against a zero-intensity repeat control on the same source/world
+   digest (threshold >=0.5 mean abs delta, control <=0.05).
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
