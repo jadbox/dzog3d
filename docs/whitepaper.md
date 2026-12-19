@@ -1459,7 +1459,18 @@ gate beside the statistical source-fidelity gate: matched source/render
 side-by-side sheets, exact observed-start error, observed-vs-inferred share,
 region-matched palette/field/motif layout and contact/motor parity,
 landmark/high-chroma coverage controls and blind recognizability review. A
-score pass with generic rooms is not a fidelity success.
+score pass with generic rooms is not a fidelity success. The live gate
+`scripts/x6_visual_identity_gate.py` emits per-region source|render sheets and
+measures X0 exact start against its measured floor, observed-vs-inferred
+frame/surface share plus inferred-page leakage, region-matched palette/field
+layout, 8x8 motif/edge occupancy, organic contour/bevel parity, contact/motor
+parity and landmark/high-chroma coverage; its frozen controls (frame-shuffled,
+single-region, generic closure, rectangular-grid-only, other-game renders) run
+through the same scorer and must lose by the frozen margin. Advisory Rheo/
+human recognizability is recorded separately and cannot set pass; scalar
+source-fidelity score alone cannot pass. Current canonical Q2/Wolf report
+fails the identity floors while all five controls fail and `--self-test`
+passes, so re-promotion (X6.7e) remains blocked.
 Inferred closure role-8 luminaires take
 the node's most chromatic measured support p-set chromaticity while keeping
 the seed lamp luma (`measured_lamp_color`), so direct light hue varies per

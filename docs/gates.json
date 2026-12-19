@@ -1,6 +1,6 @@
 {
   "schema": 2,
-  "updated": "2026-12-17",
+  "updated": "2026-12-19",
   "corpora": {
     "film": "h5_sfm film interleaved (20 fit / 20 holdout poses, 960x540)",
     "quake": "V4 dense Quake, pinned build 09edd267 (64 cameras, 960x600)"
@@ -2059,6 +2059,64 @@
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/x5_biome_place.json",
         "sha256": "fc3bddc95a64711f1f12de945c703f3fad816e0f784d10e10dce3e947dd1106b"
+      }
+    },
+    {
+      "id": "X6.7d.visual_identity",
+      "schema": "rheo-gate/2",
+      "name": "X6.7d visual identity gate",
+      "corpus": "Q2 RTX and Wolf3D canonical paired region crops; source_fidelity + observed_start + fresh play manifests",
+      "statistic": "X0 exact start; observed-vs-inferred frame/surface share; region-matched palette/field, motif/edge occupancy, organic contour/bevel, contact/motor parity, landmark/high-chroma coverage; five negative controls",
+      "controls": [
+        "frame-shuffled",
+        "single-region",
+        "generic closure",
+        "rectangular-grid-only",
+        "other-game renders"
+      ],
+      "domain": {
+        "min_regions": 3,
+        "min_checks": 27,
+        "control_margin": 0.01
+      },
+      "measured": {
+        "pass": false,
+        "checks": 24,
+        "check_total": 27,
+        "worlds": {
+          "q2_rtx": {
+            "regions": 8,
+            "visual_score": 0.550018,
+            "palette_field": 0.552603,
+            "motif_edge": 0.39107,
+            "organic": 0.6627,
+            "contact_motor": 0.938462,
+            "landmark_chroma": 0.541832,
+            "controls_failed": 5,
+            "sheets": 9
+          },
+          "wolf3d": {
+            "regions": 4,
+            "visual_score": 0.461536,
+            "palette_field": 0.310182,
+            "motif_edge": 0.455752,
+            "organic": 0.621582,
+            "contact_motor": 0.89,
+            "landmark_chroma": 0.458604,
+            "controls_failed": 5,
+            "sheets": 5
+          }
+        },
+        "advisory_verdict": "not same visual world (Rheo inspect_media; advisory)",
+        "selftest": "pass"
+      },
+      "rule": "all required identity axes meet frozen floors and every negative control fails by control_margin; source_fidelity_gate remains required alongside; scalar score or advisory alone cannot pass",
+      "verdict": "fail",
+      "source": "scripts/x6_visual_identity_gate.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x6_visual_identity.json",
+        "sha256": "b0dcdcae200e9ebbf2f011e58dd15be4223f4e01901f0535e88b47fde60ce817"
       }
     }
   ],

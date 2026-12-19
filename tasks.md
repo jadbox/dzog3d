@@ -70,8 +70,17 @@
   lamps, luminaire role owns its emitter closure independent of material
   form, and sky display exposure clamps at unit; Wolf preview has no white
   blank portals/ceiling gaps/wall panels.
-- **Open identity gaps:** HUD/viewmodel support, public-scale throughput,
-  visual gate and re-promotion.
+- **X6.7d complete (gate live; current identity fail):**
+  `scripts/x6_visual_identity_gate.py` emits paired source/render region
+  sheets and measures X0 exact start, observed-vs-inferred share, palette/
+  field, motif/edge occupancy, organic contour/bevel, contact/motor and
+  landmark/high-chroma coverage; all five controls fail by margin and
+  `--self-test` passes 11/11. Current canonical Q2/Wolf report is **fail**
+  (24/27 checks): Q2 palette `.553 < .58`, motif `.391 < .42`, Wolf palette
+  `.310 < .58`; Rheo blind advisory: not the same visual world. Promotion
+  stays blocked pending X6.7e.
+- **Open identity gaps:** matched visual identity floors/re-promotion
+  (X6.7e), HUD/viewmodel support, public-scale throughput.
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
@@ -844,7 +853,7 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     stops, 11 landmarks, 4 distinct visited regions, landmark coverage
     `.364`, visited salience share `.387`; `rheo-dzog` 598 tests, workspace
     check, renderer/play targeted tests green.
-  - [ ] **X6.7d — Visual identity gate.** Add a gate that produces matched
+  - [x] **X6.7d — Visual identity gate.** Add a gate that produces matched
     source/render side-by-side sheets per region and measures exact
     observed-start error (X0 floor), observed-vs-inferred share,
     region-matched palette/field layout, structured tile/motif occupancy and
@@ -854,6 +863,32 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     frame-shuffled, single-region, generic closure, rectangular-grid-only and
     other-game renders must fail. Promotion requires this gate alongside
     `source_fidelity_gate`, which stays a necessary statistical check.
+    *Progress:* `scripts/x6_visual_identity_gate.py` (schema
+    `rheo-x6-visual-identity-gate/1`) consumes canonical
+    `source_fidelity.json`, `observed_start.json`, fresh play manifests
+    (`ObservedShare` + route landmark coverage) and region source/render
+    frames; emits per-region side-by-side sheets + contact sheets under
+    `/mnt/storage/opencode/x6_identity`, computes exact start floor/closure
+    gap, observed frame/surface shares/page leak, 6x6x6 palette+4x4 field,
+    8x8 edge occupancy + orientation + layout, organic contour/bevel,
+    contact/motor components and landmark/high-chroma mix. Frozen weights/
+    floors and five controls (frame-shuffled, single-region, generic closure,
+    rectangular-grid-only, other-game) run through the same scorer; controls
+    all fail (Q2 margins `.042/.298/.131/.018`, Wolf `.006/.103/.043/.101`
+    with pairing-axis drops) and `--self-test` passes 11/11 semantic/control
+    checks (analytic masked MAE, palette/field, motif/edge, organic/rect
+    control, generic closure, determinism).
+    Current report `/mnt/storage/opencode/truth_closure/x6_visual_identity.json`
+    `pass=False` (24/27 checks): Q2 8 regions sheets visual `.550` (palette
+    `.553<.58`, motif `.391<.42`), Wolf 4 regions visual `.462` (palette
+    `.310<.58`); contact/motor `.938/.890`, landmark/chroma `.542/.459`,
+    observed shares and page leak 0 pass. Advisory review JSON
+    `/mnt/storage/opencode/truth_closure/x6_visual_identity_review.json`
+    records Rheo `inspect_media` blind verdict “not same visual world”;
+    human verdict null. Gate registered as `X6.7d.visual_identity` (verdict
+    `fail`); `gates.py --check` has only pre-existing X3/X4/X5 artifact digest
+    drift, new record schema valid. `source_fidelity_gate` remains required
+    alongside.
   - [ ] **X6.7e — Re-gate and re-promote.** Rebuild Q2, Wolf3D, Raptor and
     Doom II with field/order + silhouette carriers, inspect pairs, and require
     the visual identity gate, source/held-out/controls and x3/x4/x5 all green
