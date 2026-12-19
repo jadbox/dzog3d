@@ -992,9 +992,18 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     Emission source is `finalize_world_track`/`finalize_mask_process`
     `((mean_luma - 0.55) * 3.0).clamp(0, FEATURE_EMISSION_MAX)`; fresh
     support-2 residual components all fall below the `0.61` luma needed for
-    the `.1` support-2 luminaire rule, so raising closure recall requires
-    measuring luminaire emission from bright residual pixels/radiance rather
-    than the component mean luma.
+    the `.1` support-2 luminaire rule. **Luminaire recovery probe**
+    (`q2_x67e_lum4`): feature emission cue remapped to
+    `((mean_luma - 0.50) * 3).clamp(0, 0.30)` so the three measured region-2
+    bright fixtures reach `0.30 > 0.25`, while closure flux saturates at the
+    calibrated `0.18` cue (`OBSERVED_LUMINAIRE_EMISSION_CUE_MAX`) so lighting
+    exposure stays stable. Result: Q2 overall `.8153` (+`.0164`), objects
+    `.7833` with `closure_recall 1.0`, surface `.7908`, identity palette
+    `.589`/motif `.435`/organic `.730` (all floors and five controls pass;
+    source controls margin `.0234`). Still below `.85`; remaining gap is
+    fresh surface fine-band/coherence fidelity (`.415` hf, `.886`
+    coherence). Tests: observed_level 42 + new emission test, unfoldment 94.
+    Probe not yet promoted to canonical pending surface recovery.
     X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the

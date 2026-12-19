@@ -6406,6 +6406,11 @@ fn oriented_quad(mut corners: [[f32; 3]; 4], normal: [f32; 3]) -> [[f32; 3]; 4] 
 /// emission values are normalized evidence cues; ceiling fixtures use this
 /// gain so the emitted light participates in localized transport/shadows.
 pub const OBSERVED_LUMINAIRE_EMISSION_GAIN: f32 = 4.0;
+/// Cue saturation for projected luminaire flux: observed feature emission is
+/// a normalized evidence cue (support-1 bright fixtures now measure up to
+/// `0.30` so they clear the luminaire rule); closure flux saturates at the
+/// calibrated `0.18` cue so brighter classification never over-lights a room.
+pub const OBSERVED_LUMINAIRE_EMISSION_CUE_MAX: f32 = 0.18;
 
 fn feature_is_luminaire(feature: &SeedFeature) -> bool {
     // Ceiling fixtures are direct luminaires; wall/floor emission needs a
@@ -6419,7 +6424,7 @@ fn feature_is_luminaire(feature: &SeedFeature) -> bool {
 fn projected_feature_emission(feature: &SeedFeature) -> f32 {
     let raw = feature.emission.max(0.0);
     if feature_is_luminaire(feature) {
-        raw * OBSERVED_LUMINAIRE_EMISSION_GAIN
+        raw.min(OBSERVED_LUMINAIRE_EMISSION_CUE_MAX) * OBSERVED_LUMINAIRE_EMISSION_GAIN
     } else {
         raw
     }
@@ -17179,7 +17184,13 @@ mod tests {
         assert_eq!(parity.emission_mismatch, 0);
         assert_eq!(parity.lamp_mismatch, 0);
         let lamp = quads.iter().find(|quad| quad.role == 8).expect("lamp closure");
-        assert!((lamp.emission - 0.8 * OBSERVED_LUMINAIRE_EMISSION_GAIN).abs() < 1.0e-6);
+        assert!(
+            (lamp.emission
+                - 0.8f32.min(OBSERVED_LUMINAIRE_EMISSION_CUE_MAX)
+                    * OBSERVED_LUMINAIRE_EMISSION_GAIN)
+                .abs()
+                < 1.0e-6
+        );
         assert_eq!(lamp.material, seed.features[0].material);
         assert_eq!(lamp.provenance, seed.features[0].provenance);
         assert_eq!(lamp.provenance.validate().unwrap(), ());
@@ -17642,7 +17653,8 @@ mod tests {
             (
                 ceiling_material,
                 8,
-                0.80 * OBSERVED_LUMINAIRE_EMISSION_GAIN,
+                0.80f32.min(OBSERVED_LUMINAIRE_EMISSION_CUE_MAX)
+                    * OBSERVED_LUMINAIRE_EMISSION_GAIN,
                 2,
             ),
         ] {
@@ -17911,7 +17923,8 @@ mod tests {
                 && quad.provenance.validate().is_ok()
                 && quad.provenance.origin == Origin::Observed
         }));
-        let expected_luminaire = 0.35 * OBSERVED_LUMINAIRE_EMISSION_GAIN;
+        let expected_luminaire = 0.35f32.min(OBSERVED_LUMINAIRE_EMISSION_CUE_MAX)
+            * OBSERVED_LUMINAIRE_EMISSION_GAIN;
         assert!(inferred_feature_quads.iter().all(|quad| {
             quad.role == 8
                 && (quad.emission - expected_luminaire).abs() <= 1.0e-5

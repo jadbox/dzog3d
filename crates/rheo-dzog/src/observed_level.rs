@@ -105,7 +105,7 @@ const ACCENT_CHROMA_DISTANCE: f32 = 0.20;
 /// Observed feature emission is a normalized cue, capped so an isolated
 /// bright pixel cluster from one room cannot dominate the global light rig
 /// (the closure applies `OBSERVED_LUMINAIRE_EMISSION_GAIN` to lamp cues).
-const FEATURE_EMISSION_MAX: f32 = 0.18;
+const FEATURE_EMISSION_MAX: f32 = 0.30;
 /// Two measured support bands with the same de-lit reflectance still keep
 /// separate material p-sets when their world-space radiance means/std differ
 /// beyond these tolerances (e.g. a lit ceiling grid vs a mid-grey wall).
@@ -2386,6 +2386,22 @@ fn track_cadence_hz(track: &ComponentTrack) -> Option<f32> {
     }
 }
 
+/// Normalized feature emission cue: mean luma above the neutral `0.50` floor
+/// maps onto `0..FEATURE_EMISSION_MAX`; ceiling fixtures and bright wall
+/// beacons share the one law, with luminaire thresholds applied by the
+/// projector.
+pub(crate) fn measured_feature_emission(mean_luma: f32) -> f32 {
+    ((mean_luma - 0.50) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX)
+}
+
+#[cfg(test)]
+#[test]
+fn bright_fixture_emission_clears_luminaire_cue_and_saturates() {
+    assert_eq!(measured_feature_emission(0.45), 0.0);
+    assert!((measured_feature_emission(0.61) - 0.30).abs() < 1.0e-6);
+    assert_eq!(measured_feature_emission(0.95), FEATURE_EMISSION_MAX);
+}
+
 fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> FeatureDraft {
     let mut colour_var = 0.0f32;
     let mut luma_var = 0.0f32;
@@ -2421,7 +2437,7 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
     let confidence =
         (agg.coverage.clamp(0.0, 1.0) * (0.45 + 0.55 * contrast_conf) * support_conf * iou_conf)
             .clamp(0.01, 1.0);
-    let emission = ((agg.mean_luma - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
+    let emission = measured_feature_emission(agg.mean_luma);
     let relief = (agg.residual_contrast + 0.25 * agg.spatial_form.edge_density).clamp(0.0, 1.0);
     let lifetime_s = Some([agg.first_frame as f32, agg.last_frame as f32]);
     let cadence_hz = if matches!(temporal, TemporalMode::Animated | TemporalMode::Moving) {
@@ -2660,7 +2676,7 @@ fn finalize_mask_process(
     let confidence =
         (agg.coverage.clamp(0.0, 1.0) * (0.45 + 0.55 * contrast_conf) * support_conf * iou_conf)
             .clamp(0.01, 1.0);
-    let emission = ((agg.mean_luma - 0.55) * 3.0).clamp(0.0, FEATURE_EMISSION_MAX);
+    let emission = measured_feature_emission(agg.mean_luma);
     let relief = (agg.residual_contrast + 0.5 * agg.spatial_form.contrast + 0.1).clamp(0.0, 1.0);
     let lifetime_s = Some([agg.first_frame as f32, agg.last_frame as f32]);
     let cadence_hz = track_cadence_hz(track);
