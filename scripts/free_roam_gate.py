@@ -203,8 +203,6 @@ def main() -> int:
     continuation_ok = False
     portal_metrics = {}
     if portal_center is not None:
-        params_path = tmp / "portal_params.json"
-        params_path.write_text(json.dumps({"walk": {"goal": portal_center}}))
         pproc, pman, ptrace, pdir = run_play(
             bundle, tmp / "portal", frames=96, walk=True, warmup=0, fps=24.0,
             env_extra={"RHEO_WARMUP": "0", "RHEO_WALK_GOAL": ",".join(str(v) for v in portal_center)})

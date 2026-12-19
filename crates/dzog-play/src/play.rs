@@ -9549,6 +9549,19 @@ fn display_luma_radiance(luma: f32) -> f32 {
     inverse_filmic(linear_display)
 }
 
+/// Damped per-frame auto-exposure closure for the inferred carrier: move the
+/// exposure toward the observed-start luma target in display-radiance space.
+fn damped_inferred_exposure(exposure: f32, target_luma: f32, measured_luma: f32) -> f32 {
+    let want = display_luma_radiance(target_luma);
+    let have = display_luma_radiance(measured_luma);
+    if !(exposure.is_finite() && want > 0.0 && have > 1.0e-5) {
+        return exposure;
+    }
+    let ratio = (want / have).clamp(0.25, 4.0);
+    let damped = 1.0 + (ratio - 1.0) * 0.35;
+    (exposure * damped).clamp(0.02, 8.0)
+}
+
 fn evidence_pose_sequence(
     bundle: &std::path::Path,
     frames: usize,
@@ -10964,18 +10977,29 @@ fn record(
                         - 0.35;
                     default_distance = default_distance.min(radius);
                 }
-                let forward_goal = observed_views.first().map_or(observed_end, |first| {
-                    let distance = config
-                        .config
-                        .walk
-                        .distance
-                        .filter(|v| v.is_finite() && *v > 0.0)
-                        .unwrap_or(default_distance);
-                    [
-                        walk_start[0] + first.yaw.sin() * distance,
-                        0.0,
-                        walk_start[2] + first.yaw.cos() * distance,
-                    ]
+                let route_portal_goal = if config.config.walk.distance.is_none()
+                    && config.config.walk.goal.is_none()
+                {
+                    stream_state
+                        .as_ref()
+                        .and_then(|s| s.route.stops.get(1).map(|stop| stop.center))
+                } else {
+                    None
+                };
+                let forward_goal = route_portal_goal.unwrap_or_else(|| {
+                    observed_views.first().map_or(observed_end, |first| {
+                        let distance = config
+                            .config
+                            .walk
+                            .distance
+                            .filter(|v| v.is_finite() && *v > 0.0)
+                            .unwrap_or(default_distance);
+                        [
+                            walk_start[0] + first.yaw.sin() * distance,
+                            0.0,
+                            walk_start[2] + first.yaw.cos() * distance,
+                        ]
+                    })
                 });
                 let forward_default = goal_override.is_none();
                 let walk_goal = goal_override.unwrap_or(forward_goal);
@@ -12024,6 +12048,8 @@ fn record(
     let mut roll = 0.0f32;
     let mut last_route_stop: Option<usize> = None;
     let mut lighting_calibrated = false;
+    let mut lighting_target: Option<f32> = None;
+    let mut calibrated_ambient_fill: Option<[f32; 3]> = None;
     let mut inferred_exposure = config
         .config
         .render
@@ -12132,7 +12158,9 @@ fn record(
         // ambient fill unless a diagnostic env override is set.
         if !stream_disabled && authored.options.holon_pack.is_some() {
             scene.options.sky_emitter = true;
-            if config.config.render.ambient.is_none() {
+            if let Some(fill) = calibrated_ambient_fill {
+                scene.options.ambient = fill;
+            } else if config.config.render.ambient.is_none() {
                 let ambient_contrast = config
                     .config
                     .fit
@@ -12875,6 +12903,11 @@ fn record(
             && config.config.legacy.holon_start != Some(true);
         let observed_envelope_m =
             crate::scene_runtime::observed_view_radius(&observed_field.views);
+        let observed_envelope_m = if options.walk && config.config.walk.distance.is_none() {
+            (observed_envelope_m - 0.35).max(0.5)
+        } else {
+            observed_envelope_m
+        };
         let handoff = crate::scene_runtime::observed_handoff(
             moved_distance,
             observed_inferred_world,
@@ -13114,6 +13147,7 @@ fn record(
             observed_view_central_rgb(&view.rgba, view.width, view.height)
         });
         let calibrated_ambient = observed_ambient_tint(base_ambient, target_rgb);
+        let final_ambient = calibrated_ambient;
         if let Some(rgb) = target_rgb {
             eprintln!(
                 "lighting closure: observed start RGB {:?} -> ambient tint {:?} (base {:?})",
@@ -13154,7 +13188,7 @@ fn record(
         // Settle the field's GI cascade before measuring: the first rendered
         // frames of a cold world are its convergence, not its scene (measured:
         // Q2 central luma 67 -> 107 -> 107.8 over three renders).
-        scene.options.ambient = calibrated_ambient;
+        scene.options.ambient = final_ambient;
         scene.options.exposure = exposure;
         renderer.set_architecture_light_gain(base_light);
         for _ in 0..3 {
@@ -13165,7 +13199,7 @@ fn record(
             let mut sum = 0.0f32;
             for pose in &probe_poses {
                 scene.camera = pose.clone();
-                scene.options.ambient = calibrated_ambient;
+                scene.options.ambient = final_ambient;
                 scene.options.exposure = exposure;
                 renderer.set_architecture_light_gain(base_light);
                 renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
@@ -13204,6 +13238,9 @@ fn record(
             exposure = next;
         }
         scene.camera = calibration_camera;
+        scene.options.ambient = final_ambient;
+        calibrated_ambient_fill = Some(final_ambient);
+        lighting_target = Some(target);
         inferred_exposure = exposure;
         let display_identity = observed_playback || !observed_hidden;
         scene.options.exposure = if display_identity {
@@ -13739,6 +13776,23 @@ fn record(
                     &observed_views[index],
                 );
             }
+        }
+        // Measured auto-exposure closure for inferred continuation frames:
+        // keep the inferred carrier's masked central luma near the observed
+        // start view target, with damped per-frame feedback so dark corridor
+        // poses do not collapse to black while bright poses do not pop.
+        if observed_hidden
+            && !observed_playback
+            && lighting_calibrated
+            && config.config.render.exposure.is_none()
+            && let Some(target) = lighting_target
+            && let Some(measured) = rgba_central_luma(
+                &rgba,
+                options.width as usize,
+                options.height as usize,
+            )
+        {
+            inferred_exposure = damped_inferred_exposure(inferred_exposure, target, measured);
         }
         if let (Some(dir), true) = (record_dir.as_ref(), frame >= warmup) {
             let path = dir.join(format!("frame_{:04}.png", frame - warmup));
@@ -16496,6 +16550,19 @@ mod lighting_closure_tests {
         }
         let masked = observed_view_central_luma(&rgba, w, h).expect("masked luma");
         assert!((masked - 128.0).abs() < 0.5, "masked luma {masked}");
+    }
+
+    #[test]
+    fn damped_inferred_exposure_tracks_observed_luma_target() {
+        let target = 35.55;
+        let same = damped_inferred_exposure(1.0, target, target);
+        assert!((same - 1.0).abs() < 0.01, "same luma should hold exposure: {same}");
+        let dark = damped_inferred_exposure(1.0, target, 10.0);
+        assert!(dark > 1.0, "dark frame must raise exposure: {dark}");
+        let bright = damped_inferred_exposure(1.0, target, 80.0);
+        assert!(bright < 1.0, "bright frame must lower exposure: {bright}");
+        assert!(dark.is_finite() && bright.is_finite());
+        assert_eq!(damped_inferred_exposure(1.0, target, 0.0), 1.0);
     }
 
     #[test]
