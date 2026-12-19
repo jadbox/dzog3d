@@ -29,7 +29,7 @@ use crate::implicate::{
 use crate::observed_world::{
     APPEARANCE_ORDER_CLASS_EDGE, APPEARANCE_ORDER_CLASS_FACE,
     APPEARANCE_ORDER_CLASS_MORTAR, APPEARANCE_ORDER_GRID_SIDE,
-    MeasuredRadiance, AppearanceOrder,
+    FeatureSilhouette, MeasuredRadiance, AppearanceOrder,
     AppearanceRecord, ContactRelation, MaterialAppearance, MaterialMergePolicy,
     MAX_TRACK_SAMPLES, OBSERVED_WORLD_SCHEMA, ObjectAttachment, ObjectDetail, ObservedContact,
     ObservedFeature, ObservedMaterial, ObservedRegion, ObservedWorld, PortalGeometry,
@@ -1754,6 +1754,44 @@ fn component_size_mean(
     }
 }
 
+/// Rasterize a component's pixel set into an 8x8 bbox occupancy mask.
+fn component_silhouette_mask(
+    pixels: &[(usize, usize)],
+    min_x: usize,
+    min_y: usize,
+    bbox_w: usize,
+    bbox_h: usize,
+) -> [u8; 8] {
+    let mut mask = [0u8; 8];
+    let bw = bbox_w.max(1);
+    let bh = bbox_h.max(1);
+    for &(x, y) in pixels {
+        let col = ((x - min_x) * FeatureSilhouette::SIDE / bw).min(FeatureSilhouette::SIDE - 1);
+        let row = ((y - min_y) * FeatureSilhouette::SIDE / bh).min(FeatureSilhouette::SIDE - 1);
+        mask[row] |= 1u8 << (FeatureSilhouette::SIDE - 1 - col);
+    }
+    mask
+}
+
+fn feature_silhouette_from_mask(
+    mask: [u8; 8],
+    aspect: f32,
+    orientation: f32,
+    relief: f32,
+) -> FeatureSilhouette {
+    let depth = (0.004 + 0.04 * relief.clamp(0.0, 1.0)).clamp(0.002, 0.06);
+    let outline = FeatureSilhouette::outline_of(&mask);
+    FeatureSilhouette {
+        mask,
+        occupancy: FeatureSilhouette::occupancy_of(&mask),
+        aspect: aspect.clamp(0.25, 4.0),
+        orientation,
+        attachment_depth: depth,
+        bevel: (depth * (1.2 + 0.6 * outline)).clamp(depth, 0.06),
+        outline,
+    }
+}
+
 /// One localized residual/observer-mask component observed in one frame.
 #[derive(Clone, Copy, Debug)]
 struct ComponentObs {
@@ -1781,6 +1819,10 @@ struct ComponentObs {
     silhouette_fill: f32,
     /// Vertically elongated wall-band inset silhouette (door-like geometry).
     door_like: bool,
+    /// 8x8 binary occupancy mask of the component inside its bbox.
+    mask: [u8; 8],
+    /// Bbox width/height aspect clamped to [0.25, 4].
+    aspect: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -1837,6 +1879,8 @@ struct TrackAggregate {
     residual_contrast: f32,
     spatial_form: SpatialFormStats,
     mean_angle: f64,
+    mean_mask: [u8; 8],
+    mean_aspect: f32,
     orientation_var: f32,
     endpoint_disp: f32,
     path_len: f32,
@@ -2105,6 +2149,8 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
     let mut region_counts = std::collections::BTreeMap::new();
     let mut support_counts = std::collections::BTreeMap::new();
     let mut spatial = [0.0f64; 11];
+    let mut mask_votes = [[0.0f64; 8]; 8];
+    let mut aspect_sum = 0.0f64;
     let mut door_votes = 0usize;
     for (i, ob) in obs.iter().enumerate() {
         if ob.door_like {
@@ -2130,6 +2176,15 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
         contrast += ob.residual_contrast as f64 * w;
         cos2 += (2.0 * ob.orientation_angle).cos();
         sin2 += (2.0 * ob.orientation_angle).sin();
+        for row in 0..FeatureSilhouette::SIDE {
+            let bits = ob.mask[row];
+            for col in 0..FeatureSilhouette::SIDE {
+                if bits & (1u8 << (FeatureSilhouette::SIDE - 1 - col)) != 0 {
+                    mask_votes[row][col] += w;
+                }
+            }
+        }
+        aspect_sum += ob.aspect as f64 * w;
         area_min = area_min.min(ob.area_share);
         area_max = area_max.max(ob.area_share);
         area_sum += ob.area_share;
@@ -2175,6 +2230,22 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
         .unwrap_or(first.support);
     let inv_w = if weight_w > 0.0 { 1.0 / weight_w } else { 0.0 };
     let inv_n = 1.0 / n as f64;
+    let mut mean_mask = [0u8; 8];
+    for row in 0..FeatureSilhouette::SIDE {
+        for col in 0..FeatureSilhouette::SIDE {
+            if weight_w > 0.0 && mask_votes[row][col] > weight_w * 0.5 {
+                mean_mask[row] |= 1u8 << (FeatureSilhouette::SIDE - 1 - col);
+            }
+        }
+    }
+    if FeatureSilhouette::occupied_cells(&mean_mask) == 0 {
+        mean_mask = [0xFF; 8];
+    }
+    let mean_aspect = if weight_w > 0.0 {
+        ((aspect_sum * inv_w) as f32).clamp(0.25, 4.0)
+    } else {
+        1.0
+    };
     let band_energy = [
         (spatial[7] * inv_w).max(0.0) as f32,
         (spatial[8] * inv_w).max(0.0) as f32,
@@ -2233,6 +2304,8 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
         residual_contrast: (contrast * inv_w) as f32,
         spatial_form,
         mean_angle,
+        mean_mask,
+        mean_aspect,
         orientation_var: (1.0 - resultant).clamp(0.0, 1.0) as f32,
         endpoint_disp,
         path_len: path_len as f32,
@@ -2338,6 +2411,12 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
     } else {
         None
     };
+    let silhouette = feature_silhouette_from_mask(
+        agg.mean_mask,
+        agg.mean_aspect,
+        agg.mean_angle as f32,
+        relief,
+    );
     let object = ObjectDetail {
         anchor_world: None,
         orientation: Some(support_orientation_vec(agg.support, agg.mean_angle)),
@@ -2349,7 +2428,7 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
         lifetime_s,
         cadence_hz,
         observer_attached: false,
-        silhouette: None,
+        silhouette: Some(silhouette),
     };
     let mut spatial_form = agg.spatial_form;
     spatial_form.roughness = spatial_form.roughness.clamp(0.05, 0.95);
@@ -2567,6 +2646,12 @@ fn finalize_mask_process(
     let relief = (agg.residual_contrast + 0.5 * agg.spatial_form.contrast + 0.1).clamp(0.0, 1.0);
     let lifetime_s = Some([agg.first_frame as f32, agg.last_frame as f32]);
     let cadence_hz = track_cadence_hz(track);
+    let silhouette = feature_silhouette_from_mask(
+        agg.mean_mask,
+        agg.mean_aspect,
+        agg.mean_angle as f32,
+        relief,
+    );
     let object = ObjectDetail {
         anchor_world: None,
         orientation: Some(support_orientation_vec(agg.support, agg.mean_angle)),
@@ -2578,7 +2663,7 @@ fn finalize_mask_process(
         lifetime_s,
         cadence_hz,
         observer_attached,
-        silhouette: None,
+        silhouette: Some(silhouette),
     };
     let track = Some(build_process_track(
         track,
@@ -2920,6 +3005,10 @@ fn extract_support_feature_drafts(
             ];
             let mean_luma = (sum_luma / n as f64) as f32;
             let silhouette_fill = (n as f32 / (bbox_w * bbox_h).max(1) as f32).clamp(0.0, 1.0);
+            let silhouette_mask =
+                component_silhouette_mask(&pixels, min_x, min_y, bbox_w, bbox_h);
+            let silhouette_aspect =
+                (bbox_w as f32 / bbox_h.max(1) as f32).clamp(0.25, 4.0);
             // Structured bright residual promotion: allow a bright component
             // (measured above its support band) to exceed the ordinary 8%
             // residual share when it is not a uniform full-band wash. Thin
@@ -3001,6 +3090,8 @@ fn extract_support_feature_drafts(
                 spatial_form,
                 silhouette_fill,
                 door_like,
+                mask: silhouette_mask,
+                aspect: silhouette_aspect,
             });
         }
         comps.sort_by(|a, b| {
@@ -3175,6 +3266,10 @@ fn extract_mask_process_drafts(
             let anchor = [(u as f32).clamp(-0.45, 0.45), (v as f32).clamp(0.05, 0.95)];
             let bbox_w = max_x - min_x + 1;
             let bbox_h = max_y - min_y + 1;
+            let silhouette_mask =
+                component_silhouette_mask(&pixels, min_x, min_y, bbox_w, bbox_h);
+            let silhouette_aspect =
+                (bbox_w as f32 / bbox_h.max(1) as f32).clamp(0.25, 4.0);
             let half_extent = [
                 (bbox_w as f32 * 0.5 / w as f32).clamp(0.004, 0.45),
                 (bbox_h as f32 * 0.5 / h as f32).clamp(0.004, 0.45),
@@ -3215,6 +3310,8 @@ fn extract_mask_process_drafts(
                 spatial_form,
                 silhouette_fill: (n as f32 / (bbox_w * bbox_h).max(1) as f32).clamp(0.0, 1.0),
                 door_like: false,
+                mask: silhouette_mask,
+                aspect: silhouette_aspect,
             });
         }
         comps.sort_by(|a, b| {
@@ -8022,6 +8119,59 @@ mod tests {
         assert!(floor_object.depth.is_none());
 
         assert_eq!(observe_world(&frames).expect("repeat"), world);
+    }
+
+    #[test]
+    fn measured_feature_silhouette_preserves_mask_aspect_and_attachment_bounds() {
+        use crate::observed_world::FeatureSilhouette;
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([80, 90, 100], [90, 90, 90], [35, 35, 35]);
+            // A clipped-corner wall fixture: non-rectangular silhouette, no
+            // longer a plain rectangle, with enough pixels for a static track.
+            paint_rect(&mut frame, 120, 156, 56, 88, [230, 190, 50]);
+            for y in 56..64 {
+                for x in 120..128 {
+                    frame.rgb[y * frame.width + x] = [80, 90, 100];
+                }
+            }
+            for y in 80..88 {
+                for x in 148..156 {
+                    frame.rgb[y * frame.width + x] = [80, 90, 100];
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("silhouette feature world");
+        let feature = world
+            .features
+            .iter()
+            .find(|feature| {
+                feature.support == 1
+                    && feature
+                        .object
+                        .as_ref()
+                        .and_then(|object| object.silhouette)
+                        .is_some()
+            })
+            .expect("measured wall feature silhouette");
+        let object = feature.object.as_ref().expect("object detail");
+        let silhouette = object.silhouette.expect("silhouette record");
+        silhouette.validate().expect("valid silhouette");
+        assert_eq!(silhouette.occupancy, FeatureSilhouette::occupancy_of(&silhouette.mask));
+        assert!(silhouette.occupancy > 0.25 && silhouette.occupancy < 0.98);
+        assert!(silhouette.mask.iter().any(|row| row.count_ones() < 8));
+        assert!(silhouette.aspect > 0.25 && silhouette.aspect <= 4.0);
+        assert!(silhouette.orientation.is_finite());
+        assert!(silhouette.attachment_depth > 0.0);
+        assert!(silhouette.attachment_depth.abs() <= silhouette.bevel + 1.0e-4);
+        assert!(silhouette.bevel <= 0.06);
+        assert!(silhouette.outline > 0.0 && silhouette.outline <= 1.0);
+        let json = serde_json::to_value(&feature.object).expect("object json");
+        assert_eq!(json["silhouette"]["mask"].as_array().map(Vec::len), Some(8));
+        let decoded: crate::observed_world::ObjectDetail =
+            serde_json::from_value(json).expect("decode silhouette");
+        assert_eq!(decoded.silhouette, Some(silhouette));
     }
 
     #[test]

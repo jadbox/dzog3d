@@ -47,15 +47,22 @@
   courses instead of wavy oversized blocks. Doom3 planar observer pass yields
   9 regions/31 materials/180 features (pose/depth refused on the selected
   window, so periodic fallback remains).
+- **X6.7b complete:** feature/object p-sets carry compact measured 8x8
+  silhouette masks, occupancy, aspect, orientation, signed attachment depth,
+  bevel/recess allowance and outline cue; carriers emit mask-run outline
+  faces and beveled sides bounded by declared depth/recess and wall caps.
+  Doom II probe: 14/14 features measured silhouettes (`occupancy .33-.97`,
+  `aspect .55-2.89`, depth `.013-.028 m`, bevel `>= depth`); invalid depth /
+  occupancy / mask validation and legacy omission pinned.
 - **X6.7j complete:** roofed nodes preserve observed ceilings, planar captures
   no longer promote ceiling-band heuristics into sky/portal apertures,
   roofed inferred closure uses ceiling fixtures instead of invented wall
   lamps, luminaire role owns its emitter closure independent of material
   form, and sky display exposure clamps at unit; Wolf preview has no white
   blank portals/ceiling gaps/wall panels.
-- **Open identity gaps:** organic feature silhouettes and doors/lamps, exact
-  observed start and proportions, HUD/viewmodel support, public-scale
-  throughput, visual gate and re-promotion.
+- **Open identity gaps:** exact observed start and proportions,
+  HUD/viewmodel support, public-scale throughput, visual gate and
+  re-promotion.
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
@@ -759,7 +766,7 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     from a generic gray/teal surface; Q2-like dark rusted riveted panel layout
     and orange accents from synthetic patches; field/order round-trip and
     provenance validation.
-  - [ ] **X6.7b — Measured organic feature/object silhouette + flush
+  - [x] **X6.7b — Measured organic feature/object silhouette + flush
     attachment.** Feature/object p-sets carry a compact measured silhouette/
     occupancy mask, aspect, orientation, support-plane attachment depth and
     bevel/recess/outline cue for doors, lamps, banners, trim, fixtures and
@@ -769,6 +776,25 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     panels. Test: attachment depth never exceeds the measured recess/bevel,
     silhouette occupancy matches the measured mask, and wall-mounted carriers
     cannot protrude beyond the declared depth.
+    *Progress:* `FeatureSilhouette` on `ObjectDetail`/`BiomeObject` stores
+    `mask[8]` row-bit occupancy, occupancy (matches mask popcount/64), aspect,
+    orientation, signed `attachment_depth`, bevel/recess allowance `bevel`
+    (`>= |attachment_depth|`, <= 0.25 m) and `outline` boundary irregularity,
+    with serde-default skip and validation. `observed_level` rasterizes residual
+    and mask components into 8x8 masks, aggregates track masks/aspect, derives
+    depth/bevel/outline from measured relief/mask, and propagates through
+    `SeedBiome::from_observed_world`. `feature_object_quads` emits one front
+    quad per occupied mask row-run plus four beveled sides per run, seats the
+    carrier on the support plane at signed depth (positive protrusion, negative
+    recess, zero flush), clamps wall cap and declared depth/bevel; silhouette-
+    free legacy objects keep the 5-quad box. Tests:
+    `measured_feature_silhouette_preserves_mask_aspect_and_attachment_bounds`,
+    `feature_silhouette_mask_drives_outline_and_bounds_attachment_depth`
+    (cell-center occupancy parity, depth/bevel/wall-cap bounds, recessed case),
+    `feature_silhouette_roundtrips_and_rejects_invalid_depth_occupancy`.
+    Doom II probe: 14/14 features measured silhouettes (`occupancy .33-.97`,
+    `aspect .55-2.89`, depth `.013-.028 m`); preview renders; `rheo-dzog` 595
+    tests, workspace check and renderer/play targeted tests green.
   - [ ] **X6.7c — Measured proportions + observed span + landmark route
     coverage.** Use measured room/corridor extents, portal
     width/height/offset and FormSpec scales for plan dimensions (revisit the

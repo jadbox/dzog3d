@@ -6515,6 +6515,28 @@ fn carrier_local(p: [f32; 3], bounds: &CarrierEnvelope) -> [f32; 3] {
 /// chamber.
 const FEATURE_CARRIER_MAX_HALF: f32 = 0.32;
 
+/// Merge contiguous occupied cells of one silhouette mask row into horizontal
+/// runs `(row, col_start, col_end_inclusive)`. Front faces are emitted from
+/// these runs so carrier occupancy matches the measured mask exactly.
+pub fn feature_silhouette_runs(mask: [u8; 8]) -> Vec<(u8, u8, u8)> {
+    let mut runs = Vec::new();
+    for (row, &bits) in mask.iter().enumerate() {
+        let mut col = 0usize;
+        while col < 8 {
+            if bits & (1u8 << (7 - col)) == 0 {
+                col += 1;
+                continue;
+            }
+            let start = col;
+            while col < 8 && bits & (1u8 << (7 - col)) != 0 {
+                col += 1;
+            }
+            runs.push((row as u8, start as u8, (col - 1) as u8));
+        }
+    }
+    runs
+}
+
 /// One generic object carrier from a measured `ObjectDetail` (or compact
 /// feature fallback): an oriented, support-attached volume with a front face
 /// and extruded bevel sides. The back face sits on the support plane, corners
@@ -6675,6 +6697,23 @@ fn feature_object_quads(
             thickness = thickness.min(cap.clamp(0.001, 0.25));
         }
     }
+    let silhouette = object.and_then(|object| object.silhouette);
+    let wall_cap = if normal[1].abs() < 0.5 {
+        wall_depth_cap.map(|cap| cap.clamp(0.001, 0.25))
+    } else {
+        None
+    };
+    let silhouette_offset = silhouette.map(|silhouette| {
+        // Declared silhouette depth and measured bevel bound the seated
+        // offset; a wall cap may tighten it further but never loosen it.
+        let declared = silhouette
+            .attachment_depth
+            .abs()
+            .max(0.001)
+            .min(silhouette.bevel.max(0.001));
+        let cap = wall_cap.map_or(declared, |wall| wall.min(declared));
+        silhouette.attachment_depth.clamp(-cap, cap)
+    });
     let thickness = thickness;
     let color = if role == 8 {
         seed_lamp_color(seed)
@@ -6696,16 +6735,30 @@ fn feature_object_quads(
     );
     let du = closure_scale(tu, hu);
     let dv = closure_scale(tv, hv);
-    let back = [
-        base_center[0] + normal[0] * 0.001,
-        base_center[1] + normal[1] * 0.001,
-        base_center[2] + normal[2] * 0.001,
-    ];
-    let front = [
-        base_center[0] + normal[0] * thickness,
-        base_center[1] + normal[1] * thickness,
-        base_center[2] + normal[2] * thickness,
-    ];
+    let (front, back) = if let (Some(_), Some(offset)) = (silhouette, silhouette_offset) {
+        // The carrier face sits at the signed attachment depth from the
+        // support plane; sides connect it back to the seated support plane.
+        let offset = if offset.abs() < 0.001 { 0.001 } else { offset };
+        let front = [
+            base_center[0] + normal[0] * offset,
+            base_center[1] + normal[1] * offset,
+            base_center[2] + normal[2] * offset,
+        ];
+        (front, base_center)
+    } else {
+        (
+            [
+                base_center[0] + normal[0] * thickness,
+                base_center[1] + normal[1] * thickness,
+                base_center[2] + normal[2] * thickness,
+            ],
+            [
+                base_center[0] + normal[0] * 0.001,
+                base_center[1] + normal[1] * 0.001,
+                base_center[2] + normal[2] * 0.001,
+            ],
+        )
+    };
     let corner = |center: [f32; 3], su: f32, sv: f32| -> [f32; 3] {
         [
             center[0] + du[0] * su + dv[0] * sv,
@@ -6730,6 +6783,84 @@ fn feature_object_quads(
             provenance: surface.provenance,
         });
     };
+    if let Some(silhouette) = silhouette {
+        let runs = feature_silhouette_runs(silhouette.mask);
+        if !runs.is_empty() {
+            let contour_inset = (2.0 / 8.0) * 0.20 * silhouette.outline.clamp(0.0, 1.0);
+            let side_quad = |back_a: [f32; 3],
+                             back_b: [f32; 3],
+                             front_b: [f32; 3],
+                             front_a: [f32; 3],
+                             hint: [f32; 3]|
+             -> ([[f32; 3]; 4], [f32; 3]) {
+                let mut side_normal = closure_normalize(closure_cross(
+                    closure_sub(back_b, back_a),
+                    closure_sub(front_a, back_a),
+                ));
+                if closure_dot(side_normal, hint) < 0.0 {
+                    side_normal = closure_scale(side_normal, -1.0);
+                }
+                ([back_a, back_b, front_b, front_a], side_normal)
+            };
+            for (row, col_start, col_end) in runs {
+                let sv_top = 1.0 - 2.0 * row as f32 / 8.0;
+                let sv_bot = 1.0 - 2.0 * (row as f32 + 1.0) / 8.0;
+                let su_left = -1.0 + 2.0 * col_start as f32 / 8.0;
+                let su_right = -1.0 + 2.0 * (col_end as f32 + 1.0) / 8.0;
+                let inset_u = contour_inset.min((su_right - su_left) * 0.20);
+                let inset_v = contour_inset.min((sv_top - sv_bot) * 0.20);
+                let fu0 = su_left + inset_u;
+                let fu1 = su_right - inset_u;
+                let fv0 = sv_bot + inset_v;
+                let fv1 = sv_top - inset_v;
+                push(
+                    [
+                        corner(front, fu0, fv0),
+                        corner(front, fu1, fv0),
+                        corner(front, fu1, fv1),
+                        corner(front, fu0, fv1),
+                    ],
+                    normal,
+                );
+                let edges = [
+                    (
+                        corner(back, su_left, sv_bot),
+                        corner(back, su_right, sv_bot),
+                        corner(front, fu1, fv0),
+                        corner(front, fu0, fv0),
+                        closure_scale(tv, -1.0),
+                    ),
+                    (
+                        corner(back, su_right, sv_bot),
+                        corner(back, su_right, sv_top),
+                        corner(front, fu1, fv1),
+                        corner(front, fu1, fv0),
+                        tu,
+                    ),
+                    (
+                        corner(back, su_right, sv_top),
+                        corner(back, su_left, sv_top),
+                        corner(front, fu0, fv1),
+                        corner(front, fu1, fv1),
+                        tv,
+                    ),
+                    (
+                        corner(back, su_left, sv_top),
+                        corner(back, su_left, sv_bot),
+                        corner(front, fu0, fv0),
+                        corner(front, fu0, fv1),
+                        closure_scale(tu, -1.0),
+                    ),
+                ];
+                for (back_a, back_b, front_b, front_a, hint) in edges {
+                    let (corners, side_normal) =
+                        side_quad(back_a, back_b, front_b, front_a, hint);
+                    push(corners, side_normal);
+                }
+            }
+            return quads;
+        }
+    }
     push(
         [
             corner(front, -1.0, -1.0),
@@ -16729,6 +16860,182 @@ mod tests {
             quads,
             "object carrier must be deterministic"
         );
+    }
+
+    #[test]
+    fn feature_silhouette_mask_drives_outline_and_bounds_attachment_depth() {
+        use crate::implicate::BiomeObject;
+        use crate::observed_world::{
+            FeatureSilhouette, ObjectAttachment, TemporalMode,
+        };
+        use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+
+        let seed = feature_closure_seed();
+        let feature = seed.features[1];
+        let material = seed.materials[feature.material as usize].clone();
+        let mask = [
+            0b00011000u8,
+            0b00111100,
+            0b01111110,
+            0b11111111,
+            0b01111110,
+            0b00111100,
+            0b00011000,
+            0b00000000,
+        ];
+        let silhouette = FeatureSilhouette {
+            mask,
+            occupancy: FeatureSilhouette::occupancy_of(&mask),
+            aspect: 0.8,
+            orientation: 0.0,
+            attachment_depth: 0.02,
+            bevel: 0.024,
+            outline: FeatureSilhouette::outline_of(&mask),
+        };
+        silhouette.validate().expect("valid silhouette");
+        let observed = ProvenanceRecord::new(
+            Origin::Observed,
+            ProducerRelation::ObservedEvidence,
+            0,
+        );
+        let object = BiomeObject {
+            region: 0,
+            support: 1,
+            material: feature.material,
+            anchor: feature.anchor,
+            half_extent: feature.half_extent,
+            emission: 0.0,
+            weight: 1.0,
+            support_count: 8,
+            confidence: 0.9,
+            anchor_world: None,
+            orientation: Some([1.0, 0.0, 0.0]),
+            extent_world: None,
+            depth: Some(2.0),
+            relief: Some(0.6),
+            attachment: ObjectAttachment::Surface,
+            temporal: TemporalMode::Static,
+            lifetime_s: Some([0.0, 4.0]),
+            cadence_hz: None,
+            observer_attached: false,
+            silhouette: Some(silhouette),
+            provenance: observed,
+        };
+        let make_quads = |wall_cap: Option<f32>| {
+            feature_object_quads(
+                &seed,
+                &feature,
+                Some(&object),
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0],
+                [1.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                0.20,
+                0.20,
+                6,
+                &material,
+                0.0,
+                None,
+                wall_cap,
+            )
+        };
+        let quads = make_quads(Some(0.06));
+        let mut runs: Vec<(u8, u8, u8)> = Vec::new();
+        for (row, &bits) in mask.iter().enumerate() {
+            let mut col = 0usize;
+            while col < 8 {
+                if bits & (1u8 << (7 - col)) == 0 {
+                    col += 1;
+                    continue;
+                }
+                let start = col;
+                while col < 8 && bits & (1u8 << (7 - col)) != 0 {
+                    col += 1;
+                }
+                runs.push((row as u8, start as u8, (col - 1) as u8));
+            }
+        }
+        assert_eq!(runs.len(), 7);
+        assert_eq!(quads.len(), runs.len() * 5, "one front + four bevel sides per run");
+        assert_eq!(
+            runs.iter()
+                .map(|(_, start, end)| (*end - *start + 1) as u32)
+                .sum::<u32>(),
+            FeatureSilhouette::occupied_cells(&mask)
+        );
+        let front: Vec<&ArchQuad> = quads.iter().step_by(5).collect();
+        assert_eq!(front.len(), runs.len());
+        for row in 0..FeatureSilhouette::SIDE {
+            for col in 0..FeatureSilhouette::SIDE {
+                let su = -1.0 + 2.0 * (col as f32 + 0.5) / 8.0;
+                let sv = 1.0 - 2.0 * (row as f32 + 0.5) / 8.0;
+                let covered = front.iter().any(|quad| {
+                    let min_x = quad.corners.iter().map(|p| p[0]).fold(f32::INFINITY, f32::min);
+                    let max_x = quad.corners.iter().map(|p| p[0]).fold(f32::NEG_INFINITY, f32::max);
+                    let min_y = quad.corners.iter().map(|p| p[1]).fold(f32::INFINITY, f32::min);
+                    let max_y = quad.corners.iter().map(|p| p[1]).fold(f32::NEG_INFINITY, f32::max);
+                    su * 0.20 >= min_x - 1.0e-5
+                        && su * 0.20 <= max_x + 1.0e-5
+                        && sv * 0.20 >= min_y - 1.0e-5
+                        && sv * 0.20 <= max_y + 1.0e-5
+                });
+                assert_eq!(
+                    covered,
+                    silhouette.cell_occupied(row, col),
+                    "front occupancy mismatch at row {row} col {col}"
+                );
+            }
+        }
+        let max_z = quads
+            .iter()
+            .flat_map(|quad| quad.corners.iter().map(|p| p[2]))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let min_z = quads
+            .iter()
+            .flat_map(|quad| quad.corners.iter().map(|p| p[2]))
+            .fold(f32::INFINITY, f32::min);
+        assert!(max_z <= 0.02 + 1.0e-5, "protrusion {max_z} exceeds declared depth");
+        assert!(min_z >= -1.0e-5, "positive silhouette must stay seated on support");
+        // A tighter wall cap bounds the absolute protrusion too.
+        let capped = make_quads(Some(0.01));
+        let capped_max = capped
+            .iter()
+            .flat_map(|quad| quad.corners.iter().map(|p| p[2]))
+            .fold(f32::NEG_INFINITY, f32::max);
+        assert!(capped_max <= 0.01 + 1.0e-5, "wall cap protrusion {capped_max}");
+        // A recessed silhouette sits behind the support plane and stays inside
+        // its declared+bevel depth envelope.
+        let mut recessed = object;
+        let mut recessed_silhouette = silhouette;
+        recessed_silhouette.attachment_depth = -0.018;
+        recessed.silhouette = Some(recessed_silhouette);
+        let deep = feature_object_quads(
+            &seed,
+            &feature,
+            Some(&recessed),
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0.20,
+            0.20,
+            6,
+            &material,
+            0.0,
+            None,
+            Some(0.06),
+        );
+        let deep_max = deep
+            .iter()
+            .step_by(5)
+            .flat_map(|quad| quad.corners.iter().map(|p| p[2]))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let deep_min = deep
+            .iter()
+            .flat_map(|quad| quad.corners.iter().map(|p| p[2]))
+            .fold(f32::INFINITY, f32::min);
+        assert!(deep_max <= -0.018 + 1.0e-5);
+        assert!(deep_min >= -0.024 - 1.0e-5);
     }
 
     #[test]

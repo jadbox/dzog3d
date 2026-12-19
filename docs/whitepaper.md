@@ -1428,7 +1428,14 @@ jitter are suppressed (30% organic, 10% stagger, 35% size jitter) so rectified
 panel grids stay straight and aligned while planar/ungridded orders keep the
 ashlar/organic fallback. Only symbolic classes/order are stored, never source
 pixels; flat/unimodal supports collapse to one cluster with no lattice rather
-than falling back to a procedural grid. Architecture lighting contrast is also measured rather than
+than falling back to a procedural grid. Feature/object p-sets additionally
+carry a compact measured 8x8 silhouette mask with occupancy, aspect,
+orientation, signed support-normal attachment depth, bevel/recess allowance
+and boundary-outline cue; the signed depth is always bounded by the measured
+bevel and wall cap. Carrier geometry emits one front quad per occupied mask
+row-run plus beveled sides per run, seated on the support plane (protruding,
+recessed or flush) rather than a full rectangle, while silhouette-free legacy
+objects keep the five-quad box. Architecture lighting contrast is also measured rather than
 fixed: the
 weighted low-frequency order-field std divided by within-face texture contrast
 (flat fullbright sources score low, sources with real light pools score high)

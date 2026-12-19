@@ -1304,8 +1304,8 @@ impl SeedBiome {
                     lifetime_s: detail.lifetime_s,
                     cadence_hz: detail.cadence_hz,
                     observer_attached: detail.observer_attached,
+                    silhouette: detail.silhouette,
                     provenance: feature.provenance,
-                    silhouette: None,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;

@@ -3159,4 +3159,51 @@ mod tests {
         metadata_only.grid = [[0; 8]; 8];
         assert!(metadata_only.validate().is_err());
     }
+
+    #[test]
+    fn feature_silhouette_roundtrips_and_rejects_invalid_depth_occupancy() {
+        let mask = [
+            0b00011000u8,
+            0b00111100,
+            0b01111110,
+            0b11111111,
+            0b01111110,
+            0b00111100,
+            0b00011000,
+            0b00000000,
+        ];
+        let silhouette = FeatureSilhouette {
+            mask,
+            occupancy: FeatureSilhouette::occupancy_of(&mask),
+            aspect: 0.8,
+            orientation: 0.0,
+            attachment_depth: 0.02,
+            bevel: 0.024,
+            outline: FeatureSilhouette::outline_of(&mask),
+        };
+        silhouette.validate().unwrap();
+        assert_eq!(FeatureSilhouette::occupied_cells(&mask), 32);
+        assert_eq!(silhouette.occupancy, 0.5);
+        let mut bad_occupancy = silhouette;
+        bad_occupancy.occupancy = 0.7;
+        assert!(bad_occupancy.validate().is_err());
+        let mut bad_depth = silhouette;
+        bad_depth.attachment_depth = 0.03;
+        bad_depth.bevel = 0.02;
+        assert!(bad_depth.validate().is_err());
+        let mut bad_mask = silhouette;
+        bad_mask.mask = [0; 8];
+        bad_mask.occupancy = 0.0;
+        assert!(bad_mask.validate().is_err());
+        let legacy = ObjectDetail::default();
+        let legacy_json = serde_json::to_string(&legacy).unwrap();
+        assert!(!legacy_json.contains("silhouette"));
+        let detail = ObjectDetail {
+            silhouette: Some(silhouette),
+            ..Default::default()
+        };
+        let encoded = serde_json::to_string(&detail).unwrap();
+        let decoded: ObjectDetail = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, detail);
+    }
 }
