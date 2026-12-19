@@ -220,6 +220,22 @@
   remain false**, I4 measured false. Ledger digest updated to
   `cd7a6d800c7e…` (I1/I2/I3/I5 pass). Next: build the lawful observed→seed
   chamber portal along -Z and re-enable continuation past the envelope.
+  *Portal probe (2026-12-19):* dumped the 20,282 exact architecture triangles
+  (8,632 inferred / 11,650 observed). First-view +X ray hits the inferred far
+  wall at t=2.846/2.860 (seed mat21 accent + mat20 wall), matching the observed
+  room's far wall; the seed portal corridor is open along -Z at x≈1.43 (no
+  wall hit to -31 m). Routing the support walk to route stop 1
+  `[1.43,0,-3.74]` gives a 10.25 m path (clearance 1.44, poses 62), but
+  observed playback leaves coverage during the turn: black 3.6% at z=-0.91,
+  6.8% at z=-1.08, 9.6% at z=-1.25, 21% at z=-1.42. With handoff at moved
+  1.80 m: observed frames 66/144, handoff pop max adjacent MAE **29.18**, and
+  inferred f70–143 show 10–19% black void with dark yellow blocky chambers;
+  with measured envelope 2.07 m: observed 78/144 and 17–24% holes before
+  handoff. Corridor/wall culling alone exposed ~40% void. All these probes
+  reverted; default bounded observed walk retained (144/144 observed, temporal
+  pass). A lawful portal requires closing/aligning the seed chamber gap beyond
+  the doorway, not merely opening a wall. I4 still fails
+  free_actions/portal_traversal/continuation_coherence.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
