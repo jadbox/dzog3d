@@ -8930,7 +8930,7 @@ fn ground_inferred_materials_in_observed_start(
         let target = match tri.role {
             1 | 9 => room.floor,
             3 => room.ceiling,
-            6 | 13 | 15 => room.accent,
+            6 | 13 => room.accent,
             _ => room.wall,
         };
         if let Some(material) = seed.materials.get(target as usize) {
@@ -15986,7 +15986,7 @@ mod overlay_tests {
         ];
         crate::play::ground_inferred_materials_in_observed_start(&mut tris, &seed);
         assert_eq!(tris[0].material, 0);
-        assert_eq!(tris[1].material, 1);
+        assert_eq!(tris[1].material, 0, "wall accent role falls back to wall p-set");
         assert_eq!(tris[2].material, 2);
         assert_eq!(tris[3].material, 3);
         assert_eq!(tris[4].material, 1);

@@ -31,6 +31,10 @@ from PIL import Image
 
 ROOT = Path(__file__).resolve().parent.parent
 PLAY = ROOT / "target/fast/dzog-play"
+sys.path.insert(0, str(ROOT / "scripts"))
+import coherence_gate as cg  # noqa: E402
+import source_fidelity_gate as sf  # noqa: E402
+DEFAULT_MANIFEST = Path("/mnt/storage/opencode/coherence/q2_rtx/manifest.json")
 REQUIRED_CHECKS = (
     "one_support",
     "clock_continuity",
@@ -78,6 +82,41 @@ def load_rgb(path: Path) -> np.ndarray:
     return np.asarray(Image.open(path).convert("RGB"), dtype=np.float32)
 
 
+def pset_distribution(crops: list[np.ndarray]) -> dict:
+    metrics = [sf.surface_metrics(c) for c in crops]
+    if not metrics:
+        return {}
+    return {
+        "luma_hist": np.mean([m["luma_hist"] for m in metrics], axis=0),
+        "chroma_hist": np.mean([m["chroma_hist"] for m in metrics], axis=0),
+        "orientation_hist": np.mean([m["orientation_hist"] for m in metrics], axis=0),
+        "spectral_bands": np.mean([m["fft_bands"] for m in metrics], axis=0),
+        "detail_norm": float(np.mean([m["detail_norm"] for m in metrics])),
+        "coherence": float(np.mean([m["coherence"] for m in metrics])),
+        "luma_std": float(np.mean([m["luma_std"] for m in metrics])),
+        "luma_mean": float(np.mean([m["luma_mean"] for m in metrics])),
+    }
+
+
+def pset_similarity(src: dict, ren: dict) -> tuple[float, dict]:
+    if not src or not ren:
+        return 0.0, {}
+    parts = {
+        "luma_hist": float(sf.hist_bc(src["luma_hist"], ren["luma_hist"])),
+        "chroma_hist": float(sf.hist_bc(src["chroma_hist"], ren["chroma_hist"])),
+        "orientation_hist": float(sf.hist_bc(src["orientation_hist"], ren["orientation_hist"])),
+        "spectral_bands": cg.clamp01(
+            1.0 - 0.5 * float(np.abs(src["spectral_bands"] - ren["spectral_bands"]).sum())
+        ),
+        "detail_norm": cg.ratio_sim(src["detail_norm"], ren["detail_norm"], 1e-3),
+        "coherence": cg.clamp01(1.0 - abs(src["coherence"] - ren["coherence"])),
+        "luma_std": cg.ratio_sim(src["luma_std"], ren["luma_std"], 1e-3),
+        "luma_mean": cg.ratio_sim(src["luma_mean"], ren["luma_mean"], 1e-3),
+    }
+    score = sum(cg.WEIGHTS["pset"][k] * cg.clamp01(v) for k, v in parts.items())
+    return float(score), {k: round(float(v), 4) for k, v in parts.items()}
+
+
 def parse_support_map(log_text: str) -> dict:
     rows = [m.group(1) for line in log_text.splitlines()
             if (m := re.match(r"walk map (.*)$", line.strip()))]
@@ -122,6 +161,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--bundle", default="/mnt/storage/opencode/world_build/q2_clean3/unfolded.lvl")
     parser.add_argument("--out", default="/mnt/storage/opencode/truth_closure/free_roam.json")
+    parser.add_argument("--manifest", default=str(DEFAULT_MANIFEST))
     parser.add_argument("--tmp", default="/tmp/opencode/free_roam_gate")
     args = parser.parse_args()
     bundle = Path(args.bundle)
@@ -229,16 +269,46 @@ def main() -> int:
             cont = portal_frames[start:]
             c_black = p_black[start:]
             c_means = p_means[start:]
+            pset_sim = 0.0
+            pset_parts = {}
+            source_frames = 0
+            manifest_path = Path(args.manifest)
+            if cont and manifest_path.exists():
+                seed_manifest = json.loads(manifest_path.read_text())
+                frames_dir = Path(seed_manifest.get("source_frames_dir", ""))
+                paths = sorted(
+                    p for p in frames_dir.iterdir()
+                    if p.suffix.lower() in (".png", ".jpg", ".jpeg")
+                ) if frames_dir.exists() else []
+                if paths:
+                    pick_src = np.linspace(0, len(paths) - 1, min(64, len(paths))).astype(int)
+                    src_crops = [
+                        sf.crop_resize_image(Image.open(paths[int(i)]))
+                        for i in sorted(set(pick_src.tolist()))
+                    ]
+                    pick_ren = np.linspace(0, len(cont) - 1, min(24, len(cont))).astype(int)
+                    ren_crops = [
+                        sf.crop_resize_image(Image.fromarray(cont[int(i)].astype(np.uint8)))
+                        for i in sorted(set(pick_ren.tolist()))
+                    ]
+                    source_frames = len(src_crops)
+                    pset_sim, pset_parts = pset_similarity(
+                        pset_distribution(src_crops),
+                        pset_distribution(ren_crops),
+                    )
             portal_metrics["continuation"] = {
                 "start_frame": start,
                 "frames": len(cont),
                 "max_black_fraction": round(max(c_black), 4) if c_black else 0.0,
                 "mean_luma": round(float(np.mean(c_means)), 2) if c_means else 0.0,
+                "pset_similarity": round(pset_sim, 4),
+                "pset_parts": pset_parts,
+                "source_frames": source_frames,
+                "pset_threshold": cg.THRESHOLDS["i2_pset_sim_min"],
             }
             continuation_ok = bool(
-                cont
-                and max(c_black) <= 0.15
-                and float(np.mean(c_means)) >= 18.0
+                cont and source_frames > 0
+                and pset_sim >= cg.THRESHOLDS["i2_pset_sim_min"]
             )
 
     # 2c. Free-action/intervention probe: same hidden portal pose under a
