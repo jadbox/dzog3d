@@ -328,6 +328,36 @@
   for Wolf/Doom and Raptor are absent; Raptor source video is not in
   `sources/` (only `sources/corpus/` candidates; exact source seed video
   must be provided or identified by user).
+  *C4 cross-domain clean re-gate (2026-12-19):* built clean Wolf and Doom
+  workspaces (no clips) and captured fit 16 + holdout 4 evidence spans.
+  **Wolf** (`world_build/wolf_clean/unfolded.lvl`, source `7a1474782caf…`,
+  observer `500dad806515…`): I1 **false** — MAE .0463, luma corr **.8095**
+  (< .86), SSIM .8154, edge .8304, I1 .8151, pset .9809; all controls rejected.
+  I2 **false** — 4 unseen holdout: MAE .2313, corr .0475, SSIM .0768, edge
+  .1521, I1 .0754, pset .9047; controls false. I3 **pass** visual .9098
+  (palette .9079, motif .8926, organic .9654, landmark .8745; other-game
+  control pass). I4 measured **false** — free_roam report reachable 5968/14569
+  = **.4096**, temporal_stability false, continuation pset .7788/max black
+  .0536. I5 pass. Ledger digest `7663b16ad6be…`.
+  **Doom II** (`world_build/doom2_clean/unfolded.lvl`, source `1f5bbc71dd8d…`,
+  observer `79c18fa8b102…`): I1 **pass** — 20 pairs MAE .0193, luma corr
+  .8642, SSIM .857, edge .806, I1 .8526, pset .9931; controls rejected. I2
+  **false** — after fixing explicit pose-map heldout precedence, 4 holdout:
+  MAE .0933, corr .3213, SSIM .2875, I1 .2991, pset .9710; frame-shuffle
+  pset margin .0088 < .015. I3 **pass** visual .9578 (palette .9599, motif
+  .9453, organic .9587, landmark .9768; other-game pass). I4 measured
+  **false** — reachable 12644/13022 = **.9709**, temporal false, continuation
+  pset .7976/max black .2746. I5 pass. Ledger digest `13509fff71fd…`.
+  Also fixed `coherence_gate.py` to trust explicit per-pair pose-map
+  `heldout` flags over manifest scan-frame ordinals (short-video Doom
+  collision had mislabeled 4 fit pairs as heldout).
+  **Raptor 2D blocked:** `sources/raptor_320x240.mp4` is absent; only
+  `sources/corpus/` candidates exist and the exact seed video must be
+  supplied/identified by the user before a manifest or capture can be frozen.
+  Q2 cross-check after remote observed-decal withholding: continuation pset
+  .7687, max black .018, mean luma 37.75, temporal max 13.62/median 7.06;
+  `free_roam_gate.py` remains pass=true all nine checks; Q2 ledger remains
+  pass=true I1–I5 digest `6a0b30b4f7d5…`.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
