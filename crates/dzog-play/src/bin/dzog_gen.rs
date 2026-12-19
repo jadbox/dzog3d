@@ -171,7 +171,8 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         }
         let mut frames = Vec::with_capacity(paths.len());
         for path in &paths {
-            let image = image::open(path)
+            let bytes = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            let image = image::load_from_memory(&bytes)
                 .map_err(|e| format!("{}: {e}", path.display()))?
                 .to_rgb8();
             let (width, height) = image.dimensions();

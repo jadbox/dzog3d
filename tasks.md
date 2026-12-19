@@ -1812,6 +1812,30 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     neutral sky-aperture illuminant (`0.8342`), sky-aperture gain `0.5/0.25`
     (`0.8399/0.8353`), FXAA off (`0.8402`). X6.2b/X6.4b/X6.4c/X6.5/X6.6 remain
     open for their deeper cross-domain/Doom II scope.
+  - Cross-domain probe (2026-12-19, Wolf3D/Doom II feature refresh rejected):
+    `world refresh-features` on Wolf3D (`wolf_1280c`, 300 level_frames)
+    raises feature p-sets `93 -> 242` and materials `157 -> 253` (offline
+    source detector precision `.157 -> .417`, recall `.785 -> .802`), but the
+    rebuilt probe collapsed: source fidelity **0.6113** (`surface 0.4179`,
+    `detail .010`, `hf .047`, `luma .150`; `objects 0.6255`, closure `.8`,
+    density `.210`; clip over-exposed/flat), because current seed rebuild from
+    the refreshed world changed region-0 plan geometry and ownership
+    (`observed_nodes 1 -> 0`) versus the canonical embedded seed. Probe
+    rejected; canonical Wolf artifacts unchanged (source fidelity `0.7174`).
+    Visual audit of Wolf source vs `out/1328`: source is saturated blue brick
+    walls, cyan doors, flat gray floor/ceiling with black sky; render reads
+    lavender/white tile and stone arches, and global HF/detail are low
+    (`.142/.581`); blue-brick regions `r0..r2` classify as `wall_form=9`
+    panel because `analysis_wall_texture` uses Rec.709 luma only (blue-channel
+    texture contrast is discounted; luma detail ratios `.083..133 < .18`).
+    Next generic cross-domain work: colour-aware texture-detail classification
+    and coherent Wolf re-observation preserving real-3D GI closure/palette.
+    Doom II clean held-out baseline: fit SSIM `0.9663`, held-out SSIM
+    `0.5855`, gap `0.4657` (seed-control manifest lacks Doom II control
+    bundles so full held-out gate is red on missing controls); feature refresh
+    `14 -> 18` features / `17 -> 23` materials changed gap `0.4657 -> 0.4663`
+    (no gain). `world refresh-features` now decodes frames by content
+    (`image::load_from_memory`) so mislabeled Doom `work/frames` PNGs load.
   - Progress (2026-12-19, improved structural observer + richer fresh world):
     `observed_level.rs` now builds an 8x8 luminance/edge-magnitude/edge-density
     descriptor with deterministic farthest-first centroid clustering,
