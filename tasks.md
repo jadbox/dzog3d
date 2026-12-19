@@ -1651,8 +1651,14 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `rebuild_world.py` now inherits the unfolded seed/biome `source_digest`
     into `observed_report.json` before hashing; fresh `q2_x6_cur_probe2`
     rebuild now passes source-fidelity gate **pass=True** (all checks ok,
-    Q2 **0.7488**, surface `0.7269`, objects `0.7531`, heldout gap
-    `0.1793`, controls margins `+0.0235/+0.0351/+0.0358/+0.0965`).
+    Q2 **0.7494**, level `0.7722`, surface `0.7289`, objects `0.7468`,
+    heldout gap `0.1793`, controls margins
+    `+0.0229/+0.0352/+0.0360/+0.0966`). Height-spread calibration
+    (`plan_region_dims`, mean-preserving measured height CV, width/length
+    framing untouched) raised `extent_match 0.6336 -> 0.6758` and overall
+    `0.7488 -> 0.7494`; test
+    `plan_region_dims_calibrates_height_cv_without_moving_framing`;
+    rheo-dzog 570/570.
     High-band descriptor profile rebalance (masonry `[.10,.20,.34,.36]`,
     panel `[.08,.16,.36,.40]`) recovered detail `0.942 -> 0.969`, hf
     `0.272 -> 0.279`, density `0.727 -> 0.741`, overall
@@ -1682,9 +1688,13 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `.192->.314`) but level regressed (`graph_jaccard .961->.559`,
     `chronology 0`, extent `.634->.554`) and objects recall/density fell
     (`recall .747->.473`, density `.741->.598`), overall `0.6809` vs
-    `0.7488`; probe removed, old fixed observed world retained. New rich
-    observed world remains future work for a coherent world/frame/truth
-    rebuild, not a simple section swap.
+    `0.7488`; probe removed, old fixed observed world retained. Coarser
+    `PLACE_STRUCTURE_TOLERANCE` sweep (0.006–0.4) found 0.012 yields 13
+    regions/90 materials/90 features, but rebuilt probe scored overall
+    `0.6529` (graph jaccard .538, chronology .011, precision .394, recall
+    .478); tolerance restored to 0.005. New rich observed world remains
+    future work for a coherent world/frame/truth rebuild, not a simple
+    section swap.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
