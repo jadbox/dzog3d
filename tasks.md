@@ -1532,6 +1532,18 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `x5_biome_place_gate` 7/7 (`q2_console` 18/32, `wolf3d_f6` 12/57,
     `raptor_2d_f6` 4/16). Feature-material overflow fallback now compares
     `candidate_material.albedo` (normalized reflectance), not raw radiance.
+  - Progress (2026-12-19, structured bright promotion): `observed_level.rs`
+    measures support-band luma mean/std and promotes structured bright
+    residuals above the 8% share cap up to a 35% structural budget when
+    `mean_luma > 0.55` and `mean_luma > band_luma + max(0.12, 0.5*band_std)`,
+    rejecting full-band washes while keeping large solid panels/windows and
+    thin bright strips. Test
+    `structured_bright_residual_promotes_large_light_panel`; `rheo-dzog`
+    568/568, x5 7/7 (18/32, 12/57, 4/16). Doom II x61 `promo` probe: 3
+    regions, 14 materials (dedup), 14 features / 5 emissive (unchanged from
+    clean; no new >8% bright residual in that snippet) — promotion is
+    video-measured, not template-driven.
+
 - [ ] **X6.5 — Generic seed-driven inferred continuation.** Rewrite
   `inferred_surface_closure_on_plan` to emit shells, apertures, per-support
   materials/lighting and fixture placements strictly from seed invariants

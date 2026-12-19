@@ -1726,7 +1726,11 @@ and observer producers; `feature_is_world_surface` keeps them out of region
 feature refs and surface projections. Feature material reflectance averages
 the un-lifted source pixels of each tracked component (lifted colours stay on
 the transport aggregate for residual matching), preserving feature chroma just
-like surface p-sets. Canonical Q2/Wolf rebuild to 79/93 rich
+like surface p-sets. Structured bright residual promotion lets a component
+exceeding the ordinary 8% residual share (up to a 35% structural budget) become
+a measured feature when its mean luma is `> 0.55` and exceeds its support-band
+mean by `max(0.12, 0.5·band_std)`, rejecting uniform full-band washes while
+keeping solid light panels, ceiling/wall strips and glow cards. Canonical Q2/Wolf rebuild to 79/93 rich
 features; later integration adds bounded `ProcessTrack` silhouettes, trajectories,
 IoU confidence and appearance/disappearance/fission/fusion events on
 observer/free processes (never world surfaces), plus live observed object

@@ -98,6 +98,11 @@ const FEATURE_BRIGHT_LUMA: f32 = 0.85;
 /// A localized feature track occupies a bounded share of the observed window.
 const FEATURE_MIN_SHARE: f32 = 0.004;
 const FEATURE_MAX_SHARE: f32 = 0.08;
+/// Structured bright residuals (ceiling light grids, wall strips/windows, 2D
+/// glow cards) may span a larger share of the support band than ordinary
+/// texture residuals; promotion requires measured brightness over the support
+/// band and non-wash structure, with a hard structural budget.
+const FEATURE_STRUCTURED_MAX_SHARE: f32 = 0.35;
 /// Tracked object/feature cap per support. Feature materials are interned
 /// via `intern_observed_material`, so richer object lists stay deduplicated.
 const FEATURE_MAX_PER_SUPPORT: usize = 12;
@@ -2163,6 +2168,7 @@ fn extract_support_feature_drafts(
         let bh = by1 - by0;
         let mut residual = vec![false; w * bh];
         let mut luma_sum = 0.0f64;
+        let mut luma_sq_sum = 0.0f64;
         let mut visible_count = 0u64;
         for y in by0..by1 {
             let ly = y - by0;
@@ -2173,6 +2179,7 @@ fn extract_support_feature_drafts(
                 let rgb = frame.at(x, y);
                 let luma = pixel_luma(rgb) / 255.0;
                 luma_sum += luma;
+                luma_sq_sum += luma * luma;
                 visible_count += 1;
                 let lifted = lift_rgb(rgb);
                 let colour = [lifted[0] as f32, lifted[1] as f32, lifted[2] as f32];
@@ -2194,6 +2201,14 @@ fn extract_support_feature_drafts(
         }
         let band_luma = if visible_count > 0 {
             (luma_sum / visible_count as f64) as f32
+        } else {
+            0.0
+        };
+        let band_std = if visible_count > 1 {
+            let mean = luma_sum / visible_count as f64;
+            ((luma_sq_sum / visible_count as f64) - mean * mean)
+                .max(0.0)
+                .sqrt() as f32
         } else {
             0.0
         };
@@ -2234,7 +2249,7 @@ fn extract_support_feature_drafts(
                 continue;
             }
             let area_share = n as f32 / visible_world_pixels as f32;
-            if area_share < FEATURE_MIN_SHARE || area_share > FEATURE_MAX_SHARE {
+            if area_share < FEATURE_MIN_SHARE {
                 continue;
             }
             let (mut min_x, mut max_x, mut min_y, mut max_y) =
@@ -2262,14 +2277,6 @@ fn extract_support_feature_drafts(
             let bbox_h = max_y - min_y + 1;
             let band_w = w;
             let band_h = bh;
-            if bbox_w >= (band_w * 9) / 10 && bbox_h >= (band_h * 9) / 10 {
-                continue;
-            }
-            if (bbox_h >= (band_h * 85) / 100 && bbox_w <= (band_w * 8) / 100)
-                || (bbox_w >= (band_w * 85) / 100 && bbox_h <= (band_h * 8) / 100)
-            {
-                continue;
-            }
             let cx = sum_x / n as f64;
             let cy = sum_y / n as f64;
             let (mut mu20, mut mu02, mut mu11) = (0.0f64, 0.0f64, 0.0f64);
@@ -2295,6 +2302,33 @@ fn extract_support_feature_drafts(
                 (sum_raw[2] / n as f64) as f32,
             ];
             let mean_luma = (sum_luma / n as f64) as f32;
+            let silhouette_fill = (n as f32 / (bbox_w * bbox_h).max(1) as f32).clamp(0.0, 1.0);
+            // Structured bright residual promotion: allow a bright component
+            // (measured above its support band) to exceed the ordinary 8%
+            // residual share when it is not a uniform full-band wash. Thin
+            // full-span bright strips are windows/light strips and stay.
+            let bright = mean_luma > 0.55 && mean_luma > band_luma + (0.5 * band_std).max(0.12);
+            let band_covers_bbox = bbox_w >= (band_w * 9) / 10 && bbox_h >= (band_h * 9) / 10;
+            let thin_span = (bbox_h >= (band_h * 85) / 100 && bbox_w <= (band_w * 8) / 100)
+                || (bbox_w >= (band_w * 85) / 100 && bbox_h <= (band_h * 8) / 100);
+            let structured_bright = bright
+                && !(bbox_w >= (band_w * 92) / 100
+                    && bbox_h >= (band_h * 92) / 100
+                    && silhouette_fill > 0.80);
+            let max_share = if structured_bright {
+                FEATURE_STRUCTURED_MAX_SHARE
+            } else {
+                FEATURE_MAX_SHARE
+            };
+            if area_share > max_share {
+                continue;
+            }
+            if band_covers_bbox && !(bright && silhouette_fill < 0.80) {
+                continue;
+            }
+            if thin_span && !(bright && n >= FEATURE_COMPONENT_MIN_PIXELS * 2) {
+                continue;
+            }
             let colour_dev = (0..3)
                 .map(|c| (mean_lifted[c] - base_colour[c]).abs() / 255.0)
                 .fold(0.0f32, f32::max);
@@ -2348,7 +2382,7 @@ fn extract_support_feature_drafts(
                 mean_luma,
                 residual_contrast,
                 spatial_form,
-                silhouette_fill: (n as f32 / (bbox_w * bbox_h).max(1) as f32).clamp(0.0, 1.0),
+                silhouette_fill,
                 door_like,
             });
         }
@@ -5205,6 +5239,35 @@ mod tests {
             "raw feature chroma must not collapse under gamma lift: {:?}",
             material.albedo
         );
+    }
+
+    #[test]
+    fn structured_bright_residual_promotes_large_light_panel() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([70, 80, 90], [80, 80, 80], [40, 40, 40]);
+            // A large bright wall light panel (>8% of the world window) that
+            // the ordinary residual share cap would drop.
+            for y in 66..86 {
+                for x in 70..230 {
+                    frame.rgb[y * frame.width + x] = [242, 240, 225];
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("structured bright world");
+        let feature = world
+            .features
+            .iter()
+            .find(|feature| feature.support == 1 && feature.emission > 0.0)
+            .expect("large bright wall panel promoted to an emissive feature");
+        let material = &world.materials[feature.material as usize];
+        assert!(
+            feature.half_extent[0] > 0.20,
+            "promoted panel must keep its measured extent: {:?}",
+            feature.half_extent
+        );
+        assert!(material.albedo.iter().all(|v| v.is_finite()));
     }
 
     #[test]
