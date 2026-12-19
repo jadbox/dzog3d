@@ -236,6 +236,23 @@
   pass). A lawful portal requires closing/aligning the seed chamber gap beyond
   the doorway, not merely opening a wall. I4 still fails
   free_actions/portal_traversal/continuation_coherence.
+  *Raycast correction + I4 probes (2026-12-19):* raycast against the dumped
+  20,282 architecture triangles from portal poses f70–143 hits geometry on
+  **100% of sampled rays (0% misses)**. The black region is therefore not a
+  missing shell/void: pixels are inferred surfaces (mat0 role14/17) rendered
+  near-black under the clip's 9-pose exposure (1.667); single-pose calibration
+  raises exposure to 5.96 and fills the frame (mean 38.4). Tested high ambient
+  at clip exposure (pose80 mean 12→34, black .19→0), but recalibrating
+  exposure cancels the gain. The real continuation blocker is inferred
+  surface lighting/material appearance, not a geometric gap.
+  `free_roam_gate.py` now measures **portal traversal** and **continuation**
+  explicitly: explicit stop-1 route goal visits regions `[0, 3, 0]` through
+  `route_fallback=false` support path (10.25 m, 115 poses), **portal_traversal
+  true**; continuation after hidden handoff (frame 28, 68 frames) measures max
+  black fraction **.2486**, mean luma **21.87** → **continuation_coherence
+  false** (threshold max black ≤.15, mean ≥18). I4 still false on
+  free_actions + continuation_coherence; ledger digest updated to
+  `8b948fd4c8cc…` (I1/I2/I3/I5 pass).
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
