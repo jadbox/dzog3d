@@ -309,6 +309,25 @@
   yellow/orange accent panels and flatter geometry than source. Remaining
   before C4: reduce accent panel blockiness, full p-set continuation scoring,
   cross-domain re-gate Wolf/Doom/Raptor/corpus.
+  *Full p-set continuation scoring + accent trim (2026-12-19):*
+  `free_roam_gate.py` now scores post-handoff continuation frames by the full
+  frozen p-set vector against 64 sampled source-seed manifest frames
+  (luma/chroma/orientation histograms, spectral bands, detail norm, coherence,
+  luma std/mean; threshold `i2_pset_sim_min = 0.58`). Measured Q2 p-set
+  similarity **0.7884** (luma_hist .7077, chroma_hist .6193, orientation .9812,
+  spectral .9404, detail .8430, coherence .9915, luma_std .4355, luma_mean
+  .5909), max black .018, mean luma 37.32; continuation_coherence passes on
+  p-set scoring (not black/luma alone). Inferred wall accent role15 now falls
+  back to observed-start wall p-set; only screen/decal roles 6/13 keep the
+  observed-start accent p-set. Rheo review of grounded f63/f90: palette is
+  now cool industrial grey/blue, but blocky yellow-green **Observed-origin**
+  decal panels (seed material 34, role 6) remain focal; they are remote
+  observed-projection carriers, not inferred palette cells. I4 remains
+  pass=true all nine checks; ledger digest `6a0b30b4f7d5…`. C4 cross-domain
+  block: manifests exist for Q2/Wolf/Doom, but clean-start captures/bundles
+  for Wolf/Doom and Raptor are absent; Raptor source video is not in
+  `sources/` (only `sources/corpus/` candidates; exact source seed video
+  must be provided or identified by user).
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
