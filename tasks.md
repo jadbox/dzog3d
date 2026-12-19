@@ -1673,6 +1673,18 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     corridor/counter/pillar/ceiling grid, no critical defects reported.
     Feature-material overflow fallback compares normalized reflectance albedo
     (`candidate_material.albedo`).
+  - Probe rejected (2026-12-19, fresh observe-world from scan frames):
+    `dzog-gen --observe-world` over the 300 `level_frames` (no evidence
+    views) now yields 64 regions / 256 materials / 313 features (15 emissive)
+    because current place/feature extraction is richer than the old fixed
+    13-region/79-feature world. Packed into `fixed_base` and rebuilt
+    (`q2_x6_obs_v2_probe`), surface improved (`hf .272->.356`, precision
+    `.192->.314`) but level regressed (`graph_jaccard .961->.559`,
+    `chronology 0`, extent `.634->.554`) and objects recall/density fell
+    (`recall .747->.473`, density `.741->.598`), overall `0.6809` vs
+    `0.7488`; probe removed, old fixed observed world retained. New rich
+    observed world remains future work for a coherent world/frame/truth
+    rebuild, not a simple section swap.
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
