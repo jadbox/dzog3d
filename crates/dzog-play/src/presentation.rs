@@ -92,6 +92,7 @@ pub fn overlay_process(
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: true,
+        silhouette: None,
     };
     process_runtime::runtime_process(
         id,

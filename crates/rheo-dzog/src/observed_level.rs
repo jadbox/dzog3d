@@ -2349,6 +2349,7 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
         lifetime_s,
         cadence_hz,
         observer_attached: false,
+        silhouette: None,
     };
     let mut spatial_form = agg.spatial_form;
     spatial_form.roughness = spatial_form.roughness.clamp(0.05, 0.95);
@@ -2577,6 +2578,7 @@ fn finalize_mask_process(
         lifetime_s,
         cadence_hz,
         observer_attached,
+        silhouette: None,
     };
     let track = Some(build_process_track(
         track,

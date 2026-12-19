@@ -312,6 +312,7 @@ impl ProcessRecord {
             lifetime_s: object.lifetime_s,
             cadence_hz: object.cadence_hz,
             observer_attached: object.observer_attached,
+            silhouette: None,
         };
         let mut record = Self::from_object_detail(
             id,
@@ -923,6 +924,7 @@ impl ProcessSet {
                     lifetime_s: track.lifetime_s,
                     cadence_hz: track.cadence_hz,
                     observer_attached: track.observer_attached,
+                    silhouette: None,
                 };
                 let mut record = ProcessRecord::from_object_detail(
                     id,
@@ -1083,6 +1085,7 @@ mod tests {
             lifetime_s: Some([1.0, 4.0]),
             cadence_hz: Some(2.0),
             observer_attached,
+            silhouette: None,
         }
     }
 
@@ -1130,6 +1133,7 @@ mod tests {
             lifetime_s: detail.lifetime_s,
             cadence_hz: detail.cadence_hz,
             observer_attached: detail.observer_attached,
+            silhouette: None,
             provenance: ProvenanceRecord::new(
                 Origin::Observed,
                 ProducerRelation::ObserverViewport,
@@ -1166,6 +1170,7 @@ mod tests {
                 lifetime_s,
                 cadence_hz: Some(2.0),
                 observer_attached,
+                silhouette: None,
             },
         );
         if observer_attached {
@@ -1582,6 +1587,7 @@ mod tests {
             lifetime_s: Some([0.0, 4.0]),
             cadence_hz: Some(2.0),
             observer_attached,
+            silhouette: None,
         };
         let feature = |attachment, temporal, observer_attached, provenance| ObservedFeature {
             region: 0,
@@ -1753,6 +1759,7 @@ mod tests {
                 cadence_hz: Some(2.0),
                 observer_attached: false,
                 provenance: observed_evidence_provenance(),
+                silhouette: None,
             }],
             world_merge: None,
         };

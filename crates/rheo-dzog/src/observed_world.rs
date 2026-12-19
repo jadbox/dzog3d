@@ -581,6 +581,105 @@ pub enum TemporalMode {
     ObserverAttached,
 }
 
+/// Compact measured 8x8 silhouette occupancy and footprint attachment cue for
+/// one feature/object p-set. This is symbolic order, never a source page:
+/// `mask` stores one bit per cell, `occupancy` matches the set-bit share,
+/// `aspect`/`orientation` describe the measured support-plane contour, and
+/// `attachment_depth`/`bevel` bound the seated protrusion or recess in metres.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FeatureSilhouette {
+    /// Eight row bits, bit 7 = leftmost cell, row 0 = top of the measured bbox.
+    pub mask: [u8; 8],
+    /// Occupied cell share in `[0, 1]`; matches `mask` popcount / 64.
+    pub occupancy: f32,
+    /// Measured width/height aspect ratio in `[0.25, 4]`.
+    pub aspect: f32,
+    /// Measured in-plane principal orientation in radians.
+    pub orientation: f32,
+    /// Signed support-normal offset in metres: positive protrudes, negative
+    /// recesses, zero is flush. Never exceeds `bevel` in magnitude.
+    pub attachment_depth: f32,
+    /// Measured bevel/recess allowance in metres (`>= |attachment_depth|`).
+    pub bevel: f32,
+    /// Boundary irregularity / organic outline cue in `[0, 1]`.
+    pub outline: f32,
+}
+
+impl FeatureSilhouette {
+    pub const SIDE: usize = 8;
+
+    pub fn occupied_cells(mask: &[u8; 8]) -> u32 {
+        mask.iter().map(|row| u32::from(row.count_ones())).sum()
+    }
+
+    pub fn occupancy_of(mask: &[u8; 8]) -> f32 {
+        Self::occupied_cells(mask) as f32 / (Self::SIDE * Self::SIDE) as f32
+    }
+
+    /// Boundary-edge share of occupied cells: a compact organic contour cue.
+    pub fn outline_of(mask: &[u8; 8]) -> f32 {
+        let occupied = Self::occupied_cells(mask);
+        if occupied == 0 {
+            return 0.0;
+        }
+        let mut boundary = 0u32;
+        for row in 0..Self::SIDE {
+            for col in 0..Self::SIDE {
+                if mask[row] & (1u8 << (Self::SIDE - 1 - col)) == 0 {
+                    continue;
+                }
+                if row == 0 || mask[row - 1] & (1u8 << (Self::SIDE - 1 - col)) == 0 {
+                    boundary += 1;
+                }
+                if row + 1 == Self::SIDE
+                    || mask[row + 1] & (1u8 << (Self::SIDE - 1 - col)) == 0
+                {
+                    boundary += 1;
+                }
+                if col == 0 || mask[row] & (1u8 << (Self::SIDE - col)) == 0 {
+                    boundary += 1;
+                }
+                if col + 1 == Self::SIDE || mask[row] & (1u8 << (Self::SIDE - 2 - col)) == 0 {
+                    boundary += 1;
+                }
+            }
+        }
+        (boundary as f32 / (occupied * 4) as f32).clamp(0.0, 1.0)
+    }
+
+    pub fn cell_occupied(&self, row: usize, col: usize) -> bool {
+        row < Self::SIDE
+            && col < Self::SIDE
+            && self.mask[row] & (1u8 << (Self::SIDE - 1 - col)) != 0
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        let occupied = Self::occupied_cells(&self.mask);
+        if occupied == 0
+            || !self.occupancy.is_finite()
+            || !(0.0..=1.0).contains(&self.occupancy)
+            || (self.occupancy - Self::occupancy_of(&self.mask)).abs() > 0.02
+        {
+            return Err("feature silhouette occupancy is invalid".into());
+        }
+        if !self.aspect.is_finite()
+            || !(0.25..=4.0).contains(&self.aspect)
+            || !self.orientation.is_finite()
+            || self.orientation.abs() > std::f32::consts::PI + 0.01
+            || !self.attachment_depth.is_finite()
+            || self.attachment_depth.abs() > 0.25
+            || !self.bevel.is_finite()
+            || !(0.001..=0.25).contains(&self.bevel)
+            || self.attachment_depth.abs() > self.bevel + 1.0e-4
+            || !self.outline.is_finite()
+            || !(0.0..=1.0).contains(&self.outline)
+        {
+            return Err("feature silhouette attachment/bevel/outline is invalid".into());
+        }
+        Ok(())
+    }
+}
+
 /// Object/feature p-set detail on its owning region/support.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct ObjectDetail {
@@ -594,6 +693,9 @@ pub struct ObjectDetail {
     pub lifetime_s: Option<[f32; 2]>,
     pub cadence_hz: Option<f32>,
     pub observer_attached: bool,
+    /// Compact measured silhouette/attachment cue; absent on legacy records.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silhouette: Option<FeatureSilhouette>,
 }
 
 impl ObjectDetail {
@@ -615,6 +717,9 @@ impl ObjectDetail {
             || self.cadence_hz.is_some_and(|v| !v.is_finite() || v < 0.0)
         {
             return Err("object detail is invalid".into());
+        }
+        if let Some(silhouette) = &self.silhouette {
+            silhouette.validate()?;
         }
         Ok(())
     }
@@ -1981,6 +2086,7 @@ mod tests {
                 lifetime_s: None,
                 cadence_hz: None,
                 observer_attached: false,
+                silhouette: None,
             })
         };
         let relation = || {
@@ -2407,6 +2513,7 @@ mod tests {
             lifetime_s: Some([0.0, 3.0]),
             cadence_hz: None,
             observer_attached: true,
+            silhouette: None,
         });
         observer.provenance =
             ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
@@ -2423,6 +2530,7 @@ mod tests {
             lifetime_s: Some([0.0, 5.0]),
             cadence_hz: None,
             observer_attached: false,
+            silhouette: None,
         });
         world.features.push(observer);
         world.features.push(actor);
@@ -2773,6 +2881,7 @@ mod tests {
             lifetime_s: Some([0.0, 3.0]),
             cadence_hz: None,
             observer_attached: true,
+            silhouette: None,
         });
         observer.provenance =
             ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
@@ -2790,6 +2899,7 @@ mod tests {
             lifetime_s: Some([0.0, 5.0]),
             cadence_hz: None,
             observer_attached: false,
+            silhouette: None,
         });
         actor.track = Some(sample_track(actor.provenance, 2));
         world.features.push(observer);

@@ -16662,6 +16662,7 @@ mod tests {
             cadence_hz: None,
             observer_attached: false,
             provenance: observed,
+            silhouette: None,
         };
         let region = BiomeRegion {
             id: 0,
@@ -16800,6 +16801,7 @@ mod tests {
             cadence_hz: None,
             observer_attached,
             provenance,
+            silhouette: None,
         };
         let surface = |support, material, anchor, emission, extent_world| {
             object(
@@ -17047,6 +17049,7 @@ mod tests {
             cadence_hz: None,
             observer_attached,
             provenance,
+            silhouette: None,
         };
         let region = BiomeRegion {
             id: 0,
@@ -17337,6 +17340,7 @@ mod tests {
             cadence_hz: None,
             observer_attached: false,
             provenance,
+            silhouette: None,
         };
         let provenance = |generation| ProvenanceRecord::inferred_closure(generation);
         biome.objects = vec![
@@ -19493,6 +19497,7 @@ mod tests {
                 cadence_hz: None,
                 observer_attached: false,
                 provenance: observed,
+                silhouette: None,
             }],
             world_merge: None,
         });

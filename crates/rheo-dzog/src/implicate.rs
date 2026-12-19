@@ -14,7 +14,9 @@ use bytemuck::{Pod, Zeroable};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::observed_world::{MeasuredRadiance, ObjectAttachment, SpatialFormStats, TemporalMode};
+use crate::observed_world::{
+    FeatureSilhouette, MeasuredRadiance, ObjectAttachment, SpatialFormStats, TemporalMode,
+};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 
 /// Seed container magic.
@@ -833,6 +835,10 @@ pub struct BiomeObject {
     pub lifetime_s: Option<[f32; 2]>,
     pub cadence_hz: Option<f32>,
     pub observer_attached: bool,
+    /// Measured silhouette/attachment cue propagated from the observed object
+    /// detail; absent on legacy/seed-only objects.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub silhouette: Option<FeatureSilhouette>,
     pub provenance: ProvenanceRecord,
 }
 
@@ -858,6 +864,9 @@ impl BiomeObject {
             || self.cadence_hz.is_some_and(|v| !v.is_finite() || v < 0.0)
         {
             return Err("biome object fields are invalid".into());
+        }
+        if let Some(silhouette) = &self.silhouette {
+            silhouette.validate()?;
         }
         self.provenance.validate()?;
         Ok(())
@@ -1273,6 +1282,7 @@ impl SeedBiome {
                     lifetime_s: None,
                     cadence_hz: None,
                     observer_attached: false,
+                    silhouette: None,
                 });
                 Ok(BiomeObject {
                     region: feature.region,
@@ -1295,6 +1305,7 @@ impl SeedBiome {
                     cadence_hz: detail.cadence_hz,
                     observer_attached: detail.observer_attached,
                     provenance: feature.provenance,
+                    silhouette: None,
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
@@ -1314,6 +1325,7 @@ impl SeedBiome {
                     lifetime_s: None,
                     cadence_hz: None,
                     observer_attached: false,
+                    silhouette: None,
                 });
                 Some(map_mat(feature.material).map(|material| BiomeProcessTrack {
                     region: feature.region,
@@ -2553,6 +2565,7 @@ mod tests {
                     ProducerRelation::ObservedEvidence,
                     0,
                 ),
+                silhouette: None,
             };
             MAX_SEED_FEATURES + 1
         ];

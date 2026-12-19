@@ -15715,6 +15715,7 @@ mod architecture_carrier_tests {
             cadence_hz: None,
             observer_attached: false,
             provenance,
+            silhouette: None,
         };
         biome.objects = vec![
             object([-0.22, 0.35], observed),

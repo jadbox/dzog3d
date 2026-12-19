@@ -463,6 +463,7 @@ pub fn hud_process(id: u32, style: &HudStyle, width: u32, height: u32, material:
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: true,
+        silhouette: None,
     };
     runtime_process(
         id,
@@ -511,6 +512,7 @@ pub fn viewmodel_process(
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: true,
+        silhouette: None,
     };
     runtime_process(
         id,
@@ -539,6 +541,7 @@ pub fn actor_process(id: u32, actor: &SessionActor, material: u16, inferred_gene
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: false,
+        silhouette: None,
     };
     runtime_process(
         id,
@@ -569,6 +572,7 @@ pub fn interactable_process(id: u32, item: &Interactable, material: u16) -> Proc
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: false,
+        silhouette: None,
     };
     runtime_process(
         id,
@@ -603,6 +607,7 @@ pub fn billboard_process(id: u32, board: &Billboard, material: u16) -> ProcessRe
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: false,
+        silhouette: None,
     };
     runtime_process(
         id,
@@ -668,6 +673,7 @@ pub fn body_plan_process(
         lifetime_s: None,
         cadence_hz: None,
         observer_attached: false,
+        silhouette: None,
     };
     runtime_process(
         id,
@@ -726,6 +732,7 @@ mod tests {
             lifetime_s: None,
             cadence_hz: Some(2.0),
             observer_attached,
+            silhouette: None,
             provenance,
         }
     }
@@ -773,6 +780,7 @@ mod tests {
             lifetime_s: Some([0.0, 10.0]),
             cadence_hz: Some(2.0),
             observer_attached,
+            silhouette: None,
         };
         let feature = |attachment, temporal, observer_attached, provenance| ObservedFeature {
             region: 0,
