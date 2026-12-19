@@ -73,6 +73,26 @@ def load_json(path: Path) -> dict:
     return json.loads(path.read_text()) if path.exists() else {}
 
 
+def reconcile_observed_source_digest(report: dict | None, unfolded_meta: dict | None) -> bool:
+    """Inherit missing observed-report source digests from the unfolded seed."""
+    if not report or not unfolded_meta:
+        return False
+    source_digest = (unfolded_meta.get("seed") or {}).get("source_digest")
+    biome_source = (unfolded_meta.get("biome") or {}).get("source_digest") or source_digest
+    changed = False
+    for key, digest in (("seed", source_digest), ("biome", biome_source)):
+        if not digest:
+            continue
+        obj = report.get(key)
+        if not isinstance(obj, dict):
+            obj = {}
+            report[key] = obj
+        if not obj.get("source_digest"):
+            obj["source_digest"] = digest
+            changed = True
+    return changed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--name", required=True)
@@ -309,22 +329,8 @@ def main() -> int:
     # observed section while the unfolded seed carries the source digest. The
     # source-fidelity gate binds the observed report to the manifest source
     # digest, so inherit that digest from the unfolded report before hashing.
-    if report and unfolded_meta:
-        source_digest = (unfolded_meta.get("seed") or {}).get("source_digest")
-        biome_source = (unfolded_meta.get("biome") or {}).get("source_digest") or source_digest
-        changed = False
-        for key, digest in (("seed", source_digest), ("biome", biome_source)):
-            if not digest:
-                continue
-            obj = report.get(key)
-            if not isinstance(obj, dict):
-                obj = {}
-                report[key] = obj
-            if not obj.get("source_digest"):
-                obj["source_digest"] = digest
-                changed = True
-        if changed:
-            observed_report.write_text(json.dumps(report, indent=2) + "\n")
+    if reconcile_observed_source_digest(report, unfolded_meta):
+        observed_report.write_text(json.dumps(report, indent=2) + "\n")
     diag = load_json(diagnostics)
     play = load_json(play_manifest)
     world_obs = report.get("observed_world") or unfolded_meta.get("observed_world") or {}
