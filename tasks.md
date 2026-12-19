@@ -1812,6 +1812,23 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     neutral sky-aperture illuminant (`0.8342`), sky-aperture gain `0.5/0.25`
     (`0.8399/0.8353`), FXAA off (`0.8402`). X6.2b/X6.4b/X6.4c/X6.5/X6.6 remain
     open for their deeper cross-domain/Doom II scope.
+  - Cross-domain progress (2026-12-19, colour-aware wall classification):
+    `observed_level::analysis_wall_texture` now measures texture detail per
+    RGB channel against each channel's own floored std and lets the most
+    textured channel decide (anisotropy from that channel), replacing the
+    luma-only measure that discounted blue-channel brick contrast. Test
+    `color_aware_wall_texture_classifies_blue_brick_as_textured` pins blue
+    brick >= panel threshold and smooth blue panel below it. Fresh scan
+    re-observation of Wolf3D (`wolf_1280c` 300 level_frames) yields 10 regions,
+    34 materials, 170 features with `wall_forms [0,9,0,0,0,0,9,1,0,0]`
+    (old world had `[9,9,9,...]` blue-brick regions classified panel);
+    x5 7/7, rheo-dzog 582, dzog-play 176. However the rebuilt Wolf probe
+    still collapses to source overall `0.6116` (render frames flat/blank
+    ~160–179 luma, lighting calibration probe stuck at `160.51` across
+    exposures and settling at floor `0.020`) on both the re-observed bundle
+    and the canonical bundle rerun with current code; canonical artifact
+    `out/1328` remains the old good clip. Next blocker is that render/
+    calibration regression before Wolf can be re-gated or promoted.
   - Cross-domain probe (2026-12-19, Wolf3D/Doom II feature refresh rejected):
     `world refresh-features` on Wolf3D (`wolf_1280c`, 300 level_frames)
     raises feature p-sets `93 -> 242` and materials `157 -> 253` (offline

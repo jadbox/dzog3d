@@ -1278,7 +1278,12 @@ spatial form statistics: a low-edge, moderate-contrast wall with strong
 high-frequency band energy (regular panel seams/ribs) is classified paneling
 even when perspective texture detail exceeds the masonry detail threshold
 (Doom II grooved metal corridor: `wall_form 0 -> 9`); wood and masonry remain
-unchanged. Planar/film place segmentation uses an 8x8 palette/brightness-free
+unchanged. Wall-band texture detail is measured per RGB channel, each
+normalised by its own floored standard deviation, with the most textured
+channel deciding (`analysis_wall_texture`): saturated blue brick contrast is
+no longer discounted by Rec.709 luma, so blue masonry stays masonry while a
+smooth blue wall still reads as panel; pinned by
+`color_aware_wall_texture_classifies_blue_brick_as_textured`. Planar/film place segmentation uses an 8x8 palette/brightness-free
 structural descriptor (mean-subtracted luminance layout + edge-magnitude +
 relative edge-density grids), deterministic farthest-first centroid clustering
 with a sqrt-frame support floor, nearest-centroid overflow folding (never

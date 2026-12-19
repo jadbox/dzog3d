@@ -301,8 +301,10 @@ fn frame_luma(rgb: [u8; 3]) -> f32 {
 }
 
 /// Sample the central world window on the canonical analysis grid by bilinear
-/// resampling of the frame RGB. Returns the wall-band (30..70%) luma grid.
-fn analysis_wall_luma(frame: &RoomFrame) -> Vec<f64> {
+/// resampling of the frame RGB. Returns per-channel RGB samples so texture
+/// detail is measured in the channel that actually carries the pattern, not
+/// only in Rec.709 luma (a blue brick wall's contrast lives in blue).
+fn analysis_wall_channels(frame: &RoomFrame) -> Vec<[f64; 3]> {
     if frame.width < 2 || frame.height < 2 || frame.rgb.len() != frame.width * frame.height {
         return Vec::new();
     }
@@ -316,7 +318,7 @@ fn analysis_wall_luma(frame: &RoomFrame) -> Vec<f64> {
     let dy = (bottom - top) / WALL_ANALYSIS_H as f64;
     let max_x = frame.width - 1;
     let max_y = frame.height - 1;
-    let mut out = vec![0.0f64; WALL_ANALYSIS_W * WALL_ANALYSIS_H];
+    let mut out = vec![[0.0f64; 3]; WALL_ANALYSIS_W * WALL_ANALYSIS_H];
     for oy in 0..WALL_ANALYSIS_H {
         let sy = (top + (oy as f64 + 0.5) * dy - 0.5).clamp(0.0, max_y as f64);
         let y0 = sy.floor() as usize;
@@ -337,19 +339,19 @@ fn analysis_wall_luma(frame: &RoomFrame) -> Vec<f64> {
                 let bot_v = p10[channel] as f64 * (1.0 - fx) + p11[channel] as f64 * fx;
                 rgb[channel] = top_v * (1.0 - fy) + bot_v * fy;
             }
-            out[oy * WALL_ANALYSIS_W + ox] =
-                0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+            out[oy * WALL_ANALYSIS_W + ox] = rgb;
         }
     }
     out
 }
 
 /// Measured (detail, anisotropy) of the wall band on the canonical analysis
-/// grid. Detail is mean |dx|+|dy| over the band normalised by floored luma
-/// std; anisotropy is the horizontal/vertical gradient ratio.
+/// grid. Each channel is normalised by its own floored std and the most
+/// textured channel decides, so saturated blue brick keeps its pattern while
+/// a genuinely smooth wall reads as panel.
 fn analysis_wall_texture(frame: &RoomFrame) -> Option<(f64, f64)> {
-    let luma = analysis_wall_luma(frame);
-    if luma.is_empty() {
+    let channels = analysis_wall_channels(frame);
+    if channels.is_empty() {
         return None;
     }
     let y0 = (WALL_ANALYSIS_H * 30) / 100;
@@ -358,34 +360,47 @@ fn analysis_wall_texture(frame: &RoomFrame) -> Option<(f64, f64)> {
     if rows < 2 {
         return None;
     }
-    let mut sum = 0.0f64;
-    let mut sum2 = 0.0f64;
-    for y in y0..y1 {
-        for x in 0..WALL_ANALYSIS_W {
-            let l = luma[y * WALL_ANALYSIS_W + x];
-            sum += l;
-            sum2 += l * l;
-        }
-    }
     let count = (rows * WALL_ANALYSIS_W) as f64;
-    let mean = sum / count;
-    let std = (sum2 / count - mean * mean).max(0.0).sqrt().max(WALL_DETAIL_LUMA_FLOOR);
-    let mut dx_sum = 0.0f64;
-    let mut dy_sum = 0.0f64;
-    for y in y0..y1 {
-        for x in 0..(WALL_ANALYSIS_W - 1) {
-            dx_sum += (luma[y * WALL_ANALYSIS_W + x + 1] - luma[y * WALL_ANALYSIS_W + x]).abs();
-        }
-    }
-    for y in y0..(y1 - 1) {
-        for x in 0..WALL_ANALYSIS_W {
-            dy_sum += (luma[(y + 1) * WALL_ANALYSIS_W + x] - luma[y * WALL_ANALYSIS_W + x]).abs();
-        }
-    }
     let samples = ((WALL_ANALYSIS_W - 1) * (rows - 1)).max(1) as f64;
-    let detail = (dx_sum + dy_sum) / samples / std;
-    let anisotropy = dx_sum / dy_sum.max(1.0e-3);
-    Some((detail, anisotropy))
+    let mut best: Option<(f64, f64)> = None;
+    for channel in 0..3 {
+        let mut sum = 0.0f64;
+        let mut sum2 = 0.0f64;
+        for y in y0..y1 {
+            for x in 0..WALL_ANALYSIS_W {
+                let value = channels[y * WALL_ANALYSIS_W + x][channel];
+                sum += value;
+                sum2 += value * value;
+            }
+        }
+        let mean = sum / count;
+        let std = (sum2 / count - mean * mean)
+            .max(0.0)
+            .sqrt()
+            .max(WALL_DETAIL_LUMA_FLOOR);
+        let mut dx_sum = 0.0f64;
+        let mut dy_sum = 0.0f64;
+        for y in y0..y1 {
+            for x in 0..(WALL_ANALYSIS_W - 1) {
+                dx_sum += (channels[y * WALL_ANALYSIS_W + x + 1][channel]
+                    - channels[y * WALL_ANALYSIS_W + x][channel])
+                    .abs();
+            }
+        }
+        for y in y0..(y1 - 1) {
+            for x in 0..WALL_ANALYSIS_W {
+                dy_sum += (channels[(y + 1) * WALL_ANALYSIS_W + x][channel]
+                    - channels[y * WALL_ANALYSIS_W + x][channel])
+                    .abs();
+            }
+        }
+        let detail = (dx_sum + dy_sum) / samples / std;
+        let anisotropy = dx_sum / dy_sum.max(1.0e-3);
+        if best.is_none_or(|(current, _)| detail > current) {
+            best = Some((detail, anisotropy));
+        }
+    }
+    best
 }
 
 fn frame_stats(frame: &RoomFrame, x0: usize, x1: usize, y0: usize, y1: usize) -> (f32, f32, f32) {
@@ -5664,6 +5679,34 @@ mod tests {
         let encoded = world.encode().unwrap();
         let decoded = ObservedWorld::decode(&encoded).unwrap();
         assert_eq!(decoded, world);
+    }
+
+    #[test]
+    fn color_aware_wall_texture_classifies_blue_brick_as_textured() {
+        let make = |brick: bool| {
+            let mut frame = synthetic_room([0, 0, 180], [128, 128, 128], [70, 70, 70]);
+            if brick {
+                for y in 40..118 {
+                    for x in 32..288 {
+                        let row = y / 10;
+                        let col = (x + 8 * (row % 2)) / 16;
+                        let mortar = y % 10 == 0 || (x + 8 * (row % 2)) % 16 == 0;
+                        frame.rgb[y * frame.width + x] = if mortar {
+                            [0, 0, 40]
+                        } else {
+                            let tone = 140 + ((row * 7 + col * 3) % 3) as u8 * 25;
+                            [0, 0, tone]
+                        };
+                    }
+                }
+            }
+            frame
+        };
+        let (brick_detail, _) = analysis_wall_texture(&make(true)).expect("brick texture");
+        let (panel_detail, _) = analysis_wall_texture(&make(false)).expect("panel texture");
+        assert!(brick_detail >= WALL_PANEL_DETAIL_RATIO, "blue brick detail {brick_detail}");
+        assert!(panel_detail < WALL_PANEL_DETAIL_RATIO, "blue panel detail {panel_detail}");
+        assert!(brick_detail > panel_detail * 2.0);
     }
 
     #[test]
