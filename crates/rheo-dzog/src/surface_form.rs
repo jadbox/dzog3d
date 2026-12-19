@@ -1705,13 +1705,24 @@ mod tests {
     #[test]
     fn appearance_order_survives_observed_and_inferred_carrier_compile() {
         use crate::observed_world::AppearanceOrder;
+        let mut grid = [[0u8; 8]; 8];
+        grid[0][0] = crate::observed_world::appearance_order_grid_cell(
+            crate::observed_world::APPEARANCE_ORDER_CLASS_MORTAR,
+            3,
+        );
+        grid[0][1] = crate::observed_world::appearance_order_grid_cell(
+            crate::observed_world::APPEARANCE_ORDER_CLASS_FACE,
+            9,
+        );
         let order = AppearanceOrder {
             palette: [[0.05, 0.05, 0.6], [0.3, 0.3, 0.8], [0.02, 0.02, 0.3], [0.4, 0.4, 0.4]],
             weights: [0.5, 0.3, 0.15, 0.05],
             field: [[1.0; 4]; 4],
             structure: [1.5, 0.5, 0.08, 0.2],
             texture: [0.2, 0.3, 0.0, 0.0],
-            ..Default::default()
+            harmonics: [0.25, 0.75, 1.0, 0.0, 0.2, 0.1, 0.08, 0.05],
+            grid,
+            grid_meta: [0.9, 0.8, 0.5, 0.7],
         };
         let mut material = observed_material(9, 0.4, 0.5, [0.05, 0.05, 0.7], 0.2, 7, 0.9);
         material.appearance.as_mut().unwrap().order = order;

@@ -334,6 +334,9 @@ impl AppearanceOrder {
         if self.has_grid() && self.grid_meta[0] <= 0.0 {
             return Err("appearance order grid must carry measured fill".into());
         }
+        if !self.has_grid() && self.grid_meta[0] > 0.0 {
+            return Err("appearance order grid metadata has no measured grid".into());
+        }
         Ok(())
     }
 }
@@ -2988,4 +2991,62 @@ mod tests {
         );
     }
 
+    #[test]
+    fn appearance_order_symbolic_grid_roundtrips_and_keeps_defaults_absent() {
+        let default = AppearanceOrder::default();
+        let encoded = serde_json::to_string(&default).unwrap();
+        assert!(!encoded.contains("harmonics"));
+        assert!(!encoded.contains("\"grid\""));
+        assert!(!encoded.contains("grid_meta"));
+        assert!(default.is_identity());
+        default.validate().unwrap();
+
+        let mut order = AppearanceOrder {
+            palette: [[0.1, 0.1, 0.5], [0.2, 0.2, 0.7], [0.05, 0.05, 0.3], [0.02, 0.02, 0.1]],
+            weights: [0.5, 0.25, 0.05, 0.2],
+            field: [[1.0; 4]; 4],
+            structure: [1.4, 0.5, 0.08, 0.2],
+            texture: [0.2, 0.4, 0.1, 0.3],
+            ..AppearanceOrder::default()
+        };
+        let legacy = serde_json::to_string(&order).unwrap();
+        assert!(!legacy.contains("harmonics"));
+        assert!(!legacy.contains("\"grid\""));
+        let legacy_back: AppearanceOrder = serde_json::from_str(&legacy).unwrap();
+        assert_eq!(legacy_back, order);
+
+        order.harmonics = [0.25, 0.75, 0.6, 0.8, 0.2, 0.15, 0.1, 0.05];
+        order.grid[0][0] = appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_MORTAR, 2);
+        order.grid[0][1] = appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_FACE, 9);
+        order.grid[1][0] = appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_EDGE, 15);
+        order.grid_meta = [0.75, 0.8, 0.5, 0.7];
+        assert!(order.has_grid());
+        assert!(!order.is_identity());
+        order.validate().unwrap();
+        let encoded = serde_json::to_string(&order).unwrap();
+        assert!(encoded.contains("harmonics") && encoded.contains("grid_meta"));
+        let decoded: AppearanceOrder = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, order);
+        assert_eq!(
+            appearance_order_grid_class(order.grid_cell(0, 0)),
+            APPEARANCE_ORDER_CLASS_MORTAR
+        );
+        assert_eq!(appearance_order_grid_tone(order.grid_cell(1, 0)), 9);
+
+        let mut bad_phase = order;
+        bad_phase.harmonics[0] = 1.5;
+        assert!(bad_phase.validate().is_err());
+        let mut bad_reserved = order;
+        bad_reserved.grid[0][0] |= 0x10;
+        assert!(bad_reserved.validate().is_err());
+        let mut bad_void = order;
+        bad_void.grid[0][2] = 0x01;
+        assert!(bad_void.validate().is_err());
+        let mut bad_meta = order;
+        bad_meta.grid_meta[0] = 0.0;
+        assert!(bad_meta.validate().is_err());
+        let mut metadata_only = order;
+        metadata_only.grid = [[0; 8]; 8];
+        assert!(metadata_only.validate().is_err());
+    }
 }

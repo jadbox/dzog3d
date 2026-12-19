@@ -1411,9 +1411,19 @@ measured from dark gaps, block-width and course-height variation, and
 within-block tone/texture contrast and organic mortar-gap/edge irregularity;
 organic synthesis domain-warps courses, rounds/chips block corners, cuts
 non-rectangular face occupancy and displaces micro-relief by the measured
-irregularity (`style.organic_scale`, zero = rectangular control). Flat/unimodal
-supports collapse to one cluster with no lattice rather than falling back to a
-procedural grid. Architecture lighting contrast is also measured rather than
+irregularity (`style.organic_scale`, zero = rectangular control). Where
+pose/depth supports a metric plane, the observer rectifies sampled support
+pixels into the patch tangent frame and measures one 8x8 symbolic motif grid
+(void/mortar/face/edge class + 4-bit relative tone) plus a low-order harmonic
+basis (u/v phase, dominant gradient orientation, first/diagonal/fine
+amplitudes) attached to that support's material order; planar captures keep
+the periodic-statistics fallback and a zero grid. The GPU SurfaceForm row
+(320 -> 432 bytes) carries the packed symbolic grid, harmonic basis and grid
+metadata; synthesis samples the grid over block coordinates with measured
+phase/orientation and uses its classes for palette pick, mortar/void/edge
+joints/tone and relief plus gentle harmonic field modulation. Only symbolic
+classes/order are stored, never source pixels; flat/unimodal supports collapse
+to one cluster with no lattice rather than falling back to a procedural grid. Architecture lighting contrast is also measured rather than
 fixed: the
 weighted low-frequency order-field std divided by within-face texture contrast
 (flat fullbright sources score low, sources with real light pools score high)

@@ -356,6 +356,75 @@
     }
 
     #[test]
+    fn measured_motif_grid_and_harmonics_pack_validate_and_drive_shader() {
+        use rheo_dzog::observed_world::{
+            APPEARANCE_ORDER_CLASS_EDGE, APPEARANCE_ORDER_CLASS_FACE,
+            APPEARANCE_ORDER_CLASS_MORTAR, AppearanceOrder, appearance_order_grid_cell,
+        };
+        let mut grid = [[0u8; 8]; 8];
+        let cells = [
+            appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_MORTAR, 2),
+            appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_FACE, 9),
+            appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_FACE, 12),
+            appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_EDGE, 15),
+        ];
+        for (index, cell) in cells.iter().enumerate() {
+            grid[0][index] = *cell;
+        }
+        let order = AppearanceOrder {
+            palette: [[0.1, 0.1, 0.5], [0.2, 0.2, 0.7], [0.05, 0.05, 0.3], [0.02, 0.02, 0.1]],
+            weights: [0.5, 0.25, 0.05, 0.2],
+            field: [[1.0; 4]; 4],
+            structure: [1.4, 0.5, 0.08, 0.2],
+            texture: [0.2, 0.4, 0.1, 0.3],
+            harmonics: [0.25, 0.75, 0.6, 0.8, 0.2, 0.15, 0.1, 0.05],
+            grid,
+            grid_meta: [0.75, 0.8, 0.5, 0.7],
+        };
+        let mut input = arch(10, 0);
+        input.order = Some(order);
+        let gpu = compile_architecture_surface_form(&input).expect("motif gpu");
+        let expected_word = u32::from(cells[0])
+            | (u32::from(cells[1]) << 8)
+            | (u32::from(cells[2]) << 16)
+            | (u32::from(cells[3]) << 24);
+        assert_eq!(gpu.order_grid[0], expected_word);
+        assert_eq!(gpu.order_harmonics[0], [0.25, 0.75, 0.6, 0.8]);
+        assert_eq!(gpu.order_harmonics[1], [0.2, 0.15, 0.1, 0.05]);
+        assert_eq!(gpu.order_grid_meta, [0.75, 0.8, 0.5, 0.7]);
+        gpu.validate().expect("valid motif gpu");
+        let mut bad_phase = gpu;
+        bad_phase.order_harmonics[0][0] = 1.5;
+        assert!(bad_phase.validate().is_err());
+        let mut bad_meta = gpu;
+        bad_meta.order_grid_meta[2] = 2.0;
+        assert!(bad_meta.validate().is_err());
+        let mut bad_reserved = gpu;
+        bad_reserved.order_grid[0] |= 0x10;
+        assert!(bad_reserved.validate().is_err());
+        let mut bad_void_tone = gpu;
+        bad_void_tone.order_grid[0] = 0x01;
+        assert!(bad_void_tone.validate().is_err());
+        let mut changed = input;
+        changed.order.as_mut().unwrap().grid[0][0] =
+            appearance_order_grid_cell(APPEARANCE_ORDER_CLASS_FACE, 4);
+        assert_ne!(architecture_form_key(&input), architecture_form_key(&changed));
+        let shader = room_shader_source();
+        for token in [
+            "order_grid: array<u32, 16>",
+            "order_harmonics: array<vec4<f32>, 2>",
+            "order_grid_meta: vec4<f32>",
+            "fn measured_grid_active(",
+            "fn measured_grid_cell_byte(",
+            "fn measured_grid_harmonic(",
+            "terms.order_grid",
+            "form.order_grid_meta",
+        ] {
+            assert!(shader.contains(token), "missing symbolic motif law: {token}");
+        }
+    }
+
+    #[test]
     fn door_arch_form_is_distinct_without_hue_and_observed_passes_through() {
         use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
         use rheo_dzog::unfoldment::{

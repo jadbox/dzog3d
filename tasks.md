@@ -29,16 +29,24 @@
 - **X6.7g complete:** measured mortar-gap irregularity (`texture[3]`), organic
   domain warp/chipped rounded corners/displaced micro-relief with
   `style.organic_scale` control; clean-grid control stays rectangular.
+- **X6.7h complete:** pose/depth support planes rectify sampled pixels into a
+  measured 8x8 symbolic motif grid (void/mortar/face/edge class + 4-bit tone)
+  and low-order harmonic basis (phase/orientation/amplitudes) per material
+  order; planar captures keep periodic-statistics fallback. GPU SurfaceForm
+  rows grow 320 -> 432 bytes; WGSL samples the grid for palette, joints,
+  mortar/trim and relief plus harmonic modulation. Q2 observer probe measures
+  2 rectified grids (`fill .30-.33`, `contrast 1.0`); observed pages stay
+  provenance-gated so observed preview matches fallback exactly while inferred
+  carriers synthesize the grid.
 - **X6.7j complete:** roofed nodes preserve observed ceilings, planar captures
   no longer promote ceiling-band heuristics into sky/portal apertures,
   roofed inferred closure uses ceiling fixtures instead of invented wall
   lamps, luminaire role owns its emitter closure independent of material
   form, and sky display exposure clamps at unit; Wolf preview has no white
   blank portals/ceiling gaps/wall panels.
-- **Open identity gaps:** exact symbolic motif/occupancy layout, organic
-  feature silhouettes and doors/lamps, exact observed start and proportions,
-  HUD/viewmodel support, public-scale throughput, visual gate and
-  re-promotion.
+- **Open identity gaps:** organic feature silhouettes and doors/lamps, exact
+  observed start and proportions, HUD/viewmodel support, public-scale
+  throughput, visual gate and re-promotion.
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
@@ -795,7 +803,7 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `measured_order_organic_scale_round_trips_and_zero_is_rectangular_control`;
     Wolf preview shows hand-hewn wavy mortar/chipped stone borders with
     organic values `0.45-0.72`; shader parse/layout tests green.
-  - [ ] **X6.7h — Symbolic motif layout: harmonic bands + occupancy/edge
+  - [x] **X6.7h — Symbolic motif layout: harmonic bands + occupancy/edge
     grid.** For each material p-set recover the repeating motif in a rectified
     support frame where pose/depth exists (periodic statistics fallback
     otherwise): low-order harmonic field basis, phase/orientation and a
@@ -803,6 +811,32 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     faces and voids. Store only symbolic classes/order, never source pixels;
     synthesize source-like tile layouts (blue block courses, riveted panels,
     doors/trim motifs) from grid + palette + relief.
+    *Progress:* `AppearanceOrder` adds `harmonics[8]` (phase u/v, dominant
+    gradient orientation cos/sin2θ, u/v/diagonal/fine amplitudes),
+    `grid[8][8]` packed cell bytes (bits 6..7 class void/mortar/face/edge,
+    bits 0..3 tone, reserved bits zero) and `grid_meta[4]` (fill, confidence,
+    tone contrast, orientation strength), all serde-default/skip-identity.
+    `attach_observer_support` retains rectified `(p, rgb)` support samples;
+    `measure_rectified_motif_order` rasterizes the fitted plane tangent frame
+    into the grid, classifies dark mortar/high-gradient edge/face/void cells,
+    and computes harmonic phases/amplitudes + structure-tensor orientation.
+    Planar captures keep zero grid (periodic statistics fallback); flat
+    single-cluster orders still clear via `flatten_order`. Renderer packs grid
+    as 16 u32 words, harmonics 2 vec4, meta vec4 (SurfaceForm row 320 -> 432
+    bytes) and `architecture_form_key` includes order bits. WGSL
+    `measured_grid_active/cell_byte/harmonic` sample the symbolic grid over
+    block coordinates with measured phase/orientation, driving palette pick,
+    mortar/void/edge joints/tone, relief and harmonic modulation with no role
+    branches; observed pages remain provenance-gated so observed geometry uses
+    its page path and inferred carriers synthesize the order. Tests:
+    `rectified_observer_support_measures_symbolic_motif_grid`,
+    `appearance_order_symbolic_grid_roundtrips_and_keeps_defaults_absent`,
+    `measured_motif_grid_and_harmonics_pack_validate_and_drive_shader`,
+    layout offsets/span 432 and shader parse/projection tests. Q2 observer
+    probe measured 2 rectified grids (`fill .30-.33`, `contrast 1.0`);
+    Q2 preview with grid overlay matches old observed-page preview exactly
+    (`mean_abs 0.0`, provenance gate intact) and Rheo image review confirms
+    coherent block/mortar tile layouts.
   - [ ] **X6.7i — Public-scale surface/biome capture throughput.** Make
     dzog-gen observe and reproduce thousands of surfaces and many world biomes
     across videos with bounded per-surface order records, streaming atlas
