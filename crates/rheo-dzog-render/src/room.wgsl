@@ -4756,25 +4756,49 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     // Form-driven plate seams, corner rivets and gravity-aligned grime. The
     // drives are the SurfaceForm's spatial statistics (edge density, contrast,
     // orientation anisotropy), never a material role.
-    let edge_gate = smoothstep(0.24, 0.44, edge_d);
+    // edge_density is a mean luminance-gradient statistic (observed levels
+    // measure 0.005..0.065), not an edge-pixel fraction: gate panels at the
+    // observed scale so smooth painted walls suppress seams while structured
+    // panel/metal supports keep them.
+    let edge_gate = smoothstep(0.010, 0.060, edge_d);
     let aniso = abs(clamp(form.stats.x, -1.0, 1.0));
     let plate_mode = smoothstep(0.32, 0.45, edge_d)
         * (1.0 - smoothstep(0.30, 0.52, aniso));
+    // Smooth measured supports synthesize larger panels with the measured
+    // motif aspect instead of a dense square lattice.
+    // Low-chroma, low-tone-variation supports (smooth painted/gray metal
+    // panels) use the smooth panel path; saturated door/accent/colored walls
+    // keep their measured motif partition and palette structure.
+    let palette_mean = measured_palette_mean(form);
+    let palette_hi = max(palette_mean.x, max(palette_mean.y, palette_mean.z));
+    let palette_lo = min(palette_mean.x, min(palette_mean.y, palette_mean.z));
+    let palette_chroma = (palette_hi - palette_lo) / max(palette_hi, 1.0e-3);
+    let low_chroma = 1.0 - smoothstep(0.35, 0.50, palette_chroma);
+    let smooth_panel_mix = select(
+        0.0,
+        (1.0 - smoothstep(0.13, 0.27, form.order_texture.x)) * low_chroma,
+        order_active && form.order_structure.x > 0.0,
+    );
+    let plate_scale = mix(2.0, 0.75, smooth_panel_mix);
+    let plate_aspect = select(1.0, max(order.aspect, 0.25), order_active);
     // Subdivide the actual panel cell lattice instead of stamping an offset
     // second grid across joint boundaries (which read as panel ghosting).
-    let ps = vec2<f32>(su, s.y) * 2.0;
+    let ps = vec2<f32>(su / plate_aspect, s.y) * plate_scale;
     let pfu = fract(ps.x);
     let pfv = fract(ps.y);
     let pe = min(min(pfu, 1.0 - pfu), min(pfv, 1.0 - pfv));
-    let plate_aa = clamp(fp_cells * 1.5, 0.0005, 0.35);
+    let plate_aa = clamp(fp_cells * plate_scale, 0.0005, 0.35);
     let plate_half = 0.008 + 0.030 * edge_d;
     let generic_plate = (1.0 - smoothstep(plate_half - plate_aa, plate_half + plate_aa, pe))
-        * edge_gate * detail_fade(fp_cells * 2.0);
-    let corner = floor(s + vec2<f32>(0.5)) + vec2<f32>(f32(form.seed.x % 113u), 7.0);
+        * edge_gate * detail_fade(fp_cells * plate_scale);
+    let corner = floor(vec2<f32>(su / plate_aspect, s.y) * plate_scale + vec2<f32>(0.5))
+        + vec2<f32>(f32(form.seed.x % 113u), 7.0);
     let corner_hash = hash21(corner);
     let dot_radius = 0.045 + 0.015 * contrast;
-    let generic_rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(s - (floor(s + vec2<f32>(0.5))))))
-        * step(0.25, corner_hash) * edge_gate * detail_fade(fp_cells * 8.0);
+    let rivet_center = (corner - vec2<f32>(f32(form.seed.x % 113u), 7.0)) / plate_scale;
+    let rivet_local = vec2<f32>(su / plate_aspect, s.y) - rivet_center;
+    let generic_rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(rivet_local)))
+        * step(0.25, corner_hash) * edge_gate * detail_fade(fp_cells * plate_scale * 4.0);
     let streak = (value_noise2(vec2<f32>(s.x * 1.6 + f32(form.seed.x % 31u), s.y * 0.22 + 3.0)) - 0.5)
         * contrast * edge_gate * detail_fade(fp_cells * 1.6);
     // Fine grain octave: one scale above the measured band lattice, carried
@@ -4797,11 +4821,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     // Smooth/low-tone-variation supports (panels, smooth metal, flat paint)
     // use their measured palette/field as a tint over form-band microrelief
     // (plate seams, rivets, grain) instead of a discrete motif partition.
-    let order_smooth = select(
-        0.0,
-        1.0 - smoothstep(0.13, 0.27, form.order_texture.x),
-        order_active && form.order_structure.x > 0.0,
-    );
+    let order_smooth = smooth_panel_mix;
     let joint = select(
         generic_joint,
         max(order.joint * (1.0 - order_smooth), generic_joint * order_smooth),
@@ -4835,6 +4855,18 @@ fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: b
         - terms.joint * joint_depth - plate_depth
         - terms.rivet * (0.12 + 0.12 * terms.plate_mode) + organic_bump;
     return clamp(h, 0.0, 1.0);
+}
+
+/// Weighted measured palette mean colour (order_palette alpha stores weights).
+fn measured_palette_mean(form: SurfaceForm) -> vec3<f32> {
+    var total = vec3<f32>(0.0);
+    var weight = 0.0;
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        let w = max(form.order_palette[i].a, 0.0);
+        total += form.order_palette[i].rgb * w;
+        weight += w;
+    }
+    return select(vec3<f32>(0.0), total / max(weight, 1.0e-4), weight > 1.0e-4);
 }
 
 /// Measured appearance order helpers (X6.7a). A form with all zero palette
@@ -4993,10 +5025,7 @@ fn evaluate_micro_surface(
     // path; unmeasured legacy forms have zero palette weights and are untouched.
     if (order_active) {
         let flat = max(terms.order_flat, terms.order_smooth * 0.75);
-        var smooth_color = vec3<f32>(0.0);
-        for (var si = 0u; si < 4u; si = si + 1u) {
-            smooth_color += form.order_palette[si].rgb * form.order_palette[si].a;
-        }
+        let smooth_color = measured_palette_mean(form);
         var pattern = form.order_palette[0].rgb;
         if (flat < 0.5) {
             let block_hash = terms.order_hash;

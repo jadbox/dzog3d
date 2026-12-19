@@ -1433,16 +1433,20 @@ stop rendering electric and room-to-room luminance contrast survives; lit
 captures with real light pools keep the reflectance-normalized mapping.
 Rectified 8x8 symbolic grids own synthesis only at measured confidence > 0.50
 and are tiled spatially with measured phase/orientation; low-confidence grids
-fall back to the measured motif partition. Low-tone-variation supports
-(measured block-tone spread below ~0.27: smooth panels, painted metal, flat
-walls) fade the discrete motif partition out: their weighted measured palette
-and field act as a tint over form-band microrelief (plate seams, rivets,
-grain) instead of forcing stone/brick cells, so Doom II's paneled corridors
-read as paneled metal while masonry worlds keep the cellular motif.
-Measured accent material is carried on wall accent panels
-placed on the longest portal-free solid wall span of each region plus direct
-crown trim without neutral wash, so cyan/rusted/timber accent p-sets survive
-as themselves. Where
+fall back to the measured motif partition. Low-tone-variation, low-chroma
+supports (weighted palette chromaticity below ~0.35 and measured block-tone
+spread below ~0.27: smooth gray/painted metal panels, flat walls) fade the
+discrete motif partition out: their weighted measured palette and field act as
+a tint over form-band microrelief (plate seams, rivets, grain, gated at the
+observed mean-gradient edge scale 0.010..0.060) instead of forcing stone/brick
+cells, so Doom II's paneled corridors read as paneled metal while saturated
+doors/painted accents and masonry worlds keep the measured motif palette and
+structure. Measured accent material is carried on wall accent panels placed
+on the longest portal-free solid wall span of each region: walls whose
+measured wall material is door form carry full-height accent door leaves,
+while panel/masonry/timber walls keep a smaller inset accent panel and crown
+trim uses wall stock (no invented colored cornice), so cyan/rusted/timber
+accent p-sets survive without flooding masonry mass. Where
 pose/depth supports a metric plane, the observer rectifies sampled support
 pixels into the patch tangent frame and measures one 8x8 symbolic motif grid
 (void/mortar/face/edge class + 4-bit relative tone) plus a low-order harmonic
@@ -1505,9 +1509,12 @@ parity and landmark/high-chroma coverage; its frozen controls (frame-shuffled,
 single-region, generic closure, rectangular-grid-only, other-game renders) run
 through the same scorer and must lose by the frozen margin. Advisory Rheo/
 human recognizability is recorded separately and cannot set pass; scalar
-source-fidelity score alone cannot pass. Current canonical Q2/Wolf report
-fails the identity floors while all five controls fail and `--self-test`
-passes, so re-promotion (X6.7e) remains blocked.
+source-fidelity score alone cannot pass. Fresh final probes pass all 27
+identity checks (Q2 palette `.581`, motif `.459`, organic `.734`, landmark
+`.735`; Wolf palette `.638`, motif `.479`, organic `.763`, landmark `.519`)
+with all five controls failing by margin, while source-fidelity probe
+controls/held-out still bind old canonical bundles, so re-promotion (X6.7e)
+remains pending refresh of canonical artifacts/reports.
 Inferred closure role-8 luminaires take
 the node's most chromatic measured support p-set chromaticity while keeping
 the seed lamp luma (`measured_lamp_color`), so direct light hue varies per
@@ -1528,6 +1535,17 @@ inside the 1–8 m/s sane room-traversal clamp. Rejected pacing probes: 6 m/s
 (`overall 0.8178`, density fell to `0.550`); lookahead clamp 2.0 at 6 m/s
 (`0.8131`); deepest-first and subtree-size route orderings (`0.7666` and
 `0.8057`/`0.8147` at 5 m/s).
+Flat planar captures (no metric depth planes; measured ceiling openness and
+room openness both high, masonry wall form) carry an ungauged horizontal atom
+cloud, so their masonry chambers use a wall-height-relative footprint scale
+(`PLANAR_MASONRY_FOOTPRINT_SCALE = 4.5`) while door/panel rooms keep measured
+tight extents; the showcase route pace multiplies by the same world-level
+footprint gauge so the same salience route is traversed in the source clip
+duration. Door-form chamber walls carry full-span full-height accent door
+leaves, the observer frames the measured leaf off-center toward the approach
+flank while crossing the chamber center (keeping wall/corridor context beside
+the door), and door-form closure dressing is limited to measured feature
+carriers so synthesized console banks cannot occlude the measured door.
 **Measured luminance exposure, region light and micro grain.** Display
 exposure calibrates against the seed's measured world luminance: the
 coverage-weighted mean of `BiomeRegionDetail.measured_light[0]` across observed
@@ -1555,7 +1573,8 @@ feature/object carriers (re-labelled `InferredClosure` on measured worlds).
 The legacy panel/stone template branches are deleted: fixed columns, ducts,
 vents, pipes, struts, pilasters, fallback banks/stacks/banners and route
 column detours no longer exist. Floor features drive wall-attached console
-banks for every material form; remaining floor features on the same side drive
+banks for panel/masonry/timber wall forms (door-form chambers keep measured
+feature carriers only); remaining floor features on the same side drive
 low feature plinths; wall features drive stacked monitor displays when their
 material form is unmeasured or paneling, and portal-safe banner/emblem dressing
 when it is a measured door/timber/other form; ceiling features drive shallow

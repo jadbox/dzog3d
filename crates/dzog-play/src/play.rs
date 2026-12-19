@@ -9615,6 +9615,9 @@ impl RuntimeTrace {
 /// support cells; the initial observed view blends out over a short intro.
 const WALK_POSITION_SMOOTH_M: f32 = 0.42;
 const WALK_CAMERA_SAMPLE_M: f32 = 0.08;
+/// Door-form chambers frame their measured accent leaf off-center toward the
+/// approach-side flank (radians), keeping wall/corridor context beside the door.
+const DOOR_FORM_FRAME_OFFSET: f32 = -0.30;
 const WALK_YAW_LOOKAHEAD_S: f32 = 0.55;
 const WALK_YAW_TAU_S: f32 = 0.40;
 const WALK_YAW_RATE_TAU_S: f32 = 0.10;
@@ -10683,6 +10686,11 @@ fn record(
             observer_record.as_ref(),
             config.config.walk.speed,
         );
+        if config.config.walk.speed.is_none()
+            && let Some(stream) = stream_state.as_ref()
+        {
+            walk_speed *= rheo_dzog::unfoldment::planar_flat_footprint_scale(&stream.seed);
+        }
         let walk_duration = options.frames.max(1) as f32 / options.fps.max(1.0e-3);
         // One support authority for headless and window: SceneRuntime already
         // merged density field + observed envelope + scene floor + Holon pack.
@@ -11148,6 +11156,41 @@ fn record(
                                             );
                                             yaw = wrap_angle(yaw + rate * dt);
                                             poses[i].yaw = yaw;
+                                        }
+                                        // Door-form chambers frame their measured
+                                        // accent door near the chamber center without
+                                        // perturbing the tracked route heading.
+                                        for pose in &mut poses {
+                                            let pa = pose.position;
+                                            if let Some((focus, dist, radius)) = waypoints
+                                                .iter()
+                                                .filter_map(|w| {
+                                                    let focus = w.focus?;
+                                                    if w.focus_radius <= 0.0 {
+                                                        return None;
+                                                    }
+                                                    let d = (w.position[0] - pa[0])
+                                                        .hypot(w.position[2] - pa[2]);
+                                                    (d < w.focus_radius)
+                                                        .then_some((focus, d, w.focus_radius))
+                                                })
+                                                .min_by(|a, b| a.1.total_cmp(&b.1))
+                                            {
+                                                let fx = focus[0] - pa[0];
+                                                let fz = focus[2] - pa[2];
+                                                if fx.hypot(fz) >= 0.25 {
+                                                    let focus_yaw = fx.atan2(fz)
+                                                        + DOOR_FORM_FRAME_OFFSET;
+                                                    let t = 1.0 - (dist / radius).clamp(0.0, 1.0);
+                                                    let w = t * t * (3.0 - 2.0 * t);
+                                                    pose.yaw = wrap_angle(
+                                                        pose.yaw
+                                                            + w * wrap_angle(
+                                                                focus_yaw - pose.yaw,
+                                                            ),
+                                                    );
+                                                }
+                                            }
                                         }
                                     }
                                     let start = poses[0].clone();

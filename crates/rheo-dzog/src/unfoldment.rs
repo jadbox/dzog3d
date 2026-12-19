@@ -9198,6 +9198,38 @@ fn side_preference(draft: &EdgeDraft, frame: &SeedFrame) -> [WallDir; 4] {
 
 const PLAN_MIN_PORTAL_OVERLAP: f32 = 1.45;
 
+/// Flat planar captures (no metric depth planes, measured ceiling openness
+/// high) carry an ungauged horizontal atom cloud; masonry wall-form chambers
+/// use a wall-height-relative footprint so floor/ceiling bands and walls keep
+/// source chamber proportions. Door/panel rooms keep measured tight extents.
+pub const PLANAR_MASONRY_FOOTPRINT_SCALE: f32 = 4.5;
+
+/// World-level route pacing gauge matching the planar masonry footprint scale:
+/// flat planar masonry worlds scale their source-paced walk by the same gauge
+/// so the same salience route is traversed in the source clip duration.
+pub fn planar_flat_footprint_scale(seed: &ImplicateSeed) -> f32 {
+    let Some(biome) = seed.biome.as_ref() else {
+        return 1.0;
+    };
+    let mut total = 0.0f32;
+    let mut matched = 0.0f32;
+    for region in &biome.regions {
+        let Some(detail) = region.detail.as_ref() else {
+            continue;
+        };
+        let weight = region.weight.max(0.0);
+        total += weight;
+        if region.form == 0 && detail.ceiling_openness > 0.85 && detail.openness > 0.75 {
+            matched += weight;
+        }
+    }
+    if total > 0.0 && matched > 0.5 * total {
+        PLANAR_MASONRY_FOOTPRINT_SCALE
+    } else {
+        1.0
+    }
+}
+
 fn extent_t(scale: f32) -> f32 {
     if !scale.is_finite() {
         return 0.5;
@@ -9226,7 +9258,17 @@ fn region_dims(input: &RegionInput, frame: &SeedFrame) -> (f32, f32, f32) {
     let plan_w = (area * aspect).sqrt().clamp(2.5, 11.6);
     let plan_l = (area / plan_w).clamp(2.8, 12.0);
     let plan_w = (area / plan_l).clamp(2.5, 11.6);
-    (plan_w, plan_l, height)
+    let flat_planar_scale =
+        if input.form == 0 && input.ceiling_openness > 0.85 && input.openness > 0.75 {
+            PLANAR_MASONRY_FOOTPRINT_SCALE
+        } else {
+            1.0
+        };
+    (
+        plan_w * flat_planar_scale,
+        plan_l * flat_planar_scale,
+        height,
+    )
 }
 
 /// Mean-preserving height-spread calibration to measured region heights: keeps
@@ -10896,8 +10938,24 @@ fn emit_node_shell_and_walls(
         {
             let span = span_b - span_a;
             if span >= 0.65 && node.height >= 1.0 && node.accent != node.wall {
-                let panel_w = (span * 0.38).clamp(0.45, 1.35).min(span - 0.12);
-                let panel_h = (node.height * 0.62).clamp(0.9, 2.15);
+                // Measured door-form walls carry full-height accent door
+                // leaves; panel/masonry/timber walls keep a smaller inset
+                // accent panel so the wall mass stays dominant.
+                let door_fabric = seed
+                    .materials
+                    .get(node.wall as usize)
+                    .is_some_and(|material| material.form == 10);
+                let (panel_w, panel_h) = if door_fabric {
+                    (
+                        (span * 0.72).clamp(1.2, 4.6).min(span - 0.12),
+                        (node.height * 0.90).clamp(1.4, (node.height - 0.12).max(1.4)),
+                    )
+                } else {
+                    (
+                        (span * 0.38).clamp(0.45, 1.35).min(span - 0.12),
+                        (node.height * 0.62).clamp(0.9, 2.15),
+                    )
+                };
                 let bottom = node.floor_y + 0.02;
                 let top = (bottom + panel_h).min(node.ceil_y - 0.06).max(bottom + 0.4);
                 let mid = 0.5 * (span_a + span_b);
@@ -10930,7 +10988,10 @@ fn emit_node_shell_and_walls(
         .clamp(0.08, 0.42);
     let trim_y0 = (node.ceil_y - trim_h).max(node.floor_y + trim_h * 0.25);
     if node_has_ceiling_for_walls(node) && trim_y0 < node.ceil_y - 1.0e-4 {
-        let trim_material = node.accent;
+        // Crown trim is architectural wall stock; the measured accent p-set
+        // belongs on vertical door/panel leaves so its spatial placement does
+        // not read as an invented colored cornice band.
+        let trim_material = node.wall;
         let n_u = closure_n_u(frame);
         let n_v = closure_n_v(frame);
         let neg_u = closure_scale(n_u, -1.0);
@@ -11984,6 +12045,14 @@ fn inferred_surface_closure_on_plan(
             continue;
         }
         let node_quad_start = out.len();
+        // Door-form chambers carry the measured accent door and measured
+        // feature carriers only; synthesized console/beam dressing would
+        // occlude the door leaf.
+        let door_form_node = seed
+            .materials
+            .get(node.wall as usize)
+            .is_some_and(|material| material.form == 10);
+        let feature_dressing = feature_dressing && !door_form_node;
         let theme = SeedRoom {
             wall: node.wall,
             accent: node.accent,
@@ -13214,6 +13283,90 @@ pub struct RouteWalkWaypoint {
     pub position: [f32; 3],
     pub floor_y: f32,
     pub via_edge: Option<usize>,
+    /// Measured accent door focus point for a door-form chamber center.
+    pub focus: Option<[f32; 3]>,
+    /// Chamber-center radius (m) where the observer frames the door focus.
+    pub focus_radius: f32,
+}
+
+/// Measured accent door focus for a chamber whose wall material is door form:
+/// the longest portal-free wall span carrying the accent p-set, returned as a
+/// world-space point plus a short center framing radius.
+fn node_accent_focus(
+    seed: &ImplicateSeed,
+    plan: &RegionComplexPlan,
+    frame: &SeedFrame,
+    node: &RegionComplexNode,
+) -> Option<([f32; 3], f32)> {
+    if node.accent == node.wall
+        || node.height < 1.0
+        || !seed
+            .materials
+            .get(node.wall as usize)
+            .is_some_and(|material| material.form == 10)
+    {
+        return None;
+    }
+    let (iu0, iu1, iv0, iv1) = node_interior_bounds_for_node(plan, node);
+    let mut best: Option<(f32, [f32; 3])> = None;
+    for dir in [WallDir::NegU, WallDir::PosU, WallDir::NegV, WallDir::PosV] {
+        let axis = dir.axis();
+        let inward_sign = match dir {
+            WallDir::NegU => 1.0,
+            WallDir::PosU => -1.0,
+            WallDir::NegV => 1.0,
+            WallDir::PosV => -1.0,
+        };
+        let (s_lo, s_hi) = if axis == 0 { (iv0, iv1) } else { (iu0, iu1) };
+        let fixed = match dir {
+            WallDir::NegU => iu0,
+            WallDir::PosU => iu1,
+            WallDir::NegV => iv0,
+            WallDir::PosV => iv1,
+        };
+        let neighbors = geometric_side_neighbors(plan, node, dir);
+        let mut spans: Vec<(f32, f32)> = neighbors
+            .iter()
+            .map(|(_, raw_a, raw_b)| (raw_a.max(s_lo), raw_b.min(s_hi)))
+            .filter(|(a, b)| *b > *a + 1.0e-4)
+            .collect();
+        spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut free: Vec<(f32, f32)> = Vec::new();
+        let mut cursor = s_lo;
+        for (a, b) in spans {
+            if a > cursor + 1.0e-4 {
+                free.push((cursor, a));
+            }
+            cursor = cursor.max(b);
+        }
+        if cursor < s_hi - 1.0e-4 {
+            free.push((cursor, s_hi));
+        }
+        let Some((span_a, span_b)) = free
+            .into_iter()
+            .max_by(|a, b| (a.1 - a.0).total_cmp(&(b.1 - b.0)))
+        else {
+            continue;
+        };
+        let span = span_b - span_a;
+        if span < 0.65 {
+            continue;
+        }
+        let mid = 0.5 * (span_a + span_b);
+        let face = fixed + inward_sign * 0.08;
+        let y = node.floor_y + node.height * 0.5;
+        let point = if axis == 0 {
+            closure_wp(frame, face, mid, y)
+        } else {
+            closure_wp(frame, mid, face, y)
+        };
+        if best.is_none_or(|(best_span, _)| span > best_span) {
+            best = Some((span, point));
+        }
+    }
+    let point = best?.1;
+    let radius = (0.55 * node.width.min(node.length)).clamp(1.2, 1.6);
+    Some((point, radius))
 }
 
 fn node_floor(plan: &RegionComplexPlan, id: usize) -> f32 {
@@ -13239,12 +13392,15 @@ pub fn route_walk_path(
     };
     let mut waypoints = Vec::new();
     let start_v = root_node.v_mid - 0.22 * root_node.length;
+    let root_focus = node_accent_focus(seed, &plan, &frame, root_node);
     waypoints.push(RouteWalkWaypoint {
         node: root_node.id,
         region: root_node.region,
         position: closure_wp(&frame, root_node.u_center, start_v, root_node.floor_y),
         floor_y: root_node.floor_y,
         via_edge: None,
+        focus: None,
+        focus_radius: 0.0,
     });
     waypoints.push(RouteWalkWaypoint {
         node: root_node.id,
@@ -13252,6 +13408,8 @@ pub fn route_walk_path(
         position: closure_wp(&frame, root_node.u_center, root_node.v_mid, root_node.floor_y),
         floor_y: root_node.floor_y,
         via_edge: None,
+        focus: root_focus.map(|(p, _)| p),
+        focus_radius: root_focus.map_or(0.0, |(_, r)| r),
     });
     let salience: Vec<f32> = route_salience_rows(seed, &plan)
         .into_iter()
@@ -13294,6 +13452,8 @@ pub fn route_walk_path(
                 position: portal_pos,
                 floor_y: portal.max_floor,
                 via_edge: Some(edge.id),
+                focus: None,
+                focus_radius: 0.0,
             };
             let stair_waypoint = if (portal.max_floor - portal.min_floor).abs() > 0.02 {
                 if portal.axis == 1 {
@@ -13332,6 +13492,8 @@ pub fn route_walk_path(
                         ),
                         floor_y: low.floor_y,
                         via_edge: Some(edge.id),
+                        focus: None,
+                        focus_radius: 0.0,
                     })
                 } else {
                     let low = if node_floor(&plan, edge.a) <= node_floor(&plan, edge.b) {
@@ -13369,6 +13531,8 @@ pub fn route_walk_path(
                         ),
                         floor_y: low.floor_y,
                         via_edge: Some(edge.id),
+                        focus: None,
+                        focus_radius: 0.0,
                     })
                 }
             } else {
@@ -13387,21 +13551,30 @@ pub fn route_walk_path(
                 (_, None) => waypoints.push(portal_waypoint),
             }
         } else {
+            let focus = plan
+                .nodes
+                .get(to.node)
+                .and_then(|node| node_accent_focus(seed, &plan, &frame, node));
             waypoints.push(RouteWalkWaypoint {
                 node: to.node,
                 region: to.region,
                 position: to.center,
                 floor_y: to.floor_y,
                 via_edge: Some(edge_id),
+                focus: focus.map(|(p, _)| p),
+                focus_radius: focus.map_or(0.0, |(_, r)| r),
             });
             continue;
         }
+        let to_focus = node_accent_focus(seed, &plan, &frame, to_node);
         waypoints.push(RouteWalkWaypoint {
             node: to_node.id,
             region: to_node.region,
             position: to.center,
             floor_y: to_node.floor_y,
             via_edge: Some(edge_id),
+            focus: to_focus.map(|(p, _)| p),
+            focus_radius: to_focus.map_or(0.0, |(_, r)| r),
         });
     }
     waypoints
