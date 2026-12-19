@@ -982,7 +982,13 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     from field CV instead of field/texture ratio (Q2 flatness `.98 -> .30`;
     source `.7948`, palette `.561` fails `.58`, objects `.715`). Canonical Q2
     remains `.798866`; cross-domain `.85` recovery still needs a deeper
-    material/lighting fix.
+    material/lighting fix. Fresh Q2 deficit diagnosis: surface `.7942`
+    (`hf .417`: render band `[.883,.112,.005]` vs source
+    `[.829,.159,.012]`; render coherence `.651` vs source `.542`), objects
+    `.7246` with `closure_recall .8` because fresh world has zero luminaire
+    features (three emissive support-1 features at `.18` fail the `.25` rule;
+    all 55 support-2 features measure emission `0`; old world had two
+    support-2 `.18` luminaires). Identity 27/27 and source controls stay green.
     X4 boundary sweep now
     follows the certified route progression axis (toward route centroid from
     `diagnostics.json`) rather than assuming observed-start yaw equals the
