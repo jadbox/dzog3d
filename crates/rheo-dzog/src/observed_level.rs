@@ -1152,6 +1152,8 @@ struct ComponentObs {
     area_px: usize,
     area_share: f32,
     mean_lifted: [f32; 3],
+    /// Un-lifted mean source colour (chroma-preserving material reflectance).
+    mean_raw: [f32; 3],
     mean_luma: f32,
     residual_contrast: f32,
     spatial_form: SpatialFormStats,
@@ -1176,7 +1178,10 @@ struct ComponentTrack {
 struct FeatureDraft {
     region_index: usize,
     support: u16,
-    colour_lifted: [f32; 3],
+    /// Un-lifted mean source colour used for material reflectance so feature
+    /// p-sets preserve chromatic ratio (lifted colours stay on the transport
+    /// aggregate for residual contrast/variance matching).
+    colour_raw: [f32; 3],
     anchor: [f32; 2],
     half_extent: [f32; 2],
     emission: f32,
@@ -1207,6 +1212,7 @@ struct TrackAggregate {
     mean_anchor: [f32; 2],
     mean_half_extent: [f32; 2],
     mean_lifted: [f32; 3],
+    mean_raw: [f32; 3],
     mean_luma: f32,
     residual_contrast: f32,
     spatial_form: SpatialFormStats,
@@ -1466,6 +1472,7 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
     let mut anchor = [0.0f64; 2];
     let mut half_extent = [0.0f64; 3];
     let mut lifted = [0.0f64; 3];
+    let mut raw = [0.0f64; 3];
     let mut luma = 0.0f64;
     let mut contrast = 0.0f64;
     let mut weight_w = 0.0f64;
@@ -1497,6 +1504,7 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
         }
         for axis in 0..3 {
             lifted[axis] += ob.mean_lifted[axis] as f64 * w;
+            raw[axis] += ob.mean_raw[axis] as f64 * w;
         }
         luma += ob.mean_luma as f64 * w;
         contrast += ob.residual_contrast as f64 * w;
@@ -1595,6 +1603,11 @@ fn aggregate_track(track: &ComponentTrack, denominator_frames: usize) -> TrackAg
             (lifted[0] * inv_w) as f32,
             (lifted[1] * inv_w) as f32,
             (lifted[2] * inv_w) as f32,
+        ],
+        mean_raw: [
+            (raw[0] * inv_w) as f32,
+            (raw[1] * inv_w) as f32,
+            (raw[2] * inv_w) as f32,
         ],
         mean_luma: (luma * inv_w) as f32,
         residual_contrast: (contrast * inv_w) as f32,
@@ -1723,7 +1736,7 @@ fn finalize_world_track(track: &ComponentTrack, agg: &TrackAggregate) -> Feature
     FeatureDraft {
         region_index: agg.region,
         support: agg.support,
-        colour_lifted: agg.mean_lifted,
+        colour_raw: agg.mean_raw,
         anchor: [
             agg.mean_anchor[0].clamp(-0.45, 0.45),
             agg.mean_anchor[1].clamp(0.05, 0.95),
@@ -1960,7 +1973,7 @@ fn finalize_mask_process(
     FeatureDraft {
         region_index: agg.region,
         support: agg.support,
-        colour_lifted: agg.mean_lifted,
+        colour_raw: agg.mean_raw,
         anchor: [
             agg.mean_anchor[0].clamp(-0.45, 0.45),
             agg.mean_anchor[1].clamp(0.05, 0.95),
@@ -2228,6 +2241,7 @@ fn extract_support_feature_drafts(
                 (usize::MAX, 0usize, usize::MAX, 0usize);
             let (mut sum_x, mut sum_y) = (0.0f64, 0.0f64);
             let mut sum_lifted = [0.0f64; 3];
+            let mut sum_raw = [0.0f64; 3];
             let mut sum_luma = 0.0f64;
             for &(x, y) in &pixels {
                 min_x = min_x.min(x);
@@ -2240,6 +2254,7 @@ fn extract_support_feature_drafts(
                 let lifted = lift_rgb(rgb);
                 for c in 0..3 {
                     sum_lifted[c] += lifted[c] as f64;
+                    sum_raw[c] += rgb[c] as f64;
                 }
                 sum_luma += pixel_luma(rgb) / 255.0;
             }
@@ -2273,6 +2288,11 @@ fn extract_support_feature_drafts(
                 (sum_lifted[0] / n as f64) as f32,
                 (sum_lifted[1] / n as f64) as f32,
                 (sum_lifted[2] / n as f64) as f32,
+            ];
+            let mean_raw = [
+                (sum_raw[0] / n as f64) as f32,
+                (sum_raw[1] / n as f64) as f32,
+                (sum_raw[2] / n as f64) as f32,
             ];
             let mean_luma = (sum_luma / n as f64) as f32;
             let colour_dev = (0..3)
@@ -2324,6 +2344,7 @@ fn extract_support_feature_drafts(
                 area_px: n,
                 area_share,
                 mean_lifted,
+                mean_raw,
                 mean_luma,
                 residual_contrast,
                 spatial_form,
@@ -2443,6 +2464,7 @@ fn extract_mask_process_drafts(
                 (usize::MAX, 0usize, usize::MAX, 0usize);
             let (mut sum_x, mut sum_y) = (0.0f64, 0.0f64);
             let mut sum_lifted = [0.0f64; 3];
+            let mut sum_raw = [0.0f64; 3];
             let mut sum_luma = 0.0f64;
             for &(x, y) in &pixels {
                 min_x = min_x.min(x);
@@ -2455,6 +2477,7 @@ fn extract_mask_process_drafts(
                 let lifted = lift_rgb(rgb);
                 for c in 0..3 {
                     sum_lifted[c] += lifted[c] as f64;
+                    sum_raw[c] += rgb[c] as f64;
                 }
                 sum_luma += pixel_luma(rgb) / 255.0;
             }
@@ -2476,6 +2499,11 @@ fn extract_mask_process_drafts(
                 (sum_lifted[0] / n as f64) as f32,
                 (sum_lifted[1] / n as f64) as f32,
                 (sum_lifted[2] / n as f64) as f32,
+            ];
+            let mean_raw = [
+                (sum_raw[0] / n as f64) as f32,
+                (sum_raw[1] / n as f64) as f32,
+                (sum_raw[2] / n as f64) as f32,
             ];
             let mean_luma = (sum_luma / n as f64) as f32;
             let support = if cy < y0 as f64 || cy < ceil_y1 as f64 {
@@ -2530,6 +2558,7 @@ fn extract_mask_process_drafts(
                 area_px: n,
                 area_share,
                 mean_lifted,
+                mean_raw,
                 mean_luma,
                 residual_contrast,
                 spatial_form,
@@ -3473,7 +3502,7 @@ pub fn observe_world_with_observer(
     let mut merged_features = 0u32;
     let mut feature_meta: Vec<FeatureDraft> = Vec::with_capacity(pending_features.len());
     for draft in pending_features {
-        let mut candidate_material = material_from_radiance(draft.colour_lifted, draft.weight);
+        let mut candidate_material = material_from_radiance(draft.colour_raw, draft.weight);
         candidate_material.form = draft.form;
         candidate_material.roughness = draft.spatial_form.roughness;
         let matching_existing = set.materials.iter().enumerate().position(|(idx, candidate)| {
@@ -3525,7 +3554,7 @@ pub fn observe_world_with_observer(
                 };
                 let d = penalty
                     + (0..3)
-                        .map(|c| (m.albedo[c] - draft.colour_lifted[c] / 255.0).powi(2))
+                        .map(|c| (m.albedo[c] - draft.colour_raw[c] / 255.0).powi(2))
                         .sum::<f32>();
                 if d < best_d {
                     best_d = d;
@@ -3704,7 +3733,7 @@ pub fn observe_world_with_observer(
     let object_targets: Vec<Option<ObjectTarget>> = feature_meta
         .iter()
         .map(|meta| {
-            let measured = material_from_radiance(meta.colour_lifted, meta.weight);
+            let measured = material_from_radiance(meta.colour_raw, meta.weight);
             let weight = (meta.weight.clamp(0.0, 1.0)
                 * (0.25 + 0.75 * meta.confidence.clamp(0.0, 1.0)))
             .clamp(1.0e-4, 1.0);
@@ -5144,6 +5173,37 @@ mod tests {
             assert!(appearance.coverage > 0.0);
             assert_eq!(appearance.provenance.origin, Origin::Observed);
         }
+    }
+
+    #[test]
+    fn feature_materials_preserve_un_lifted_chroma_ratio() {
+        let mut frames = Vec::new();
+        for _ in 0..4 {
+            let mut frame = synthetic_room([90, 90, 90], [112, 112, 112], [55, 55, 55]);
+            for y in 52..92 {
+                for x in 120..180 {
+                    frame.rgb[y * frame.width + x] = [240, 100, 30];
+                }
+            }
+            frames.push(frame);
+        }
+        let world = observe_world(&frames).expect("feature world");
+        let feature = world
+            .features
+            .iter()
+            .find(|feature| feature.support == 1)
+            .unwrap_or_else(|| panic!("wall feature missing; features: {:?}", world.features.iter().map(|f| (f.support, f.emission, f.material, f.anchor)).collect::<Vec<_>>()));
+        let material = &world.materials[feature.material as usize];
+        assert!(
+            material.albedo[0] > material.albedo[1] && material.albedo[1] > material.albedo[2],
+            "feature material must preserve warm chroma ordering: {:?}",
+            material.albedo
+        );
+        assert!(
+            material.albedo[0] / material.albedo[2] > 3.0,
+            "raw feature chroma must not collapse under gamma lift: {:?}",
+            material.albedo
+        );
     }
 
     #[test]

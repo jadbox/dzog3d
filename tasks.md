@@ -1521,6 +1521,12 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `feature_object_carriers_enter_support_and_walk_geometry` failure). Remaining:
     structured emissive/object p-set promotion and chronology/extents/portal
     fidelity for the source-fidelity 0.85 target.
+  - Progress (2026-12-18, feature raw chroma): residual component tracks carry
+    `mean_raw`/`colour_raw` beside lifted transport means; feature materials,
+    overflow matching and object residual targets use un-lifted source colour
+    so emissive/coloured object p-sets keep chromatic ratio
+    (`feature_materials_preserve_un_lifted_chroma_ratio`, `rheo-dzog`
+    566/566, `x5_biome_place_gate` 7/7 with counts unchanged).
 - [ ] **X6.5 — Generic seed-driven inferred continuation.** Rewrite
   `inferred_surface_closure_on_plan` to emit shells, apertures, per-support
   materials/lighting and fixture placements strictly from seed invariants

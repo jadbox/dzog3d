@@ -1710,7 +1710,10 @@ temporal mode and confidence, and metric pose/depth-lifted anchor/extent/depth
 only on Metric3D regions. Observer/actor masks become tracked processes with
 explicit `Free`/`CameraViewport`/`CameraHeld` attachment, `observer_attached`
 and observer producers; `feature_is_world_surface` keeps them out of region
-feature refs and surface projections. Canonical Q2/Wolf rebuild to 79/93 rich
+feature refs and surface projections. Feature material reflectance averages
+the un-lifted source pixels of each tracked component (lifted colours stay on
+the transport aggregate for residual matching), preserving feature chroma just
+like surface p-sets. Canonical Q2/Wolf rebuild to 79/93 rich
 features; later integration adds bounded `ProcessTrack` silhouettes, trajectories,
 IoU confidence and appearance/disappearance/fission/fusion events on
 observer/free processes (never world surfaces), plus live observed object
