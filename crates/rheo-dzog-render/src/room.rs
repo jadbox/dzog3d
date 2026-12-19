@@ -4576,7 +4576,7 @@ const SPATIAL_FORM_PROFILES: &[(u32, SpatialFormProfile)] = &[
     (
         3,
         SpatialFormProfile {
-            bands: [0.30, 0.35, 0.22, 0.12],
+            bands: [0.10, 0.20, 0.34, 0.36],
             anisotropy: 0.55,
             edge_density: 0.38,
             contrast: 0.34,
@@ -4646,7 +4646,7 @@ const SPATIAL_FORM_PROFILES: &[(u32, SpatialFormProfile)] = &[
     (
         9,
         SpatialFormProfile {
-            bands: [0.20, 0.30, 0.28, 0.16],
+            bands: [0.08, 0.16, 0.36, 0.40],
             anisotropy: 0.30,
             edge_density: 0.42,
             contrast: 0.30,

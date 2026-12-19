@@ -1300,9 +1300,10 @@ orientation, roughness and relief floor while the named descriptor prior
 supplies the band/edge/contrast/relief envelope and metric pitch: far-field
 observed spatial statistics under-resolve micro-contrast, and direct use
 collapsed inferred detail (`detail 0.77 -> 0.66`, `hf 0.20 -> 0.17`). With the
-prior envelope the template-free Q2 probe recovers `detail 0.942`,
-`density 0.727`, overall `0.7454` (vs `0.7222` before and canonical `0.7368`),
-while seed-control margins stay green.
+prior envelope and high-band-weighted panel/masonry descriptor bands
+(`masonry [0.10,0.20,0.34,0.36]`, `panel [0.08,0.16,0.36,0.40]`), the
+template-free Q2 probe reaches overall `0.7488` (`detail 0.969`, `hf 0.279`,
+`density 0.741`, `luma 0.505`), while seed-control margins stay green.
 **Template-free seed-driven closure.** Every inferred closure node emits its
 shell, unified post-and-lintel portals, crown trim, one generic ceiling cross
 beam, material/form assignment, measured ceiling light field and seed-driven

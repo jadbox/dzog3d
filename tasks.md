@@ -1651,19 +1651,20 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `rebuild_world.py` now inherits the unfolded seed/biome `source_digest`
     into `observed_report.json` before hashing; fresh `q2_x6_cur_probe2`
     rebuild now passes source-fidelity gate **pass=True** (all checks ok,
-    Q2 **0.7454**, heldout gap `0.17930`, controls margins
-    `+0.0234/+0.0350/+0.0357/+0.0966`). Doom II blend-envelope visual:
+    Q2 **0.7488**, surface `0.7269`, objects `0.7531`, heldout gap
+    `0.1793`, controls margins `+0.0235/+0.0351/+0.0358/+0.0965`).
+    High-band descriptor profile rebalance (masonry `[.10,.20,.34,.36]`,
+    panel `[.08,.16,.36,.40]`) recovered detail `0.942 -> 0.969`, hf
+    `0.272 -> 0.279`, density `0.727 -> 0.741`, overall
+    `0.7454 -> 0.7488`; renderer/rheo tests 283/568 pass. Rejected probes:
+    mild extent law (height CV norm + aspect alpha .25) raised extent_match
+    `0.6336 -> 0.7325` but dropped overall `0.7454 -> 0.7401`; shader fine
+    octave+tone `0.7446`; albedo saturation `0.7455`; contrast retune `0.7456`. Doom II blend-envelope visual:
     `out/1384_doom2_x61_blendform_6s.mp4` + sheet
     `out/1385_doom2_x61_blendform_sheet.png`; Rheo f120 coherent
     corridor/counter/pillar/ceiling grid, no critical defects reported.
-    Probes rejected/reverted: mild measured extent law (`height CV` norm +
-    partial aspect blend alpha .25) raised extent_match `0.6336 -> 0.7325`
-    and level `0.7671 -> 0.7790`, but surface fell `0.7200 -> 0.7030`
-    (`hf .272->.224`, `detail .942->.913`, `density .727->.681`) and overall
-    `0.7454 -> 0.7401` with shuffled control margin `0.0109` (barely);
-    shader fine-octave+tone probe overall `0.7446`; albedo saturation probe
-    `0.7455` (negligible; surface down). Feature-material overflow fallback
-    compares normalized reflectance albedo (`candidate_material.albedo`).
+    Feature-material overflow fallback compares normalized reflectance albedo
+    (`candidate_material.albedo`).
 
 **Do-not drift (hard falsifiers from the 2026-12-14 plan):** raw splats/depth
 warp/view-dependent fragments as the world; observed pages/radiance on
