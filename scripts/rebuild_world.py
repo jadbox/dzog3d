@@ -814,7 +814,10 @@ def main() -> int:
         ]
         if args.params:
             cmd += ["--params", str(Path(args.params).resolve())]
-        clip_env = {"RHEO_HOLON_START": "1"}
+        # Source-seed coherence: recorded/showcase clips start at the observed
+        # start and hand off by distance into the one world. The inferred-start
+        # legacy switch is a diagnostic opt-in, never the default clip.
+        clip_env: dict[str, str] = {}
         unfolded_sha = sha256_file(unfolded)
         play_sha = sha256_file(PLAY)
         ffmpeg_input = tool_input(shutil.which("ffmpeg"))
@@ -882,7 +885,7 @@ def main() -> int:
             cmd += ["--params", str(Path(args.params).resolve())]
         if args.preview_no_sheet:
             cmd.append("--no-contact-sheet")
-        step = run_step("preview", cmd, 900, env={"RHEO_HOLON_START": "1"})
+        step = run_step("preview", cmd, 900, env={})
         steps.append(step)
         failed = failed or step["rc"] != 0
 
