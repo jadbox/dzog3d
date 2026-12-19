@@ -75,7 +75,15 @@ frozen negative controls; no scalar override:**
    An explorer/bot from the observed start must reach 100% of player-accessible
    connected support, traverse portals, free-look, take free actions and close
    a return loop; no rail-only route or invisible wall/void. Sampled free-roam
-   poses must pass I1–I3 coherence and temporal stability.
+   poses must pass I1–I3 coherence and temporal stability. The observed envelope
+   is measured from the farthest certified view baseline (clamped to at least
+   the 0.5 m near-view pocket) and shared by headless and window handoff; the
+   measured observed walk support remains authoritative inside that envelope
+   when merged with the seed Holon support, and the support walk is the default
+   whenever a non-trivial support path exists (route spine is a near-zero-path
+   fallback only). Low-chroma smooth painted/metal supports with modest
+   measured block-tone variation use the smooth panel microrelief path rather
+   than discrete vector motif blocks.
 5. **I5 — Holomovement conformance.** One seed/Field–Region Complex;
    field-region duality round-trip; contact matrix consistency; partial
    groupoid motor composition/closure; idempotent camera/observer projection;
