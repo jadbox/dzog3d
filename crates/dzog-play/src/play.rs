@@ -10943,7 +10943,27 @@ fn record(
                 // near-static end pose or walking backward out of the frustum.
                 let goal_override = config.config.walk.goal;
                 let duration = walk_duration;
-                let default_distance = (walk_speed * duration).clamp(4.0, 64.0);
+                let mut default_distance = (walk_speed * duration).clamp(4.0, 64.0);
+                // Keep the observed-start walk inside the measured observed
+                // view envelope until a lawful continuation connects the
+                // observed support to the seed chamber; an explicit
+                // walk.distance/goal still overrides for free-roam probes.
+                if config.config.walk.distance.is_none()
+                    && let Some(first) = observed_views.first()
+                {
+                    let radius = observed_views
+                        .iter()
+                        .map(|view| {
+                            (view.position[0] - first.position[0]).powi(2)
+                                + (view.position[1] - first.position[1]).powi(2)
+                                + (view.position[2] - first.position[2]).powi(2)
+                        })
+                        .fold(0.0f32, f32::max)
+                        .sqrt()
+                        .max(0.85)
+                        - 0.35;
+                    default_distance = default_distance.min(radius);
+                }
                 let forward_goal = observed_views.first().map_or(observed_end, |first| {
                     let distance = config
                         .config
