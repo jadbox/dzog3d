@@ -122,6 +122,36 @@
   insertion and walks inferred palette rooms. Next C2/C3 work: make walk
   include observed seed start and seed-grounded observed rooms; replace
   palette-block inferred rooms with source-derived seed appearance/closure.
+  *C1/C2/C3 follow-up (2026-12-19):* route fallback now blends from the exact
+  certified first observed view over the shared intro window
+  (`blend_route_observed_start`; test
+  `route_fallback_blends_from_exact_observed_start`); rebuilt `q2_clean3`
+  clip frame 0 matches source view 00 (MAE 1.37/255), `observed_frames`
+  3/144 (`.0208`) with trace `hidden:false` at the start. True evidence
+  holdout capture added (`scripts/heldout_span_capture.py`): verifies bundle
+  OBSV names are fit-only (16; holdout 0017–0020 absent), binds holdout cameras
+  through fit-only OBSV anchors, calibrates exposure on fit only, renders the
+  4 unseen evidence holdout poses, and emits `seed_heldout:true` pose maps.
+  New ledger `coherence/q2_rtx/observed_span_full/ledger.json` digest
+  `e42a11974b67…`: **I1 pass** (20 pairs, MAE .0071, luma corr .9917, SSIM
+  .9666, edge IoU .8323, I1 .9381, pset .9945; all six controls rejected),
+  **I2 measured pass** (4 unseen evidence holdout cameras: MAE .0137, luma
+  corr .9641, SSIM .8822, edge IoU .7393, I1 .8770, pset .9852; frame-shuffle
+  control rejected), **I3 pass** (palette .9991, motif .9725, organic .9737,
+  landmark .9982, visual .9859; all controls fail including other-game Wolf
+  source frames margin .506), **I5 pass** (`holon_conformance_gate.py`
+  29/29; coherence report `truth_closure/holon_conformance.json` all nine
+  checks true; `lawful_projection_gate.py` now excludes the cfg(test) module
+  from production hue scans after test-only luma/chroma helper calls caused a
+  false failure; added contact-symmetry, motor-closure, observer-idempotence
+  and renderer observed-page provenance tests). **I4 remains pending**:
+  free-roam report not present; support walk still `route_fallback true` /
+  `path 0.0`; negative evidence: handoff at 0.5 m still drops to blocky
+  inferred order-palette rooms (Rheo sheet), and diagnostic handoff 2.6 m
+  stayed coherent on observed frames 0–7 then opened black holes frames 8–14,
+  proving the fallback route leaves observed geometry coverage. C2/C3 remains
+  open on seed-grounded continuation appearance, free-roam coverage/actions,
+  and I4 report.
 - [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
