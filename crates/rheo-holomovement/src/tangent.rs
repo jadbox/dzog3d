@@ -640,6 +640,16 @@ impl SupportSplatField {
         }
         best
     }
+    pub fn project_depth(
+        &self,
+        ray_origin: [f64; 3],
+        directions: &[[f64; 3]],
+    ) -> Vec<Option<f64>> {
+        directions
+            .iter()
+            .map(|direction| self.raycast(ray_origin, *direction))
+            .collect()
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -374,9 +374,17 @@ not renderer polish, threshold tuning or showreel promotion.
   contact sheet `out/1406_support_splat_geometry_contact.png` (real Q2/Pac-Man
   held-out depth maps, side-by-side observed/support-field/persistence/error).
   Artifact digest `af776cd60528`.
+- **Phase E3j (completed, synthetic projection sandbox):**
+  `SupportSplatField::project_depth` consumes the packed chart in a bounded
+  room with front occluder/back plane; synthetic projection sandbox tests
+  visibility ordering (center front depth `1.5`, outer back depth `3.0`),
+  horizon refusal (`4/4` unsupported rays refused), candidate RMSE `0.0` vs
+  persistence `1.148`/shuffled-normal `.740`. Proves renderer-facing projection
+  semantics before real engine consumption; flat real-video parity remains a
+  caveat. Digest `e7fc96752a35`.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
-  five synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `17dc1cb8bb29`. Use this as the quick coherence check
+  six synthetic controlled sandboxes + core tests and seals one digest:
+  all pass, suite digest `6fd91896aade`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -444,20 +452,19 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3i — support-splat packed-chart consumption (completed).** Packed E3h
-   charts consumed via `SupportSplatField`; Q2 depth/normal recovery reproduced
-   and video `1406` recorded. Next **E3j**: consume in a sandbox projection /
-   free-roam support path with visibility/horizon refusal and flat-case parity,
-   then gate renderer integration.
+1. **E3j — support-splat sandbox projection (completed).** `project_depth`
+   validates visibility ordering, horizon refusal and shuffled-normal control;
+   next **E3k**: attach the field to a sandbox free-roam support/geometry path
+   and measure flat-case parity + canonical bundle parity before renderer gating.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction
    controls and multi-entity hidden-state recovery to the video sample.
-3. **Planar contact/order field closure (next unresolved).** Local kNN and
-   global cosine modes
-   both fail E2e/order-field controls; next planar candidate must derive a
-   global contact/order field (not fixed tile/patch basis) and beat current L3
-   floors plus observed-replay/copy controls before wiring.
+3. **Planar contact/order field closure (next unresolved).** Local kNN, global
+   cosine and local 16×16 observed-tile sandbox (`L2 .792`, L3 SSIM `.311` /
+   edge `.279`, still below `.50/.45` floors) fail render-level structure; next
+   planar candidate must derive global contact/order structure rather than
+   patch/basis interpolation.
 4. **E4 — production seed rebuild and parity (completed).** Rebuilt Pac-Man and
    Q2 bundles pass HSEED4 roundtrip and free-roam 9/9 only with motif rendering
    opt-in; default-off gate preserves canonical parity. Refresh truth closure
