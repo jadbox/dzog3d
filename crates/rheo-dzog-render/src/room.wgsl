@@ -4818,8 +4818,7 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     );
 }
 
-fn micro_height(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bool) -> f32 {
-    let terms = micro_terms(form, s, footprint, order_active);
+fn micro_height_terms(form: SurfaceForm, terms: MicroTerms) -> f32 {
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
     let wave_amp = contrast * 0.34 * (1.0 - 0.85 * terms.order_flat);
@@ -4963,12 +4962,18 @@ fn evaluate_micro_surface(
     }
     let fp_cells_base = footprint / pitch;
     let terms = micro_terms(form, s, footprint, order_active);
-    let h0 = micro_height(form, s, footprint, order_active);
-    let e = 0.02;
-    let hu = micro_height(form, s + vec2<f32>(e, 0.0), footprint, order_active);
-    let hv = micro_height(form, s + vec2<f32>(0.0, e), footprint, order_active);
-    let du = (hu - h0) / e;
-    let dv = (hv - h0) / e;
+    // Height gradient from screen-space derivatives of the height field and
+    // its pattern coordinate, instead of two extra finite-difference
+    // micro_terms evaluations per pixel.
+    let h0 = micro_height_terms(form, terms);
+    let ds_x = dpdx(s);
+    let ds_y = dpdy(s);
+    let dh_x = dpdx(h0);
+    let dh_y = dpdy(h0);
+    let jac = ds_x.x * ds_y.y - ds_x.y * ds_y.x;
+    let inv_jac = select(0.0, 1.0 / jac, abs(jac) > 1.0e-9);
+    let du = (dh_x * ds_y.y - dh_y * ds_x.y) * inv_jac;
+    let dv = (ds_x.x * dh_y - ds_y.x * dh_x) * inv_jac;
     let sx = (cs.x * du + cs.y * dv) * form.uv.x / pitch;
     let sy = (-cs.y * du + cs.x * dv) * form.uv.y / pitch;
     var gradient = frame.tangent * sx + frame.bitangent * sy;

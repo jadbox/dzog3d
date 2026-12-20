@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "8e3f9beb56242763ff24a1a99636bdf79bd3f39943a5cdfe8e8f63ff747aa141",
+      "sha256": "43c55874327e3fdbb76082d8dc21b7d3bdc807836d1a238f231d13fa237f8032",
       "status": "open",
-      "movement_digest": "f2e0eed1fb3f2aaff68dc0492880cb5c76d8d15b717a3bf5a8e2956f5f7eff9f"
+      "movement_digest": "6759f08143782c934fd86fe6297b92bcaacd229ec2e8c5fefa66c7d23fdbe37f"
     },
     "artifacts": {
       "baseline": {
@@ -2359,19 +2359,19 @@
       },
       "free_roam_q2": {
         "path": "/mnt/storage/opencode/truth_closure/free_roam.json",
-        "sha256": "d22d0a9ad26b5b41e72b7a62afb18a25861b267f1d424eceb3e6096006164ef0"
+        "sha256": "7d56cca0851b9fbc449f96782e0badfbd32909051423789620db94d29566dda9"
       },
       "free_roam_wolf": {
         "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
-        "sha256": "1792cb1778d67ca7f82039b3b079cce04ee2a1e6d0584ddbb1034069cf80cbbb"
+        "sha256": "31957cca79dee062352f42a64e672785e5fd26713ac4a9ec245f95b46b47673f"
       },
       "free_roam_doom2": {
         "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
-        "sha256": "da37360243cdb6a454e547eca76527e81c8c2787d9a8126c70939648500d7210"
+        "sha256": "2404283257f0440e7855eda13c42c5aaaa680e01da4e42f364ed68e24b25ddf3"
       },
       "free_roam_raptor": {
         "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
-        "sha256": "bfc820b658dc9831141b54c951aa8d2e906d03138132d7965a6f082034fc1768"
+        "sha256": "55d226e82f1b24474215271b064cc0165f114fc8a10479272aa9efd1df0ebc24"
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
@@ -2383,7 +2383,7 @@
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "a069464c8e0de7a6a661636f4f27a008619cdcd2b8da92a04055f4e09fdd3502"
+        "sha256": "dcd82fb0d9252685bff35245e6f97079a1a70e985b2e25a99302d04402145458"
       }
     },
     "checks": [

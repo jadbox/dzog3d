@@ -416,9 +416,20 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   (later runs `13.9-17.1 ms` median, `16.9-20.5 ms` p95; post avg
   `6.9 -> 0.5 ms`); canonical gates all pass 9/9 with Q2 `.8242`, Wolf `.9063`,
   Doom II `.9207`, Raptor `.8651` (average `.8791`), packed HSEED4 Q2 9/9 at
-  `.8236`; truth movement `f2e0eed1fb3f` (14 checks, only G3 false). Remaining
-  oracle authority: geometry raster/observed pages/gbuffer and the low-contrast
-  blend fallback.
+  `.8236`; truth movement `f2e0eed1fb3f` (14 checks, only G3 false).
+  *Screen-space micro-height gradient (2026-12-20):* `evaluate_micro_surface`
+  now derives the relief gradient from screen-space derivatives of the height
+  field and pattern coordinate instead of two extra finite-difference
+  `micro_terms` evaluations per pixel, reusing the base `micro_terms` result
+  for h0. Measured GPU render p50 fell `11.6 -> 9.0 ms` (timestamp probe), and
+  inferred 1080p Q2 100-frame runs measured median `11.2-11.4 ms`, p95
+  `14.2-15.6 ms` (one 120-frame run `14.4 / 17.3 ms`, showing residual
+  variance around the `16.7 ms` target); 640x360 frames differ MAE `~0.01`,
+  max `3`. Canonical gates pass 9/9 with Q2 `.8242`, Wolf `.9063`, Doom II
+  `.9207`, Raptor `.8651` (average `.8791`), packed HSEED4 Q2 9/9 at `.8236`;
+  truth movement `6759f0814378` (14 checks, only G3 false). Remaining oracle
+  authority: geometry raster/observed pages/gbuffer and the low-contrast blend
+  fallback.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
@@ -583,7 +594,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   median to **`17.8 ms`** and p95 to **`20.8 ms`** (post avg `6.9 -> 0.5 ms`,
   readback `13.4 -> 13.6 ms`); canonical gates 9/9 at average `.8791`, packed
   HSEED4 Q2 9/9 at `.8236`, truth movement `f2e0eed1fb3f` (only G3 false).
-  X6.7i capture
+  *Screen-space micro-height gradient (2026-12-20):* replacing the two
+  finite-difference relief evaluations with screen-space derivatives of h0/s
+  cut GPU render p50 `11.6 -> 9.0 ms` and inferred 1080p Q2 100-frame median to
+  `11.2-11.4 ms` with p95 `14.2-15.6 ms` (120-frame run `14.4 / 17.3 ms`);
+  canonical gates 9/9 at average `.8791`, packed HSEED4 Q2 9/9 at `.8236`,
+  truth movement `6759f0814378` (only G3 false). X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing

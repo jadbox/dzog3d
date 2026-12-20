@@ -290,7 +290,13 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   measured HUD/viewmodel pixels remain source truth. Canonical gates pass 9/9
   at Q2 `.8242`, Wolf `.9063`, Doom II `.9207`, Raptor `.8651` (average `.8791`)
   and packed HSEED4 Q2 `.8236`, truth movement `f2e0eed1fb3f` (14 checks, only
-  G3 false). After
+  G3 false). Surface micro-relief now derives its height gradient from
+  screen-space derivatives of the height field and pattern coordinate instead
+  of two extra finite-difference `micro_terms` passes, reusing the base terms
+  for h0; GPU render p50 fell `11.6 -> 9.0 ms` and canonical gates pass 9/9
+  with unchanged continuation p-set at 4 decimals (Q2 `.8242`, Wolf `.9063`,
+  Doom II `.9207`, Raptor `.8651`, average `.8791`), packed HSEED4 Q2 `.8236`,
+  truth movement `6759f0814378` (14 checks, only G3 false). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
@@ -301,10 +307,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   active-material scan, parallel observer-face overlay apply post
   `10.4 -> 6.5 ms`, and core p-set contact-AO replacement of the classical
   8-ray stratum; retiring the structural shadow BVH ray under the core path
-  and moving the display projection onto the rendered texture give inferred
-  1080p Q2 60-frame median `17.8 ms`, p95 `20.8 ms`, with post
-  `6.9 -> 0.5 ms`), still near but not consistently under the `16.7 ms` p95
-  target, so HM8 performance/showreel promotion
+  moving the display projection onto the rendered texture and replacing
+  finite-difference surface relief with screen-space height derivatives give
+  inferred 1080p Q2 100-frame median `11.2-11.4 ms`, p95 `14.2-15.6 ms` (a
+  120-frame run measured `14.4 / 17.3 ms`; post `6.9 -> 0.5 ms`), at the
+  `16.7 ms` p95 target with residual run-to-run variance, so HM8
+  performance/showreel promotion is close but remains open
   stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.
