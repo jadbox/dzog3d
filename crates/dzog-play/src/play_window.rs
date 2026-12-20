@@ -2017,11 +2017,13 @@ impl WindowState {
         let mut screen_layers = Vec::new();
         if self.resolved_config.config.legacy.no_overlay != Some(true) {
             let image = crate::overlay::rasterize(&lines);
-            if let Some(mut layer) = presentation.overlay_screen_layer_rgba(
+            if let Some(mut layer) = presentation.screen_layer(
                 &self.runtime_layers,
-                image,
-                crate::overlay::WIDTH,
-                crate::overlay::HEIGHT,
+                crate::presentation::ScreenLayerSource::Rgba {
+                    rgba: image,
+                    width: crate::overlay::WIDTH,
+                    height: crate::overlay::HEIGHT,
+                },
                 self.config.width,
                 self.config.height,
             )? {
@@ -2031,8 +2033,7 @@ impl WindowState {
                 screen_layers.push(layer);
             }
         }
-        let process_records = crate::presentation::process_metadata_records(
-            &self.processes,
+        let process_records = presentation.metadata_records(
             &dynamic_capsule_entries,
             self.scene.spheres.len(),
             self.scene.panels.len(),
@@ -2872,7 +2873,7 @@ impl WindowState {
     /// body-plan layers onto the one process normal form, shared with headless.
     fn ingest_runtime_processes(&mut self) {
         let overlay = self.overlay_layer();
-        match crate::presentation::ingest_runtime_layers(
+        match crate::presentation::RuntimeLayerIds::ingest(
             &mut self.processes,
             crate::presentation::RuntimeLayerInputs {
                 style: self.style.as_ref(),
@@ -3109,7 +3110,7 @@ mod tests {
         }];
         let mut h = headless.processes.clone();
         let mut w = window.processes.clone();
-        let ids_h = crate::presentation::ingest_runtime_layers(
+        let ids_h = crate::presentation::RuntimeLayerIds::ingest(
             &mut h,
             crate::presentation::RuntimeLayerInputs {
                 style: Some(&style),
@@ -3121,7 +3122,7 @@ mod tests {
             },
         )
         .unwrap();
-        let ids_w = crate::presentation::ingest_runtime_layers(
+        let ids_w = crate::presentation::RuntimeLayerIds::ingest(
             &mut w,
             crate::presentation::RuntimeLayerInputs {
                 style: Some(&style),

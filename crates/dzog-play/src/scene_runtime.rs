@@ -2784,7 +2784,7 @@ pub(crate) mod tests {
         }];
         let mut timeline_h = headless.processes.clone();
         let mut timeline_w = window.processes.clone();
-        let ids_h = crate::presentation::ingest_runtime_layers(
+        let ids_h = crate::presentation::RuntimeLayerIds::ingest(
             &mut timeline_h,
             crate::presentation::RuntimeLayerInputs {
                 style: Some(&style),
@@ -2796,7 +2796,7 @@ pub(crate) mod tests {
             },
         )
         .unwrap();
-        let ids_w = crate::presentation::ingest_runtime_layers(
+        let ids_w = crate::presentation::RuntimeLayerIds::ingest(
             &mut timeline_w,
             crate::presentation::RuntimeLayerInputs {
                 style: Some(&style),

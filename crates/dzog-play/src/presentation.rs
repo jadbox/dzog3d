@@ -112,10 +112,12 @@ fn overlay_record(
 /// Ingest every runtime layer through the one process normal form. World
 /// geometry (interactables, observed-crop supports) and observer/free layers
 /// share the same record; identity stays provenance/attachment data.
-pub fn ingest_runtime_layers(
-    timeline: &mut ProcessTimeline,
-    inputs: RuntimeLayerInputs<'_>,
-) -> Result<RuntimeLayerIds, String> {
+impl RuntimeLayerIds {
+    /// Ingest every runtime layer through the one process normal form.
+    pub fn ingest(
+        timeline: &mut ProcessTimeline,
+        inputs: RuntimeLayerInputs<'_>,
+    ) -> Result<Self, String> {
     let mut next_id = timeline.next_id();
     let hud = inputs
         .style
@@ -203,6 +205,7 @@ pub fn ingest_runtime_layers(
         ids.overlay = Some(id);
     }
     Ok(ids)
+    }
 }
 
 /// Refresh dynamic support transforms in-place from the current session state.
@@ -370,6 +373,13 @@ impl ComposedLayer {
 pub struct PresentationFrame {
     pub clock: ProcessClock,
     pub layers: Vec<ComposedLayer>,
+}
+
+/// One screen-layer source in the active-set presentation normal form.
+pub enum ScreenLayerSource<'a> {
+    Overlay(&'a PlayOverlay),
+    Rgba { rgba: Vec<u8>, width: u32, height: u32 },
+    Hud(&'a crate::overlay::HudStatus),
 }
 
 impl PresentationFrame {
@@ -726,101 +736,98 @@ impl PresentationFrame {
         Ok(screen)
     }
 
-    /// Observer overlay layer from the composed overlay process: rect/alpha
-    /// come from the support transform, provenance/form from the record.
-    pub fn overlay_screen_layer(
+    /// Observer/UI screen layer from one active-set source: overlay raster,
+    /// already-rasterized RGBA, or HUD status. Rect/alpha/provenance come from
+    /// the composed support transform; form is isolated reflectance.
+    pub fn screen_layer(
         &self,
         ids: &RuntimeLayerIds,
-        overlay: &PlayOverlay,
-        width: u32,
-        height: u32,
-    ) -> Result<Option<ScreenLayer>, String> {
-        let Some((rect, alpha)) = self.overlay_rect(ids, width, height) else {
-            return Ok(None);
-        };
-        let Some(id) = ids.overlay else {
-            return Ok(None);
-        };
-        let Some(layer) = self.layer(id) else {
-            return Ok(None);
-        };
-        if overlay.width == 0 || overlay.height == 0 || overlay.rgba.is_empty() {
-            return Ok(None);
-        }
-        if rect[2] <= rect[0] || rect[3] <= rect[1] {
-            return Ok(None);
-        }
-        Self::screen_layer_from_composed(
-            layer,
-            rect,
-            overlay.width as u32,
-            overlay.height as u32,
-            overlay.rgba.clone(),
-            alpha,
-        )
-        .map(Some)
-    }
-
-    /// Same observer overlay layer from an already-rasterized RGBA texture
-    /// (window text overlay) at the composed rect/alpha/provenance.
-    pub fn overlay_screen_layer_rgba(
-        &self,
-        ids: &RuntimeLayerIds,
-        rgba: Vec<u8>,
-        width: u32,
-        height: u32,
+        source: ScreenLayerSource<'_>,
         output_width: u32,
         output_height: u32,
     ) -> Result<Option<ScreenLayer>, String> {
-        let Some((rect, alpha)) = self.overlay_rect(ids, output_width, output_height) else {
-            return Ok(None);
-        };
-        let Some(id) = ids.overlay else {
-            return Ok(None);
-        };
-        let Some(layer) = self.layer(id) else {
-            return Ok(None);
-        };
-        if width == 0 || height == 0 || rgba.is_empty() || rect[2] <= rect[0] || rect[3] <= rect[1]
-        {
-            return Ok(None);
+        match source {
+            ScreenLayerSource::Overlay(overlay) => {
+                let Some((rect, alpha)) =
+                    self.overlay_rect(ids, output_width, output_height)
+                else {
+                    return Ok(None);
+                };
+                let Some(id) = ids.overlay else {
+                    return Ok(None);
+                };
+                let Some(layer) = self.layer(id) else {
+                    return Ok(None);
+                };
+                if overlay.width == 0
+                    || overlay.height == 0
+                    || overlay.rgba.is_empty()
+                    || rect[2] <= rect[0]
+                    || rect[3] <= rect[1]
+                {
+                    return Ok(None);
+                }
+                Self::screen_layer_from_composed(
+                    layer,
+                    rect,
+                    overlay.width as u32,
+                    overlay.height as u32,
+                    overlay.rgba.clone(),
+                    alpha,
+                )
+                .map(Some)
+            }
+            ScreenLayerSource::Rgba { rgba, width, height } => {
+                let Some((rect, alpha)) =
+                    self.overlay_rect(ids, output_width, output_height)
+                else {
+                    return Ok(None);
+                };
+                let Some(id) = ids.overlay else {
+                    return Ok(None);
+                };
+                let Some(layer) = self.layer(id) else {
+                    return Ok(None);
+                };
+                if width == 0
+                    || height == 0
+                    || rgba.is_empty()
+                    || rect[2] <= rect[0]
+                    || rect[3] <= rect[1]
+                {
+                    return Ok(None);
+                }
+                Self::screen_layer_from_composed(layer, rect, width, height, rgba, alpha)
+                    .map(Some)
+            }
+            ScreenLayerSource::Hud(status) => {
+                let alpha = self.viewport_opacity(ids);
+                if alpha <= 0.0 {
+                    return Ok(None);
+                }
+                let Some(layer) = self.layer(ids.viewport) else {
+                    return Ok(None);
+                };
+                let Some((rect, layer_alpha)) =
+                    self.layer_rect(ids.viewport, output_width, output_height)
+                else {
+                    return Ok(None);
+                };
+                if rect[2] <= rect[0] || rect[3] <= rect[1] {
+                    return Ok(None);
+                }
+                let rgba = crate::overlay::rasterize_status(status);
+                Self::screen_layer_from_composed(
+                    layer,
+                    rect,
+                    crate::overlay::WIDTH,
+                    crate::overlay::HEIGHT,
+                    rgba,
+                    layer_alpha * alpha,
+                )
+                .map(Some)
+            }
         }
-        Self::screen_layer_from_composed(layer, rect, width, height, rgba, alpha).map(Some)
-    }
-
-    /// Observer HUD layer from the composed viewport process rect/alpha/
-    /// provenance and the rasterized status texture in an isolated form.
-    pub fn hud_screen_layer(
-        &self,
-        ids: &RuntimeLayerIds,
-        status: &crate::overlay::HudStatus,
-        output_width: u32,
-        output_height: u32,
-    ) -> Result<Option<ScreenLayer>, String> {
-        let alpha = self.viewport_opacity(ids);
-        if alpha <= 0.0 {
-            return Ok(None);
-        }
-        let Some(layer) = self.layer(ids.viewport) else {
-            return Ok(None);
-        };
-        let Some((rect, layer_alpha)) = self.layer_rect(ids.viewport, output_width, output_height)
-        else {
-            return Ok(None);
-        };
-        if rect[2] <= rect[0] || rect[3] <= rect[1] {
-            return Ok(None);
-        }
-        let rgba = crate::overlay::rasterize_status(status);
-        Self::screen_layer_from_composed(
-            layer,
-            rect,
-            crate::overlay::WIDTH,
-            crate::overlay::HEIGHT,
-            rgba,
-            layer_alpha * alpha,
-        )
-        .map(Some)
     }
 }
 
@@ -875,27 +882,40 @@ pub fn compose_capsules(
         .collect()
 }
 
-/// Build the dynamic process metadata table records for the dynamic capsule
-/// array (composed with process bindings), followed by the scene's sphere and
-/// panel arrays. Observer/UI rows preserve observer provenance/attachment and
-/// never claim observed pages; unbound world rows carry inferred continuation.
-pub fn process_metadata_records(
-    timeline: &ProcessTimeline,
-    capsules: &[ComposedCapsule],
-    sphere_count: usize,
-    panel_count: usize,
-) -> Result<Vec<ProcessPresentationRecord>, String> {
+impl PresentationFrame {
+    /// Build the dynamic process metadata records for composed capsules,
+    /// spheres and panels from this frame's active layers. Observer/UI rows
+    /// preserve observer provenance; unbound world rows stay inferred.
+    pub fn metadata_records(
+        &self,
+        capsules: &[ComposedCapsule],
+        sphere_count: usize,
+        panel_count: usize,
+    ) -> Result<Vec<ProcessPresentationRecord>, String> {
     let mut records = Vec::with_capacity(capsules.len() + sphere_count + panel_count);
     for (index, entry) in capsules.iter().enumerate() {
         let index = index as u32;
-        let process = entry
-            .process_id
-            .and_then(|id| timeline.set.processes.iter().find(|process| process.id == id));
-        if let Some(process) = process {
-            records.push(ProcessPresentationRecord::from_process(
-                process,
+        let layer = entry.process_id.and_then(|id| self.layer(id));
+        if let Some(layer) = layer {
+            let form = match layer.surface_form {
+                Some(form) => form,
+                None => presentation_form_placeholder(
+                    layer.provenance,
+                    layer.form,
+                    layer.emission,
+                )
+                .map_err(|error| format!("process form placeholder: {error}"))?,
+            };
+            records.push(ProcessPresentationRecord::new(
+                layer.id,
                 ProcessPrimitiveKind::Capsule,
                 index,
+                layer.material,
+                layer.alpha,
+                layer.composition,
+                layer.provenance,
+                layer.observer_attached,
+                form,
             )?);
         } else {
             let provenance = ProvenanceRecord::inferred_closure(0);
@@ -950,6 +970,9 @@ pub fn process_metadata_records(
         )?);
     }
     Ok(records)
+}
+
+
 }
 
 /// World-only capsule composition used by world geometry consumers.
@@ -1081,7 +1104,7 @@ mod tests {
         let items = vec![interactable()];
         let mut overlay = overlay();
         overlay.rgba = vec![128; 4];
-        let ids = ingest_runtime_layers(
+        let ids = RuntimeLayerIds::ingest(
             &mut tl,
             RuntimeLayerInputs {
                 style: Some(&style),
@@ -1386,7 +1409,7 @@ mod tests {
         let frame = PresentationFrame::compose(&tl);
         let overlay = overlay();
         let layer = frame
-            .overlay_screen_layer(&ids, &overlay, 640, 360)
+            .screen_layer(&ids, ScreenLayerSource::Overlay(&overlay), 640, 360)
             .unwrap()
             .expect("overlay screen layer");
         let (rect, alpha) = frame.overlay_rect(&ids, 640, 360).unwrap();
@@ -1414,7 +1437,7 @@ mod tests {
             style: HudStyle::default(),
         };
         let hud = frame
-            .hud_screen_layer(&ids, &status, 640, 360)
+            .screen_layer(&ids, ScreenLayerSource::Hud(&status), 640, 360)
             .unwrap()
             .expect("hud screen layer");
         assert_eq!(hud.process_id, ids.viewport);
@@ -1427,7 +1450,7 @@ mod tests {
         hud.validate().unwrap();
 
         let window_layer = frame
-            .overlay_screen_layer_rgba(&ids, vec![10, 20, 30, 255], 1, 1, 640, 360)
+            .screen_layer(&ids, ScreenLayerSource::Rgba { rgba: vec![10, 20, 30, 255], width: 1, height: 1 }, 640, 360)
             .unwrap()
             .expect("window overlay layer");
         assert_eq!(window_layer.rect, rect);
@@ -1561,7 +1584,7 @@ mod tests {
         assert_eq!(entries[0].process_id, Some(held_id));
         assert_eq!(entries[1].process_id, Some(actor_id));
         assert_eq!(entries[2].process_id, None);
-        let records = process_metadata_records(&tl, &entries, 1, 2).unwrap();
+        let records = PresentationFrame::compose(&tl).metadata_records(&entries, 1, 2).unwrap();
         let rows = rheo_dzog_render::presentation_transport::process_metadata_rows(&records).unwrap();
         let held_row = &rows[0];
         assert!(held_row.present());

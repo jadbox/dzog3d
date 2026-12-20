@@ -12092,7 +12092,7 @@ fn record(
     }
     // Runtime actor/HUD/viewmodel/interactable/billboard/overlay/body-plan
     // layers collapse onto the one process normal form, shared with the window.
-    let runtime_layers = crate::presentation::ingest_runtime_layers(
+    let runtime_layers = crate::presentation::RuntimeLayerIds::ingest(
         &mut process_timeline,
         crate::presentation::RuntimeLayerInputs {
             style: Some(&style),
@@ -13508,9 +13508,9 @@ fn record(
     let mut screen_layers = Vec::new();
     if config.config.legacy.no_overlay != Some(true) {
         if let Some(overlay) = overlay.as_ref()
-            && let Some(layer) = presentation.overlay_screen_layer(
+            && let Some(layer) = presentation.screen_layer(
                 &runtime_layers,
-                overlay,
+                crate::presentation::ScreenLayerSource::Overlay(overlay),
                 options.width,
                 options.height,
             )?
@@ -13518,9 +13518,9 @@ fn record(
             screen_layers.push(layer);
         }
         if observed.is_none() && density_carrier.is_none() && !renderer.density_active() {
-            if let Some(layer) = presentation.hud_screen_layer(
+            if let Some(layer) = presentation.screen_layer(
                 &runtime_layers,
-                &status,
+                crate::presentation::ScreenLayerSource::Hud(&status),
                 options.width,
                 options.height,
             )? {
@@ -13530,8 +13530,7 @@ fn record(
     }
     // Dynamic capsule/sphere/panel process metadata rows indexed to the
     // renderer's dynamic arrays; observer rows keep their provenance explicit.
-    let process_records = crate::presentation::process_metadata_records(
-        &process_timeline,
+    let process_records = presentation.metadata_records(
         &dynamic_capsule_entries,
         scene.spheres.len(),
         scene.panels.len(),
