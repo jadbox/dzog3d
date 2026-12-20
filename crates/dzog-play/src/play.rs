@@ -10192,6 +10192,7 @@ fn support_carrier_from_brick(
         .count();
     let summary = serde_json::json!({
         "active": true,
+        "requested": true,
         "forms": forms.len(),
         "observed_forms": observed_forms,
         "inferred_forms": forms.len().saturating_sub(observed_forms),
@@ -10200,6 +10201,58 @@ fn support_carrier_from_brick(
         "inferred_triangles": triangles.len().saturating_sub(observed_triangles),
     });
     (triangles, summary)
+}
+
+fn support_carrier_capture_allowed(options: &WindowOptions) -> bool {
+    !matches!(
+        options.capture_subspace.map(|subspace| subspace.kind),
+        Some(rheo_dzog::capture::ProjectionSubspaceKind::Planar)
+            | Some(rheo_dzog::capture::ProjectionSubspaceKind::Refused)
+    )
+}
+
+fn capture_subspace_label(options: &WindowOptions) -> &'static str {
+    match options.capture_subspace.map(|subspace| subspace.kind) {
+        Some(rheo_dzog::capture::ProjectionSubspaceKind::Planar) => "planar",
+        Some(rheo_dzog::capture::ProjectionSubspaceKind::OrthogonalExtrusion) => {
+            "orthogonal_extrusion"
+        }
+        Some(rheo_dzog::capture::ProjectionSubspaceKind::Full3D) => "full_3d",
+        Some(rheo_dzog::capture::ProjectionSubspaceKind::Refused) => "refused",
+        None => "unspecified",
+    }
+}
+
+#[cfg(test)]
+mod support_carrier_tests {
+    use super::{capture_subspace_label, support_carrier_capture_allowed};
+    use rheo_dzog::capture::{ProjectionSubspace, ProjectionSubspaceKind};
+    use rheo_dzog::unfoldment::UnfoldOptions;
+
+    #[test]
+    fn support_carrier_capture_gate_refuses_planar_and_refused() {
+        let mut options = UnfoldOptions::default();
+        assert!(support_carrier_capture_allowed(&options));
+        assert_eq!(capture_subspace_label(&options), "unspecified");
+        for (kind, allowed, label) in [
+            (ProjectionSubspaceKind::Planar, false, "planar"),
+            (ProjectionSubspaceKind::Refused, false, "refused"),
+            (ProjectionSubspaceKind::Full3D, true, "full_3d"),
+            (ProjectionSubspaceKind::OrthogonalExtrusion, true, "orthogonal_extrusion"),
+        ] {
+            options.capture_subspace = Some(ProjectionSubspace {
+                kind,
+                confidence: 1.0,
+                plane_normal: [0.0, 0.0, 1.0],
+                extrusion_axis: [0.0, 0.0, 1.0],
+                plane_rank: 2,
+                geometry_rank: 3,
+                motion_rank: 1,
+            });
+            assert_eq!(support_carrier_capture_allowed(&options), allowed);
+            assert_eq!(capture_subspace_label(&options), label);
+        }
+    }
 }
 
 struct StreamState {
@@ -11887,7 +11940,11 @@ fn record(
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
         profile("planar_architecture_triangles", phase);
-        let arch = if config.config.carrier.support_splat_carrier == Some(true) {
+        let support_carrier_requested =
+            config.config.carrier.support_splat_carrier == Some(true);
+        let support_carrier_allowed =
+            support_carrier_requested && support_carrier_capture_allowed(&win_options);
+        let arch = if support_carrier_allowed {
             let brick = rheo_dzog::unfoldment::unfold_brick(
                 &seed,
                 rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
@@ -11901,6 +11958,18 @@ fn record(
             support_carrier_summary = Some(summary);
             triangles
         } else {
+            if support_carrier_requested {
+                let capture = capture_subspace_label(&win_options);
+                eprintln!("support carrier refused: {capture} capture keeps architecture");
+                support_carrier_summary = Some(serde_json::json!({
+                    "active": false,
+                    "requested": true,
+                    "reason": "capture_subspace_keeps_architecture",
+                    "capture_subspace": capture,
+                    "forms": 0,
+                    "triangles": 0,
+                }));
+            }
             let mut arch = cull_remote_observed_decals(arch, &seed);
             ground_inferred_materials_in_observed_start(&mut arch, &seed);
             arch
@@ -14077,7 +14146,9 @@ fn record(
                                 &stream.seed,
                                 opts,
                             );
-                        let arch = if config.config.carrier.support_splat_carrier == Some(true) {
+                        let arch = if config.config.carrier.support_splat_carrier == Some(true)
+                            && support_carrier_capture_allowed(&opts)
+                        {
                             let (triangles, summary) =
                                 support_carrier_from_brick(&stream.seed, &brick.forms);
                             support_carrier_summary = Some(summary);

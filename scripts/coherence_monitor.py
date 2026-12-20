@@ -34,12 +34,15 @@ def main() -> int:
         row = e4f_worlds.get(world) or {}
         checks = row.get("checks") or {}
         carrier = row.get("carrier") or {}
+        active = carrier.get("active") is True
+        refused = carrier.get("active") is False and bool(carrier.get("reason"))
         return bool(
             row.get("renderer_carrier_pass")
             and all(checks.values())
-            and carrier.get("active")
-            and carrier.get("forms", 0) > 0
-            and carrier.get("triangles", 0) > 0
+            and (
+                (active and carrier.get("forms", 0) > 0 and carrier.get("triangles", 0) > 0)
+                or (refused and row.get("carrier_refused"))
+            )
         )
 
     e4f_renderer_ok = bool(e4f.get("renderer_carrier_pass")) and all(

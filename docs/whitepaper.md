@@ -688,9 +688,18 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   observed-start planar frame unchanged; free-roam 8/9 (`free_actions` light
   delta `0.0` vs default `1.1717`), L2/L3 pass (`.9621`; `.8827/.9372/.6833`)
   but novel continuation fails. Report `9dc8b6f63f8e`; monitor
-  `a1e70b3bebe1` fails Q2 MAE + E4f parity; core 112/112, bridge 6/6,
-  dzog-play lib 194/194. Next E4g fixes planar carrier light/shadow response
-  and support-field L2/L3 visual structure; production stays off. Visual
+  `a1e70b3bebe1` fails Q2 MAE + E4f parity. **Phase E4g** gates the support
+  carrier by measured capture subspace: 3D captures (Q2 Full3D) consume
+  support-form triangles; planar/refused captures (Pac-Man Planar) keep the
+  measured architecture carrier, wired through headless/runtime/window and a
+  synthetic gate test. Orientation-role inferred-material grounding was
+  measured and rejected (Q2 L2 `.6306`→`.6211`, landmark `.8111`→`.6928`)
+  and removed. Final probe: Q2 1143 forms/2286 triangles, free-roam **9/9**,
+  L2 `.6306`/L3 `.2703/.3016/.1617` fail; Pac-Man refusal keeps architecture,
+  free-roam **9/9**, L2/L3 `.9621` / `.8827/.9372/.6833` pass but novel
+  continuation fails. Report `0d518eeab73f`; monitor `9b7ae38c4e9b` fails only
+  Q2 MAE; core 112/112, bridge 6/6, dzog-play lib 195/195. Production stays
+  off; next E4h enriches support-form geometry/appearance for Q2 L2/L3. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
@@ -698,8 +707,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `out/1407_support_splat_geometry_sweep_2s.mp4`,
   `out/1408_support_splat_geometry_sweep_clear_2s.mp4`,
   `out/1409_support_splat_probe_corrected_4s.mp4`,
-  `out/1410_support_splat_consensus_probe_4s.mp4`, and
-  `out/1411_support_splat_dedup_probe_4s.mp4`.
+  `out/1410_support_splat_consensus_probe_4s.mp4`,
+  `out/1411_support_splat_dedup_probe_4s.mp4`,
+  `out/1412_support_splat_player_integration_contact.png`, and
+  `out/1412_support_splat_player_integration_review_4s.mp4`.
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support

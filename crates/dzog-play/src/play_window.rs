@@ -1715,6 +1715,8 @@ impl WindowState {
                                     .carrier
                                     .support_splat_carrier
                                     == Some(true)
+                                    && !self.carrier.planar_sheet
+                                    && !self.carrier.flat_depth
                                 {
                                     rheo_dzog::unfoldment::support_form_triangles(
                                         &seed,

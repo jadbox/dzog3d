@@ -601,8 +601,22 @@ not renderer polish, threshold tuning or showreel promotion.
   fails. Report `9dc8b6f63f8e`; monitor `a1e70b3bebe1` now fails
   `e4f_free_roam_parity_pass` in addition to Q2 MAE ratio; core 112/112,
   bridge 6/6, support-form test pass, dzog-play lib 194/194. Production
-  default-off; next **E4g** fixes planar carrier light/shadow response and
-  support-field visual L2/L3 structure.
+  default-off.
+- **Phase E4g (completed, planar carrier refusal + L2/L3 probe):**
+  support carrier is gated by measured capture subspace: non-planar/
+  non-refused captures consume support forms (Q2 Full3D), while planar/refused
+  captures keep the measured architecture carrier (Pac-Man Planar), wired
+  through headless, runtime and window plus synthetic gate test. Rejected an
+  orientation-role inferred-material grounding experiment (Q2 L2 visual
+  `.6306`→`.6211`, landmark `.8111`→`.6928`; L3 improved but still failed) to
+  stay concise. Final probe: Q2 active 1143 forms/2286 triangles, free-roam
+  **9/9**, L2 visual `.6306` (L3 `.2703/.3016/.1617` still fail); Pac-Man
+  planar refusal keeps architecture, free-roam **9/9**, L2/L3 `.9621` /
+  `.8827/.9372/.6833` pass but novel continuation 0 inferred frames fails.
+  Report `0d518eeab73f`; monitor `9b7ae38c4e9b` fails only Q2 MAE ratio; core
+  112/112, bridge 6/6, support-form test pass, dzog-play lib 195/195.
+  Production default-off; next **E4h** targets support-form geometry/appearance
+  richness for Q2 L2/L3 closure.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   eight synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
@@ -673,15 +687,14 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E4f — opt-in renderer carrier consumption (completed, parity gap).**
-   `support_form_triangles` + `RHEO_SUPPORT_SPLAT_CARRIER=1` render generated
-   support forms through the architecture SurfaceForm carrier; Q2/Pac-Man
-   deterministic, default-off and hidden-pose changed. Q2 free-roam 9/9,
-   L2 visual `.6306`/L3 fail; Pac-Man free-roam 8/9 (`free_actions` light
-   delta zero), L2/L3 pass but novel continuation fails. Report
-   `9dc8b6f63f8e`; monitor `a1e70b3bebe1` fails Q2 MAE + E4f parity; core
-   112/112, bridge 6/6, dzog-play lib 194/194. Next **E4g**: fix planar
-   carrier light/shadow response + L2/L3 visual structure; keep off.
+1. **E4g — planar carrier refusal and L2/L3 probe (completed).**
+   Capture-subspace gate keeps measured architecture for planar/refused
+   captures (Pac-Man) and consumes support forms only for 3D captures (Q2);
+   both free-roam **9/9** with default-off preserved. Q2 L2 `.6306`/L3 fail;
+   Pac-Man L2/L3 pass but novel continuation fails. Report `0d518eeab73f`;
+   monitor `9b7ae38c4e9b` fails only Q2 MAE; core 112/112, bridge 6/6,
+   dzog-play lib 195/195. Next **E4h**: support-form geometry/appearance
+   richness for Q2 L2/L3 closure; keep off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

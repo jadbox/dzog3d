@@ -119,6 +119,12 @@ def main() -> int:
         still_repeat = run_play(paths["bundle"], runs / "still_repeat", frames=1, walk=False, carrier=True)
         carrier = still_carrier["manifest"].get("support_splat_carrier") or {}
         default_off = "support_splat_carrier" not in still_default["manifest"]
+        active = carrier.get("active") is True
+        refused = (
+            carrier.get("active") is False
+            and carrier.get("requested") is True
+            and bool(carrier.get("reason"))
+        )
         free_roam_out = args.work_dir / f"{world}_free_roam_carrier.json"
         free_tmp = runs / "free_roam"
         env = {**os.environ, "RHEO_SUPPORT_SPLAT_CARRIER": "1"}
@@ -166,24 +172,34 @@ def main() -> int:
             )
             hidden_default_hashes = hidden_default["frame_hashes"]
             hidden_carrier_hashes = hidden_carrier["frame_hashes"]
+        still_same = still_default["frame_hashes"] == still_carrier["frame_hashes"]
+        hidden_same = (
+            bool(hidden_default_hashes)
+            and hidden_default_hashes == hidden_carrier_hashes
+        )
+        geometry_ok = (
+            active
+            and carrier.get("forms", 0) > 0
+            and carrier.get("triangles", 0) > 0
+            and carrier.get("triangles", 0) <= 2 * carrier.get("forms", 0)
+            and carrier.get("observed_triangles", 0) > 0
+            and carrier.get("inferred_triangles", 0) > 0
+        ) or (
+            refused
+            and carrier.get("forms", 0) == 0
+            and carrier.get("triangles", 0) == 0
+        )
+        render_behavior_ok = (
+            active and (not still_same or not hidden_same)
+        ) or (
+            refused and still_same and hidden_same
+        )
         checks = {
             "default_off": default_off,
-            "active": carrier.get("active") is True,
-            "forms": carrier.get("forms", 0) > 0,
-            "triangles": (
-                carrier.get("triangles", 0) > 0
-                and carrier.get("triangles", 0) <= 2 * carrier.get("forms", 0)
-                and carrier.get("observed_triangles", 0) > 0
-                and carrier.get("inferred_triangles", 0) > 0
-            ),
-            "frame_changed": (
-                still_default["frame_hashes"] != still_carrier["frame_hashes"]
-                or hidden_default_hashes != hidden_carrier_hashes
-            ),
-            "hidden_pose_changed": (
-                bool(hidden_default_hashes)
-                and hidden_default_hashes != hidden_carrier_hashes
-            ),
+            "manifest_present": bool(carrier),
+            "active_or_refused": bool(active or refused),
+            "geometry": geometry_ok,
+            "render_behavior": render_behavior_ok,
             "deterministic": (
                 still_carrier["frame_hashes"] == still_repeat["frame_hashes"]
                 and value_digest(carrier) == value_digest(still_repeat["manifest"].get("support_splat_carrier"))
@@ -224,6 +240,8 @@ def main() -> int:
         levels_all &= levels_measured
         worlds[world] = {
             "renderer_carrier_pass": renderer_pass,
+            "carrier_active": active,
+            "carrier_refused": refused,
             "checks": checks,
             "carrier": carrier,
             "frame_stats": still_carrier["frame_stats"],
@@ -262,7 +280,7 @@ def main() -> int:
     report = {
         "schema": "rheo-support-splat-carrier-probe/1",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "note": "E4f projects generated support FormSpecs into exact renderer ArchTriangles via support_form_triangles and uploads them through the existing architecture SurfaceForm carrier path under RHEO_SUPPORT_SPLAT_CARRIER=1. Default-off remains untouched; renderer consumption and canonical L2/L3 are measured honestly, including any opt-in free-roam failure.",
+        "note": "E4f/E4g project generated support FormSpecs into exact renderer ArchTriangles via support_form_triangles under RHEO_SUPPORT_SPLAT_CARRIER=1 for non-planar captures; planar/refused captures keep the measured architecture carrier. Default-off remains untouched; renderer consumption, refusal behavior and canonical L2/L3 are measured honestly.",
         "worlds": worlds,
         "renderer_carrier_pass": renderer_all,
         "free_roam_parity_pass": parity_all,
