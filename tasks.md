@@ -755,21 +755,31 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `372d80046f15`; G3 and multi-level continuation remain false.
   *Local pre-space closure foundation (2026-12-20):* new core module
   `crates/rheo-holomovement/src/closure.rs`: scale-invariant recursive finite
-  differences select the lowest uniform order, Newton backward-difference
-  forecast evaluates integer and continuous chart offsets, leave-one-out
-  uncertainty is bounded, and inferred region/measure/contact values extend a
-  locally connected contact line while observed provenance stays untouched;
-  non-local contact, non-uniform order or excess uncertainty refuses instead
-  of a kit. Tests prove exact linear/quadratic forecasts, complex gauge/phase
-  equivariance, dual p-set transform equivariance, provenance/horizon/refusal
-  and persistence-control separation; core suite **88/88 tests pass**. R1
+  differences select the lowest uniform order or a periodic harmonic motif
+  (`AxisClosure`), Newton/Fourier synthesis evaluates integer and continuous
+  chart offsets, leave-one-out uncertainty is bounded, and inferred
+  region/measure/contact values extend a locally connected contact line while
+  observed provenance stays untouched; non-local contact, non-uniform order
+  or excess uncertainty refuses instead of a kit. **2D/3D chart lift:** added
+  fit-only `ObservedChartPatch` (rank 1–3 rectangular observed grid with strict
+  local-contact validation), `ChartFieldClosure` (per-line palette/spectrum/
+  motif p-set modes), and `extend_observed_chart` (generates inferred p-sets,
+  continuous appearance field synthesis, region measure, sweep/transverse
+  contact weights and boundary links). Refuses non-local/diagonal contact,
+  missing samples, non-observed fit data, non-uniform order, excess
+  uncertainty, degenerate (zero-crossing) contact and non-positive measure.
+  Tests prove exact 2D/3D periodic-motif and quadratic/linear continuation,
+  continuous harmonic/polynomial synthesis, complex gauge/phase and field-dual
+  transform equivariance, provenance, horizon/refusal cases and
+  persistence-control separation; core suite **93/93 tests pass**. R1
   assessment: the spike's `positive_gap 1.17e-15` is exact cubic symmetry
   degeneracy, not a doubler zero mode (lowest |eigen| `.4005` is the mass
   gap); Clifford-Dirac can later supply one propagator/connection/holonomy,
-  but it is not the missing appearance/geometry generator. Next math: lift
-  order closure to 2D/3D local charts and generative appearance field modes
-  (palette/spectrum/motif/plane patch) fitted only from local observed-span
-  views.
+  but it is not the missing appearance/geometry generator. Next: wire the
+  observed-span fit/holdout extraction into `ObservedChartPatch` and seed
+  generation, then drive renderer chart geometry/appearance from
+  `ChartClosureExtension`; no production visual claim until multi-level
+  coherence passes.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

@@ -383,15 +383,20 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   but fail L2/L3; all six multi-level reports fail. The clips are demoted to
   observed-chart probes. **Local pre-space closure foundation:** new core
   module `crates/rheo-holomovement/src/closure.rs` implements order-conditioned
-  contact-line closure — scale-invariant recursive finite differences choose
-  the lowest uniform order, Newton backward-difference prediction evaluates
-  discrete/continuous chart offsets, leave-one-out uncertainty is bounded, and
-  inferred region/measure/contact values extend a local contact line while
-  observed provenance is untouched; non-local contact, non-uniform order or
-  excess uncertainty refuses rather than invoking a closure kit. Tests cover
-  exact linear/quadratic forecasts, complex gauge/phase equivariance, dual
-  p-set equivariance, provenance, horizon refusal and persistence controls
-  (core suite 88/88). R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
+  contact-line and 2D/3D local chart closure — scale-invariant recursive finite
+  differences choose the lowest uniform order or a repeated harmonic motif
+  (`AxisClosure`), Newton backward-difference/Fourier synthesis evaluates
+  integer and continuous chart offsets, leave-one-out residual bounds
+  uncertainty, and `ObservedChartPatch`/`ChartFieldClosure`/`extend_observed_chart`
+  generate appearance p-sets (palette/spectrum/motif channels), region
+  measure, contact weights and boundary links into `Inferred` chart slices
+  while observed provenance is untouched. Non-local contacts, missing chart
+  samples, non-observed fit data, non-uniform order, excess uncertainty,
+  degenerate contacts and non-positive measure refuse rather than invoking a
+  closure kit. Tests cover exact 2D/3D periodic-motif and quadratic/linear
+  continuation, continuous harmonic/polynomial field synthesis, complex
+  gauge/phase and field-dual transform equivariance, provenance, all refusal
+  cases and persistence controls (core suite 93/93). R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local
   appearance/geometry closure law. Truth closure includes six coherence

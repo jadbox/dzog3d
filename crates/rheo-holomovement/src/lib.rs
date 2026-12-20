@@ -45,7 +45,11 @@ pub use beable::{BeableExcitation, SharedBeableState};
 pub use channel::{ChannelDilation, ChannelKind, ChannelRecord};
 pub use clifford::{PgaDensityElement, pga_primitive_idempotent};
 pub use clock::HolomovementClock;
-pub use closure::{ClosureConfig, ClosureExtension, ClosureRefusal, GeneratedRegion, SeriesClosure, extend_contact_line};
+pub use closure::{
+    AxisClosure, AxisModeKind, ChartClosureExtension, ChartFieldClosure, ChartFieldLine, ChartLine,
+    ChartRegionPosition, ClosureConfig, ClosureExtension, ClosureRefusal, GeneratedChartRegion,
+    GeneratedRegion, ObservedChartPatch, SeriesClosure, extend_contact_line, extend_observed_chart,
+};
 pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
 pub use inverse::{InverseEvaluation, TemporalEnfolder};
