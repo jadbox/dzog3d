@@ -7,6 +7,7 @@
 //! exact laws; HM2–HM4 extend the same crate.
 
 pub mod active;
+pub mod atom;
 pub mod algebra;
 pub mod beable;
 pub mod cell;
@@ -31,6 +32,7 @@ pub mod two_slit;
 pub mod whole;
 
 pub use active::ComplexField;
+pub use atom::{SeedAtom, SeedHeat, SeedPlane};
 pub use algebra::{
     GroupoidElement, ObserverIdempotent, ProjectionOperator, apply_matrix, commutator,
     matrix_power, superposition_apply,
