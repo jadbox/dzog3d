@@ -496,8 +496,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   (2026-12-20):* `rgba_central_luma` inferred-exposure scan parallelized
   (pre-face `5.6 -> 1.0 ms`) and observer-face overlay cached per observed view
   (repeated views skip rebinding/bilinear); inferred 1080p post avg `~9-11 ms`.
-  Warm Q2 headless remains median `~30-33 ms` (inferred `~49 ms`), still above
-  the `16.7 ms` target. X6.7i capture
+  *Update-path cache (2026-12-20):* `SurfaceFormTable` now carries a monotone
+  revision so `upload_surface_forms` uploads only on change, and the active
+  material scan is cached on the observed/page/dynamic geometry key; update
+  `rest` cost `8.5 -> 0.07 ms` at steady 1080p, inferred 25-frame median
+  `48.4 -> 41.6 ms` and p95 `59.5 -> 48.0 ms` (still above `16.7 ms`). All four
+  canonical reports remain byte-identical and inferred 640x360 frames
+  byte-identical. Warm Q2 headless remains median `~30-33 ms` (inferred
+  `~42 ms`), still above the `16.7 ms` target. X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
