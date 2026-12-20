@@ -9714,17 +9714,42 @@ fn rgba_central_luma(rgba: &[u8], width: usize, height: usize) -> Option<f32> {
     let x1 = (width as f32 * 0.90).ceil().min(width as f32) as usize;
     let y0 = (height as f32 * 0.08).floor() as usize;
     let y1 = (height as f32 * 0.70).ceil().min(height as f32) as usize;
-    let mut sum = 0.0f64;
-    let mut count = 0u64;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let at = (y * width + x) * 4;
-            sum += 0.2126 * rgba[at] as f64
-                + 0.7152 * rgba[at + 1] as f64
-                + 0.0722 * rgba[at + 2] as f64;
-            count += 1;
+    let rows = y1 - y0;
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(rows.max(1));
+    let chunk = rows.div_ceil(threads).max(1);
+    let scan = |y_start: usize, y_end: usize| -> (f64, u64) {
+        let mut sum = 0.0f64;
+        let mut count = 0u64;
+        for y in y_start..y_end {
+            let row = &rgba[y * width * 4..(y + 1) * width * 4];
+            for x in x0..x1 {
+                let at = x * 4;
+                sum += 0.2126 * row[at] as f64
+                    + 0.7152 * row[at + 1] as f64
+                    + 0.0722 * row[at + 2] as f64;
+                count += 1;
+            }
         }
-    }
+        (sum, count)
+    };
+    let partials: Vec<(f64, u64)> = if threads <= 1 {
+        vec![scan(y0, y1)]
+    } else {
+        use rayon::prelude::*;
+        (0..rows.div_ceil(chunk))
+            .into_par_iter()
+            .map(|part| {
+                let start = y0 + part * chunk;
+                let end = (start + chunk).min(y1);
+                scan(start, end)
+            })
+            .collect()
+    };
+    let sum: f64 = partials.iter().map(|p| p.0).sum();
+    let count: u64 = partials.iter().map(|p| p.1).sum();
     (count > 0).then(|| (sum / count as f64) as f32)
 }
 
