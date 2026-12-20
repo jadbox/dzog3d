@@ -415,7 +415,7 @@ fn place_bodies(
                         * 2.0
                         * (0.5 * SPRITE_FOV_DEG.to_radians()).tan();
                     let measured = (angular * body.distance_m).clamp(0.02, height);
-                    let sprite_height = if std::env::var("RHEO_SPRITE_FULL").is_ok() {
+                    let sprite_height = if rheo_env::var("RHEO_SPRITE_FULL").is_ok() {
                         height
                     } else {
                         measured

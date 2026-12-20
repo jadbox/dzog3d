@@ -44,7 +44,7 @@ pub fn track_flow_dir(
     }
     let width = options.width as usize;
     let height = options.height as usize;
-    if std::env::var("RHEO_FLOW_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_FLOW_DEBUG").is_ok() {
         eprintln!(
             "flow debug: injection {:?}, pixel {}",
             injection,
@@ -941,7 +941,7 @@ pub fn flow_correspondences_fused(
             out.push(c);
         }
     }
-    if std::env::var("RHEO_FUSE_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_FUSE_DEBUG").is_ok() {
         eprintln!("fuse: raw {}, normalised-supported {}", raw_len_of(&out), out.len());
     }
     out

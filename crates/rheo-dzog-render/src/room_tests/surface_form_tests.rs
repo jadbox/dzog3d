@@ -1038,11 +1038,11 @@
             for x in 0..16 {
                 let hi = if (x + y) % 2 == 0 { 0.55 } else { 0.45 };
                 let residual_full =
-                    observed_detail_residual(true, 0.8, 1.0, [hi; 3], [0.50; 3]);
+                    observed_detail_residual(true, 0.8, 1.0, 0.8, [hi; 3], [0.50; 3]);
                 let residual_mid =
-                    observed_detail_residual(true, 0.8, 2.0, [hi; 3], [0.50; 3]);
+                    observed_detail_residual(true, 0.8, 2.0, 0.8, [hi; 3], [0.50; 3]);
                 let residual_coarse =
-                    observed_detail_residual(true, 0.8, 3.0, [hi; 3], [0.50; 3]);
+                    observed_detail_residual(true, 0.8, 3.0, 0.8, [hi; 3], [0.50; 3]);
                 energy_full += residual_full[0] * residual_full[0];
                 energy_mid += residual_mid[0] * residual_mid[0];
                 if residual_coarse[0] != 0.0 {
@@ -1063,15 +1063,15 @@
         // Provenance gates before the residual: inferred supports never carry
         // observed high-pass detail, and zero coverage carries nothing.
         assert_eq!(
-            observed_detail_residual(false, 1.0, 1.0, [0.9; 3], [0.1; 3]),
+            observed_detail_residual(false, 1.0, 1.0, 0.8, [0.9; 3], [0.1; 3]),
             [0.0; 3]
         );
         assert_eq!(
-            observed_detail_residual(true, 0.0, 1.0, [0.9; 3], [0.1; 3]),
+            observed_detail_residual(true, 0.0, 1.0, 0.8, [0.9; 3], [0.1; 3]),
             [0.0; 3]
         );
         assert_eq!(
-            observed_detail_residual(true, 1.0, 1.0, [0.9; 3], [0.1; 3]),
+            observed_detail_residual(true, 1.0, 1.0, 0.8, [0.9; 3], [0.1; 3]),
             [0.64; 3]
         );
         // The shader implements the same law with the provenance gate before
@@ -1097,7 +1097,7 @@
         assert!(function.contains("observed_detail_keep(texel_foot)"));
         assert!(function.contains("observed_detail_keep(texels)"));
         assert!(source.contains("fn observed_detail_keep(texel_foot: f32) -> f32"));
-        assert!(source.contains("OBSERVED_DETAIL_GAIN"));
+        assert!(source.contains("holon_params.arch8.y"));
         for forbidden in ["role ==", "descriptor ==", "ARCH_FORM_", "hue="] {
             assert!(
                 !function.contains(forbidden),

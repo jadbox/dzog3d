@@ -295,13 +295,39 @@ pub struct LightingClosure {
     pub bounce_gain: f32,
     pub sky_gain: f32,
     pub material_luma: f32,
+    pub material_chroma: f32,
     pub emission_peak: f32,
+    /// Radiance-to-light calibration: emitted power × this is the light
+    /// intensity at unit falloff. Seed-derived from measured material luma
+    /// and emission peak (was a fixed 12.0 before G6).
+    pub emissive_gain: f32,
+    /// Downward ceiling-luminaire lobe gain. Derived from the seed contrast
+    /// (emission peak and darkness of material albedo).
+    pub ceiling_spot_gain: f32,
+    /// Local display-panel spill gain: measured material chroma drives how
+    /// much colour a panel spills into its room.
+    pub screen_spill_gain: f32,
+    /// Wall-sconce hemisphere gain, same measured chroma law at lower weight.
+    pub wall_lamp_gain: f32,
+    /// Observed-support high-pass carrier gain.
+    pub observed_detail_gain: f32,
+    /// GI field display weight.
+    pub gi_display_gain: f32,
+    /// Terrain-dust concavity gain.
+    pub dust_gain: f32,
+    /// Surface relief normal-perturbation gain.
+    pub relief_gain: f32,
+    /// AO field blend weight.
+    pub ao_blend: f32,
+    /// Direct-light calibration.
+    pub direct_gain: f32,
 }
 
 impl LightingClosure {
     pub fn from_seed(seed: &ImplicateSeed) -> Self {
         let material = MaterialClosure::from_seed(seed);
         let luma = material.material_luma.clamp(0.0, 1.0);
+        let chroma = material.material_chroma.clamp(0.0, 1.0);
         let peak = material.emission_peak.clamp(0.0, 1.0);
         let fill = (0.03 + 0.06 * luma).clamp(0.025, 0.09);
         // Ambient fill is neutral: measured material albedo already carries
@@ -311,13 +337,37 @@ impl LightingClosure {
         let light_gain = (0.35 + 0.20 * luma + 0.35 * peak).clamp(0.35, 1.10);
         let bounce_gain = (0.75 + 0.55 * luma).clamp(0.70, 1.20);
         let sky_gain = (0.85 + 0.35 * luma).clamp(0.80, 1.20);
+        // Seed-derived closure laws replace the fixed per-style renderer
+        // gains. Each formula is a normalisation prior around the measured
+        // material luma/chroma/emission, not a game style.
+        let emissive_gain = (6.0 + 12.0 * peak + 12.0 * luma).clamp(8.0, 14.0);
+        let ceiling_spot_gain = (1.5 + 3.4 * peak + 2.5 * (1.0 - luma)).clamp(2.5, 7.0);
+        let screen_spill_gain = (0.6 + 5.2 * chroma).clamp(0.6, 2.4);
+        let wall_lamp_gain = (0.25 + 1.6 * chroma).clamp(0.2, 1.0);
+        let observed_detail_gain = (0.65 + 0.6 * luma).clamp(0.65, 0.85);
+        let gi_display_gain = (0.08 + 0.10 * bounce_gain).clamp(0.08, 0.20);
+        let dust_gain = (0.20 + 0.8 * chroma).clamp(0.2, 0.5);
+        let relief_gain = (0.35 + 0.8 * chroma).clamp(0.35, 0.65);
+        let ao_blend = (0.55 + 0.8 * luma).clamp(0.65, 0.85);
+        let direct_gain = (0.85 + 0.6 * luma).clamp(0.85, 1.05);
         Self {
             ambient,
             light_gain,
             bounce_gain,
             sky_gain,
             material_luma: luma,
+            material_chroma: chroma,
             emission_peak: peak,
+            emissive_gain,
+            ceiling_spot_gain,
+            screen_spill_gain,
+            wall_lamp_gain,
+            observed_detail_gain,
+            gi_display_gain,
+            dust_gain,
+            relief_gain,
+            ao_blend,
+            direct_gain,
         }
     }
 }
@@ -428,12 +478,12 @@ pub fn transport_moment_registry() -> Vec<TransportMoment> {
             seed_derived: true,
             reads_shared_support: true,
             fixed_priors: vec![
-                "emissive light gain 12.0".into(),
+                "emissive light gain, ceiling/screen/wall emitter lobes and display gains seed-closed via LightingClosure (G6); output normalisation priors at most 14.0/7.0/2.4/1.0".into(),
                 "default ambient [0.04,0.05,0.035] / light gain 0.75 fallback when no fit override; LightingClosure seed default 0.35/0.20/0.35 etc".into(),
                 "arch luminaire quad emission 2.0; observed ceiling-feature emission gain 4.0; lamp white mix/radiance seed-closed via MaterialClosure".into(),
-                "architecture ceiling spots: gain 5.0, outer_cos 0.62, inner_cos 0.86 (downward cone; exact arch BVH shadows; downward-facing pendant classification)".into(),
-                "architecture contrast calibration: ambient scale 1.50, direct light scale 4.63 around seed LightingClosure (Q2 reference mean ~47, clipping <0.1%; ceiling-spot/thick-wall exposure balance; multi-height chambers)".into(),
-                "architecture screen/wall emitters are normal-hemisphere spots: screen spill gain 1.6 cone 0.02/0.55; wall lamp gain 0.55 cone 0.10/0.62; active selection ranks flux/(6+0.25*d^2)".into(),
+                "architecture ceiling/screen/wall cones: outer/inner cone constants 0.62/0.86, 0.02/0.55, 0.10/0.62; downward-facing pendant classification".into(),
+                "architecture contrast: measured field/texture flatness selects ambient pool contrast (1.0+0.5*pool) and direct light contrast (9.2*LightingClosure.light_gain*pool^3; Q2 reference mean ~47, clipping <0.1%; ceiling-spot/thick-wall exposure balance; multi-height chambers)".into(),
+                "active selection ranks flux/(6+0.25*d^2)".into(),
                 "display law: observed-radiance frames use identity display (exposure 1); inferred reflectance frames use the one filmic curve + sRGB with exposure closed per bundle to the nearest observed view central world luma (3 GI settle probes, inverse-filmic iteration; env overrides skip)".into(),
             ],
             agreement_tolerance: None,
@@ -615,6 +665,16 @@ mod tests {
         assert!(low.light_gain >= 0.35 && low.light_gain <= 1.10);
         assert!(low.bounce_gain >= 0.70 && low.bounce_gain <= 1.20);
         assert!(low.sky_gain >= 0.80 && low.sky_gain <= 1.20);
+        assert!(low.emissive_gain >= 8.0 && low.emissive_gain <= 14.0);
+        assert!(low.ceiling_spot_gain >= 2.5 && low.ceiling_spot_gain <= 7.0);
+        assert!(low.screen_spill_gain >= 0.6 && low.screen_spill_gain <= 2.4);
+        assert!(low.wall_lamp_gain >= 0.2 && low.wall_lamp_gain <= 1.0);
+        assert!(low.observed_detail_gain >= 0.65 && low.observed_detail_gain <= 0.85);
+        assert!(low.gi_display_gain >= 0.08 && low.gi_display_gain <= 0.20);
+        assert!(low.dust_gain >= 0.2 && low.dust_gain <= 0.5);
+        assert!(low.relief_gain >= 0.35 && low.relief_gain <= 0.65);
+        assert!(low.ao_blend >= 0.65 && low.ao_blend <= 0.85);
+        assert!(low.direct_gain >= 0.85 && low.direct_gain <= 1.05);
         let mut bright = seed.clone();
         bright.materials = vec![crate::implicate::SeedMaterial {
             albedo: [0.9, 0.85, 0.8],
@@ -627,5 +687,22 @@ mod tests {
         assert!(high.ambient[1] >= low.ambient[1]);
         assert!(high.light_gain > low.light_gain);
         assert!(high.bounce_gain > low.bounce_gain);
+        assert!(high.emissive_gain > low.emissive_gain);
+        assert!(high.observed_detail_gain >= low.observed_detail_gain);
+        assert!(high.ao_blend > low.ao_blend);
+        // A chromatic seed spills more colour and carries a stronger wall-lamp
+        // lobe than a neutral grey seed.
+        let mut chromatic = seed.clone();
+        chromatic.materials = vec![crate::implicate::SeedMaterial {
+            albedo: [0.85, 0.20, 0.25],
+            roughness: 0.5,
+            form: 0,
+            weight: 1.0,
+        }];
+        let high_chroma = LightingClosure::from_seed(&chromatic);
+        assert!(high_chroma.screen_spill_gain > low.screen_spill_gain);
+        assert!(high_chroma.wall_lamp_gain > low.wall_lamp_gain);
+        assert!(high_chroma.dust_gain > low.dust_gain);
+        assert!(high_chroma.relief_gain > low.relief_gain);
     }
 }

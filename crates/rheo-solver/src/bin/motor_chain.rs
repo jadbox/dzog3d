@@ -643,7 +643,7 @@ fn export_certified(
     // Held-out views: the evidence contract requires both splits. `RHEO_HOLDOUT_INTERIOR`
     // holds out evenly spaced interior views, which tests inference inside the observed
     // span; the default holds out the tail, which tests extrapolation beyond it.
-    let interior = std::env::var("RHEO_HOLDOUT_INTERIOR").is_ok();
+    let interior = rheo_env::var("RHEO_HOLDOUT_INTERIOR").is_ok();
     let holdout_from = count.saturating_sub(4);
     let is_holdout = |index: usize| {
         if interior {
@@ -945,7 +945,7 @@ fn main() -> Result<(), String> {
             // point within 3 px of a flow source is a duplicate and is dropped;
             // the families are complementary, not alternative opinions.
             let mut correspondences = flow_correspondences_ncc(&frames[a].1, &frames[b].1, w, h);
-            if std::env::var("RHEO_NO_DESCRIPTOR").is_err() {
+            if rheo_env::var("RHEO_NO_DESCRIPTOR").is_err() {
                 for c in descriptor_correspondences(&frames[a].1, &frames[b].1, w, h) {
                     if !correspondences.iter().any(|x| {
                         (x.from[0] - c.from[0]).abs() < 3.0 && (x.from[1] - c.from[1]).abs() < 3.0
@@ -1324,7 +1324,7 @@ fn main() -> Result<(), String> {
                 }
                 None => println!("rotation-average closure: no direct estimate (cannot certify)"),
             }
-            if std::env::var_os("RHEO_CLOSURE_DIAG").is_some() {
+            if rheo_env::var_os("RHEO_CLOSURE_DIAG").is_some() {
                 for gap in [4usize, 8, 12, 16, 20, 24, 28, 32, 36, count.saturating_sub(1)] {
                     if gap == 0 || gap >= count { continue; }
                     if let Some(c) = estimate(0, gap) {

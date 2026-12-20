@@ -12,6 +12,7 @@ name = "dzog-tool"
 path = "src/main.rs"
 
 [dependencies]
+rheo-env = { path = "../rheo-env" }
 rheo-algebra = { path = "../../../rheo-algebra" }
 rheo-bundle = { path = "../rheo-bundle" }
 rheo-dzog = { path = "../rheo-dzog" }

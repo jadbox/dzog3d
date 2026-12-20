@@ -257,7 +257,7 @@
             "plate detail must not branch on material form/role"
         );
         assert!(
-            body.contains("vec2<f32>(su, s.y) * 2.0"),
+            body.contains("vec2<f32>(su / plate_aspect, s.y) * plate_scale"),
             "plate subdivision must align to the panel cell lattice"
         );
         assert!(

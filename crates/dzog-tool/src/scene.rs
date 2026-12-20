@@ -825,7 +825,7 @@ pub fn build_with_dense(
     // inventing a light. Direction is scale-free; the seed never claims an
     // absolute intensity from an auto-exposed video.
     let sun = frames
-        .filter(|_| std::env::var("RHEO_NO_SUN").is_err())
+        .filter(|_| rheo_env::var("RHEO_NO_SUN").is_err())
         .and_then(|dir| rheo_ingest::sun::infer(evidence, dir, gravity).ok());
     let cover = frames
         .is_some_and(|dir| observed_cover(evidence, dir, sun.as_ref().map(|sun| sun.explained)));
@@ -1056,7 +1056,7 @@ pub fn build_with_dense(
     // support's own floor, not an authored one.
     if let Some(dir) = frames {
         let floor = [gravity[0] * y0, gravity[1] * y0, gravity[2] * y0];
-        lamp = match if std::env::var("RHEO_NO_LAMP").is_ok() {
+        lamp = match if rheo_env::var("RHEO_NO_LAMP").is_ok() {
             Err("lamp inference disabled".to_string())
         } else {
             rheo_ingest::lamp::infer(evidence, dir, floor, gravity)
@@ -1209,7 +1209,7 @@ pub fn build_with_dense(
     const EYE_ABOVE_ROOM: f32 = 0.5;
     let span = (y1 - y0).max(1.0e-3);
     let observer_h = (cam_median - y0).max(EYE_ABOVE_ROOM * span).max(1.0e-3);
-    if std::env::var("RHEO_SEED_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_SEED_DEBUG").is_ok() {
         eprintln!(
             "seed gauge: y0 {y0:.4} y1 {y1:.4} cam_median {cam_median:.4} observer_h {observer_h:.6} span {span:.4} floor {:?} ceiling {:?}",
             floor_y.map(|(_, y)| y),
@@ -1677,14 +1677,14 @@ fn room_panels(scene: &ObservedScene) -> Vec<serde_json::Value> {
     // footage gave: project a grid over the slab, keep the frontal samples, and
     // take their mean. The claim `inferred-from-observed` becomes true for every
     // panel the cameras actually saw, not only the ones the point cloud reached.
-    if std::env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
         eprintln!(
             "panel colour: appearance section present {}",
             scene.observed_appearance.is_some()
         );
     }
     if let Some(bytes) = scene.observed_appearance.as_ref() {
-        if std::env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_PANEL_COLOR_DEBUG").is_ok() {
             eprintln!(
                 "panel colour: decoded views {:?}",
                 decode_appearance_views(bytes).map(|v| v.len())
@@ -2245,7 +2245,7 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     let sampled = (seed_index / stride).min(images.len().saturating_sub(1));
     let viewmodel = rheo_track::holo::viewmodel_mask(&images);
     let flow_viewmodel = rheo_track::holo::viewmodel_flow_mask(&images);
-    if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_OVERLAY_DEBUG").is_ok() {
         let fraction = viewmodel.as_ref().map(|mask| {
             mask.iter().filter(|&&locked| locked).count() as f32 / (width * height).max(1) as f32
         });
@@ -2264,7 +2264,7 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
         // The status strip is a *display convention*, not a measurement: this HUD
         // animates, so no stability rule separates it (four were tried and all
         // failed). Bounding the search above it is labelled as authored.
-        let hud = std::env::var("RHEO_HUD_BAND")
+        let hud = rheo_env::var("RHEO_HUD_BAND")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
             .unwrap_or(0.17);
@@ -2308,7 +2308,7 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
             // A viewmodel is a body-like silhouette, not a full-width status
             // strip (measured: a Quake 1 HUD row is 707x37, aspect 19).
             && (bw as f32 / bh.max(1) as f32) <= 10.0;
-        if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_OVERLAY_DEBUG").is_ok() {
             let largest = largest_component(&band, width, height);
             eprintln!(
                 "candidate: count {count} bbox [{x0},{y0},{x1},{y1}] coverage {:.3} plausible {plausible} largest {largest:?}",
@@ -2327,7 +2327,7 @@ fn extract_observer_overlay(frames: &std::path::Path, seed_frame: &str) -> Optio
     let viewmodel_candidate = viewmodel.as_deref().and_then(candidates);
     let global_candidate = global.as_deref().and_then(candidates);
     let local_candidate = local.as_deref().and_then(candidates);
-    if std::env::var("RHEO_OVERLAY_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_OVERLAY_DEBUG").is_ok() {
         eprintln!(
             "overlay: {} frames, flow {:?} viewmodel {:?} global {:?} local {:?}",
             images.len(),
@@ -2440,7 +2440,7 @@ fn observed_appearance(
         // offers every registered frame to the appearance section, so a surface
         // seen only by holdout views can still carry its pixels.
         .filter(|camera| {
-            camera.split == rheo_evidence::Split::Fit || std::env::var("RHEO_ALL_VIEWS").is_ok()
+            camera.split == rheo_evidence::Split::Fit || rheo_env::var("RHEO_ALL_VIEWS").is_ok()
         })
     {
         let Ok(bytes) = std::fs::read(frames.join(&camera.name)) else {

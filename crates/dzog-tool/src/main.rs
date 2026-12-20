@@ -4088,7 +4088,7 @@ fn ingest(args: &[String]) -> Result<(), String> {
 
 /// Summarise a stage ledger: per-stage count and total seconds, then the run.
 fn ingest_report(args: &[String]) -> Result<(), String> {
-    let mut path = std::env::var(rheo_ingest::stage::STAGE_LOG).ok().map(PathBuf::from);
+    let mut path = rheo_env::var(rheo_ingest::stage::STAGE_LOG).ok().map(PathBuf::from);
     let mut index = 0;
     while index < args.len() {
         match (args[index].as_str(), args.get(index + 1).cloned()) {
@@ -4762,7 +4762,7 @@ fn bake_face_colours(scene: &serde_json::Value, bytes: &[u8]) -> Vec<(usize, [f3
         } else {
             0.0
         };
-        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+        if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
             eprintln!(
                 "face {index:02}: interior {:5.1}%  size [{:.1}, {:.1}, {:.1}]",
                 coverage * 100.0, size[0], size[1], size[2]
@@ -4938,14 +4938,14 @@ fn bake_panel_pages(
         // A page is a view of a patch. Stretched over a face it observed less than
         // a third of, it is a smear wearing the name of a material: the face keeps
         // its fitted albedo and its form instead.
-        let min = std::env::var("RHEO_PAGE_MIN")
+        let min = rheo_env::var("RHEO_PAGE_MIN")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
             .unwrap_or(1.0 / 3.0);
         if (covered as f32) < min * (T * T) as f32 {
             continue;
         }
-        if let Ok(dir) = std::env::var("RHEO_PAGE_DUMP") {
+        if let Ok(dir) = rheo_env::var("RHEO_PAGE_DUMP") {
             let _ = std::fs::create_dir_all(&dir);
             let file = format!("{dir}/page_{index:02}.png");
             let _ = image::save_buffer(
@@ -4957,7 +4957,7 @@ fn bake_panel_pages(
             );
         }
         pages.push((index, pixels, T, T));
-        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+        if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
             eprintln!("page: panel {index} axis {axis} {:.1}% of the face", 100.0 * covered as f32 / (T * T) as f32);
         }
     }
@@ -5299,7 +5299,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
         }
         if chosen.1 > best[class] {
             best[class] = chosen.1;
-            if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+            if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
                 eprintln!(
                     "bake class {class}: chosen plate centre {:?} facing {:.1} (a second plate of this class is discarded)",
                     chosen.0.map(|v| (v * 100.0).round() / 100.0),
@@ -5364,7 +5364,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
             }
         }
     }
-    if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+    if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
         // Coverage is the hard limit of a capture: how much of each material
         // class the footage actually faced. Print it instead of inferring it
         // from a render that came out grey.
@@ -5385,7 +5385,7 @@ fn bake_material_tiles(scene: &serde_json::Value, bytes: &[u8]) -> Option<(Vec<u
     // Inheritance is opt-in until the screen-locked strip can be excluded: the
     // observed wall's tile carries HUD pixels, and spreading it to every surface
     // measured *worse* (gate 0.2700 -> 0.4577). A knob, not a default.
-    let inherit = std::env::var("RHEO_INHERIT_MATERIAL").is_ok();
+    let inherit = rheo_env::var("RHEO_INHERIT_MATERIAL").is_ok();
     let observed_class = (0..5)
         .max_by_key(|class| valid[*class].iter().filter(|value| **value).count())
         .unwrap_or(0);
@@ -5594,7 +5594,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // the room measures *worse* than the fitted material on every gate
     // (0.2700 -> 0.4577 inherited, 0.6617 bound). `RHEO_MATERIAL_ATLAS=1` turns
     // it on for the experiments above.
-    let material = if std::env::var("RHEO_MATERIAL_ATLAS").is_ok() {
+    let material = if rheo_env::var("RHEO_MATERIAL_ATLAS").is_ok() {
         bake_material_tiles(&scene, &bytes)
     } else {
         None
@@ -5610,7 +5610,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // and a colour needs only that the face was seen -- not the third of it a page
     // needs. The pages themselves stay behind the experiment switch.
     let (mut pages, seed_means) = bake_panel_pages(&scene, &bytes);
-    if std::env::var("RHEO_MATERIAL_ATLAS").is_err() {
+    if rheo_env::var("RHEO_MATERIAL_ATLAS").is_err() {
         pages.clear();
     }
     // The atlas *is* the source's reflectance. A shell fitted from planes with no
@@ -5623,7 +5623,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // only: on this capture the pixels those faces see are the doorway's cyan, and
     // the family hue is closer to the source (VLM: "middle is closer to original").
     // The coverage table prints under RHEO_BAKE_COVERAGE either way.
-    if std::env::var("RHEO_FACE_COLOUR").is_ok() && !generated.is_null() {
+    if rheo_env::var("RHEO_FACE_COLOUR").is_ok() && !generated.is_null() {
         let face_colours = bake_face_colours(&generated, &bytes);
         if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
             for (index, seen, coverage) in &face_colours {
@@ -5631,7 +5631,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                 let fitted = [0, 1, 2].map(|c| panel["albedo"][c].as_f64().unwrap_or(0.5) as f32);
                 panel["albedo"] = serde_json::json!(chroma_at_level(*seen, fitted));
                 panel["albedo_provenance"] = serde_json::json!("observed-face");
-                if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+                if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
                     eprintln!(
                         "face {index:02} colour from {:.1}% of its interior",
                         coverage * 100.0
@@ -5705,7 +5705,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     panel["albedo"] = serde_json::json!(chroma_at_level(seen, fitted));
                     panel["albedo_provenance"] = serde_json::json!("observed-points");
                     point_faces += 1;
-                    if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+                    if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
                         eprintln!(
                             "face from points: {count:.0} pts [{:.3}, {:.3}, {:.3}]",
                             sum[0] / count,
@@ -5717,7 +5717,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             }
         }
     }
-    if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+    if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
         eprintln!("faces coloured from observed points: {point_faces}");
     }
     // A face that was not observed takes the observed chromaticity of its family,
@@ -5930,7 +5930,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
             }
             attached += 1;
         }
-        if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+        if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
             eprintln!("page: source panel {source_index} -> {attached} generated panel(s)");
         }
     }
@@ -5970,7 +5970,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // The wall's own blockiness is *form*, not colour: the measured brick pitch is
     // 6.4 cycles/m (0.157 m, from f_0025's 35-px period at 2.11 m through fy 471).
     // Set on vertical panels only: a floor is not brick.
-    if let Ok(scale) = std::env::var("RHEO_WALL_FORM") {
+    if let Ok(scale) = rheo_env::var("RHEO_WALL_FORM") {
         if let Ok(cycles) = scale.parse::<f32>() {
             if let Some(panels) = generated.get_mut("panels").and_then(|v| v.as_array_mut()) {
                 for panel in panels.iter_mut() {
@@ -5994,7 +5994,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     }
     // Diagnostic: a polished metal panel, so a reflection term has something to
     // act on. A world with no metal cannot show a metal reflection at all.
-    if std::env::var("RHEO_METAL_TEST").is_ok() {
+    if rheo_env::var("RHEO_METAL_TEST").is_ok() {
         if let Some(panels) = generated.get_mut("panels").and_then(|p| p.as_array_mut()) {
             if let Some(panel) = panels.iter_mut().find(|panel| {
                 panel["form"].as_u64() == Some(3)
@@ -6008,7 +6008,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
     // An aperture is a wall split, not a picture of a door: the panel is cut into
     // two, so the opening is a real boundary the field can pass through. The door
     // leaf is a relation on that boundary, and the session opens it.
-    if std::env::var("RHEO_NO_DOOR").is_err() {
+    if rheo_env::var("RHEO_NO_DOOR").is_err() {
         // The generated room's own bounds, read before the panels are borrowed: the
         // seed's box is a different box, and a wall is "interior" only in the room
         // that will be drawn.
@@ -6095,7 +6095,7 @@ fn generate_field(args: &[String]) -> Result<(), String> {
                     "axis": long_axis,
                     "provenance": "inferred: aperture cut into the widest wall",
                 }]);
-                if std::env::var("RHEO_BAKE_COVERAGE").is_ok() {
+                if rheo_env::var("RHEO_BAKE_COVERAGE").is_ok() {
                     eprintln!("aperture: {:.1} m cut into a {:.1} m wall at {:?}",
                         APERTURE, width, position);
                 }
@@ -7179,7 +7179,7 @@ fn lift_actors(
             hit_frames.push(sample.get("frame").and_then(|v| v.as_u64()).unwrap_or(0));
             distance = t;
         }
-        if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_LIFT_DEBUG").is_ok() {
             eprintln!(
                 "lift: actor {} track {} with-camera {with_camera} mean-dy {:.3} outside {outside} hits {}",
                 actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),
@@ -7260,7 +7260,7 @@ fn lift_actors(
         let focal = intrinsics.fx * aw / (intrinsics.width.max(1) as f32);
         let (perpendicular_baseline, support_distance, parallax_px) =
             support_parallax_px(&gate_dirs, &gate_cameras, &gate_distances, focal);
-        if std::env::var("RHEO_LIFT_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_LIFT_DEBUG").is_ok() {
             eprintln!(
                 "lift3d: actor {} hits {} cameras {} support {} span {camera_span:.3} ride {camera_ride:.3} parallax {parallax_px:.2}px (baseline {perpendicular_baseline:.3}, support {support_distance:.2})",
                 actor.get("id").and_then(|v| v.as_u64()).unwrap_or(0),

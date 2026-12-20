@@ -796,7 +796,7 @@ fn enfold_contact_sections(
         selected_mask[index]
     });
     let surface_atoms = field.surface_atoms();
-    if std::env::var_os("RHEO_SEED_STATS").is_some() {
+    if rheo_env::var_os("RHEO_SEED_STATS").is_some() {
         eprintln!(
             "contact field: {} views, {} samples, {} bricks, {} surface voxels, {} surface atoms, bounds {:?}..{:?}",
             field.stats.views,

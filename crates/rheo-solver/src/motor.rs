@@ -318,7 +318,7 @@ pub fn decompose(e: Mat3, pa: &[Point], pb: &[Point]) -> Option<(Mat3, [f64; 3])
                 count += 1;
             }
         }
-        if std::env::var("RHEO_SOLVER_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_SOLVER_DEBUG").is_ok() {
             eprintln!(
                 "candidate: in_front {count}, R row0 {:?}, t {:?}",
                 r[0], tt

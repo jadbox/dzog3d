@@ -24,6 +24,7 @@ name = "dzog-gen"
 path = "src/bin/dzog_gen.rs"
 
 [dependencies]
+rheo-env = { path = "../rheo-env" }
 rheo-dzog = { path = "../rheo-dzog" }
 dzog-seed = { path = "../dzog-seed" }
 rheo-bundle = { path = "../rheo-bundle" }

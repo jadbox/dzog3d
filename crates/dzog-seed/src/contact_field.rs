@@ -472,7 +472,7 @@ impl ContactField {
         // evaluation gives one continuous signed field whose gradient normals
         // are stable across views.
         let brick_edge_world = options.voxel * BRICK_EDGE as f32;
-        let debug_field = std::env::var_os("DZOG_FIELD_DEBUG").is_some();
+        let debug_field = rheo_env::var_os("DZOG_FIELD_DEBUG").is_some();
         let candidate_count = candidates.len();
         let mut dropped_bricks = 0usize;
         let mut zero_weight_voxels = 0usize;
@@ -1076,7 +1076,7 @@ impl ContactField {
                 }
             }
         }
-        if std::env::var_os("DZOG_FIELD_DEBUG").is_some() {
+        if rheo_env::var_os("DZOG_FIELD_DEBUG").is_some() {
             eprintln!(
                 "surface_mesh: {} cubes, sign-cross all-known {}, with-unknown {}, skipped tets {}, unknown corners: missing brick {}, zero weight {}, tris {}, verts {}",
                 debug_cubes, debug_cross_known, debug_cross_unknown, debug_skipped_tets,

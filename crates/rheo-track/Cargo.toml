@@ -8,6 +8,7 @@ authors.workspace = true
 description = "Block-matching video tracker with camera-motion compensation for ECRS"
 
 [dependencies]
+rheo-env = { path = "../rheo-env" }
 image.workspace = true
 rayon = "1"
 rheo-motion = { path = "../rheo-motion" }

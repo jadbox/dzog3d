@@ -30,7 +30,7 @@ fn main() -> Result<(), String> {
     // The residual cloud is the analysis-by-synthesis diagnostic, not public
     // geometry: its free clumps float where the back-projection landed. Keep
     // it out of the reveal unless the caller asks for the diagnostic scene.
-    let residual = std::env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0");
+    let residual = rheo_env::var("PAVILION_RESIDUAL").map_or(true, |value| value != "0");
     // Growth seeds are the registered observed-heat clusters. Missing seeds
     // keep the fitted family; present seeds unfold the field-grown layer.
     let load_seeds = |path: &str, free: bool| -> Vec<HeatSeed> {
@@ -119,7 +119,7 @@ fn main() -> Result<(), String> {
     } else {
         hedge_p_sets.iter().map(|p| p.2).sum::<f32>() / hedge_p_sets.len() as f32
     };
-    let contact_mode = std::env::var("PAVILION_CONTACT_HEDGE").ok();
+    let contact_mode = rheo_env::var("PAVILION_CONTACT_HEDGE").ok();
     let contact_heat = match contact_mode.as_deref() {
         Some("auto") => learned_heat,
         Some(value) => value.parse().unwrap_or(0.0),
@@ -128,7 +128,7 @@ fn main() -> Result<(), String> {
     eprintln!(
         "contact hedge heat {contact_heat:.3}, p-sets {contact_p_set_count} (learned {learned_heat:.3})"
     );
-    let base = match std::env::var("PAVILION_SEED") {
+    let base = match rheo_env::var("PAVILION_SEED") {
         Ok(path) => {
             let bytes = std::fs::read(&path).map_err(|error| format!("{path}: {error}"))?;
             let seed = ImplicateSeed::decode(&bytes)?;
@@ -151,13 +151,13 @@ fn main() -> Result<(), String> {
     // The bay is the terminal terrace; long seeded extensions drop it so the
     // pack stays inside the 192-cell window (the generator law is the repeat,
     // the pack is a window on it).
-    if std::env::var("PAVILION_BAY").map_or(true, |v| v != "0") {
+    if rheo_env::var("PAVILION_BAY").map_or(true, |v| v != "0") {
         params = params.with_terrace_bay();
     }
     let mut params = params
         .with_contact_hedge(contact_heat)
         .with_contact_p_sets(contact_p_sets, contact_p_set_count);
-    if let Ok(cell) = std::env::var("PAVILION_CELL") {
+    if let Ok(cell) = rheo_env::var("PAVILION_CELL") {
         params.support_cell = cell
             .parse::<f32>()
             .unwrap_or(params.support_cell)

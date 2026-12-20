@@ -37,8 +37,8 @@ pub(crate) fn forward_synthesize(
     if width < 2 || height < 2 || rgba.len() < width * height * 4 {
         return 0.0;
     }
-    let flip_yaw = std::env::var("RHEO_SYNTH_FLIPYAW").is_ok();
-    let flip_up = std::env::var("RHEO_SYNTH_FLIPUP").is_ok();
+    let flip_yaw = rheo_env::var("RHEO_SYNTH_FLIPYAW").is_ok();
+    let flip_up = rheo_env::var("RHEO_SYNTH_FLIPUP").is_ok();
     let yaw = if flip_yaw { camera.yaw + std::f32::consts::PI } else { camera.yaw };
     let (tf, tr, tu) = basis(yaw, camera.pitch);
     let tu = if flip_up { [-tu[0], -tu[1], -tu[2]] } else { tu };
@@ -137,7 +137,7 @@ pub(crate) fn forward_synthesize(
     // witness - composition where the observations are constrained, selection
     // where they are not. This removes the z-buffer hatch (one view fighting
     // another) and never invents a colour the field did not have.
-    let min_views: u16 = std::env::var("RHEO_SYNTH_MIN_VIEWS")
+    let min_views: u16 = rheo_env::var("RHEO_SYNTH_MIN_VIEWS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(2);

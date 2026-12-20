@@ -3,8 +3,8 @@
 
 #[test]
 fn room_shader_parses() {
-    let src = include_str!("../src/room.wgsl");
-    naga::front::wgsl::parse_str(src).expect("room shader must parse");
+    let src = rheo_dzog_render::room::room_shader_source();
+    naga::front::wgsl::parse_str(&src).expect("room shader must parse");
 }
 
 #[test]
@@ -56,7 +56,7 @@ fn opaque_sections_call_graph_parses() {
 
 #[test]
 fn mesh_section_route_recursion_repro() {
-    let mut src = include_str!("../src/room.wgsl").to_string();
+    let mut src = rheo_dzog_render::room::room_shader_source();
     let anchor = "fn trace_observed(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {";
     let section = r#"
         fn trace_sections(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {

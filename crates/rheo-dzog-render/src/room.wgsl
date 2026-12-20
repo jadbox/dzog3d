@@ -469,6 +469,8 @@ struct HolonParams {
     arch4: vec4<f32>,         // x bounce gain, y sky backdrop gain, z reserved, w surface-family flag
     arch5: vec4<f32>,         // x haze start, y extinction, z max scatter, w gain
     arch6: vec4<f32>,         // x lamp white mix, y lamp radiance, z trim level, w trim neutral mix
+    arch7: vec4<f32>,         // x GI display gain, y dust gain, z relief gain, w AO blend
+    arch8: vec4<f32>,         // x direct gain, y observed-detail gain, z/w reserved
 };
 
 struct HolonHeader {
@@ -595,7 +597,7 @@ fn witness_color(p: vec3<f32>, fallback: vec3<f32>) -> vec3<f32> {
 // GI/render tuning constants, screen/chart geometry and primitive bits are
 // generated from Rust (renderer_constants.rs) in the prelude.
 fn soften_ao(ao: f32) -> f32 {
-    return mix(1.0, clamp(ao, 0.0, 1.0), AO_BLEND);
+    return mix(1.0, clamp(ao, 0.0, 1.0), holon_params.arch7.w);
 }
 
 fn hash21(p: vec2<f32>) -> f32 {
@@ -2297,7 +2299,7 @@ fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     // AO is blended in, not stepped: a crease owns the boundary cell, but it also
     // sees the open field a little further out. Blending the two distances lifts
     // the crease while leaving an open surface (near == far) unchanged.
-    field = mix(field, gi_at(p + n * cell * 3.5), AO_BLEND);
+    field = mix(field, gi_at(p + n * cell * 3.5), holon_params.arch7.w);
     // Grade-1 term: the moment points toward the brighter hemisphere. A
     // surface facing it receives more of that tint; a perpendicular surface is
     // unchanged. Off by default; dense cascade only.
@@ -3885,7 +3887,7 @@ fn observed_detail_band(
             min(lod + 1.0, FIELD_ATLAS_LOD_MAX),
         );
         let residual = hi.rgb - lo.rgb;
-        return residual * (keep * coverage * OBSERVED_DETAIL_GAIN);
+        return residual * (keep * coverage * holon_params.arch8.y);
     }
     let field_tile = form.appearance.y;
     if (camera.field_tex.x > 0.5 && field_tile < FIELD_ATLAS_SLOTS) {
@@ -3910,7 +3912,7 @@ fn observed_detail_band(
             atlas_uv,
             min(lod + 1.0, FIELD_ATLAS_LOD_MAX),
         );
-        return (hi.rgb - lo.rgb) * (keep * coverage * OBSERVED_DETAIL_GAIN);
+        return (hi.rgb - lo.rgb) * (keep * coverage * holon_params.arch8.y);
     }
     return vec3<f32>(0.0);
 }
@@ -5004,7 +5006,7 @@ fn evaluate_micro_surface(
     let tilt = gradient * inverseSqrt(dot(gradient, gradient) + 1.0);
     let relief_gain = clamp(camera.terrain_near_albedo.w, 0.0, 2.0)
         * clamp(form.relief.y, 0.0, 1.0);
-    var normal = normalize(n - tilt * RELIEF_GAIN * relief_gain);
+    var normal = normalize(n - tilt * holon_params.arch7.z * relief_gain);
 
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
@@ -6047,7 +6049,7 @@ fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     // carries the bounce without a style switch or cell-sized patches.
     let span = (camera.room_max.xyz - camera.room_min.xyz)
         / max(camera.gi_dims.xyz, vec3<f32>(1.0));
-    var flux = gi_global_at(p + n * span * 1.5) * GI_DISPLAY_GAIN;
+    var flux = gi_global_at(p + n * span * 1.5) * holon_params.arch7.x;
     flux += albedo * receiver_caustic(p);
     return flux;
 }
@@ -6223,7 +6225,7 @@ fn shade(
         if (i != shadow0) {
             light_color *= glass_transmission(p, light_i.position.xyz);
         }
-        let direct = light_i.color.w * ndotl / (0.6 + d2) * DIRECT_GAIN * spot;
+        let direct = light_i.color.w * ndotl / (0.6 + d2) * holon_params.arch8.x * spot;
         let fill = light_i.color.w * 0.01 / (0.2 + d2) * spot;
         var occlusion = 1.0;
         // The field is computed for one section-table light, while shadow0 is
@@ -6291,7 +6293,7 @@ fn shade(
         }
         base += light_color * (direct * occlusion + fill * occlusion);
         if (specular_weight > 0.0) {
-            let radiance = light_i.color.w / (0.6 + d2) * DIRECT_GAIN * spot;
+            let radiance = light_i.color.w / (0.6 + d2) * holon_params.arch8.x * spot;
             let spec = specular_ggx(n, v, l, roughness, 0.04) * specular_weight;
             specular += light_i.color.rgb * spec * radiance * occlusion;
             specular_field += light_i.color.rgb * spec * radiance * (transport - occlusion);
@@ -6304,7 +6306,7 @@ fn shade(
             let tdh = dot(sheen_tangent, h);
             let strand = pow(max(1.0 - tdh * tdh, 0.0), 8.0) * sheen_weight;
             let sheen_color = mix(vec3<f32>(1.0), albedo, 0.5);
-            let radiance = light_i.color.w / (0.6 + d2) * DIRECT_GAIN * spot;
+            let radiance = light_i.color.w / (0.6 + d2) * holon_params.arch8.x * spot;
             base += light_color * sheen_color * strand * 0.25 * radiance * occlusion;
         }
         transmitted += light_color * (
@@ -6622,7 +6624,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         var albedo = terrain_color(hit.p, normal);
         if (camera.terrain_albedo.w > 0.5) {
             let dust = terrain_concavity(hit.p.xz);
-            albedo = mix(albedo, DUST_TINT, DUST_GAIN * dust);
+            albedo = mix(albedo, DUST_TINT, holon_params.arch7.y * dust);
         }
         let sun_dir = normalize(camera.sky_sun.xyz);
         let ndotl = max(dot(normal, sun_dir), 0.0);
@@ -6882,7 +6884,7 @@ fn metal_response(
     let f0 = mix(vec3<f32>(DIELECTRIC_F0), f0_rgb, metallic);
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosv, 5.0);
     let sharp = reflection * fresnel;
-    let dull = f0_rgb * (gi_at(hit.p) * GI_DISPLAY_GAIN + vec3<f32>(0.01));
+    let dull = f0_rgb * (gi_at(hit.p) * holon_params.arch7.x + vec3<f32>(0.01));
     return mix(sharp, dull, roughness);
 }
 
@@ -6920,7 +6922,7 @@ fn sphere_metal_surface(hit: Hit, rd: vec3<f32>) -> vec3<f32> {
     let f0 = sphere.albedo_emission.rgb;
     let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cosv, 5.0);
     let sharp = reflection * fresnel;
-    let dull = f0 * (gi_at(hit.p) * GI_DISPLAY_GAIN + vec3<f32>(0.01));
+    let dull = f0 * (gi_at(hit.p) * holon_params.arch7.x + vec3<f32>(0.01));
     return mix(sharp, dull, clamp(sphere.absorption.w, 0.0, 1.0));
 }
 

@@ -43,18 +43,13 @@ use crate::surface_query::{
 pub const PRELUDE_PLACEHOLDER: &str = "// @rheo-renderer-prelude";
 
 /// Renderer tuning constants shared with WGSL (single source: Rust).
-pub const GI_DISPLAY_GAIN: f32 = 0.16;
 pub const CREASE_GAIN: f32 = 0.5;
-pub const DUST_GAIN: f32 = 0.35;
-pub const RELIEF_GAIN: f32 = 0.5;
 /// World-space period of one de-lit material field swatch (metres). One
 /// observed field tile covers one physical patch, sampled on the plane frame.
 pub const FIELD_PAGE_PERIOD: f32 = 0.60;
 pub const CAVITY_GAIN: f32 = 0.12;
 pub const RELIEF_TINT_GAIN: f32 = 0.28;
-pub const AO_BLEND: f32 = 0.75;
 pub const DUST_TINT: [f32; 3] = [0.62, 0.56, 0.44];
-pub const DIRECT_GAIN: f32 = 1.0;
 pub const DIELECTRIC_F0: f32 = 0.04;
 pub const CAUSTIC_EDGE: f32 = 0.35;
 pub const TRANSMISSIVE_OPAQUE: f32 = 0.999;
@@ -393,8 +388,8 @@ pub fn renderer_constants_wgsl() -> String {
     hex_const(&mut out, "SECTION_PRIMITIVE_MASK", SECTION_PRIMITIVE_MASK);
     hex_const(&mut out, "SECTION_PRIMITIVE_SPHERE", SECTION_PRIMITIVE_SPHERE);
 
-    // Observed-support high-pass carrier (F2.3).
-    f32_const(&mut out, "OBSERVED_DETAIL_GAIN", crate::room::OBSERVED_DETAIL_GAIN);
+    // Observed-support high-pass carrier (F2.3). The gain is seed-derived
+    // (holon_params.arch8.y); only the footprint bounds are constants.
     f32_const(
         &mut out,
         "OBSERVED_DETAIL_FOOTPRINT_FULL",
@@ -407,15 +402,10 @@ pub fn renderer_constants_wgsl() -> String {
     );
 
     // GI / render constants.
-    f32_const(&mut out, "GI_DISPLAY_GAIN", GI_DISPLAY_GAIN);
     f32_const(&mut out, "CREASE_GAIN", CREASE_GAIN);
-    f32_const(&mut out, "DUST_GAIN", DUST_GAIN);
-    f32_const(&mut out, "RELIEF_GAIN", RELIEF_GAIN);
     f32_const(&mut out, "CAVITY_GAIN", CAVITY_GAIN);
     f32_const(&mut out, "RELIEF_TINT_GAIN", RELIEF_TINT_GAIN);
-    f32_const(&mut out, "AO_BLEND", AO_BLEND);
     vec3_f32_const(&mut out, "DUST_TINT", DUST_TINT);
-    f32_const(&mut out, "DIRECT_GAIN", DIRECT_GAIN);
     f32_const(&mut out, "DIELECTRIC_F0", DIELECTRIC_F0);
     f32_const(&mut out, "CAUSTIC_EDGE", CAUSTIC_EDGE);
     f32_const(&mut out, "TRANSMISSIVE_OPAQUE", TRANSMISSIVE_OPAQUE);
@@ -521,10 +511,6 @@ mod tests {
             f32_literal(FIELD_TILE_SIZE as f32)
         )));
         assert!(prelude.contains(&format!(
-            "const OBSERVED_DETAIL_GAIN: f32 = {};",
-            f32_literal(crate::room::OBSERVED_DETAIL_GAIN)
-        )));
-        assert!(prelude.contains(&format!(
             "const OBSERVED_DETAIL_FOOTPRINT_FULL: f32 = {};",
             f32_literal(crate::room::OBSERVED_DETAIL_FOOTPRINT_FULL)
         )));
@@ -596,7 +582,6 @@ mod tests {
             "const MAX_PRESENTED_BILLBOARDS: u32 = {MAX_PRESENTED_BILLBOARDS}u;"
         )));
         assert!(prelude.contains("const ARCH_PROVENANCE_BASE: f32 = -4.0;"));
-        assert!(prelude.contains("const GI_DISPLAY_GAIN: f32 = 0.16;"));
         assert_eq!(CAMERA_BYTES, 960);
         assert_eq!(CAMERA_FIELD_COUNT, 60);
         assert_eq!(CameraField::PositionTime.offset(), 0);

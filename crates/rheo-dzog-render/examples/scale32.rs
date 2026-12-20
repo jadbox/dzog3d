@@ -310,7 +310,7 @@ fn count_changed(a: &[u8], b: &[u8], threshold: u8) -> usize {
 }
 
 fn main() -> Result<(), String> {
-    let moving = std::env::var("MOVING_LIGHTS").is_ok();
+    let moving = rheo_env::var("MOVING_LIGHTS").is_ok();
     let authored = scene();
     let active = field_chart_order(&authored.field_charts).len();
     // One complex: the shell is observed geometry. The 32 lamp markers are an

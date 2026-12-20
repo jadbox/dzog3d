@@ -27,7 +27,7 @@ pub struct StageRecord {
 /// Append one record. A ledger failure must never fail the stage it measures:
 /// the work matters more than the note about the work.
 pub fn record(stage: &str, seconds: f64, detail: serde_json::Value) {
-    let Ok(path) = std::env::var(STAGE_LOG) else {
+    let Ok(path) = rheo_env::var(STAGE_LOG) else {
         return;
     };
     if path.is_empty() {

@@ -504,7 +504,7 @@ fn build_complex(
 fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), String> {
     let width = state.width;
     let height = state.height;
-    let phases = std::env::var("BREAKOUT_PHASES").is_ok();
+    let phases = rheo_env::var("BREAKOUT_PHASES").is_ok();
     let started = Instant::now();
     let authored = room_scene(&state.game, state.flash, state.flash_pos, &state.trail);
     // The static complex is the shell and the block layout; the ball, trail,
@@ -550,7 +550,7 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
         scene,
     )?;
     let render = render_start.elapsed().as_secs_f64() * 1000.0;
-    if std::env::var("BREAKOUT_NO_READBACK").is_ok() {
+    if rheo_env::var("BREAKOUT_NO_READBACK").is_ok() {
         // Product shape: present waits for the GPU, the harness does not copy
         // 8 MB to the CPU. Black is checked by a separate short capture run.
         state
@@ -753,12 +753,12 @@ fn update_breakout(
                 ) {
                     eprintln!("breakout capture: {error}");
                 }
-                if std::env::var("BREAKOUT_AB_NEAR").is_ok() {
+                if rheo_env::var("BREAKOUT_AB_NEAR").is_ok() {
                     // Park the ball beside a brick row so the same-frame A/B
                     // measures a close emitter, not a distant one.
                     state.game.ball = [4.0, 19.0];
                 }
-                if std::env::var("BREAKOUT_AB").is_ok() {
+                if rheo_env::var("BREAKOUT_AB").is_ok() {
                     EMIT.store(false, std::sync::atomic::Ordering::Relaxed);
                     if let Ok((no_emit, _)) = render_frame(&mut *state) {
                         let alt = path.replace(".png", "_noemit.png");

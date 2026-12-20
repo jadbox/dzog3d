@@ -33,7 +33,7 @@ fn demo_flag(name: &'static str, default: bool) -> bool {
     use std::sync::OnceLock;
     static SKY: OnceLock<bool> = OnceLock::new();
     static RELIEF: OnceLock<bool> = OnceLock::new();
-    let read = |name: &str| match std::env::var(name) {
+    let read = |name: &str| match rheo_env::var(name) {
         Ok(v) => v != "0",
         Err(_) => default,
     };
@@ -48,7 +48,7 @@ fn demo_exposure() -> Option<f32> {
     use std::sync::OnceLock;
     static EXPOSURE: OnceLock<Option<f32>> = OnceLock::new();
     *EXPOSURE.get_or_init(|| {
-        std::env::var("DEMO3D_EXPOSURE")
+        rheo_env::var("DEMO3D_EXPOSURE")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
     })
@@ -222,6 +222,10 @@ pub struct Scene {
     pub holon_pack: Option<std::sync::Arc<HolonPack>>,
     pub views: Option<ViewSet>,
     pub outdoor_open: bool,
+    /// Whether the GPU cloth-expansion path is eligible for this scene. A
+    /// diagnostic A/B can disable it per scene instead of mutating the process
+    /// environment.
+    pub cloth_gpu: bool,
     stale_door: bool,
     /// One material process: bulk, shell, and projectile share this set's
     /// support, clock, and provenance. The cloth is the shell projection.
@@ -908,6 +912,7 @@ impl Scene {
             complex: None,
             views: None,
             outdoor_open: true,
+            cloth_gpu: true,
             stale_door: false,
             projections,
             cloth_material: usize::MAX,
@@ -1825,7 +1830,7 @@ impl Scene {
         if pieces.is_empty() {
             return None;
         }
-        if std::env::var_os("DEMO3D_CLOTH_TIMING").is_some() {
+        if rheo_env::var_os("DEMO3D_CLOTH_TIMING").is_some() {
             eprintln!(
                 "cloth-timing gen+form {:.3} topo {:.3} build+rest {:.3} ms",
                 t_form - t_gen,
@@ -2367,8 +2372,8 @@ impl Scene {
         let cloth_start = std::time::Instant::now();
         // V3 P4: GPU-expanded cloth is the default path (measured gates in
         // tasks 8.26); RHEO_CLOTH_GPU=0 opts back into CPU emission for A/B.
-        let cloth_gpu_on =
-            !std::env::var_os("RHEO_CLOTH_GPU").is_some_and(|v| v == "0");
+        let cloth_gpu_on = self.cloth_gpu
+            && !rheo_env::var_os("RHEO_CLOTH_GPU").is_some_and(|v| v == "0");
         let (cloth_pieces, gpu_cloth) = if cloth_gpu_on {
             match self.cloth_gpu_inputs() {
                 Some((section, rims)) => (rims, Some(section)),
@@ -2495,7 +2500,7 @@ impl Scene {
         let observed_start = std::time::Instant::now();
         // Obs-span sub-timings (DEMO3D_OBS_TIMING=1): the water page cost
         // ~170 ms/frame here (ledger 8.56); these marks attribute it.
-        let obs_timing = std::env::var_os("DEMO3D_OBS_TIMING").is_some();
+        let obs_timing = rheo_env::var_os("DEMO3D_OBS_TIMING").is_some();
         let mut observed = complex.observed_geometry_pages(&level_frame);
         let pages_ms = observed_start.elapsed().as_secs_f64() * 1000.0;
         let mut coarse = (*observed.caustic).clone();
@@ -2522,7 +2527,7 @@ impl Scene {
         // goes ahead of its coarse chart so the shader's containment test
         // selects it first; the coarse chart remains the fallback.
         let mut charts = Vec::with_capacity(coarse.len() * 2);
-        if std::env::var("DEMO3D_NO_FINE").is_ok() {
+        if rheo_env::var("DEMO3D_NO_FINE").is_ok() {
             // Diagnostic A/B: the same frame without the fine receiver chart.
             charts = coarse;
         } else {
@@ -3731,7 +3736,7 @@ impl Scene {
         material_index: usize,
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
         // DEMO3D_EMIT_CACHE=0: A/B measurement bypass (always re-emit).
-        if std::env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
+        if rheo_env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
             return self.wood_mesh(material_index);
         }
         let key = Self::matter_cache_key(&self.wood, material_index, &self.wood_falls);
@@ -3755,7 +3760,7 @@ impl Scene {
     /// Brick pieces through the cache: key adds the promoted-span skip set
     /// to the content key, since `matter_mesh` filters those components.
     fn brick_mesh_cached(&mut self) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        if std::env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
+        if rheo_env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
             return self.matter_mesh(
                 &self.brick,
                 self.brick_material,
@@ -3790,7 +3795,7 @@ impl Scene {
         &mut self,
         material_index: usize,
     ) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
-        if std::env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
+        if rheo_env::var_os("DEMO3D_EMIT_CACHE").is_some_and(|v| v == "0") {
             return self.ceiling_mesh(material_index);
         }
         let key = Self::matter_cache_key(&self.ceiling, material_index, &[]);

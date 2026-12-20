@@ -908,12 +908,12 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
         }
     }
     if used < 2 {
-        if std::env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
             eprintln!("flow: used {used} pairs (need 2 with global speed >= 0.5)");
         }
         return None;
     }
-    let min_matches: u32 = std::env::var("RHEO_FLOW_MATCHES")
+    let min_matches: u32 = rheo_env::var("RHEO_FLOW_MATCHES")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(3)
@@ -949,12 +949,12 @@ pub fn viewmodel_flow_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
             }
         }
     }
-    if std::env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_VM_FLOW_DEBUG").is_ok() {
         eprintln!(
             "flow: used {used} pairs, {voted} viewmodel blocks, mask {:.2}%",
             mask.iter().filter(|&&m| m).count() as f32 * 100.0 / pixels as f32
         );
-        if std::env::var("RHEO_VM_BLOCKS").is_ok() {
+        if rheo_env::var("RHEO_VM_BLOCKS").is_ok() {
             let mut blocks_list = Vec::new();
             for r in 0..rows {
                 for c in 0..cols {
@@ -1019,15 +1019,15 @@ pub fn viewmodel_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
     }
     let pixels = width * height;
     let lumas: Vec<Vec<u8>> = frames.iter().map(rgb_to_luma).collect();
-    let raw_limit: i32 = std::env::var("RHEO_VM_RAW")
+    let raw_limit: i32 = rheo_env::var("RHEO_VM_RAW")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(12);
-    let warp_limit: i32 = std::env::var("RHEO_VM_WARP")
+    let warp_limit: i32 = rheo_env::var("RHEO_VM_WARP")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(60);
-    let vote_fraction: f32 = std::env::var("RHEO_VM_VOTE")
+    let vote_fraction: f32 = rheo_env::var("RHEO_VM_VOTE")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(0.35);
@@ -1075,7 +1075,7 @@ pub fn viewmodel_mask(frames: &[image::RgbImage]) -> Option<Vec<bool>> {
     }
     let threshold = ((used as f32) * vote_fraction).ceil() as u16;
     let mask: Vec<bool> = votes.iter().map(|&vote| vote >= threshold).collect();
-    if std::env::var("RHEO_VIEWMODEL_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_VIEWMODEL_DEBUG").is_ok() {
         let max = votes.iter().copied().max().unwrap_or(0);
         let above: usize = votes.iter().filter(|&&v| v > 0).count();
         eprintln!(
@@ -1760,7 +1760,7 @@ fn components_to_observations(
         // window the ring flow adds a periodic false positive and raises the
         // contaminated residual (86 -> 189 px/s). Keep it as a diagnostic until a
         // body-dominant clip shows it helps. `RHEO_LOCAL_VETO=1` enables it.
-        let local_veto = std::env::var("RHEO_LOCAL_VETO")
+        let local_veto = rheo_env::var("RHEO_LOCAL_VETO")
             .map(|value| value == "1")
             .unwrap_or(false);
         if let (true, true, Some(prev)) = (is_dynamic, local_veto, prev) {
@@ -1805,7 +1805,7 @@ fn components_to_observations(
                 // displacement difference alone unreliable.
                 relative_dynamic = body_sad.saturating_mul(2) < at_ring;
                 camera_flow = ring_shift;
-                if std::env::var("RHEO_TRACK_DEBUG").is_ok() {
+                if rheo_env::var("RHEO_TRACK_DEBUG").is_ok() {
                     eprintln!(
                         "veto: frame {frame_index} bbox {:?} body {body_shift:?} sad {body_sad} ring {ring_shift:?} sad {ring_sad} at_ring {at_ring} rel {relative:.2} dynamic {relative_dynamic}",
                         comp.bbox
@@ -2136,7 +2136,7 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
     if observed.len() < 2 {
         return;
     }
-    if std::env::var("RHEO_TRACK_DEBUG").is_ok() {
+    if rheo_env::var("RHEO_TRACK_DEBUG").is_ok() {
         eprintln!(
             "extend: track span {}..{} obs {} vel {:?}",
             observed[0].frame,
@@ -2184,7 +2184,7 @@ fn extend_track(track: &mut RawTrack, lumas: &[Vec<u8>], width: usize, height: u
         return;
     };
     let reference = score(&previous, &latest);
-    let debug = std::env::var("RHEO_TRACK_DEBUG").is_ok();
+    let debug = rheo_env::var("RHEO_TRACK_DEBUG").is_ok();
     if reference <= 0.0 {
         if debug {
             eprintln!("extend: reference {reference:.3} -> stop");
@@ -2613,7 +2613,7 @@ fn summarize_track(
 
     // One line per entity: the decision, its motion form, and the inputs that
     // fed it. A diagnosis is a grep, not a flood of per-frame scores.
-    if std::env::var("RHEO_TRACK_TRACE")
+    if rheo_env::var("RHEO_TRACK_TRACE")
         .is_ok_and(|value| value.contains("entity"))
     {
         eprintln!(

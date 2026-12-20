@@ -72,7 +72,7 @@ pub fn run() -> Result<(), String> {
     event_loop.set_control_flow(ControlFlow::Wait);
     let mut app = App {
         started: Instant::now(),
-        close_deadline: std::env::var("DEMO3D_CLOSE_MS")
+        close_deadline: rheo_env::var("DEMO3D_CLOSE_MS")
             .ok()
             .and_then(|value| value.parse::<u64>().ok())
             .map(std::time::Duration::from_millis),
@@ -167,7 +167,7 @@ impl WindowState {
                 )
                 .map_err(|error| format!("window: {error}"))?,
         );
-        if std::env::var("DEMO3D_NO_GRAB").is_err() {
+        if rheo_env::var("DEMO3D_NO_GRAB").is_err() {
             let _ = window.set_cursor_grab(CursorGrabMode::Locked);
         }
         window.set_cursor_visible(false);
@@ -269,28 +269,28 @@ impl WindowState {
             prepare_samples: Vec::new(),
             upload_samples: Vec::new(),
             render_samples: Vec::new(),
-            attract: std::env::var_os("DEMO3D_AUTOWALK").is_none()
-                && std::env::var_os("DEMO3D_NO_ATTRACT").is_none(),
+            attract: rheo_env::var_os("DEMO3D_AUTOWALK").is_none()
+                && rheo_env::var_os("DEMO3D_NO_ATTRACT").is_none(),
             // DEMO3D_TOUR_OFFSET_MS starts the tour at a later vignette
             // (showcase clips of one feature without the wait).
             attract_started: Instant::now()
                 - std::time::Duration::from_millis(
-                    std::env::var("DEMO3D_TOUR_OFFSET_MS")
+                    rheo_env::var("DEMO3D_TOUR_OFFSET_MS")
                         .ok()
                         .and_then(|v| v.parse::<u64>().ok())
                         .unwrap_or(0),
                 ),
-            screenshot_at: std::env::var("DEMO3D_SCREENSHOT_MS")
+            screenshot_at: rheo_env::var("DEMO3D_SCREENSHOT_MS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(|ms| Instant::now() + std::time::Duration::from_millis(ms)),
             screenshot_done: false,
-            capture_dir: std::env::var("DEMO3D_CAPTURE_DIR").ok(),
-            capture_every: std::env::var("DEMO3D_CAPTURE_EVERY_MS")
+            capture_dir: rheo_env::var("DEMO3D_CAPTURE_DIR").ok(),
+            capture_every: rheo_env::var("DEMO3D_CAPTURE_EVERY_MS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(std::time::Duration::from_millis),
-            capture_due: std::env::var("DEMO3D_CAPTURE_START_MS")
+            capture_due: rheo_env::var("DEMO3D_CAPTURE_START_MS")
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(|ms| Instant::now() + std::time::Duration::from_millis(ms)),
@@ -358,7 +358,7 @@ impl WindowState {
         if self.attract {
             self.attract_camera();
         }
-        if std::env::var("DEMO3D_AUTOWALK").is_ok() {
+        if rheo_env::var("DEMO3D_AUTOWALK").is_ok() {
             self.keys.forward = true;
             self.scene.camera.yaw += 0.0015;
         }

@@ -1924,7 +1924,7 @@ impl ArchFit {
     pub fn apply_env(&mut self) {
         let f = self;
         let num = |name: &str| -> Option<f32> {
-            std::env::var(name).ok()?.parse::<f32>().ok().filter(|v| v.is_finite())
+            rheo_env::var(name).ok()?.parse::<f32>().ok().filter(|v| v.is_finite())
         };
         if let Some(v) = num("RHEO_FIT_STAGE_FRACTION") { f.stage_fraction = v; }
         if let Some(v) = num("RHEO_FIT_HALF_W") { f.half_width = Some(v); }
@@ -6109,7 +6109,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
     }
     let _ = support_microquads;
     let observed_atoms = atom_indices.len();
-    if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+    if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
         eprintln!(
             "planar support surface: {} supports, {} support quads + {} residual cell quads ({} residual atoms / {} observed)",
             supports.len(),
@@ -13741,7 +13741,7 @@ fn architecture_plan(
                 diagnostics.residual_atoms = Some(plan.residual_atoms);
                 diagnostics.observed_atoms = Some(plan.observed_atoms);
                 diagnostics.residual_ok = residual_ok;
-                if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                     eprintln!(
                         "observed planar surface: supports {} residual {:.3} ({} / {}) residual_ok {}",
                         plan.supports,
@@ -13756,7 +13756,7 @@ fn architecture_plan(
                 Ok((contact, residual_ok, supports)) => (contact, residual_ok, supports),
                 Err(error) => {
                     diagnostics.planar_rejection = Some(error.clone());
-                    if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                    if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                         eprintln!("observed projection rejected: {error}");
                     }
                     (Vec::new(), false, 0)
@@ -13770,7 +13770,7 @@ fn architecture_plan(
                 Ok(features) => (features, true),
                 Err(error) => {
                     diagnostics.feature_rejection = Some(error.clone());
-                    if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                    if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                         eprintln!("observed feature projection rejected: {error}");
                     }
                     (Vec::new(), false)
@@ -13791,7 +13791,7 @@ fn architecture_plan(
         diagnostics.contact_max = contact_max;
         diagnostics.contact_ref = contact_ref;
         diagnostics.contact_patches = contact_quads.len();
-        if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+        if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
             eprintln!(
                 "observed contact coherence: total {:.2} max {:.2} ref {:.2} coherent {}",
                 contact_area, contact_max, contact_ref, contact_coherent
@@ -13807,7 +13807,7 @@ fn architecture_plan(
             && !contact_quads.is_empty()
             && patch_count_ok
             && (contact_coherent
-                || std::env::var_os("RHEO_OBSERVED_FORCE_CONTACT").is_some());
+                || rheo_env::var_os("RHEO_OBSERVED_FORCE_CONTACT").is_some());
         let quads = if contact_connected {
             // Observed atoms already span the captured window; do not replicate
             // them along the module axis (that would duplicate observed
@@ -13946,7 +13946,7 @@ fn architecture_plan(
                 diagnostics.closure =
                     Some(closure_report_from_plan(seed, &frame, plan, &portal_builds));
             }
-            if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+            if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: connected contact {} patches + {} feature quads ({} observed kept + {} inferred extension, {} total)",
                     diagnostics.contact_patches,
@@ -13958,7 +13958,7 @@ fn architecture_plan(
             }
             observed
         } else {
-            let mixed_enabled = std::env::var_os("RHEO_MIXED_CLOSURE").is_some();
+            let mixed_enabled = rheo_env::var_os("RHEO_MIXED_CLOSURE").is_some();
             let mut closure_report = None;
             let (surfaces, emitted_features) = if mixed_enabled {
                 let surfaces = match mixed_surface_closure_plan(seed, options, &frame) {
@@ -13971,7 +13971,7 @@ fn architecture_plan(
                             residual_atoms: plan.summary.residual_atoms,
                             observed_atoms: plan.summary.observed_atoms,
                         });
-                        if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                        if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                             eprintln!(
                                 "mixed closure: {} observed + {} inferred quads, observed area {:.2} / envelope {:.2}, residual atoms {} / {}",
                                 plan.summary.observed_quads,
@@ -13986,7 +13986,7 @@ fn architecture_plan(
                     }
                     Err(error) => {
                         diagnostics.mixed_refusal = Some(error.clone());
-                        if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+                        if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                             eprintln!("mixed closure refused: {error}");
                         }
                         inferred_surface_closure(seed, options, &frame)
@@ -14010,7 +14010,7 @@ fn architecture_plan(
             );
             diagnostics.surface_quads = surfaces.len();
             diagnostics.feature_quads = emitted_features;
-            if std::env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
+            if rheo_env::var_os("RHEO_OBSERVED_DEBUG").is_some() {
                 eprintln!(
                     "observed projection: contact {} patches / {} atoms -> inferred surface closure {} + {} feature/lamp quads",
                     contact_quads.len(),

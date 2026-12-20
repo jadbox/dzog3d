@@ -29,7 +29,7 @@ fn main() -> Result<(), String> {
     let terrain = TerrainLevel::from_hgt_chunked(&bytes, "alps", 161, 12_000.0, 8)?;
     let chunk_count = terrain.chunks.len();
     let merged = merge_levels(q2, terrain.level, [-6050.0, -900.0, -8400.0], 0.15);
-    let gi_dims: [usize; 3] = std::env::var("GI_DIMS")
+    let gi_dims: [usize; 3] = rheo_env::var("GI_DIMS")
         .ok()
         .and_then(|value| {
             let parts: Vec<usize> = value
@@ -39,7 +39,7 @@ fn main() -> Result<(), String> {
             (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
         })
         .unwrap_or([64, 32, 64]);
-    let mut adapter = if std::env::var("GATE_LOD").is_ok() {
+    let mut adapter = if rheo_env::var("GATE_LOD").is_ok() {
         let coarse_terrain = TerrainLevel::from_hgt_chunked(&bytes, "alps", 81, 12_000.0, 8)?;
         let coarse = rheo_dzog_render::level::transform_level(
             coarse_terrain.level,
@@ -353,7 +353,7 @@ fn main() -> Result<(), String> {
     let bounce_scene = RoomScene {
         residual: None,
         options: RoomOptions {
-            gi_threshold: std::env::var("BOUNCE_BOUNCES")
+            gi_threshold: rheo_env::var("BOUNCE_BOUNCES")
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .map(|v: f32| v)
@@ -373,7 +373,7 @@ fn main() -> Result<(), String> {
     )?;
     let bounce_readback =
         bounce_renderer.read_gi(&device, &queue, adapter.gi_min, adapter.gi_max)?;
-    if std::env::var("GI_BOUNCE_DEBUG").is_ok() {
+    if rheo_env::var("GI_BOUNCE_DEBUG").is_ok() {
         eprintln!("bounce passes {}", bounce_renderer.gi_bounces());
     }
     let observed = scene.observed.as_ref().expect("observed geometry");

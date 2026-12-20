@@ -161,14 +161,21 @@ pub struct PlayOptions {
     pub cli_config: RunConfig,
 }
 
-/// Inferred exact-architecture lighting contrast calibration. The seed
-/// LightingClosure gives a broad ambient/direct balance for the flat analytic
-/// room; with shadowed ceiling spots and thick architecture the same seed
-/// closure needs the ambient lowered and the direct luminaires raised to keep
-/// the same exposure while restoring pools and crevice contrast. Named
-/// priors (recorded in the transport-moment registry).
-const ARCH_AMBIENT_CONTRAST: f32 = 1.50;
-const ARCH_LIGHT_CONTRAST: f32 = 4.63;
+/// Inferred exact-architecture lighting contrast. The seed LightingClosure
+/// supplies the measured ambient/direct balance; measured field/texture
+/// shading flatness then selects how much of that balance remains as light
+/// pools versus flat ambient fill. No fixed style contrast survives (G6).
+fn architecture_contrast_law(
+    lighting: Option<&rheo_dzog::transport_moment::LightingClosure>,
+    flatness: Option<f32>,
+) -> (f32, f32) {
+    let light_gain = lighting.map_or(0.5, |closure| closure.light_gain);
+    let flat = flatness.map_or(0.0, |value| value.clamp(0.0, 1.0));
+    let pool = 1.0 - flat;
+    let ambient = 1.0 + 0.5 * pool;
+    let direct = (9.2 * light_gain * pool.powi(3)).max(0.001);
+    (ambient, direct)
+}
 
 /// One excitation read from the scene record. The radius is the canonical
 /// `rheo_dzog::pulse::FieldPulse::radius` value on the delivered-frame clock.
@@ -10276,21 +10283,25 @@ fn record(
         let applied = apply_appearance_overlay(field, &options.bundle, path)?;
         eprintln!("appearance overlay: {applied} material p-sets from {}", path.display());
     }
-    let mut adaptive_ambient_contrast = ARCH_AMBIENT_CONTRAST;
-    let mut adaptive_light_contrast = ARCH_LIGHT_CONTRAST;
+    let seed_lighting = runtime_seed
+        .as_ref()
+        .map(rheo_dzog::transport_moment::LightingClosure::from_seed);
     let mut measured_flatness = 0.0f32;
+    let mut contrast_flatness: Option<f32> = None;
     if let Some((ratio, flatness)) = runtime_seed
         .as_ref()
         .and_then(|seed| measured_shading_flatness(seed, field_texture_upload.as_ref()))
     {
         measured_flatness = flatness;
-        adaptive_ambient_contrast = ARCH_AMBIENT_CONTRAST - 0.5 * flatness;
-        let direct_remnant = (1.0 - flatness).powi(3);
-        adaptive_light_contrast = (ARCH_LIGHT_CONTRAST * direct_remnant).max(0.001);
+        contrast_flatness = Some(flatness);
+        let (ambient, direct) =
+            architecture_contrast_law(seed_lighting.as_ref(), contrast_flatness);
         eprintln!(
-            "measured shading: field/texture ratio {ratio:.2} -> flatness {flatness:.2}; architecture ambient contrast {adaptive_ambient_contrast:.2}, light contrast {adaptive_light_contrast:.2}"
+            "measured shading: field/texture ratio {ratio:.2} -> flatness {flatness:.2}; architecture ambient contrast {ambient:.2}, light contrast {direct:.2}"
         );
     }
+    let (adaptive_ambient_contrast, adaptive_light_contrast) =
+        architecture_contrast_law(seed_lighting.as_ref(), contrast_flatness);
     // Flat/fullbright captures carry display-referred order palettes; keep
     // measured absolute palette brightness there, normalized reflectance for
     // lit captures with real light pools.
@@ -10422,7 +10433,8 @@ fn record(
                 subspace.kind, subspace.confidence
             );
         }
-        let lighting = rheo_dzog::transport_moment::LightingClosure::from_seed(&seed);
+        let lighting = seed_lighting
+            .unwrap_or_else(|| rheo_dzog::transport_moment::LightingClosure::from_seed(&seed));
         bundle_arch_fit.ambient = lighting.ambient;
         bundle_arch_fit.light_gain = lighting.light_gain;
         bundle_arch_fit.bounce_gain = lighting.bounce_gain;
@@ -11581,6 +11593,12 @@ fn record(
         local_dims,
     )?;
     renderer.set_gi_period(gi_period);
+    if let Some(lighting) = seed_lighting.as_ref() {
+        renderer.set_render_calibration(
+            &queue,
+            rheo_dzog_render::room::RenderCalibration::from_lighting(lighting),
+        );
+    }
     // Witness-warp appearance and observed-depth flags are one runtime
     // decision shared with the window adapter.
     let crate::scene_runtime::ObservedCarrier {
@@ -13113,6 +13131,14 @@ fn record(
             renderer.set_architecture_sky_visual_gain(bundle_arch_fit.sky_visual_gain);
             renderer.set_architecture_haze(architecture_haze);
             renderer.set_architecture_material(architecture_material);
+            if let Some(lighting) = seed_lighting.as_ref() {
+                renderer.set_architecture_emitter_calibration(
+                    lighting.emissive_gain,
+                    lighting.ceiling_spot_gain,
+                    lighting.screen_spill_gain,
+                    lighting.wall_lamp_gain,
+                );
+            }
             let stone_surface_family = stream_state.as_ref().is_some_and(|stream| {
                 // Same weighted-majority law as the closure: a minority of
                 // panel motifs in a mostly masonry/timber observed level must
@@ -13149,6 +13175,9 @@ fn record(
                 ];
                 let source_gain = bundle_arch_fit.light_gain
                     * config.config.fit.light_contrast.unwrap_or(adaptive_light_contrast);
+                let emissive_gain = seed_lighting
+                    .as_ref()
+                    .map_or(12.0, |closure| closure.emissive_gain);
                 let sky_lights = rheo_dzog::unfoldment::open_sky_aperture_lights(
                     &stream.seed,
                     stream.options,
@@ -13160,7 +13189,7 @@ fn record(
                     position: sky.position,
                     color: sky.color,
                     intensity: sky.power
-                        * rheo_dzog_render::room::EMISSIVE_LIGHT_GAIN
+                        * emissive_gain
                         * source_gain
                         * rheo_dzog_render::room::ARCH_SKY_APERTURE_GAIN,
                     radius: sky.radius,

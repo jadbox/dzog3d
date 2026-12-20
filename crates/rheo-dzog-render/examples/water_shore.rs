@@ -32,7 +32,7 @@ fn main() -> Result<(), String> {
     adapter.flush();
     let frame = adapter.prepare(camera);
     let observed = adapter.observed_geometry_pages(&frame);
-    if std::env::var_os("RHEO_GLASS_DEBUG").is_some() {
+    if rheo_env::var_os("RHEO_GLASS_DEBUG").is_some() {
         eprintln!(
             "probe: tris {} pages {} synthetic {}",
             observed.triangles.len(),
@@ -113,7 +113,7 @@ fn main() -> Result<(), String> {
         terrain: None,
         page_snapshot: None,
     };
-    if std::env::var_os("RHEO_GLASS_DEBUG").is_some() {
+    if rheo_env::var_os("RHEO_GLASS_DEBUG").is_some() {
         let water_mat = material("water", true).section();
         let bed_mat = material("bed", false).section();
         let mut field_scene = scene.clone();

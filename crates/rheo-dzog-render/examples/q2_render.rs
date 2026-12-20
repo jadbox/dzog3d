@@ -83,13 +83,13 @@ fn main() -> Result<(), String> {
     }
     adapter.flush();
     let frame = adapter.prepare(camera);
-    let mut observed = if std::env::var("Q2_PAGES").is_ok() || std::env::var("Q2_DESTROY").is_ok() {
+    let mut observed = if rheo_env::var("Q2_PAGES").is_ok() || rheo_env::var("Q2_DESTROY").is_ok() {
         adapter.observed_geometry_pages(&frame)
     } else {
         adapter.observed_geometry(&frame)
     };
     let mut debris = Vec::new();
-    if std::env::var("Q2_DESTROY").is_ok() {
+    if rheo_env::var("Q2_DESTROY").is_ok() {
         let hit = adapter
             .bvh
             .hit(&adapter.level.triangles, camera, forward, 4096.0);
@@ -256,7 +256,7 @@ fn main() -> Result<(), String> {
         terrain: None,
         page_snapshot: None,
     };
-    if std::env::var("Q2_FIRE").is_ok() {
+    if rheo_env::var("Q2_FIRE").is_ok() {
         let dims = adapter.gi_dims;
         let min = adapter.gi_min;
         let max = adapter.gi_max;

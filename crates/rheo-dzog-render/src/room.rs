@@ -73,7 +73,7 @@ fn pipeline_cache_for(device: &wgpu::Device, source: &str) -> (wgpu::PipelineCac
             fallback: true,
         })
     };
-    if std::env::var_os("DZOG_PIPELINE_CACHE_LOG").is_some() {
+    if rheo_env::var_os("DZOG_PIPELINE_CACHE_LOG").is_some() {
         eprintln!(
             "pipeline cache {hash:016x}: {} bytes {}",
             data.as_ref().map_or(0, |d| d.len()),
@@ -84,9 +84,9 @@ fn pipeline_cache_for(device: &wgpu::Device, source: &str) -> (wgpu::PipelineCac
 }
 
 fn pipeline_cache_path(hash: u64) -> std::path::PathBuf {
-    let base = std::env::var_os("XDG_CACHE_HOME")
+    let base = rheo_env::var_os("XDG_CACHE_HOME")
         .map(std::path::PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache")))
+        .or_else(|| rheo_env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join(".cache")))
         .unwrap_or_else(std::env::temp_dir);
     base.join("dzog").join(format!("pipelines_{hash:016x}.bin"))
 }
@@ -112,7 +112,7 @@ fn save_pipeline_cache(cache: &wgpu::PipelineCache, hash: u64) {
 }
 
 fn shader_text(file: &str, embedded: &'static str) -> std::borrow::Cow<'static, str> {
-    let Some(dir) = std::env::var_os("RHEO_SHADER_DIR") else {
+    let Some(dir) = rheo_env::var_os("RHEO_SHADER_DIR") else {
         return std::borrow::Cow::Borrowed(embedded);
     };
     let path = std::path::Path::new(&dir).join(file);
@@ -2732,7 +2732,7 @@ fn timed_compute(
 ) -> wgpu::ComputePipeline {
     let started = std::time::Instant::now();
     let pipeline = device.create_compute_pipeline(desc);
-    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+    if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
         eprintln!(
             "  compute {:?}: {:.1} ms",
             desc.label,
@@ -2748,7 +2748,7 @@ fn timed_render(
 ) -> wgpu::RenderPipeline {
     let started = std::time::Instant::now();
     let pipeline = device.create_render_pipeline(desc);
-    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+    if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
         eprintln!(
             "  render {:?}: {:.1} ms",
             desc.label,
@@ -3211,10 +3211,6 @@ impl GiReadback {
 /// Emitted power below which a glowing boundary is shading-only. A trail bead
 /// stays in `shade`; the ball becomes a real source.
 pub const EMISSIVE_LIGHT_FLOOR: f32 = 0.10;
-/// Ceiling luminaires in the inferred architecture are downward spots: the
-/// cone bounds the pool, boosts the direct-to-ambient contrast and lets the
-/// shared structural shadow stratum throw real column/portal shadows.
-pub const ARCH_CEILING_SPOT_GAIN: f32 = 5.0;
 pub const ARCH_CEILING_OUTER_COS: f32 = 0.62;
 pub const ARCH_CEILING_INNER_COS: f32 = 0.86;
 /// Open-sky aperture lights illuminate unroofed regions with a wider downward
@@ -3223,18 +3219,62 @@ pub const ARCH_CEILING_INNER_COS: f32 = 0.86;
 pub const ARCH_SKY_APERTURE_GAIN: f32 = 1.8;
 pub const ARCH_SKY_OUTER_COS: f32 = 0.20;
 pub const ARCH_SKY_INNER_COS: f32 = 0.65;
-/// Display panels are local area emitters: a hemisphere lobe along the
-/// observed/constructed panel normal with modest spill, not an omni bulb.
-pub const ARCH_SCREEN_SPILL_GAIN: f32 = 1.60;
 pub const ARCH_SCREEN_OUTER_COS: f32 = 0.02;
 pub const ARCH_SCREEN_INNER_COS: f32 = 0.55;
-/// Wall sconces use the same hemisphere relation with a smaller lobe.
-pub const ARCH_WALL_LAMP_GAIN: f32 = 0.55;
 pub const ARCH_WALL_LAMP_OUTER_COS: f32 = 0.10;
 pub const ARCH_WALL_LAMP_INNER_COS: f32 = 0.62;
-/// Radiance-to-light calibration: emitted power × this is the light intensity
-/// at unit falloff. Derived once, from the same record.
-pub const EMISSIVE_LIGHT_GAIN: f32 = 12.0;
+
+/// Seed-derived render calibration shared by architecture emitters, display
+/// gains and observed detail carriers. `Default` preserves authored scenes
+/// without a seed; `from_lighting` replaces every fixed per-style gain with
+/// the seed's measured material/emission closure (G6/G8).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RenderCalibration {
+    pub emissive_gain: f32,
+    pub ceiling_spot_gain: f32,
+    pub screen_spill_gain: f32,
+    pub wall_lamp_gain: f32,
+    pub observed_detail_gain: f32,
+    pub gi_display_gain: f32,
+    pub dust_gain: f32,
+    pub relief_gain: f32,
+    pub ao_blend: f32,
+    pub direct_gain: f32,
+}
+
+impl Default for RenderCalibration {
+    fn default() -> Self {
+        Self {
+            emissive_gain: 12.0,
+            ceiling_spot_gain: 5.0,
+            screen_spill_gain: 1.60,
+            wall_lamp_gain: 0.55,
+            observed_detail_gain: 0.80,
+            gi_display_gain: 0.16,
+            dust_gain: 0.35,
+            relief_gain: 0.5,
+            ao_blend: 0.75,
+            direct_gain: 1.0,
+        }
+    }
+}
+
+impl RenderCalibration {
+    pub fn from_lighting(lighting: &rheo_dzog::transport_moment::LightingClosure) -> Self {
+        Self {
+            emissive_gain: lighting.emissive_gain,
+            ceiling_spot_gain: lighting.ceiling_spot_gain,
+            screen_spill_gain: lighting.screen_spill_gain,
+            wall_lamp_gain: lighting.wall_lamp_gain,
+            observed_detail_gain: lighting.observed_detail_gain,
+            gi_display_gain: lighting.gi_display_gain,
+            dust_gain: lighting.dust_gain,
+            relief_gain: lighting.relief_gain,
+            ao_blend: lighting.ao_blend,
+            direct_gain: lighting.direct_gain,
+        }
+    }
+}
 
 /// One material record and the resident pool that shares its packing.
 pub const MATERIAL_SLOT_BYTES: usize = 112;
@@ -3303,7 +3343,7 @@ pub use room_surface_form::{
     SURFACE_FORM_SLOTS, SURFACE_FORM_ARCH_BASE, SYNTH_SURFACE_FORM_SLOTS, SURFACE_FORM_SLOT_BYTES, SURFACE_FACE_REFLECTANCE, SURFACE_FACE_RADIANCE,
     SURFACE_ATLAS_NONE, SURFACE_APPEARANCE_SAMPLE_BEFORE_FORM, SURFACE_APPEARANCE_ATLAS_OWNER_SHIFT, SURFACE_APPEARANCE_ATLAS_OWNER_MASK, SURFACE_APPEARANCE_MIP_OWNER_SHIFT, SurfaceFormGpu,
     compile_material_surface_form, ArchitectureSurfaceInput, SurfaceFormCarrierTriangle, select_room_surface_carrier, RoomSurfaceDispatch, upload_surface_carrier_table,
-    upload_process_metadata_table, architecture_surface_form, architecture_surface_form_with_appearance, compile_architecture_surface_form, compile_surface_form, OBSERVED_DETAIL_GAIN, OBSERVED_DETAIL_FOOTPRINT_FULL,
+    upload_process_metadata_table, architecture_surface_form, architecture_surface_form_with_appearance, compile_architecture_surface_form, compile_surface_form, OBSERVED_DETAIL_FOOTPRINT_FULL,
     OBSERVED_DETAIL_FOOTPRINT_ZERO, observed_detail_keep, observed_detail_residual,
 };
 use room_surface_form::*;
@@ -3597,6 +3637,7 @@ fn emitter_light(
     emission: f32,
     length: f32,
     existing: &[RoomLight],
+    gain: f32,
 ) -> Option<RoomLight> {
     if emission <= 0.0 {
         return None;
@@ -3621,7 +3662,7 @@ fn emitter_light(
     Some(RoomLight {
         position,
         color,
-        intensity: power * EMISSIVE_LIGHT_GAIN,
+        intensity: power * gain,
         radius,
         direction: [0.0; 3],
         outer_cos: -1.0,
@@ -3633,7 +3674,11 @@ fn emitter_light(
 }
 
 /// Derive the light section from the frame's emissive implicit boundaries.
-pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> Vec<RoomLight> {
+pub fn derived_emissive_lights_with_gain(
+    capsules: &[Capsule],
+    existing: &[RoomLight],
+    gain: f32,
+) -> Vec<RoomLight> {
     let mut lights = Vec::new();
     for capsule in capsules {
         let axis = [
@@ -3654,6 +3699,7 @@ pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> 
             capsule.material.emission,
             length,
             existing,
+            gain,
         ) {
             lights.push(light);
         }
@@ -3661,12 +3707,21 @@ pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> 
     lights
 }
 
+pub fn derived_emissive_lights(capsules: &[Capsule], existing: &[RoomLight]) -> Vec<RoomLight> {
+    derived_emissive_lights_with_gain(
+        capsules,
+        existing,
+        RenderCalibration::default().emissive_gain,
+    )
+}
+
 /// A burning residual becomes a source by the same law an emissive boundary
 /// uses: emitted radiance over one cell's area, no shadow stratum and no caustic
 /// lens. It is a `RoomLight` like any other, not a new light type.
-pub fn burn_lights(
+pub fn burn_lights_with_gain(
     sources: &[rheo_dzog::burn::BurnSource],
     existing: &[RoomLight],
+    gain: f32,
 ) -> Vec<RoomLight> {
     let mut lights = Vec::new();
     for source in sources {
@@ -3690,7 +3745,7 @@ pub fn burn_lights(
         lights.push(RoomLight {
             position: source.position,
             color: source.color,
-            intensity: power * EMISSIVE_LIGHT_GAIN,
+            intensity: power * gain,
             radius,
             direction: [0.0; 3],
             outer_cos: -1.0,
@@ -3703,6 +3758,13 @@ pub fn burn_lights(
     lights
 }
 
+pub fn burn_lights(
+    sources: &[rheo_dzog::burn::BurnSource],
+    existing: &[RoomLight],
+) -> Vec<RoomLight> {
+    burn_lights_with_gain(sources, existing, RenderCalibration::default().emissive_gain)
+}
+
 /// Derive lights from authored emissive sections before their geometry is
 /// projected. A static lamp and a dynamic capsule follow the same rule.
 pub fn derived_scene_lights(
@@ -3710,6 +3772,7 @@ pub fn derived_scene_lights(
     capsules: &[Capsule],
     existing: &[RoomLight],
 ) -> Vec<RoomLight> {
+    let gain = RenderCalibration::default().emissive_gain;
     let mut lights = Vec::new();
     for sphere in spheres {
         if let Some(light) = emitter_light(
@@ -3719,6 +3782,7 @@ pub fn derived_scene_lights(
             sphere.material.emission,
             0.0,
             existing,
+            gain,
         ) {
             lights.push(light);
         }
@@ -3742,6 +3806,7 @@ pub fn derived_scene_lights(
             capsule.material.emission,
             length,
             existing,
+            gain,
         ) {
             lights.push(light);
         }
@@ -3803,10 +3868,11 @@ pub fn present_clear_frame(
 /// boundary field on observed triangles; the light is the material's total
 /// emitted power at the area centroid, with the same floor, gain, and owner
 /// rule as a capsule or sphere.
-pub fn derived_observed_lights(
+pub fn derived_observed_lights_with_gain(
     observed: &ObservedGeometry,
     materials: &[SyntheticMaterial],
     existing: &[RoomLight],
+    gain: f32,
 ) -> Vec<RoomLight> {
     #[derive(Default)]
     struct Accum {
@@ -3950,11 +4016,26 @@ pub fn derived_observed_lights(
             .get(material as usize)
             .map(|material| material.base)
             .unwrap_or(entry.color);
-        if let Some(light) = emitter_light(position, radius, color, entry.emission, 0.0, existing) {
+        if let Some(light) =
+            emitter_light(position, radius, color, entry.emission, 0.0, existing, gain)
+        {
             lights.push(light);
         }
     }
     lights
+}
+
+pub fn derived_observed_lights(
+    observed: &ObservedGeometry,
+    materials: &[SyntheticMaterial],
+    existing: &[RoomLight],
+) -> Vec<RoomLight> {
+    derived_observed_lights_with_gain(
+        observed,
+        materials,
+        existing,
+        RenderCalibration::default().emissive_gain,
+    )
 }
 
 /// The two strongest shadow-casting lights, in slot order. A source that does
@@ -5020,6 +5101,7 @@ pub struct RoomRenderer {
     architecture_sky_visual_gain: f32,
     architecture_haze: [f32; 4],
     architecture_material: [f32; 4],
+    render_calibration: RenderCalibration,
     architecture_lights: Vec<RoomLight>,
     architecture_sky_lights: Vec<RoomLight>,
     observed_nodes_len: usize,
@@ -5671,7 +5753,7 @@ impl RoomRenderer {
         // untouched: the same source compiles to the same pipelines.
         let (pipeline_cache, pipeline_cache_hash) = pipeline_cache_for(&device, shader.as_ref());
         let visibility_source = visibility_shader_source(shader.as_ref());
-        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!("visibility shader {} bytes", visibility_source.len());
         }
         let visibility_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -5680,7 +5762,7 @@ impl RoomRenderer {
         });
         let diagnostic_module = if diagnostic_pipelines || debug_pipelines {
             let diagnostic_source = diagnostic_shader_source(shader.as_ref());
-            if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+            if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
                 eprintln!("diagnostic shader {} bytes", diagnostic_source.len());
             }
             Some(device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -5691,7 +5773,7 @@ impl RoomRenderer {
             None
         };
         let resolve_source = resolve_shader_source(shader.as_ref());
-        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!(
                 "room shader {} bytes, resolve {} bytes",
                 shader.len(),
@@ -5703,7 +5785,7 @@ impl RoomRenderer {
             source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(resolve_source)),
         });
         let transport_source = transport_shader_source(shader.as_ref());
-        if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+        if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
             eprintln!("transport shader {} bytes", transport_source.len());
         }
         let transport_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -9744,6 +9826,7 @@ impl RoomRenderer {
             architecture_sky_visual_gain: 1.0,
             architecture_haze: [1.8, 0.070, 0.62, 0.42],
             architecture_material: [0.12, 0.88, 1.0, 0.38],
+            render_calibration: RenderCalibration::default(),
             architecture_lights: Vec::new(),
             architecture_sky_lights: Vec::new(),
             observed_nodes_len: 0,
@@ -10378,7 +10461,7 @@ impl RoomRenderer {
                 hits.push(half_to_f32(bits));
             }
         }
-        if std::env::var("RHEO_DENSITY_HITS_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_DENSITY_HITS_DEBUG").is_ok() {
             let sample = |index: usize| {
                 let offset = (index / *width as usize) * bytes_per_row as usize
                     + (index % *width as usize) * 8;
@@ -10499,10 +10582,10 @@ impl RoomRenderer {
         words[base] = slots.len().min(MAX_WITNESS_SLOTS) as f32;
         words[base + 1] = gauge;
         words[base + 2] = if radiance { 1.0 } else { 0.0 };
-        words[base + 3] = if std::env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
+        words[base + 3] = if rheo_env::var_os("RHEO_PROVENANCE_VIEW").is_some() { 1.0 } else { 0.0 };
         // Intervention: observed radiance is the base, introduced lights are
         // the field term (see room.wgsl `shade`).
-        words[base + 4] = if std::env::var_os("RHEO_INTERVENE").is_some() { 1.0 } else { 0.0 };
+        words[base + 4] = if rheo_env::var_os("RHEO_INTERVENE").is_some() { 1.0 } else { 0.0 };
         words[base + 5] = surface_slack.max(0.0);
         // The observed-depth pass is a renderer law, armed by the caller:
         // w = 1 disables it (A/B against the CPU projector).
@@ -10689,12 +10772,12 @@ impl RoomRenderer {
         self.density_cells = Some((buf0, buf1, split_z));
         self.density_meta = Some((lo, dims, voxel, gain));
         let surface = if gain < 0.0 { 1.0f32 } else { 0.0f32 };
-        let debug_tex = if std::env::var_os("RHEO_DENSITY_DEBUG_TEX").is_some() {
+        let debug_tex = if rheo_env::var_os("RHEO_DENSITY_DEBUG_TEX").is_some() {
             1.0f32
         } else {
             0.0f32
         };
-        let debug_depth = if std::env::var_os("RHEO_DENSITY_DEBUG_DEPTH").is_some() {
+        let debug_depth = if rheo_env::var_os("RHEO_DENSITY_DEBUG_DEPTH").is_some() {
             1.0f32
         } else {
             0.0f32
@@ -11564,7 +11647,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
     ) -> Result<(), String> {
         // Upload-span sub-timings (DEMO3D_UPLOAD_TIMING=1, every 60th call):
         // the water page cost ~180 ms here (ledger 8.62); marks attribute it.
-        let upload_timing = std::env::var_os("DEMO3D_UPLOAD_TIMING").is_some();
+        let upload_timing = rheo_env::var_os("DEMO3D_UPLOAD_TIMING").is_some();
         let up_t0 = std::time::Instant::now();
         let up_t1;
         // A chart is authored against the scene's light order. Project its
@@ -11672,7 +11755,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             self.dynamic_mesh_triangles = total;
             self.dynamic_gpu_cloth_pieces = gpu_pieces;
             self.dynamic_mesh_pieces = cpu_pieces + gpu_pieces;
-            if std::env::var_os("DZOG_DYN_DEBUG").is_some() {
+            if rheo_env::var_os("DZOG_DYN_DEBUG").is_some() {
                 eprintln!(
                     "dyn update: total {total} cpu {cpu_pieces} gpu {gpu_pieces} gen {} static_run {}",
                     mesh.generation, self.static_run
@@ -12273,7 +12356,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             // suppress the stronger one. Nearest derived pairs keep the
             // strongest.
             let authored = active_lights.clone();
-            let mut derived = derived_emissive_lights(&dynamic.capsules, &authored);
+            let mut derived = derived_emissive_lights_with_gain(
+                &dynamic.capsules,
+                &authored,
+                self.render_calibration.emissive_gain,
+            );
             derived.sort_by(|left, right| right.intensity.total_cmp(&left.intensity));
             let mut kept: Vec<RoomLight> = Vec::new();
             for light in derived {
@@ -12301,8 +12388,12 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     .filter(|frame| frame.materials_active)
                     .map(|frame| frame.materials.as_slice())
                     .unwrap_or(observed.synthetic.as_slice());
-                self.observed_emitters =
-                    derived_observed_lights(observed, materials, &active_lights);
+                self.observed_emitters = derived_observed_lights_with_gain(
+                    observed,
+                    materials,
+                    &active_lights,
+                    self.render_calibration.emissive_gain,
+                );
                 self.observed_emitters_generation = observed.geometry_generation;
             }
             active_lights.extend(self.observed_emitters.iter().copied());
@@ -12341,7 +12432,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             let near_n = nearby.len();
             active_lights.extend(nearby.into_iter().take(budget).map(|(_, _, light)| light));
             active_lights.truncate(MAX_LIGHTS);
-            if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
+            if rheo_env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
                 eprintln!("  active {} ({near_n} nearby, budget {budget})", active_lights.len());
             }
         }
@@ -13641,7 +13732,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             [scene.room_max[0], scene.room_max[1], scene.room_max[2], 0.0],
         );
         self.shadow_lights = shadow_ids;
-        if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
+        if rheo_env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
             eprintln!(
                 "  shadow selection {:?} (enabled {} structural {})",
                 shadow_selection, self.shadow_field_enabled, scene.options.structural_shadows
@@ -13900,7 +13991,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     if material.transmission > 0.0 || material.metallic > 0.0 {
                         has_secondary = true;
                     }
-                    if std::env::var("RHEO_BOUND_DEBUG").is_ok() && material.evidence_gain < 0.999 {
+                    if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() && material.evidence_gain < 0.999 {
                         eprintln!(
                             "upload: logical {} -> slot {} gain {:.3}",
                             logical, slot, material.evidence_gain
@@ -14309,6 +14400,77 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.architecture_material = out;
     }
 
+    /// Publish the seed-derived emitter lobe gains used when architecture
+    /// triangles are clustered into lights.
+    pub fn set_architecture_emitter_calibration(
+        &mut self,
+        emissive_gain: f32,
+        ceiling_spot_gain: f32,
+        screen_spill_gain: f32,
+        wall_lamp_gain: f32,
+    ) {
+        let clean = |value: f32, fallback: f32| {
+            if value.is_finite() && value >= 0.0 { value } else { fallback }
+        };
+        let defaults = RenderCalibration::default();
+        self.render_calibration.emissive_gain =
+            clean(emissive_gain, defaults.emissive_gain);
+        self.render_calibration.ceiling_spot_gain =
+            clean(ceiling_spot_gain, defaults.ceiling_spot_gain);
+        self.render_calibration.screen_spill_gain =
+            clean(screen_spill_gain, defaults.screen_spill_gain);
+        self.render_calibration.wall_lamp_gain =
+            clean(wall_lamp_gain, defaults.wall_lamp_gain);
+    }
+
+    /// Publish the seed-derived display/GI calibration block (arch7/arch8).
+    pub fn set_render_calibration(
+        &mut self,
+        queue: &wgpu::Queue,
+        calibration: RenderCalibration,
+    ) {
+        let d = RenderCalibration::default();
+        let clean = |value: f32, fallback: f32| {
+            if value.is_finite() && value >= 0.0 { value } else { fallback }
+        };
+        let c = RenderCalibration {
+            emissive_gain: clean(calibration.emissive_gain, d.emissive_gain),
+            ceiling_spot_gain: clean(calibration.ceiling_spot_gain, d.ceiling_spot_gain),
+            screen_spill_gain: clean(calibration.screen_spill_gain, d.screen_spill_gain),
+            wall_lamp_gain: clean(calibration.wall_lamp_gain, d.wall_lamp_gain),
+            observed_detail_gain: clean(
+                calibration.observed_detail_gain,
+                d.observed_detail_gain,
+            ),
+            gi_display_gain: clean(calibration.gi_display_gain, d.gi_display_gain),
+            dust_gain: clean(calibration.dust_gain, d.dust_gain),
+            relief_gain: clean(calibration.relief_gain, d.relief_gain),
+            ao_blend: clean(calibration.ao_blend, d.ao_blend),
+            direct_gain: clean(calibration.direct_gain, d.direct_gain),
+        };
+        self.render_calibration = c;
+        queue.write_buffer(
+            &self.holons.params,
+            144,
+            bytemuck::cast_slice(&[
+                c.gi_display_gain,
+                c.dust_gain,
+                c.relief_gain,
+                c.ao_blend,
+            ]),
+        );
+        queue.write_buffer(
+            &self.holons.params,
+            160,
+            bytemuck::cast_slice(&[
+                c.direct_gain,
+                c.observed_detail_gain,
+                0.0f32,
+                0.0f32,
+            ]),
+        );
+    }
+
     pub fn set_architecture_metrics(&mut self, queue: &wgpu::Queue, metrics: [f32; 8]) {
         self.architecture_center_u = metrics[4];
         self.architecture_floor_y = metrics[0];
@@ -14696,12 +14858,12 @@ fn build_architecture_bvh(
                 entry.color[axis] += f64::from(sample.color[axis]) * w;
             }
         }
-        let suppress_screen_spill = std::env::var_os("RHEO_NO_SCREEN_SPILL").is_some();
-        let screen_spill_override: Option<f32> = std::env::var("RHEO_ARCH_SCREEN_SPILL_GAIN")
+        let suppress_screen_spill = rheo_env::var_os("RHEO_NO_SCREEN_SPILL").is_some();
+        let screen_spill_override: Option<f32> = rheo_env::var("RHEO_ARCH_SCREEN_SPILL_GAIN")
             .ok()
             .and_then(|value| value.parse::<f32>().ok())
             .filter(|value: &f32| value.is_finite() && *value >= 0.0);
-        let source_gain: f32 = std::env::var("RHEO_ARCH_LIGHT_GAIN")
+        let source_gain: f32 = rheo_env::var("RHEO_ARCH_LIGHT_GAIN")
             .ok()
             .and_then(|v| v.parse::<f32>().ok())
             .filter(|v| v.is_finite())
@@ -14774,21 +14936,22 @@ fn build_architecture_bvh(
                         [0.0, -1.0, 0.0],
                         ARCH_CEILING_OUTER_COS,
                         ARCH_CEILING_INNER_COS,
-                        ARCH_CEILING_SPOT_GAIN,
+                        self.render_calibration.ceiling_spot_gain,
                     )
                 } else if is_screen && normal_len > 1.0e-5 {
                     (
                         normal,
                         ARCH_SCREEN_OUTER_COS,
                         ARCH_SCREEN_INNER_COS,
-                        screen_spill_override.unwrap_or(ARCH_SCREEN_SPILL_GAIN),
+                        screen_spill_override
+                            .unwrap_or(self.render_calibration.screen_spill_gain),
                     )
                 } else if is_wall_lamp {
                     (
                         normal,
                         ARCH_WALL_LAMP_OUTER_COS,
                         ARCH_WALL_LAMP_INNER_COS,
-                        ARCH_WALL_LAMP_GAIN,
+                        self.render_calibration.wall_lamp_gain,
                     )
                 } else {
                     ([0.0, 0.0, 0.0], -1.0, -1.0, 1.0)
@@ -14800,7 +14963,10 @@ fn build_architecture_bvh(
                         (entry.color[1] * inv) as f32,
                         (entry.color[2] * inv) as f32,
                     ],
-                    intensity: power * EMISSIVE_LIGHT_GAIN * source_gain * spot_gain,
+                    intensity: power
+                        * self.render_calibration.emissive_gain
+                        * source_gain
+                        * spot_gain,
                     radius: (entry.area / std::f32::consts::PI).sqrt().max(1.0e-4),
                     direction,
                     outer_cos,
@@ -14841,7 +15007,7 @@ fn build_architecture_bvh(
             128,
             bytemuck::cast_slice(&self.architecture_material),
         );
-        if std::env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
+        if rheo_env::var_os("RHEO_DEBUG_LIGHTS").is_some() {
             eprintln!("architecture lights: {} from {} tris", lights.len(), light_triangles.len());
             if let Some(l) = lights.first() { eprintln!("  first: pos {:?} int {} col {:?}", l.position, l.intensity, l.color); }
         }
@@ -15199,7 +15365,7 @@ fn build_architecture_bvh(
                 .validate()
                 .map_err(|error| format!("presented billboard {index}: {error}"))?;
         }
-        if std::env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
+        if rheo_env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
             eprintln!("billboards: {} sprites", billboards.len());
             for billboard in billboards {
                 let sprite = &billboard.sprite;
@@ -15661,7 +15827,7 @@ fn build_architecture_bvh(
         write_camera_vec4(&mut bytes, CameraField::UpPad,
             [up[0], up[1], up[2], scene.options.exposure.max(1.0e-4)],
         );
-        if std::env::var("DZOG_OPT_DEBUG").is_ok() {
+        if rheo_env::var("DZOG_OPT_DEBUG").is_ok() {
             eprintln!("options: exposure {:.4} ambient {:?} bloom {}",
                 scene.options.exposure, scene.options.ambient, scene.options.bloom);
         }
@@ -15908,7 +16074,7 @@ fn build_architecture_bvh(
         }
         write_camera_vec4(&mut bytes, CameraField::MotorParams,
             [
-                if std::env::var_os("RHEO_CAMERA_MOTOR").is_some_and(|v| v == "0") {
+                if rheo_env::var_os("RHEO_CAMERA_MOTOR").is_some_and(|v| v == "0") {
                     0.0
                 } else {
                     1.0
@@ -16949,7 +17115,7 @@ fn build_architecture_bvh(
             self.field_settle = self.field_settle.saturating_add(1);
         }
         self.field_any_dirty = any_dirty;
-        if std::env::var("RHEO_GI_DEBUG").is_ok() && (self.gi_frame % 60 == 0 || (45..70).contains(&self.gi_frame)) {
+        if rheo_env::var("RHEO_GI_DEBUG").is_ok() && (self.gi_frame % 60 == 0 || (45..70).contains(&self.gi_frame)) {
             eprintln!(
                 "gi: frame {} sparse {} bounces {} period {} table_len {} last {} lights_changed {} holon {} any_dirty {} settle {}",
                 self.gi_frame,
@@ -17428,7 +17594,7 @@ fn build_architecture_bvh(
                 // code to the secondary), and most probes do not read metal
                 // reflections. Quality caveat: a probe run with this set does
                 // not see secondary reflections; the product never sets it.
-                let need_secondary = std::env::var_os("DZOG_NO_SECONDARY").is_none()
+                let need_secondary = rheo_env::var_os("DZOG_NO_SECONDARY").is_none()
                     && (self.has_secondary_materials
                         || (scene.options.observed_glass
                             && scene.spheres.iter().any(|s| s.material.transmission > 0.0))
@@ -17475,8 +17641,8 @@ fn build_architecture_bvh(
                     // so a cold-cache scene cannot stall; DZOG_DEFERRED_SECONDARY=1
                     // opts into the full secondary entry, DZOG_FULL_SECONDARY=1
                     // into the full deferred law for measurement.
-                    let full = std::env::var("DZOG_FULL_SECONDARY").is_ok();
-                    let fast = !full && std::env::var_os("DZOG_DEFERRED_SECONDARY").is_none();
+                    let full = rheo_env::var("DZOG_FULL_SECONDARY").is_ok();
+                    let fast = !full && rheo_env::var_os("DZOG_DEFERRED_SECONDARY").is_none();
                     let entry: &str = if full {
                         "fs_deferred"
                     } else if fast {
@@ -17490,7 +17656,7 @@ fn build_architecture_bvh(
                         self.secondary_module.get_or_insert_with(|| {
                             let shader = room_shader_text();
                             let source = secondary_shader_source(shader.as_ref());
-                            if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+                            if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
                                 eprintln!("secondary shader {} bytes", source.len());
                             }
                             device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -17730,7 +17896,7 @@ fn build_architecture_bvh(
                 pass.draw(0..3, 0..1);
             }
         }
-        if std::env::var("RHEO_GLARE_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_GLARE_DEBUG").is_ok() {
             eprintln!(
                 "glare: strength {bloom_strength:.3} threshold {:.3} binds bright {} ab {} ba {} views {} {}",
                 scene.options.bloom_threshold,
@@ -17855,7 +18021,7 @@ fn build_architecture_bvh(
         };
         {
             let bind = self.fxaa_bind.as_ref();
-            if std::env::var("DZOG_DISPLAY_DEBUG").is_ok() {
+            if rheo_env::var("DZOG_DISPLAY_DEBUG").is_ok() {
                 eprintln!("display: fxaa pass runs: {}", bind.is_some());
             }
             if let Some(bind) = bind {
@@ -17940,7 +18106,7 @@ fn build_architecture_bvh(
                 ]
                 .concat(),
             );
-            if std::env::var("DZOG_DISPLAY_DEBUG").is_ok() {
+            if rheo_env::var("DZOG_DISPLAY_DEBUG").is_ok() {
                 eprintln!("display: ldr pass runs: {}", self.ldr_fxaa_binds[write].is_some());
             }
             if let Some(bind) = self.ldr_fxaa_binds[write].as_ref() {
@@ -18104,7 +18270,7 @@ fn build_architecture_bvh(
                 });
                 pass.set_bind_group(0, bind, &[]);
                 pass.set_vertex_buffer(0, vertices.slice(..));
-                if std::env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
+                if rheo_env::var("DZOG_BILLBOARD_DEBUG").is_ok() {
                     eprintln!("billboard pass: draw {} vertices", self.billboard_vertex_count);
                 }
                 for (index, billboard) in self.billboards.iter().enumerate() {

@@ -61,7 +61,7 @@ pub fn new_renderer(
         scatter_dims,
         local_dims,
     )?;
-    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+    if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
         eprintln!(
             "pipelines: {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
@@ -91,7 +91,7 @@ pub fn new_renderer_full(
         scatter_dims,
         local_dims,
     )?;
-    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+    if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
         eprintln!(
             "full pipelines: {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0
@@ -118,7 +118,7 @@ pub fn new_renderer_debug(
         scatter_dims,
         local_dims,
     )?;
-    if std::env::var("DZOG_PIPELINE_TIME").is_ok() {
+    if rheo_env::var("DZOG_PIPELINE_TIME").is_ok() {
         eprintln!(
             "debug pipelines: {:.1} ms",
             started.elapsed().as_secs_f64() * 1000.0

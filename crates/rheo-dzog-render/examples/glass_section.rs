@@ -92,7 +92,7 @@ fn main() -> Result<(), String> {
         .field
         .set_lights(&authored.lights, authored.camera.position);
     let mut observed_geometry = complex.observed_geometry_pages(&level_frame);
-    if std::env::var("FLAT_NORMALS").is_ok() {
+    if rheo_env::var("FLAT_NORMALS").is_ok() {
         for triangle in std::sync::Arc::make_mut(&mut observed_geometry.triangles) {
             triangle.corner_normals = [[0.0; 4]; 3];
         }
@@ -285,7 +285,7 @@ fn main() -> Result<(), String> {
     if dark_o as f64 / pixels > 0.10 {
         return Err("observed glass frame is mostly black".into());
     }
-    if std::env::var("FLAT_NORMALS").is_err() && glass_count > 0 {
+    if rheo_env::var("FLAT_NORMALS").is_err() && glass_count > 0 {
         let flat = flat_error / (glass_count * 3) as f64;
         let smooth = smooth_error / (glass_count * 3) as f64;
         if smooth >= flat {

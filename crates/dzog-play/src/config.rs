@@ -1510,7 +1510,7 @@ fn env_generator_patch_with(get: &dyn Fn(&str) -> Option<String>) -> GeneratorCo
 pub fn env_patch() -> RunConfig {
     let _guard = env_compat_lock();
     env_patch_with(&|name| {
-        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+        rheo_env::var_os(name).map(|value| value.to_string_lossy().into_owned())
     })
 }
 
@@ -1525,7 +1525,7 @@ pub(crate) fn with_env_switches<T>(
     let saved: Vec<(String, Option<std::ffi::OsString>)> = pairs
         .iter()
         .map(|(name, value)| {
-            let old = std::env::var_os(name);
+            let old = rheo_env::var_os(name);
             // SAFETY: serialized by env_compat_lock against compatibility reads.
             unsafe { std::env::set_var(name, value) };
             ((*name).to_string(), old)
@@ -1588,7 +1588,7 @@ pub fn env_legacy() -> LegacyConfig {
 pub fn env_generator() -> GeneratorConfig {
     let _guard = env_compat_lock();
     env_generator_patch_with(&|name| {
-        std::env::var_os(name).map(|value| value.to_string_lossy().into_owned())
+        rheo_env::var_os(name).map(|value| value.to_string_lossy().into_owned())
     })
 }
 
@@ -2271,9 +2271,15 @@ mod tests {
         // The one remaining env mutation is the serialized compatibility test
         // that proves resolved config ignores direct environment switches.
         assert!(scene_runtime[test_module..].contains("std::env::set_var"));
-        // Production env access lives in the compatibility parser only.
+        // Production env access lives in the one `rheo-env` gateway only.
         let config_source = include_str!("config.rs");
-        assert!(config_source.contains("std::env::var_os"));
+        let test_start = config_source
+            .find("#[cfg(test)]")
+            .expect("config test helpers");
+        assert!(!config_source[..test_start].contains("std::env::"));
+        assert!(config_source.contains("rheo_env::var_os"));
+        let env_source = include_str!("../../rheo-env/src/lib.rs");
+        assert!(env_source.contains("std::env::var_os"));
     }
 
     #[test]

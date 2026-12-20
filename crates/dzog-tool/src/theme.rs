@@ -845,7 +845,7 @@ pub fn point_panel_consistency(
     // surface's depth. A shuffled coordinate no longer shares the observation's
     // ray, so the null cannot pass by being near some face. `RHEO_REL_RAY=0`
     // restores the old point-ray proximity for the ablation.
-    let ray_frame = if std::env::var("RHEO_REL_RAY")
+    let ray_frame = if rheo_env::var("RHEO_REL_RAY")
         .map(|value| value != "0")
         .unwrap_or(true)
     {
@@ -1112,7 +1112,7 @@ pub fn point_panel_consistency(
                         // along a grazing ray made a point 10 m away read as occluded
                         // (measured: 0.917 -> 0.980 when the incidence is carried).
                         // `RHEO_REL_RAY_CLEARANCE=0` restores the ray-parameter test.
-                        let ray_only = std::env::var("RHEO_REL_RAY_CLEARANCE")
+                        let ray_only = rheo_env::var("RHEO_REL_RAY_CLEARANCE")
                             .map(|value| value == "0")
                             .unwrap_or(false);
                         if t <= OBSERVER_CLEARANCE
@@ -1134,13 +1134,13 @@ pub fn point_panel_consistency(
                         // A point belongs to a surface inside its measured patch. The
                         // full plane (RHEO_REL_FULL_PLANE=1) is the ablation that
                         // separates patch-coverage misses from a frame/ray error.
-                        let full = std::env::var("RHEO_REL_FULL_PLANE").is_ok();
+                        let full = rheo_env::var("RHEO_REL_FULL_PLANE").is_ok();
                         // The patch's rim is resolved only to its support quantum, so
                         // a hit inside the rim does not decide the ray: the surface
                         // may end there. Measured: all 262 occlusion misses land
                         // within one cell of the occluder's rim (median 0.09 m).
                         // `RHEO_REL_RIM=0` is the ablation.
-                        let rim = if std::env::var("RHEO_REL_RIM").is_ok_and(|value| value == "0") {
+                        let rim = if rheo_env::var("RHEO_REL_RIM").is_ok_and(|value| value == "0") {
                             0.0
                         } else {
                             *margin
@@ -1215,7 +1215,7 @@ pub fn point_panel_consistency(
             surface += 1;
         }
 
-        if std::env::var("RHEO_REL_DEBUG").is_ok() && !ok {
+        if rheo_env::var("RHEO_REL_DEBUG").is_ok() && !ok {
             eprintln!(
                 "rel-miss: {camera_name} d {distance:.2} along {along:.2} perp {perp:.3} nearest {nearest:.2} patch {nearest_panel} diff {:+.2} tol {tolerance:.2} edge {nearest_edge:.3} anchored {ray_anchored}",
                 nearest - distance

@@ -772,7 +772,7 @@ impl FieldComplex {
                 }
             }
             let index = materials.len() as u32;
-            let probe_albedo = if std::env::var("RHEO_SECTION_RED").is_ok() {
+            let probe_albedo = if rheo_env::var("RHEO_SECTION_RED").is_ok() {
                 [0.80, 0.0, 0.0]
             } else {
                 section.albedo
@@ -795,7 +795,7 @@ impl FieldComplex {
                 if let Some(slot) = synthetic.get_mut(index as usize) {
                     slot.evidence_gain = gain;
                     slot.evidence_ref = reference;
-                    if std::env::var("RHEO_BOUND_DEBUG").is_ok() {
+                    if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() {
                         eprintln!(
                             "bound: applied slot {} gain {:.3} ref {:.3}",
                             index, gain, reference
@@ -885,7 +885,7 @@ impl FieldComplex {
                 // shader's kind 3/4 evaluate from world position.
                 let kind = if axis == 1 { 4 } else { 3 };
                 // PROBE: is the shell the colour the eye sees on the floor?
-                let base = if std::env::var("RHEO_SHELL_RED").is_ok() {
+                let base = if rheo_env::var("RHEO_SHELL_RED").is_ok() {
                     [0.80, 0.0, 0.0]
                 } else {
                     [0.30, 0.30, 0.30]
@@ -968,7 +968,7 @@ impl FieldComplex {
         // One bound for the scene, read off the panels that were observed. With
         // none, nothing is compressed: the rule has no evidence to calibrate.
         let observed = observed_contrast(scene);
-        if std::env::var("RHEO_BOUND_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() {
             eprintln!(
                 "bound: observed class {:?}, {} panels ({} observed)",
                 observed,
@@ -980,7 +980,7 @@ impl FieldComplex {
             // An inferred material may not be painted at a contrast its
             // evidence never licensed: compress its direct term about its own
             // mean until its contrast matches the observed class.
-            let force = std::env::var("RHEO_BOUND_FORCE").is_ok();
+            let force = rheo_env::var("RHEO_BOUND_FORCE").is_ok();
             let bound = if panel.material.evidence < 0.5 || force {
                 observed.map(|observed| {
                     let (mean, contrast) = panel_irradiance(scene, panel.min, panel.max);
@@ -990,7 +990,7 @@ impl FieldComplex {
                         1.0
                     };
                     // Diagnostic: force the extreme so the wire can be seen.
-                    if std::env::var("RHEO_BOUND_FORCE").is_ok() {
+                    if rheo_env::var("RHEO_BOUND_FORCE").is_ok() {
                         (0.0, 0.0)
                     } else {
                         (gain, mean)
@@ -999,7 +999,7 @@ impl FieldComplex {
             } else {
                 None
             };
-            if std::env::var("RHEO_BOUND_DEBUG").is_ok() {
+            if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() {
                 let (mean, contrast) = panel_irradiance(scene, panel.min, panel.max);
                 eprintln!(
                     "bound: panel ev {:.0} mean {:.3} contrast {:.2} gain {:?}",
@@ -1600,7 +1600,7 @@ impl FieldComplex {
                     .is_none_or(|state| *state == crate::room::PageState::Resident),
             );
         }
-        if std::env::var("LOD_DEBUG").is_ok() {
+        if rheo_env::var("LOD_DEBUG").is_ok() {
             eprintln!(
                 "LOD selected {} coarse of {} pages",
                 coarse_selected,
@@ -3964,7 +3964,7 @@ pub fn facet_triangles(
         let polygon = plane_box_polygon(facet.normal, facet.offset, min, max);
         let raw = polygon.len();
         let polygon = clip_to_bounds(polygon, facet);
-        if std::env::var("RHEO_FACET_DEBUG").is_ok() {
+        if rheo_env::var("RHEO_FACET_DEBUG").is_ok() {
             let (mut lx, mut hx) = (f32::INFINITY, f32::NEG_INFINITY);
             let (mut lz, mut hz) = (f32::INFINITY, f32::NEG_INFINITY);
             for point in &polygon {

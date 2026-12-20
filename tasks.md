@@ -1857,6 +1857,16 @@ attested measurement.
     no role branch) and does not stack the generic lattice normal on authored
     patterns. Fixture baseline refreshed; `--fixture` passes clean; patchwork
     gone.
+  - Progress (2026-12-19, G6/G8 slice): prod env access routed through one
+    typed gateway (`crates/rheo-env`), diagnostics use scene state instead of
+    env mutation, classifier law has no per-style contrast/gain constants;
+    `LightingClosure` derives emitter gain, ceiling/screen/wall lobes,
+    display/GI gains, observed-detail gain and contrast from measured material
+    luma/chroma/emission and field/texture flatness, uploaded as
+    `RenderCalibration` (`holon_params.arch7/arch8`). `demo3d --fixture` stays
+    0 px; all four domains re-pass I1–I5 + nine-check free-roam gates;
+    refreshed ledger digests: Q2 `257fabf54597…`, Wolf `1d87f0b930b1…`,
+    Doom II `073ffe053014…`, Raptor `9c1859547060…`.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1877,6 +1887,14 @@ attested measurement.
     `STANDARD_GATES` until G5–G7 deletions land). Remaining: wire mutant gate
     into standard suite and enforce unrepresentable provenance/carrier/style
     invariants in types/tests.
+  - Progress (2026-12-19): sweep strips `#[cfg(test)]` items and reports only
+    production paths; direct env reads allowed only in `crates/rheo-env`;
+    `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
+    standard gate suite. Cleared `env_switch` (`83 -> 0`) and
+    `fixed_style_constant` (`25 -> 0`); baseline red `48` witnesses
+    (`light_loop` 6, `parallel_transport` 27, `role_branch` 15), digest
+    `5c304139d34d`; remaining are G5 light loop and G6 billboard/HUD/role
+    transport deletion.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
   structured ledger carrying held-out gap trajectory, residual accept/refuse
@@ -1900,7 +1918,8 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land.
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `48` witnesses, movement
+    digest `61fd5563ceaf`, all four source-seed ledgers still I1–I5 green.
 
 
 ## Verification ladder (each slice)

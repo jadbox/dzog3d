@@ -23,20 +23,20 @@ fn main() -> Result<(), String> {
     let out = std::env::args()
         .nth(4)
         .unwrap_or_else(|| "out/299_combined_room_outdoor_fly.mp4".into());
-    let warmup: usize = std::env::var("FILM_WARMUP")
+    let warmup: usize = rheo_env::var("FILM_WARMUP")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(8);
-    let width: u32 = std::env::var("FILM_WIDTH")
+    let width: u32 = rheo_env::var("FILM_WIDTH")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(960);
-    let height: u32 = std::env::var("FILM_HEIGHT")
+    let height: u32 = rheo_env::var("FILM_HEIGHT")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(540);
     let env_f32 = |name: &str, default: f32| {
-        std::env::var(name)
+        rheo_env::var(name)
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(default)
@@ -56,12 +56,12 @@ fn main() -> Result<(), String> {
     let q2 = Q2Level::load_pak(&pak, "demo1")?;
     let q2 = cut_opening(q2, [1250.0, -400.0, -1800.0], [1500.0, 600.0, 800.0]);
     let bytes = std::fs::read(&hgt).map_err(|error| format!("read {hgt}: {error}"))?;
-    let terrain_grid: usize = std::env::var("TERRAIN_GRID")
+    let terrain_grid: usize = rheo_env::var("TERRAIN_GRID")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(161);
     let terrain = TerrainLevel::from_hgt_chunked(&bytes, "alps", terrain_grid, 12_000.0, 8)?;
-    let merged = if let Ok(cells) = std::env::var("SYNTH_GRID") {
+    let merged = if let Ok(cells) = rheo_env::var("SYNTH_GRID") {
         let cells: usize = cells.parse().map_err(|_| "SYNTH_GRID".to_string())?;
         let grid = synthetic_grid(cells, 12_000.0, [-6000.0, -900.0, -6000.0])?;
         eprintln!("synthetic grid: {} triangles", grid.triangles.len());
@@ -69,11 +69,11 @@ fn main() -> Result<(), String> {
     } else {
         merge_levels(q2, terrain.level, [-6050.0, -900.0, -8400.0], 0.15)
     };
-    let page_budget: usize = std::env::var("PAGE_BUDGET")
+    let page_budget: usize = rheo_env::var("PAGE_BUDGET")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(20);
-    let gi_dims: [usize; 3] = std::env::var("GI_DIMS")
+    let gi_dims: [usize; 3] = rheo_env::var("GI_DIMS")
         .ok()
         .and_then(|value| {
             let parts: Vec<usize> = value
@@ -83,7 +83,7 @@ fn main() -> Result<(), String> {
             (parts.len() == 3).then(|| [parts[0], parts[1], parts[2]])
         })
         .unwrap_or([64, 32, 64]);
-    let mut adapter = if std::env::var("COMBINED_LOD").is_ok() {
+    let mut adapter = if rheo_env::var("COMBINED_LOD").is_ok() {
         let coarse_terrain = TerrainLevel::from_hgt_chunked(&bytes, "alps", 81, 12_000.0, 8)?;
         let coarse = transform_level(coarse_terrain.level, [-6050.0, -900.0, -8400.0], 0.15);
         let adapter = LevelAdapter::new_with_lod_window(
@@ -171,8 +171,8 @@ fn main() -> Result<(), String> {
             fxaa: false,
             gi_albedo: 0.45,
             gi_threshold: 0.004,
-            structural_shadows: std::env::var("NO_SHADOWS").is_err(),
-            metal_reflections: std::env::var("NO_REFLECT").is_err(),
+            structural_shadows: rheo_env::var("NO_SHADOWS").is_err(),
+            metal_reflections: rheo_env::var("NO_REFLECT").is_err(),
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
@@ -194,7 +194,7 @@ fn main() -> Result<(), String> {
         terrain: None,
         page_snapshot: None,
     };
-    let moving_lights: usize = std::env::var("MOVING_LIGHTS")
+    let moving_lights: usize = rheo_env::var("MOVING_LIGHTS")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(0);
@@ -217,7 +217,7 @@ fn main() -> Result<(), String> {
         });
     }
     let (device, queue) = headless_device()?;
-    let mut renderer = if std::env::var("GI_SPARSE").is_ok() {
+    let mut renderer = if rheo_env::var("GI_SPARSE").is_ok() {
         RoomRenderer::new_sparse(
             &device,
             &queue,
@@ -239,7 +239,7 @@ fn main() -> Result<(), String> {
         )?
     };
     renderer.set_gi_period(
-        std::env::var("GI_PERIOD")
+        rheo_env::var("GI_PERIOD")
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(16),
@@ -266,8 +266,8 @@ fn main() -> Result<(), String> {
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
-    let render_only = std::env::var("FILM_RENDER_ONLY").is_ok();
-    let capture_frame: Option<usize> = std::env::var("FILM_CAPTURE_FRAME")
+    let render_only = rheo_env::var("FILM_RENDER_ONLY").is_ok();
+    let capture_frame: Option<usize> = rheo_env::var("FILM_CAPTURE_FRAME")
         .ok()
         .and_then(|value| value.parse().ok());
     let frame_dir = "/tmp/opencode/combined_film_frames";
@@ -304,19 +304,19 @@ fn main() -> Result<(), String> {
             yaw.cos() * pitch.cos(),
         ];
         let cpu_start = std::time::Instant::now();
-        let view_radius: f32 = std::env::var("VIEW_RADIUS")
+        let view_radius: f32 = rheo_env::var("VIEW_RADIUS")
             .ok()
             .and_then(|value| value.parse().ok())
             .unwrap_or(2500.0);
         adapter.update(position, forward, view_radius);
         adapter.flush();
         let mut frame = adapter.prepare(position);
-        let observed = if std::env::var("COMBINED_ACTIVE").is_ok() {
+        let observed = if rheo_env::var("COMBINED_ACTIVE").is_ok() {
             adapter.observed_geometry_active(&frame)
         } else {
             adapter.observed_geometry_pages(&frame)
         };
-        if frame_index == 0 && std::env::var("LOD_DEBUG").is_ok() {
+        if frame_index == 0 && rheo_env::var("LOD_DEBUG").is_ok() {
             let right = scene.camera.right();
             let up = scene.camera.up();
             let tan = (scene.camera.fov_deg.to_radians() * 0.5).tan();
@@ -354,7 +354,7 @@ fn main() -> Result<(), String> {
             frame.field.pending_pages,
             frame.field.stale_pages,
         );
-        if frame_index == 0 && std::env::var("LOD_DEBUG").is_ok() {
+        if frame_index == 0 && rheo_env::var("LOD_DEBUG").is_ok() {
             let f = scene.camera.forward();
             eprintln!(
                 "cpu hit {:?} roots {} coarse pages {}",
@@ -403,7 +403,7 @@ fn main() -> Result<(), String> {
                 times.push(elapsed);
             }
             if capture_frame == Some(frame_index)
-                && let Ok(path) = std::env::var("FILM_CAPTURE")
+                && let Ok(path) = rheo_env::var("FILM_CAPTURE")
             {
                 let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                     label: Some("combined_film frame capture"),
@@ -539,7 +539,7 @@ fn main() -> Result<(), String> {
     };
     let p95 = percentile(&times);
     if capture_frame.is_none()
-        && let Ok(path) = std::env::var("FILM_CAPTURE")
+        && let Ok(path) = rheo_env::var("FILM_CAPTURE")
     {
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("combined_film capture copy"),

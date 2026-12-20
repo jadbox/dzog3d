@@ -10,7 +10,7 @@ use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, R
 const SIZE: u32 = 64;
 
 fn main() -> Result<(), String> {
-    let pages: usize = std::env::var("PAGES")
+    let pages: usize = rheo_env::var("PAGES")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(1)

@@ -23,6 +23,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 FAST = ROOT / "target" / "fast"
 DEFAULT_PACKAGES = ["rheo-dzog", "dzog-seed", "dzog-play", "rheo-dzog-render"]
+STANDARD_SELF_TESTS = [
+    ("ontology_sweep_gate.py", ["--self-test"]),
+    ("truth_closure_gate.py", ["--self-test"]),
+]
 STANDARD_GATES = [
     "wholeness_channel_gate.py",
     "biome_unfold_gate.py",
@@ -111,6 +115,16 @@ def test(packages: list[str], *, warm_first: bool = True) -> int:
 
 def gates(names: list[str]) -> int:
     failed: list[tuple[str, int]] = []
+    for name, args in STANDARD_SELF_TESTS:
+        script = ROOT / "scripts" / name
+        if not script.exists():
+            print(f"missing self-test script: {script}", file=sys.stderr)
+            failed.append((name, 2))
+            continue
+        print(f"\n== self-test: {name} {' '.join(args)} ==", flush=True)
+        rc = run([sys.executable, str(script), *args])
+        if rc != 0:
+            failed.append((name, rc))
     for name in names:
         script = ROOT / "scripts" / name
         if not script.exists():

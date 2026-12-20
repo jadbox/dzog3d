@@ -2601,6 +2601,7 @@ dependencies = [
  "rheo-bundle",
  "rheo-dzog",
  "rheo-dzog-render",
+ "rheo-env",
  "rheo-evidence",
  "rheo-geometry",
  "rheo-relations",
@@ -2619,6 +2620,7 @@ dependencies = [
  "image",
  "rheo-bundle",
  "rheo-dzog",
+ "rheo-env",
  "serde",
  "serde_json",
  "sha2",
@@ -2634,6 +2636,7 @@ dependencies = [
  "rheo-bundle",
  "rheo-dzog",
  "rheo-dzog-render",
+ "rheo-env",
  "rheo-evidence",
  "rheo-geometry",
  "rheo-ingest",
@@ -4998,6 +5001,7 @@ dependencies = [
  "half",
  "pollster",
  "rheo-algebra 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
+ "rheo-env",
  "serde",
  "serde_json",
  "sha2",
@@ -5015,9 +5019,14 @@ dependencies = [
  "naga",
  "pollster",
  "rheo-dzog",
+ "rheo-env",
  "serde_json",
  "wgpu",
 ]
+
+[[package]]
+name = "rheo-env"
+version = "0.2.0"
 
 [[package]]
 name = "rheo-evidence"
@@ -5041,6 +5050,7 @@ version = "0.2.0"
 dependencies = [
  "image",
  "rheo-algebra 0.2.0",
+ "rheo-env",
  "rheo-evidence",
  "serde",
  "serde_json",
@@ -5078,6 +5088,7 @@ name = "rheo-solver"
 version = "0.2.0"
 dependencies = [
  "image",
+ "rheo-env",
  "rheo-track",
  "serde_json",
 ]
@@ -5088,6 +5099,7 @@ version = "0.2.0"
 dependencies = [
  "image",
  "rayon",
+ "rheo-env",
  "rheo-motion",
  "serde",
  "serde_json",

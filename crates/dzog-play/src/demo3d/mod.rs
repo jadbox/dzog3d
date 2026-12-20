@@ -1002,13 +1002,13 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         scene.camera.position = [1.4, 2.1, 10.5];
         scene.aim([3.4, 2.2, 19.2]);
         scene.shoot_heavy();
-        if std::env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {
+        if rheo_env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {
             scene.camera.position = [2.75, 2.7, 16.8];
             scene.aim([2.75, 2.7, 19.2]);
         }
     } else {
         scene.cloth_shot();
-        if std::env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {
+        if rheo_env::var_os("DEMO3D_CLOTH_CLOSE").is_some() {
             // Reel view: the arrow has already left the shot camera, so move
             // only the observer. The banner then fills the frame instead of
             // reading as a thin strip 8 m away.
@@ -1027,7 +1027,7 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     )?;
     let width = 1280u32;
     let height = 720u32;
-    let dir = std::env::var("DEMO3D_CLOTH_DIR")
+    let dir = rheo_env::var("DEMO3D_CLOTH_DIR")
         .unwrap_or_else(|_| "/tmp/opencode/cloth_tear".to_string());
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).map_err(|error| format!("frames dir: {error}"))?;
@@ -1129,7 +1129,7 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
         last = form_on;
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    let png = std::env::var("DEMO3D_CLOTH_PNG").unwrap_or_else(|_| {
+    let png = rheo_env::var("DEMO3D_CLOTH_PNG").unwrap_or_else(|_| {
         if banner {
             "out/demo3d_banner.png".to_string()
         } else if heavy {
@@ -1140,7 +1140,7 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
     });
     image::save_buffer(&png, &last, width, height, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
-    let output = std::env::var("DEMO3D_CLOTH_MP4").unwrap_or_else(|_| {
+    let output = rheo_env::var("DEMO3D_CLOTH_MP4").unwrap_or_else(|_| {
         if banner {
             "out/298_demo3d_banner_tear.mp4".to_string()
         } else if heavy {
@@ -1455,25 +1455,25 @@ fn run_cloth(banner: bool, heavy: bool) -> Result<(), String> {
 
 fn run_bench() -> Result<(), String> {
     let mut scene = Scene::new()?;
-    if let Ok(value) = std::env::var("DEMO3D_SHADOW_BUDGET") {
+    if let Ok(value) = rheo_env::var("DEMO3D_SHADOW_BUDGET") {
         if let Ok(budget) = value.parse::<u32>() {
             scene.set_shadow_budget(budget);
         }
     }
-    if std::env::var("DEMO3D_PERFORMANCE").is_ok() {
+    if rheo_env::var("DEMO3D_PERFORMANCE").is_ok() {
         scene.set_performance();
     }
-    if std::env::var("SHEET_PRODUCT").is_ok() {
+    if rheo_env::var("SHEET_PRODUCT").is_ok() {
         // Product path: no CPU oracle, no bot. Only the GPU section receives
         // the arrow source and the field-clock steps.
         scene.cloth_probe()?;
     } else {
         scene.bot_shoot()?;
     }
-    if std::env::var("CLOTH_PROBE").is_ok() {
+    if rheo_env::var("CLOTH_PROBE").is_ok() {
         scene.cloth_probe()?;
     }
-    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+    if let Ok(value) = rheo_env::var("DEMO3D_CAM") {
         let values: Vec<f32> = value
             .split(',')
             .filter_map(|part| part.trim().parse().ok())
@@ -1497,41 +1497,41 @@ fn run_bench() -> Result<(), String> {
     let output_height = 1080u32;
     // Quality scaling: render a smaller internal support, present at 1080p.
     // The fixed-pose realism A/B stays at full resolution.
-    let bench_scale = std::env::var("DEMO3D_BENCH_SCALE")
+    let bench_scale = rheo_env::var("DEMO3D_BENCH_SCALE")
         .ok()
         .and_then(|value| value.parse::<f32>().ok())
         .unwrap_or(1.0)
         .clamp(0.35, 1.0);
     let width = (output_width as f32 * bench_scale).round() as u32;
     let height = (output_height as f32 * bench_scale).round() as u32;
-    if let Ok(value) = std::env::var("DEMO3D_DEFERRED") {
+    if let Ok(value) = rheo_env::var("DEMO3D_DEFERRED") {
         renderer.set_deferred(value != "0")?;
     }
-    if std::env::var("NO_FIELD_SHADOW").is_ok() {
+    if rheo_env::var("NO_FIELD_SHADOW").is_ok() {
         renderer.set_shadow_field(false);
     }
     let (mut room, frame) = scene.prepare_room()?;
-    if std::env::var("NO_FIELD").is_ok() {
+    if rheo_env::var("NO_FIELD").is_ok() {
         room.options.field_gain = 0.0;
     }
-    if std::env::var("NO_SHADOW").is_ok() {
+    if rheo_env::var("NO_SHADOW").is_ok() {
         room.options.structural_shadows = false;
     }
-    if std::env::var("NO_GI").is_ok() {
+    if rheo_env::var("NO_GI").is_ok() {
         room.options.chart_gi = false;
     }
-    if std::env::var("NO_CAUSTIC").is_ok() {
+    if rheo_env::var("NO_CAUSTIC").is_ok() {
         room.options.caustics = false;
     }
-    if std::env::var("KEY_REFINE").is_ok() {
+    if rheo_env::var("KEY_REFINE").is_ok() {
         room.options.key_ray_refine = true;
     }
-    if let Ok(value) = std::env::var("DEMO3D_PIXEL_LIGHTS")
+    if let Ok(value) = rheo_env::var("DEMO3D_PIXEL_LIGHTS")
         && let Ok(lights) = value.parse::<u32>()
     {
         room.options.pixel_lights = lights.clamp(1, 8);
     }
-    if let Ok(value) = std::env::var("REFINE_BAND")
+    if let Ok(value) = rheo_env::var("REFINE_BAND")
         && let Ok(band) = value.parse::<f32>()
     {
         room.options.key_refine_band = band.clamp(0.0, 0.5);
@@ -1552,7 +1552,7 @@ fn run_bench() -> Result<(), String> {
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-    if std::env::var("MOTION_PROBE").is_ok() {
+    if rheo_env::var("MOTION_PROBE").is_ok() {
         for index in 0..30u32 {
             scene.step(1.0 / 120.0)?;
             let (room, frame) = scene.prepare_room()?;
@@ -1572,7 +1572,7 @@ fn run_bench() -> Result<(), String> {
     device
         .poll(wgpu::PollType::wait_indefinitely())
         .map_err(|error| format!("GPU poll failed: {error}"))?;
-    if std::env::var("SHADOW_DEBUG").is_ok() {
+    if rheo_env::var("SHADOW_DEBUG").is_ok() {
         let field = renderer.read_shadow_field(&device, &queue)?;
         println!(
             "shadow debug: zeros {} of {}",
@@ -1580,7 +1580,7 @@ fn run_bench() -> Result<(), String> {
             field.len()
         );
     }
-    if std::env::var("SHEET_LONG").is_ok() {
+    if rheo_env::var("SHEET_LONG").is_ok() {
         // Product path: no CPU oracle; drive the section for one second after
         // the arrow source to observe damage growth and arrest.
         for _ in 0..120 {
@@ -1589,7 +1589,7 @@ fn run_bench() -> Result<(), String> {
             renderer.update_with_frame(&queue, &step_room, &step_frame.field)?;
         }
     }
-    if std::env::var("SHEET_PROBE").is_ok() || std::env::var("SHELL_PROBE").is_ok() {
+    if rheo_env::var("SHEET_PROBE").is_ok() || rheo_env::var("SHELL_PROBE").is_ok() {
         // The product section is the shell on the one clock; the probe reads
         // the section's own damage and motion, not a GPU heightfield.
         let cloth = scene.cloth();
@@ -1939,7 +1939,7 @@ fn run_stress(shots: usize, heavy: bool) -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let (width, height) = if std::env::var("STRESS_HD").is_ok() {
+    let (width, height) = if rheo_env::var("STRESS_HD").is_ok() {
         (1920u32, 1080u32)
     } else {
         (1280u32, 720u32)
@@ -2213,7 +2213,7 @@ fn run_e1() -> Result<(), String> {
     scene.camera.position = [3.5, 2.3, 14.0];
     scene.camera.yaw = -0.63;
     scene.camera.pitch = 0.0;
-    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+    if let Ok(value) = rheo_env::var("DEMO3D_CAM") {
         let values: Vec<f32> = value
             .split(',')
             .filter_map(|part| part.trim().parse().ok())
@@ -2388,7 +2388,7 @@ fn run_e1() -> Result<(), String> {
         image::ColorType::Rgba8,
     )
     .map_err(|error| format!("deferred png: {error}"))?;
-    if std::env::var("DZOG_GBUFFER_DEBUG").is_ok() {
+    if rheo_env::var("DZOG_GBUFFER_DEBUG").is_ok() {
         let mut dbg_renderer = new_renderer_debug(
             &device,
             &queue,
@@ -2441,7 +2441,7 @@ fn run_partition() -> Result<(), String> {
     scene.camera.position = [3.5, 2.3, 14.0];
     scene.camera.yaw = -0.63;
     scene.camera.pitch = 0.0;
-    if let Ok(value) = std::env::var("DEMO3D_CAM") {
+    if let Ok(value) = rheo_env::var("DEMO3D_CAM") {
         let values: Vec<f32> = value
             .split(',')
             .filter_map(|part| part.trim().parse().ok())
@@ -2803,7 +2803,7 @@ fn run_swarm() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     // A reel is the same law at 1080p: the agents move, the field does not.
-    let reel_frames = std::env::var("DEMO3D_SWARM_REEL")
+    let reel_frames = rheo_env::var("DEMO3D_SWARM_REEL")
         .ok()
         .and_then(|value| value.parse::<u32>().ok());
     let frames = reel_frames.unwrap_or(24);
@@ -3160,9 +3160,8 @@ fn run_density() -> Result<(), String> {
     // CPU cloth emission: the A/B replaces CPU cloth pieces with density
     // proxy pieces in the prepared frame (GPU expansion is identical by
     // the 8.28 budget, but its pieces never materialize host-side).
-    // SAFETY: probe is single-threaded at this point; env restored by process exit.
-    unsafe { std::env::set_var("RHEO_CLOTH_GPU", "0") };
     let mut scene = Scene::new()?;
+    scene.cloth_gpu = false;
     scene.cloth_shot();
     for _ in 0..60 {
         scene.step(1.0 / 120.0)?;
@@ -3873,7 +3872,7 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     };
     let mut base_state = None;
     let mut runs: Vec<(f64, Vec<u8>)> = Vec::with_capacity(3);
-    let trace = std::env::var("RHEO_FIXTURE_TRACE").is_ok();
+    let trace = rheo_env::var("RHEO_FIXTURE_TRACE").is_ok();
     for batch in 0..3 {
         // A fresh renderer per batch: the fixture compares like with like.
         // The renderer's temporal GI state is not allowed to carry between
@@ -4032,7 +4031,7 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
     )?;
     // Advance the one complex every frame: page residency is a per-frame
     // relation, not a one-shot snapshot.
-    let leave_frames: usize = std::env::var("RHEO_FIXTURE_LEAVE_FRAMES")
+    let leave_frames: usize = rheo_env::var("RHEO_FIXTURE_LEAVE_FRAMES")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(30);
@@ -4055,7 +4054,7 @@ fn run_fixture(cut: bool, reset: bool) -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let return_frames: usize = std::env::var("RHEO_FIXTURE_RETURN_FRAMES")
+    let return_frames: usize = rheo_env::var("RHEO_FIXTURE_RETURN_FRAMES")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(60);
@@ -4981,7 +4980,7 @@ fn run_split() -> Result<(), String> {
         }
     }
     std::fs::create_dir_all("out").map_err(|error| format!("out dir: {error}"))?;
-    let split_png = std::env::var("DEMO3D_SPLIT_PNG")
+    let split_png = rheo_env::var("DEMO3D_SPLIT_PNG")
         .unwrap_or_else(|_| "out/295_demo3d_split.png".to_string());
     image::save_buffer(&split_png, &split, 1920, 1080, image::ColorType::Rgba8)
         .map_err(|error| format!("png: {error}"))?;
@@ -5165,7 +5164,7 @@ fn run_plate_controlled() -> Result<(), String> {
 
     let width = 960u32;
     let height = 540u32;
-    let frames = std::env::var("DEMO3D_PLATE_FRAMES")
+    let frames = rheo_env::var("DEMO3D_PLATE_FRAMES")
         .ok()
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(96);
@@ -5634,7 +5633,7 @@ fn run_bot() -> Result<(), String> {
     // Provenance in motion: pan the observer over the live field and read the
     // channel every frame. The still proves the class map; the pan proves it is
     // a per-frame read of the one channel, not a one-shot painting.
-    if std::env::var_os("DEMO3D_PROVENANCE_REEL").is_some() {
+    if rheo_env::var_os("DEMO3D_PROVENANCE_REEL").is_some() {
         let dir = std::path::Path::new("/tmp/opencode/prov_reel");
         std::fs::create_dir_all(dir).map_err(|error| format!("prov reel dir: {error}"))?;
         provenance_room.options.field_gain = room.options.field_gain;

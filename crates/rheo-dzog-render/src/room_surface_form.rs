@@ -2124,8 +2124,9 @@ pub fn compile_surface_form(
     Ok(gpu)
 }
 
-/// Observed-support high-pass carrier constants (mirror room.wgsl F2.3).
-pub const OBSERVED_DETAIL_GAIN: f32 = 0.80;
+/// Observed-support high-pass carrier footprint bounds (mirror room.wgsl F2.3).
+/// The detail gain is seed-derived (`LightingClosure.observed_detail_gain`)
+/// and uploaded in `holon_params.arch8.y`.
 pub const OBSERVED_DETAIL_FOOTPRINT_FULL: f32 = 1.0;
 pub const OBSERVED_DETAIL_FOOTPRINT_ZERO: f32 = 3.0;
 
@@ -2151,6 +2152,7 @@ pub fn observed_detail_residual(
     observed_support: bool,
     coverage: f32,
     texel_foot: f32,
+    gain: f32,
     hi: [f32; 3],
     lo: [f32; 3],
 ) -> [f32; 3] {
@@ -2165,7 +2167,7 @@ pub fn observed_detail_residual(
     if keep <= 0.0 {
         return [0.0; 3];
     }
-    let scale = keep * coverage * OBSERVED_DETAIL_GAIN;
+    let scale = keep * coverage * gain;
     [
         (hi[0] - lo[0]) * scale,
         (hi[1] - lo[1]) * scale,

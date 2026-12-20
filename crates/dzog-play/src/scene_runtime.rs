@@ -3076,7 +3076,7 @@ pub(crate) mod tests {
         let saved: Vec<(String, Option<std::ffi::OsString>)> = vars
             .iter()
             .map(|(name, value)| {
-                let old = std::env::var_os(name);
+                let old = rheo_env::var_os(name);
                 // SAFETY: serialized by env_compat_lock against compat reads.
                 unsafe { std::env::set_var(name, value) };
                 ((*name).to_string(), old)

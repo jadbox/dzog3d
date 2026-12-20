@@ -7,6 +7,7 @@ license.workspace = true
 authors.workspace = true
 
 [dependencies]
+rheo-env = { path = "../rheo-env" }
 rheo-dzog = { path = "../rheo-dzog" }
 bytemuck.workspace = true
 half = "2"

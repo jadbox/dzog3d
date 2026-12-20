@@ -499,7 +499,7 @@ impl HolonBlueprint {
                             }
                         }
                     }
-                    if std::env::var_os("RHEO_PANEL_DEBUG").is_some() {
+                    if rheo_env::var_os("RHEO_PANEL_DEBUG").is_some() {
                         eprintln!(
                             "panel debug center {:?} plane {:?} x {}..{} y {}..{} z {}..{} complex {}",
                             center,

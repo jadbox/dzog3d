@@ -4415,7 +4415,7 @@ pub fn observe_world_with_observer_config(
             y1,
         });
     }
-    if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
+    if rheo_env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
         eprintln!(
             "observed rooms: {} kept / {} sampled (dropped flat {} border {} card {} overlay {})",
             valid.len(),
@@ -4462,7 +4462,7 @@ pub fn observe_world_with_observer_config(
         }
     }
 
-    if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
+    if rheo_env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
         let sizes: Vec<usize> = kept.iter().map(Vec::len).collect();
         eprintln!(
             "observed rooms: {} clusters kept (sizes {:?}) from {} valid frames",
@@ -4599,7 +4599,7 @@ pub fn observe_world_with_observer_config(
         } else {
             wall_details[wall_details.len() / 2]
         };
-        if std::env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
+        if rheo_env::var_os("RHEO_OBSERVER_DEBUG").is_some() {
             let sample_frames: Vec<usize> = cluster
                 .iter()
                 .take(8)

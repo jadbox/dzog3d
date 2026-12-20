@@ -19,7 +19,7 @@ fn main() {
     let path = std::env::args().nth(1);
     let source = match &path {
         Some(path) => std::fs::read_to_string(path).expect("shader path"),
-        None => rheo_dzog_render::room::SHADER.to_string(),
+        None => rheo_dzog_render::room::room_shader_source(),
     };
     let started = Instant::now();
     let module = naga::front::wgsl::parse_str(&source).expect("room shader must parse");

@@ -425,7 +425,7 @@ fn main() -> Result<(), String> {
     let (mut scene, frame) = observe_scene(&authored, 4.0, 24, GI_DIMS)?;
     scene.options.holon_pack = Some(Arc::new(boundary_pack()));
     let (device, queue) = headless_device()?;
-    let save_prefix = std::env::var("FLOOR_WALL_BAND_SAVE").ok();
+    let save_prefix = rheo_env::var("FLOOR_WALL_BAND_SAVE").ok();
     let dense = analyze(
         &device,
         &queue,

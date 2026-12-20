@@ -8,6 +8,7 @@ authors.workspace = true
 description = "The engine's own motor solver: correspondences -> pair motors -> gated chain (COLMAP is the oracle, not the instrument)"
 
 [dependencies]
+rheo-env = { path = "../rheo-env" }
 rheo-track = { path = "../rheo-track" }
 image.workspace = true
 serde_json.workspace = true

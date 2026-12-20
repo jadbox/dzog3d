@@ -151,7 +151,7 @@ fn load_evidence(work: &Path, scale_override: Option<f32>) -> Result<Evidence, S
         // view (the evidence split designates measurement picks only;
         // shipping a bundle that ignores held-out footage was the Q2
         // coverage-hole bug class, ledger 9.41).
-        let fit_all = std::env::var_os("DZOG_FIT_ALL").is_some();
+        let fit_all = rheo_env::var_os("DZOG_FIT_ALL").is_some();
         match c["split"].as_str() {
             Some("fit") => fit.push(cam),
             Some("holdout") => {
@@ -514,7 +514,7 @@ fn compute_direction(
     // never. Smoothing across occlusion boundaries cannot happen
     // because occluding/occluded surfels are never image-adjacent
     // front-most in the same view.
-    let contact_mode = std::env::var_os("DZOG_CONTACT_SMOOTH").is_some();
+    let contact_mode = rheo_env::var_os("DZOG_CONTACT_SMOOTH").is_some();
     let mut adj: Vec<Vec<u32>> = if contact_mode {
         vec![Vec::new(); n]
     } else {
@@ -523,7 +523,7 @@ fn compute_direction(
     // Cycle-consistency weighting (env DZOG_CYCLE): each view's meet
     // scored by leave-one-out agreement with the consensus of the
     // others (composition form, self-normalized by field median).
-    let cycle_mode = std::env::var_os("DZOG_CYCLE").is_some();
+    let cycle_mode = rheo_env::var_os("DZOG_CYCLE").is_some();
     let mut meets: Vec<Vec<V3>> = if cycle_mode {
         vec![Vec::new(); n]
     } else {
