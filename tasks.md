@@ -319,6 +319,19 @@ not renderer polish, threshold tuning or showreel promotion.
   32×18 grid normals; visibility/occlusion needs material/region-aware splat
   selection or TSDF, not dense cross-product splats. Artifact digest
   `a0d3e53673c6`.
+- **Synthetic multi-entity/occlusion sandbox (completed, controlled pass):**
+  `synthetic_multi_entity_sandbox.rs` + `synthetic_multi_entity_sandbox.py`:
+  one 9-region contact field carries a localized two-region oscillating asset
+  and a roaming 7-region ring; 3D panel uses depth-ordered occlusion
+  compositing. Held-out 12 frames: model MAE `0.0` in 2D/3D vs persistence
+  `.0232`/`.0123` and shuffled-contact `.0089`/`.0022`; edge nondegraded; 3D
+  edge IoU `1.0` vs persistence `.083`/shuffled `.093`. Shared-present
+  contact edit changes roaming probability `.0413` and raster MAE
+  `.00327`/`.00073` while asset probability difference `0.0`. Artifact digest
+  `06bb5ae551f9`. Video `out/1405_synthetic_multi_entity_world_4s.mp4` and
+  contact sheet `out/1405_synthetic_multi_entity_world_contact.png` (4 panels:
+  baseline vs edited branch × 2D/3D, shared-present intervention mid-clip);
+  reproducible via `scripts/synthetic_multi_entity_sandbox.py`.
 - **Visual milestone (2026-12-20):** `out/1404_synthetic_paired_world_4s.mp4`
   (4 s, 640×360, AV1 Main yuv420p + silent AAC 44.1 kHz) shows the controlled
   paired 2D/3D synthetic contact world with periodic level asset, roaming
@@ -391,16 +404,16 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3f — support-connected/oriented-splat geometry closure (completed).**
-   Bounded tangent-splat support field beats Q2/Doom held-out persistence and
-   shuffled-normal controls; remains sandbox-only. Next **E3g**: add visibility
-   occlusion rejection and edge-preserving support density, test Wolf/Pac-Man
-   flat-case parity and Q2 edge IoU before geometry wiring.
-2. **Synthetic multi-entity/occlusion sandbox.** Extend partial-observation
-   raster sandbox with camera visibility/occlusion, two interacting excitations
-   (localized animated asset vs roaming entity under hostile/contact change),
-   and fitted contact/periodic parameters; require held-out raster + branch
-   prediction over persistence/replay/shuffled controls.
+1. **E3h — visibility-aware support geometry integration.** E3f
+   support-splat field is the winning sandbox geometry (Q2/Doom held-out
+   gains); E3g dense/full-res normals and radius-only bounds failed. Next add
+   real occlusion/horizon rejection (visibility culling or TSDF support cells)
+   and test Q2 edge IoU / Wolf/Pac-Man flat parity, then pack into HSEED4 as
+   fit-only geometry chart with canonical parity before any renderer use.
+2. **Synthetic multi-entity/occlusion sandbox (completed).** Exact paired
+   2D/3D controlled pass and video `1405`; next expand with **fitted partial
+   observations under occlusion** (contact/periodic parameter recovery and
+   hidden-entity branch) plus hostile/asset interaction controls.
 3. **Planar contact/order field closure.** Local kNN and global cosine modes
    both fail E2e/order-field controls; next planar candidate must derive a
    global contact/order field (not fixed tile/patch basis) and beat current L3

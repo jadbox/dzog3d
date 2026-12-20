@@ -543,9 +543,16 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   flat support still favor persistence (artifact digest `93a5148ca9e3`).
   **Phase E3g** dense/full-resolution-normal splats fail Q2 (`14.08` vs
   persistence `12.40`) and saturate shuffled controls on Doom/Pac-Man (digest
-  `a0d3e53673c6`), so E3f remains the sandbox geometry baseline. Visual
-  milestone for review: `out/1404_synthetic_paired_world_4s.mp4` (synthetic
-  paired 2D/3D law/intervention demo, not real-video fidelity).
+  `a0d3e53673c6`), so E3f remains the sandbox geometry baseline. **Synthetic
+  multi-entity/occlusion sandbox** passes with one 9-region field carrying a
+  localized two-region oscillating asset and roaming ring under 3D
+  depth-ordered occlusion: held-out model MAE `0.0` vs persistence
+  `.0232/.0123` and shuffled contact `.0089/.0022`; shared-present edit changes
+  roaming probability `.0413` and raster MAE `.00327/.00073` while asset
+  difference is `0.0` (digest `06bb5ae551f9`). Visual milestones for review:
+  `out/1404_synthetic_paired_world_4s.mp4` and
+  `out/1405_synthetic_multi_entity_world_4s.mp4` (synthetic paired 2D/3D
+  law/intervention demos, not real-video fidelity).
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support
