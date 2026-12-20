@@ -2,7 +2,7 @@
 
 **Dzog Engine System v2 Proposal: Dissolving the Geometry–Lighting Split through Hiley's Algebraic Pre-Space**
 
-*Status: System Design v2 Proposal (2026-11-20). Supersedes the lighting/geometry separation of v1 while preserving every measured contract of [`README.md`](../README.md), [`docs/archive/dzogplan-2026-12-07-v1v2.md`](./archive/dzogplan-2026-12-07-v1v2.md), and [`tasks.md`](../tasks.md).*
+*Status: The 2026-11-20 "Dzog Engine System v2" proposal below is Historical Classical-Explicate Design. The authoritative core foundation is **Holomovement v2 — Faithful Core Plan (2026-12-19)** immediately following. Its scientific observation law remains the **Source-seed coherence instruments**. Historical measured contracts remain in [`tasks.md`](../tasks.md), [`README.md`](../README.md), and [`docs/archive/dzogplan-2026-12-07-v1v2.md`](./archive/dzogplan-2026-12-07-v1v2.md).*
 
 > **One undivided pre-space, one generative pair, many lawful projections.**
 > One frame, one Field–Region Complex, one active set, one provenance channel, one clock.
@@ -13,7 +13,168 @@
 
 ---
 
-## Source-seed coherence instruments (2026-12-19) — governing projection law
+## Holomovement v2 — Faithful Core Plan (2026-12-19, authoritative)
+
+**Status: authoritative core design and plan.** Execution detail:
+[`plan.md`](../plan.md). Measured status:
+[`tasks.md`](../tasks.md). Theory source: Bohm & Hiley,
+[`../The_Undivided_universe.md`](../The_Undivided_universe.md), read in full
+for this revision (especially §§3–15). This section supersedes the 2026-11-20
+"Dzog Engine v2" proposal and the 2026-12-07 "Dzog v3" plan as the foundation
+for `rheo-dzog`, `dzog-gen`, `rheo-dzog-render`, and `dzog-play`.
+
+**Honesty verdict that triggered HV2.** `out/1395_q2_clean3_observer_face_6s.mp4`
+passes the source-seed observation panel (Q2 ledger `257fabf54597`, I1–I5
+green, free-roam nine checks, reachable `1.0`), but roughly the first two
+seconds are observed-page playback and the rest is a dark generic inferred
+room. Measured X6.7d visual identity remains fail (e.g. Q2 palette `.553 <
+.58`, motif `.391 < .42`; Wolf visual `.462`). The reason is not polish: the
+runtime is a Cartesian deferred/raster/BVH/GI renderer, `bohm.rs` is a
+two-slit toy unused by production, `HolonRegion` is a cell/plane table,
+`dzog-gen` is colour clustering plus a chamber kit, and the green 2026-12-19
+ontology sweep only greps old role/transport branches. **We are not yet
+simulating the book's Holomovement; we are a classical prototype using its
+vocabulary.** HV2 makes the book's ontology and mathematics executable base
+law, not a metaphor.
+
+### 1. Faithful law: what the core must be
+
+The book's mathematical structure we implement (citations are section numbers
+of *The Undivided Universe*):
+
+| Book law | Required executable law |
+| --- | --- |
+| Wave and active information (§3.1–3.2) | `ψ = R e^{iS/ħ}`; `Q = -(ħ²/2m) ∇²R/R`; `p = ∇S`; continuity `∂_t ρ + ∇·(ρ ∇S/m) = 0`; `mẍ = -∇(V+Q)` or Hamilton–Jacobi. `Q` and guidance are form-invariant under `ψ → cψ`; energy belongs to the beable, not the guide amplitude. |
+| Many-body whole (§4.1–4.2) | One joint configuration wave for active wholes; `Q` contains all particles' Laplacians; common pool gives objective wholeness; factorization separates `Q = Q_A + Q_B`; no per-object preassigned interaction in place of the whole wave. |
+| Transitions, no collapse (§5.2–5.5, §6) | Empty channels remain inactive potentiality; channel separation/overlap, bifurcations, limit-cycle families; capture/fission–fusion changes whole pools; measurement is participatory channel interaction with idempotent observer projection, never primitive collapse. |
+| Nonlocality and classicality (§7, §8, §10, §12) | Nonlocal guidance/correlations with no controllable signalling; contextual spin from circulatory current `j_S = ∇×(ψ†σψ)/(2m)` (no rigid intrinsic spin); antisymmetry/global constraints; classical `Q→0` limit plus environment/decoherence; one preferred order of succession for nonlocal beables while manifest statistics are covariant; no von Neumann cut. |
+| Statistics and stochastic extension (§9.5–9.7, §14.6) | Deterministic core + optional labelled `StochasticLayer`: osmotic `u₀ = D∇ρ/ρ`, diffusion `-D∇P`, drift `∇S/m + u₀ + ξ`; `P → |ψ|²` is an equilibrium/relaxation statement, not an axiom or sampled collapse. |
+| Field beables and super-implicate (§11.3–11.9, §15.11) | Continuous fields `(φ,π)` with wave functional `Ψ[φ]=R[φ] e^{iS[φ]/ħ}`; super-quantum potential `Q[φ] = -(1/2) ∫ d³x (δ²R/δφ²)/R`; `∂_tφ = δS/δφ`, `π = δS/δφ`, `∂_t²φ = ∇²φ - δQ/δφ`; normal modes couple nonlocally via `Q`; coherent states recover the linear classical field as amplitude/occupation grows; emergent quanta are channel/discrete-mode structure. |
+| Propagator and transformation algebra (§15.3–15.7) | Green propagator `ψ(z,t) = ∫ K(z-z', t-t') ψ(z',t') dz'` is prior to differential equations; `ρ_n = T^n ρ_0`, superpositions `Σ a_n T^n ρ_0`, noncommuting `T_1,T_2`; interference requires both left and right ideals (left/right density element `ρ = ψ_L ε ψ_R`); projection operators `P_R` idempotent and propagated by unitary conjugation, not summed into a classical mixture. Time/order is an implication structure (`η`; sphere radius in §15.9), not just a parameter. |
+| Pre-space p-sets and contact matrix (§15.10) | Extended regions `R_i`, `e_i^p = ∫_{R_i} φ^p dμ` (15.21); field explosion/implosion `α^p_q` and dual region transform `M^j_i` (15.22–15.24) preserve the combined invariant pairing (15.25); contact matrix `C_ij` is sparse/unity in an explicate representation, complex/general under enfoldment; locally-connected reduction yields explicate geometry (projective→affine→metric), while irreducible `C_ij` is implicate/curvature/horizon and must refuse a forced local grid. |
+| Order and hierarchy (§15.6, §15.11–15.13) | Order is recursive similar differences/different similarities; implement `OrderHierarchy`; higher implicate orders couple two-way to lower ones with explicit bounds; the theory is a limited mirror, revisable by falsifiers, not a final theory of everything. |
+
+**Declared level.** HV2 realizes the book's effective ontology as a discrete
+algebraic/GPU core: exact configuration charts for active local wholes,
+field-functional/coherent-mode sectors for continuous fields, and a bounded
+stochastic extension. It does not claim Planck-scale quantum gravity or
+consciousness. This boundary is explicit in the core schema and must not be
+used to smuggle in a hidden classical authority.
+
+### 2. Core schema and architecture
+
+**`crates/rheo-holomovement` (new pure core).** No renderer, video, scene, or
+game dependency. Exact CPU reference + GPU-upload POD records:
+
+```text
+PreSpaceComplex:
+  regions: extended RegionChart (boundary incidence, scale, derived chart link,
+           provenance, uncertainty)
+  p_sets:  e_i^p per region and field/configuration channel p (complex/Clifford)
+  contact: sparse ContactMatrix C_ij (complex weights when enfolded) + boundary chains
+  transforms: DualTransform { α^p_q, M^j_i }, partial groupoid composition
+  chart:   explicate embedding only where contact_locality(C) succeeds
+
+HolomovementState:
+  config: active WholeChart(s) — joint complex multi-component ψ = R e^{iS/ħ}
+  spin:   Clifford density element ρ_C = ψ_L ε ψ_R (phase/left-right ideals)
+  field:  super-implicate mode functional Ψ[q_k] = R e^{iS/ħ}
+          (coherent/Gaussian/Fock sectors)
+  contact: the pre-space complex above; one provenance/uncertainty record
+  ActiveInformation: derived R, S, Q, ∇S/current, spin current, super-Q
+  Propagator T: one clock/unitary/Green operator + explicit environment modes;
+                unfold T, enfold T†, projection P_R, groupoid partial products
+  ObserverMeasurement M_o: idempotent observer projection; channel/potentiality;
+                Observed provenance only for measured channels
+```
+
+**One clock, one state, one authority.** `T` advances the whole state;
+observers/projections query conditional beables/expected responses; bodies,
+light, material, geometry, sound and presentation are downstream. No object
+type branch, per-object timer, separate light/material/transport table, or
+identity `FieldFrame` default may be authoritative. The `ClassicalLimitProjection`
+is derived from the same state and allowed only as the `Q`-negligible oracle
+until deleted after parity.
+
+**Renderer (`rheo-dzog-render` v2 — Explicate Projection).** Given
+`HolomovementState` and observer idempotent, compute visibility/support,
+radiance/light, material/form and exact observed-face projection from the same
+p-set/contact state. GPU storage is a sparse active `RegionChart` atlas with
+complex/Clifford p-set state, sparse contact rows, mode/coherent sectors and one
+propagator update. Triangles/cells/planes are derived chart quadrature only.
+Observed source pages remain measurement truth on `Observed` regions; inferred
+regions never sample them.
+
+**Generator (`dzog-gen` v2 — Inverse Enfolding).** Video yields
+`ObservationOperators` (camera/idempotent, masks, depth, masked appearance
+measurement with covariance), not a scene graph. The inverse enfolder fits
+`HolomovementSeed` (`HSEED4`) by optimizing
+
+```text
+E(S) = Σ_fit || O_t U_t(S) - y_t ||²_W + λ_order R_order(S) + λ_prov R_prov(S)
+```
+
+with adjoint `T†` re-enfold updates, coarse-to-fine active charts, fit/holdout
+separation and frozen negative controls (flat field, shuffled `T`/contact,
+amplitude-only, factorized classical, kit closure, observed-page leak).
+`R_order` encodes recursive order/contact simplicity, not a room template. The
+seed holds p-sets, contact `C`, density/mode coefficients, constitutive response
+and observation boundaries; no scenes, meshes, role tables or inferred source
+images. X6.3 multi-window `motor_chain` stitching becomes one observation chain
+into one pre-space complex. `observed_level.rs` colour clustering,
+`unfoldment.rs` chamber/planar kit and synthesis closure leave the production
+path.
+
+**Interactions and bodies.** A body/agent/prop is a stable localized
+limit-cycle/excitation configuration plus beable worldline guided/accelerated
+by `∇S/current/Q`; capture, fission/fusion, tearing and opening are changes in
+contact/coherence/channel structure of the same state. Interventions modify the
+state, then unfold; counterfactual branches share the exact present. G3 passes
+only with observed paired counterfactual data, never `predicted_only`.
+
+### 3. Phases and gates (detail in `plan.md`)
+
+Every phase requires code + tests + structured gate + whitepaper/tasks update;
+no scalar score promotes a phase. Seeded mutants must fail every gate.
+
+| Phase | Work | Hard gate / falsifier |
+| --- | --- | --- |
+| **HM0** | Audit baseline `1395`; build `holomovement_audit_gate.py`; scaffold `rheo-holomovement`; freeze evidence. | Audit lists every classical/legacy authority and unbacked claim; conformance red with seeded mutants. Falsifier: relabeled current engine passes. |
+| **HM1** | Pre-space regions/p-sets/contact matrix, dual transforms, order hierarchy, locality/horizon charts. | Exact 15.21–15.25 invariant; locally-connected contact recovers chart; irreducible C refuses local grid. Falsifier: contact table is decoration/point grid forced. |
+| **HM2** | Propagator `T`, groupoid algebra, noncommuting generators, left/right ideal density element, idempotent projections, unfold/enfold. | Semigroup/partial composition identities, interference vs mixture, `P²=P`, round-trip, pure-state preservation. Falsifier: per-object update / collapse reset / decorative Clifford. |
+| **HM3** | Active information: `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac current, nodes, stochastic extension. | Two-slit bunching vs linear control; amplitude×2 no path change; phase/AB test; spin contextual singlet; `P→|ψ|²` stochastic model; no-signalling. Falsifier: Q/guidance amplitude-dependent or hand-supplied. |
+| **HM4** | Whole configuration charts, factorization bounds, super-implicate field functional/modes/coherent limit, two-way level hierarchy hook. | Exact small-N entangled reference; factorization decouples only within bound; bosonic ground/coherent/classical limits; truncation reported. Falsifier: independent fields, rigid spin, silent truncation. |
+| **HM5** | GPU sparse pre-space core, propagator/projection renderer, classical-limit oracle from same state, migration off separate GI/light/material/presentation authorities. | Observed-pose `0 px` parity on frozen 1395/Q2 start; novel projection from core; one state/clock/active set; HV sweep green; 1080p60 p95 ≤16.7 ms target. Falsifier: second Cartesian authority or observed leak. |
+| **HM6** | Observation operators, inverse enfolder, `HSEED4`, controls, multi-window canonical seeds (Q2/Wolf/Doom/Raptor/SMB3/Pac-Man/film). | Existing I1–I5/free-roam pass; new held-out novel-view/future prediction + p-set/contact/order panel beats 1395/closure; X6.7d identity + blind review pass; controls fail. Falsifier: scene graph/kit or generic dark room remains. |
+| **HM7** | Live beable bodies, independent dynamics, contact edits/interventions, capture/fission, shared-present counterfactuals; G3 observed data. | Free-roam 9/9; predicted vs observed interventions pass with observed data; one field change propagates all; no per-object timers. Falsifier: layer hack/predicted_only/scripted target handlers. |
+| **HM8** | Public scale/streaming, full cross-domain re-gate, showreels in `out/`, truth-ledger archive, legacy deletion. | All HV + existing gates green; blind review confirms same world/dynamics; performance/storage budgets; no surviving parallel authority. Falsifier: claim without digest or surviving old path drives pixels. |
+| **HM9** | Research only after core: nested two-way subtle-level active-information hierarchy. | Coupling measurable, no decorative module; no consciousness claim. |
+
+### 4. Evidence contract and relation to existing tasks
+
+- **Source-seed coherence remains the observation law.** The frozen I1–I5
+  instruments, held-out splits/controls, nine-check free-roam gate and existing
+  canonical ledgers remain mandatory. Passing them is necessary, not sufficient
+  for HV2. `out/1395` is the frozen baseline and negative control for novel
+  views/continuation/identity; the new engine must beat it outside the observed
+  face while preserving its observed truth.
+- **HV conformance is executable, not grep-only.** `holomovement_conformance_gate`
+  runs HM1–HM4 identities and seeded mutants (mixture-instead-of-interference,
+  amplitude-dependent Q, forced local grid on curved C, per-object update,
+  dropped dual transform, rigid spin, silent truncation, second authority).
+- **Truth closure.** Add HV conformance, generator and renderer artifacts to
+  `truth_closure_gate.py`/`docs/gates.json`; volatile paths/timings stay out of
+  the movement digest. G3 only passes with observed counterfactual outcomes.
+  G8 enforcement expands from branch greps to these executable book-law gates;
+  G9 archives the evidence.
+- **Work order.** HM0→HM8 is the priority; X6.2–X6.6/X6.7e/i become supervised
+  deliverables inside HM5–HM8 (observed span in HM6, visual identity in HM6,
+  throughput in HM8), not a parallel polish queue. C0–C4 stay green as
+  measurement law; no phase is checked until its gate and controls are green.
+
+---
+
+## Source-seed coherence instruments (2026-12-19) — observation and measurement law under HV2
 
 **Status: authoritative reset.** Full plan:
 [`docs/brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md`](brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md).
@@ -182,7 +343,12 @@ GI) are acceptable while the source-seed controls pass.
 
 ---
 
-## Dzog v3 (2026-12-07) — Field Dynamics as the Primary Ontology
+## Dzog v3 (2026-12-07) — Historical Classical-Explicate Prototype
+
+> **Superseded as core foundation by Holomovement v2 (2026-12-19) above.**
+> The P0–P7 probes below are retained as measured classical-limit/compatibility
+> evidence; they are not proof of the book's Holomovement and do not authorize
+> the current engine as faithful.
 
 *Status: current design. Branch `v3` from `v2-rheo`. Assessment by Rheo
 (`../rheo-llm`, global `rheo` CLI) over Bohm & Hiley, *The Undivided
@@ -255,7 +421,7 @@ is the projectile law in the product path, replacing kinematic arrows.
 - **Guidance.** Agents and projectiles follow ∇S. `NavField`'s distance
   potential is the special case S = distance; v3 generalizes the provider.
 
-### Phases (each gated, each falsifiable — detail in `plan.md`)
+### Phases (historical v3 detail in `docs/brainstorming/2026-12-07-v3-field-dynamics-plan.md`)
 
 - **P0 Baseline repairs.** One clock (1/120 scene, window accumulator);
   p50/p95 ledger for step/prepare/upload/render. *Gate:* windowed physics
@@ -416,9 +582,12 @@ deleted — it is demoted to its lawful place as the classical limit.
 
 ---
 
-## Executive Summary
+## Executive Summary (historical 2026-11-20 v2 proposal)
 
-Dzog3d v1 proved that a real-time GPU engine can unify its *authority* without collapsing into genre-bound hacks: one `FieldFrame` (PGA), one `FieldSupport`, one `MaterialSection`, one `ActiveSet`, one `Provenance` lattice, one clock, and one deferred 1080p60 path (**15.1–15.6 ms** measured on `demo3d`, 0 px fixture parity, 0 provenance mismatches, 400+ passing tests).
+> **Historical classical-explicate design.** Kept for measured contracts and
+> migration history. HV2 above is authoritative for core foundations, the
+> generator, and the renderer; the v2/v3 paths below are classical-limit oracles
+> until retired. that a real-time GPU engine can unify its *authority* without collapsing into genre-bound hacks: one `FieldFrame` (PGA), one `FieldSupport`, one `MaterialSection`, one `ActiveSet`, one `Provenance` lattice, one clock, and one deferred 1080p60 path (**15.1–15.6 ms** measured on `demo3d`, 0 px fixture parity, 0 provenance mismatches, 400+ passing tests).
 
 Yet v1 stops one fold short of its own ontology. Inspecting the live v1 renderer (`room.rs` at 11,290 lines, `room.wgsl` at 4,384 lines, 46+ GPU bindings) reveals a lingering **Cartesian dualism between Geometry and Lighting**:
 

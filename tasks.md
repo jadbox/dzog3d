@@ -1,6 +1,8 @@
 # Tasks — observed world: measured surfaces, organic shapes and visual identity
 
-> Active plan updated 2026-12-19. Completed work is archived:
+> Active plan updated 2026-12-19. **Authoritative core plan: Holomovement v2
+> (HV2) below; execution detail [`plan.md`](plan.md), design truth
+> [`docs/whitepaper.md`](docs/whitepaper.md) §"Holomovement v2".** Completed work is archived:
 > - **Previous archive:** [`docs/tasks-archive-2026-12-17.md`](docs/tasks-archive-2026-12-17.md) (foundation W1–W8, I0–I4, C1–C3, F0–F6 session evidence before the 10x reset).
 > - **Current archive:** [`docs/tasks-archive-2026-12-19.md`](docs/tasks-archive-2026-12-19.md) (X0–X6.1, F0–F6 plan, G0/G1/G2/G4/G7, 2026-12-18 status snapshot).
 > Design truth: [`docs/whitepaper.md`](docs/whitepaper.md). Spirit and law:
@@ -9,10 +11,158 @@
 > Read `AGENTS.md`, the book, the whitepaper and the spirit document before a
 > slice. Every landed law updates the whitepaper in the same work.
 
-## Governing reset (2026-12-19) — source-seed coherence instruments first
 
-**Authoritative plan:**
+## Holomovement v2 (HV2) — faithful core plan (authoritative, 2026-12-19)
+
+**Design truth:** [`docs/whitepaper.md`](docs/whitepaper.md) §"Holomovement v2 —
+Faithful Core Plan". **Execution detail:** [`plan.md`](plan.md). **Book:**
+[`../The_Undivided_universe.md`](../The_Undivided_universe.md), read in full
+for this plan (especially §§3–15). **Measurement law:** source-seed coherence
+instruments (C0–C4) and the existing nine-check free-roam gate remain mandatory
+observation constraints; passing them is necessary, not sufficient for HV2.
+
+**Decision.** The current product is a classical-explicate prototype wearing
+the book's vocabulary. `out/1395_q2_clean3_observer_face_6s.mp4` passes observed
+coherence (Q2 ledger `257fabf54597`, I1–I5 green, free-roam reachable `1.0`,
+nine checks) but is ~2 s observed-page playback followed by a dark generic
+inferred room; X6.7d visual identity still fails (Q2 palette `.553`, motif
+`.391`; Wolf visual `.462`). Measured root causes: `RoomRenderer` is
+deferred/raster/BVH/GI over Cartesian primitives; `bohm.rs` is an unused
+two-slit toy; `HolonRegion` is a cell/plane table; `C_ij` is distance-weighted
+atom adjacency, not dual pre-space contact; `FieldFrame` defaults identity;
+`dzog-gen` is 2D colour clustering plus a chamber/planar kit; the green
+ontology sweep only greps removed role/transport branches. HV2 replaces the
+foundation with the executable ontology/mathematics of the book: one
+holomovement state, pre-space p-set/contact complex, Clifford density element,
+one propagator/transformation algebra, active information/quantum potential,
+whole configuration charts + super-implicate field functional, and observers as
+idempotent projections. It is a discrete/GPU-effective realization at the
+declared book level, not a claim of Planck-scale physics or consciousness.
+
+**Core laws (all must become executable gates, not prose):**
+
+- `ψ = R e^{iS/ħ}`; `Q = -(ħ²/2m)∇²R/R`; `p = ∇S`; continuity; `Q` and
+  guidance form-invariant under `ψ→cψ`; energy belongs to beables (§3).
+- joint configuration `Q`; common pool = objective whole; factorization
+  separates `Q`; no collapse — empty channels/potentiality, channel
+  bifurcations, limit-cycle families, capture/fission–fusion (§4–§6).
+- nonlocal correlations without signalling; contextual spin current/Dirac
+  density element; emergent classicality `Q→0` + decoherence; one preferred
+  succession order for nonlocal beables, covariant manifest statistics (§7–§8,
+  §10, §12); optional labelled stochastic osmotic/diffusion extension (§9).
+- bosonic field beables `(φ,π)`, wave functional `Ψ[φ]=R e^{iS/ħ}`,
+  super-quantum potential `Q[φ]`, normal-mode coupling, coherent-state
+  classical limit, emergent quanta (§11, §15.11).
+- propagator `K` more basic than differential equations; `T^n`/superposition/
+  noncommuting generators; left/right ideal density element `ρ=ψ_L ε ψ_R`;
+  idempotent propagated projections `P_R`, pure state stays pure; one clock
+  (§15.3–15.9).
+- pre-space p-sets `e_i^p=∫_{R_i}φ^p dμ` (15.21), dual field/region transforms
+  (15.22–15.24) preserving invariant pairing (15.25), contact matrix `C_ij`
+  complex under enfoldment, locally-connected reduction gives explicate
+  geometry, irreducible/implicate `C` refuses forced local grid (§15.10).
+- recursive order hierarchy (similar differences/different similarities) and
+  two-way implicate-order hierarchy; limited mirror/no finality (§15.6, §15.11–13).
+
+### HV2 phases (open until gate + seeded controls green)
+
+- [ ] **HM0 — Baseline audit and contract freeze.** Run/archive
+  `holomovement_audit_gate.py` on current HEAD; freeze `out/1395` baseline
+  (observed span, I1–I5, free-roam, visual identity fail, truth ledger);
+  create `crates/rheo-holomovement` types and exact reference skeleton; add HV
+  gates/ledger schema. *Gate:* audit lists every Cartesian/legacy authority and
+  unbacked Holomovement claim with hashes; new conformance gate red with seeded
+  mutants. *Falsifier:* relabeled current engine passes; claim lacks digest.
+- [ ] **HM1 — Pre-space complex, p-sets and contact algebra.** Implement
+  extended `RegionChart`, `PSet`, `ContactMatrix`, `DualTransform`,
+  `OrderHierarchy`, locality/horizon reduction, projective→affine→metric chart
+  extraction, deterministic codec. *Gate:* exact 15.21–15.25 dual invariance;
+  locally-connected lattice recovers chart; irreducible/curved C refused;
+  seeded mutants fail. *Falsifier:* contact table is decoration, points/grid
+  remain primitive, nonlocal C forced local.
+- [ ] **HM2 — Propagator, transformation algebra, Clifford density element.**
+  Implement one `T`/Green propagator, partial groupoid composition,
+  noncommuting generators, complex superposition/interference over left/right
+  ideals, idempotent `P_R`, `unfold`/`enfold` adjoints, `ψ_L ε ψ_R` density
+  element, observer idempotents, one clock. *Gate:* algebra identities,
+  interference differs from mixture, `P²=P`, `T†T=I`, pure-state preservation,
+  Clifford current/observables; seeded mutants fail. *Falsifier:* per-object
+  update, probability-mixture proxy, collapse reset, identity frame default.
+- [ ] **HM3 — Active information and quantum potential core.** Implement state-
+  derived `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac
+  current, form-not-amplitude scaling, node/density-phase handling,
+  phase/AB-like topology, energy ledger, optional labelled stochastic osmotic/
+  diffusion layer; replace toy `bohm.rs`/`pilot.rs` authority. *Gate:* two-slit
+  bunching vs linear control; ×2 amplitude leaves paths/Q unchanged; phase
+  topology moves interference; stochastic relaxation to `P=|ψ|²`; spinor/
+  contextual singlet tests; no-signalling. *Falsifier:* Q/guidance amplitude-
+  dependent or hand-supplied; phase dropped; collapse primitive.
+- [ ] **HM4 — Whole configuration charts and super-implicate field functional.**
+  Implement active `WholeChart` factors with coupling/separation tests and
+  truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock
+  sectors, classical field limit, higher-order two-way coupling hook. *Gate:*
+  exact small-N entangled reference (correlations/no-signalling/contextual
+  spin); factorization decouples only within bound; bosonic ground/coherent/
+  classical limits and two-slit/Pfleegor interference; truncation error reported;
+  seeded mutants fail. *Falsifier:* independent fields/per-object timers,
+  rigid intrinsic spin, amplitude-threshold proxy, silent truncation.
+- [ ] **HM5 — Explicate projection renderer + GPU Holomovement kernel.**
+  Implement sparse active pre-space `RegionChart` atlas, complex/Clifford p-set
+  and mode storage, one propagator update, observer conditional-projection
+  visibility/radiance/material/appearance; preserve observed face/pages on
+  observed regions only; demote old renderer to `ClassicalLimitProjection`
+  derived from same state, then delete separate authorities after parity.
+  *Gate:* observed-pose `0 px` parity against frozen 1395/Q2 faces, fixture
+  parity, classical-limit residual recorded, no second authority/role/identity
+  default, p95 ≤16.7 ms at 1080p target, window/headless parity. *Falsifier:*
+  old Cartesian pipeline writes independently; observed page leaks to inferred;
+  projection is relabeled shader; cost scales with emitters/objects.
+- [ ] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
+  (pose/mask/depth/appearance with covariance), variational envelope solver
+  with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
+  charts; rebuild canonical Q2/Wolf/Doom/Raptor/SMB3/Pac-Man/film seeds through
+  core; promote multi-window X6.3 spans; replace colour-cluster/chamber-kit
+  production assembly. *Gate:* deterministic seed; I1–I5 + free-roam pass;
+  new held-out novel-view/future prediction + p-set/contact/order panel beats
+  1395/closure by frozen margin; X6.7d + blind review pass; all controls fail;
+  no source-type branch. *Falsifier:* inferred geometry samples observed pages;
+  scene graph/kit; novel/continuation remains dark generic rooms; holdout leak.
+- [ ] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
+  Bodies/agents/props as conditional beables/excitations/limit cycles guided by
+  core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,
+  impacts), capture/fission–fusion, shared-present counterfactual branches;
+  acquire paired observed intervention records for G3; delete per-object timers
+  and actor/role policy authority. *Gate:* free-roam all nine checks; predicted
+  vs observed interventions pass where observed data exists (`G3` true only with
+  observed counterfactuals); one state/active-set/clock changes; window/headless
+  parity; scripted/overlay/layer mutants fail. *Falsifier:* predicted_only,
+  layer hack, scripted handlers, `agent` without intervention record.
+- [ ] **HM8 — Public scale, showreel promotion, archive.** X6.7i capture
+  throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
+  in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
+  legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
+  gates green (except explicitly data-blocked arms), blind review confirms same
+  world/dynamics across observed+inferred, performance/storage budgets, no
+  surviving parallel authority. *Falsifier:* claim without digest or old path
+  still drives pixels.
+- [ ] **HM9 — Order of subtle levels (research, non-blocking).** Nested two-way
+  active-information levels over the same state with measurable coupling and no
+  decorative consciousness module. *Gate:* coupling changes dynamics, no
+  hard-coded terminal level, mutants fail.
+
+**Existing task relationship.** C0–C4 and canonical coherence/free-roam reports
+stay in force as observation law. X6.2–X6.6/X6.7e/i are supervised deliverables
+inside HM5–HM8 (observed span in HM6, visual identity in HM6, throughput in HM8);
+they are not a parallel shader-polish queue. G3 stays open until HM7 acquires
+observed counterfactuals; G8 extends from grep sweeps to executable HV
+conformance; G9 archives HV evidence. No task is checked without code + gate +
+controls + whitepaper/tasks evidence in the same commit.
+
+## Governing reset (2026-12-19) — source-seed coherence instruments (observation law under HV2)
+
+**Authoritative observation plan:**
 [`docs/brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md`](docs/brainstorming/2026-12-19-source-seed-coherence-instruments-plan.md).
+Core foundation and execution authority: **HV2 section above** + [`plan.md`](plan.md).
 
 - **Decision:** the source seed video is the scientific ground truth. No
   shader/grain/palette/sharpening tweak is accepted on aggregate scalar
@@ -534,10 +684,10 @@
 
 ## Grand 10x visual improvement — observed Holomovement start → infinite (2026-12-18, TOP PRIORITY)
 
-**Priority lock.** This workstream outranks all other open items. Order:
-**X0 → X1 → X2 → X3 → X4 → X5 → X6**. Secondary truth-closure work (G3/G5/G6/
-G8/G9) does not displace X0–X6; G4 is closed. No new shader/material polish
-lands as a substitute for X0/X1/X2 observed start/projection/pages progress.
+**Priority lock (subordinate to HV2).** HV2 HM0–HM8 is the core workstream;
+this X6 queue is retained as observed-span/identity/throughput deliverables
+inside HM5–HM8. No new shader/material polish lands as a substitute for the
+faithful Holomovement core or for observed start/projection/pages progress.
 
 **Why now.** Clip `out/1332_q2_holon_free_6s.mp4` is honest material/band polish
 on a representation that is still only ~15% Quake-2-like: the walk path is
@@ -1778,7 +1928,11 @@ attested measurement.
 > **F0–F6 closed:** the complete F0–F6 plan and evidence are archived in
 > [`docs/tasks-archive-2026-12-19.md`](docs/tasks-archive-2026-12-19.md).
 
-## Truth closure plan G0–G9 (secondary follow-up behind the Grand 10x X0–X6 plan)
+## Truth closure plan G0–G9 (compatibility evidence under HV2)
+
+> Under HV2, G5/G6/G8 remain hygiene; G8 is expanded by the executable
+> `holomovement_conformance_gate` (HM1–HM4); G9 archives HV artifacts; G3
+> requires observed counterfactual data acquired/validated in HM7.
 
 > Two dual faces of one circuit: **observed → seed → complex → frame →
 > observed**. G-A makes the field truthful to observation (epistemic truth:
