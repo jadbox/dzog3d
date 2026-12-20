@@ -24,6 +24,7 @@ pub mod levels;
 pub mod motif;
 pub mod observe;
 pub mod order;
+pub mod overlap;
 pub mod prespace;
 pub mod projective;
 pub mod projection;
@@ -58,9 +59,13 @@ pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, p
 pub use inverse::{InverseEvaluation, TemporalEnfolder};
 pub use levels::{SubtleHierarchy, SubtleLevel};
 pub use motif::{
-    MotifChartBand, MotifChartExtraction, attach_motif_appearance_order, extract_motif_charts,
+    MotifChartBand, MotifChartExtraction, MotifHoldoutEvaluation, attach_motif_appearance_order,
+    evaluate_motif_chart_holdout, extract_motif_charts,
 };
 pub use observe::deterministic_kmeans;
+pub use overlap::{
+    OverlapMotifHoldoutEvaluation, OverlapStencil, evaluate_overlap_motif_holdout,
+};
 pub use field_functional::{
     FieldMode, FieldTruncationBound, FockModeState, GaussianFieldFunctional, ModeFieldFunctional,
     SingleQuantumMode,

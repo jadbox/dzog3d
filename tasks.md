@@ -74,34 +74,66 @@ not renderer polish, threshold tuning or showreel promotion.
   planar generated structure/coverage, and unresolved HM5/HM6/HM7/HM8 debt
   (classical-limit oracle deletion, full inverse-generator production
   replacement, renderer consumption beyond planar motif carrier).
+- **Phase E1 (completed, negative):** `motif_holdout_probe.py` +
+  core `evaluate_motif_chart_holdout` on 196 real fit-view grids (Pac-Man/SMB3/
+  Raptor, tile 8/16, k 4/8, fit 75% / holdout 25%) has passing synthetic
+  controls; **0 grids/configs beat persistence or reversed-transverse controls**
+  in feature error; candidate mode/feature errors are equal to or worse than
+  persistence across all 12 aggregates. Current periodic/constant motif bands
+  are rejected as a holdout-generative basis. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/motif_holdout_probe.json` digest
+  `6548d3307c11`.
+- **Phase E2 (prototype, modest signal):** core `overlap.rs`
+  (`evaluate_overlap_motif_holdout`) implements deterministic per-row
+  overlapping-context continuation with inner-validated stencil selection and
+  backoff. `scripts/motif_overlap_holdout_probe.py` controls pass; overlap
+  improves on persistence in **8/12** aggregates, up to 16/16 Pac-Man tile8/k8
+  grids (feature error `.04515` vs `.05108`, 11.6% better), Raptor tile16/k4
+  `.04791` vs `.05604` (14.5% better), SMB3 tile8/k8 `.06154` vs `.06161`
+  (marginal), but degrades in Pac-Man tile16/k8 (`.03790` vs `.03195`) and is
+  still far below the structural L3 requirement. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/motif_overlap_holdout_probe.json`
+  digest `21caa43b0be0`.
+- **Perplexity research input (2026-12-20):** recommended controlled candidates:
+  hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
+  SNESIM local conditional templates for contact-compatible coarse structure;
+  multiscale image analogies / image quilting for appearance only (with
+  copy-footprint controls and no observed-page memorization); graph harmonic
+  extension, graph trend filtering, bandlimited graph modes, Prony/linear
+  recurrence and connection/sheaf Laplacians for non-uniform local signal
+  closure; depth-discontinuity-aware PCA tangent charts / TSDF / plane-sweep for
+  3D surface chart extraction; strict spatial/temporal holdout, persistence,
+  shuffle, factor-ablation and copied-patch footprint controls. Use these as
+  experiment candidates, not promoted laws until fit/holdout controls pass.
 
-**Plan adjustment (adopted).** Pause broad renderer feature work. Run controlled
-extraction/representation experiments with fit/holdout splits and persistence/
-shuffle/other-view controls before changing the carrier again. Do not lower
-coherence thresholds or count reconstructed observed fit cells as generative
-success. Each experiment records artifact, digest, refusal causes and outcome
-in `tasks.md` (negative results kept).
+**Plan adjustment (adopted).** Pause broad renderer feature work. Continue
+Phase E controlled extraction/representation experiments with fit/holdout
+splits and persistence/shuffle/constant controls before changing the carrier
+again. Reject current periodic/constant motif-band closure as a standalone
+generator (E1); use the modest overlap-context result (E2) as one candidate
+arm, not a victory. Do not lower coherence thresholds or count reconstructed
+observed fit cells as generative success. Each experiment records artifact,
+digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Next controlled experiments (in order).**
-1. **E1 — motif-band holdout value.** For each closed band on real fit views
-   (Pac-Man/SMB3/Raptor), split the band sweep into fit/holdout columns and
-   measure motif-mode prediction/fine appearance reconstruction against
-   persistence, shuffled-row and constant controls. If bands only encode trivial
-   constant/flat rows or lose to persistence, reject that band class and stop
-   tuning it.
-2. **E2 — order-coupled fine structure.** Couple fine appearance modes to the
-   coarse closure/order law (e.g., hierarchical order modes or contact-conditional
-   recurrence), not only 3×3 context sampling. Gate on L2 **and** L3 plus held-out
-   structural error; require structural improvement over the current `.2055`
-   SSIM / `.1696` edge before wiring further.
-3. **E3 — 3D/depth observed local chart.** Extract local surface charts from
-   fit views using pose/depth/surface support (Q2/Wolf/Doom) and measure closure
-   coverage, holdout error and controls; current motif bands are zero on 3D.
-4. **E4 — production seed rebuild and parity.** Rebuild one canonical planar and
+1. **E2b — hierarchical/contact-constrained structure (researched direction).**
+   Prototype deterministic overlapping-pattern/model-synthesis and
+   hierarchical coarse→fine coupling on the same E1/E2 holdout grids, with
+   inner-fit stencil/order selection and reversed-transverse/shuffled-context
+   controls. Require a clear held-out structural gain over E2 and current L3
+   (`.2055` SSIM / `.1696` edge) before wiring renderer again. Compare graph
+   trend filtering / bandlimited graph modes / Prony recurrence on the same
+   splits; reject methods that do not beat persistence/control.
+2. **E3 — 3D/depth observed local chart.** Extract local surface charts from
+   fit views using pose/depth/surface support (PCA tangent charts over
+   depth-discontinuity-segmented neighborhoods; TSDF optional) for
+   Q2/Wolf/Doom and measure closure/holdout coverage vs controls; current 2D
+   motif bands are zero on 3D.
+3. **E4 — production seed rebuild and parity.** Rebuild one canonical planar and
    one 3D bundle through core `dzog-gen` fit-view extraction (fit-only, no
    holdout leak), verify deterministic HSEED4 round-trip, observed share and
    canonical free-roam parity; refresh truth closure only after real evidence.
-5. Keep G3 explicitly blocked until observed counterfactual pairs exist; no
+4. Keep G3 explicitly blocked until observed counterfactual pairs exist; no
    `predicted_only` promotion.
 
 **Resume commands.**

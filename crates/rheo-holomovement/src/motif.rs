@@ -316,6 +316,337 @@ pub fn extract_motif_charts(
     })
 }
 
+/// Fit/holdout evaluation of motif-mode closure on an observed feature grid.
+/// Motif dictionary and ordered bands are fit on the fit span only; holdout
+/// cells are quantized with the fit dictionary only for scoring and controls.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MotifHoldoutEvaluation {
+    pub rank: u8,
+    pub shape: [usize; 3],
+    pub sweep_axis: u8,
+    pub fit_extent: usize,
+    pub holdout_extent: usize,
+    pub motif_count: usize,
+    pub swept_lines: usize,
+    pub closed_lines: usize,
+    pub generated_cells: usize,
+    pub total_holdout_cells: usize,
+    pub coverage: f64,
+    pub candidate_mode_error: Option<f64>,
+    pub persistence_mode_error: Option<f64>,
+    pub control_mode_error: Option<f64>,
+    pub candidate_feature_error: Option<f64>,
+    pub persistence_feature_error: Option<f64>,
+    pub control_feature_error: Option<f64>,
+    pub control_cells: usize,
+    pub improves_persistence: bool,
+    pub improves_control: bool,
+}
+
+fn feature_l1(a: &[f64], b: &[f64]) -> f64 {
+    if a.len() != b.len() || a.is_empty() {
+        return f64::INFINITY;
+    }
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - y).abs())
+        .sum::<f64>()
+        / a.len() as f64
+}
+
+fn nearest_mode(dictionary: &[Vec<f64>], feature: &[f64]) -> Option<usize> {
+    dictionary
+        .iter()
+        .enumerate()
+        .min_by(|(ia, a), (ib, b)| {
+            let da: f64 = a
+                .iter()
+                .zip(feature)
+                .map(|(x, y)| (x - y) * (x - y))
+                .sum();
+            let db: f64 = b
+                .iter()
+                .zip(feature)
+                .map(|(x, y)| (x - y) * (x - y))
+                .sum();
+            da.total_cmp(&db).then(ia.cmp(ib))
+        })
+        .map(|(index, _)| index)
+}
+
+fn fit_shape_for(rank: u8, shape: [usize; 3], sweep_axis: usize, fit_extent: usize) -> [usize; 3] {
+    let mut fit_shape = shape;
+    fit_shape[sweep_axis] = fit_extent;
+    if rank == 1 {
+        fit_shape[1] = 1;
+        fit_shape[2] = 1;
+    }
+    fit_shape
+}
+
+fn fit_features_for(
+    rank: u8,
+    shape: [usize; 3],
+    features: &[Vec<f64>],
+    sweep_axis: usize,
+    fit_extent: usize,
+    reverse_lines: bool,
+) -> Vec<Vec<f64>> {
+    let transverse_len = if rank == 1 { 1 } else { shape[1] };
+    if rank == 1 {
+        let mut out = Vec::with_capacity(fit_extent);
+        for index in 0..fit_extent {
+            let source = if reverse_lines {
+                fit_extent - 1 - index
+            } else {
+                index
+            };
+            out.push(features[source].clone());
+        }
+        return out;
+    }
+    let fit_width = if sweep_axis == 0 {
+        fit_extent
+    } else {
+        shape[0]
+    };
+    let fit_height = if sweep_axis == 0 {
+        shape[1]
+    } else {
+        fit_extent
+    };
+    let mut out = Vec::with_capacity(fit_width * fit_height);
+    for fy in 0..fit_height {
+        for fx in 0..fit_width {
+            let (sweep, transverse) = if sweep_axis == 0 {
+                (fx, fy)
+            } else {
+                (fy, fx)
+            };
+            let source_transverse = if reverse_lines {
+                transverse_len - 1 - transverse
+            } else {
+                transverse
+            };
+            let source = cell_index(rank, shape, sweep_axis, sweep, source_transverse);
+            out.push(features[source].clone());
+        }
+    }
+    out
+}
+
+fn holdout_predicted_modes(
+    extraction: &MotifChartExtraction,
+    sweep_axis: usize,
+) -> BTreeMap<(usize, usize), usize> {
+    let mut out = BTreeMap::new();
+    for band in &extraction.bands {
+        for generated in &band.extension.generated {
+            let sweep = generated.coordinate[sweep_axis].max(0) as usize;
+            let local = if sweep_axis == 0 {
+                generated.coordinate[1].max(0) as usize
+            } else {
+                generated.coordinate[0].max(0) as usize
+            };
+            let transverse = band.transverse_start + local;
+            let Some((mode, _)) = generated
+                .p_set
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.norm().total_cmp(&b.1.norm()))
+            else {
+                continue;
+            };
+            out.insert((sweep, transverse), mode);
+        }
+    }
+    out
+}
+
+/// Evaluate motif closure on a fit/holdout split along `sweep_axis`.
+/// Only fit cells enter `extract_motif_charts`; holdout cells are read after
+/// prediction for honest error/control comparisons.
+pub fn evaluate_motif_chart_holdout(
+    rank: u8,
+    shape: [usize; 3],
+    features: &[Vec<f64>],
+    sweep_axis: usize,
+    fit_extent: usize,
+    motif_count: usize,
+    config: &ClosureConfig,
+) -> Result<MotifHoldoutEvaluation, ClosureRefusal> {
+    config.validate()?;
+    if !(1..=2).contains(&rank) {
+        return Err(ClosureRefusal::InvalidChart(
+            "motif holdout supports rank 1 or 2".into(),
+        ));
+    }
+    let rank_usize = rank as usize;
+    if sweep_axis >= rank_usize {
+        return Err(ClosureRefusal::InvalidAxis { axis: sweep_axis, rank });
+    }
+    let sweep_len = shape[sweep_axis];
+    if fit_extent == 0 || fit_extent >= sweep_len {
+        return Err(ClosureRefusal::InvalidChart(format!(
+            "motif holdout fit extent {fit_extent} must be in 1..{sweep_len}"
+        )));
+    }
+    let expected = if rank == 1 {
+        shape[0]
+    } else {
+        shape[0]
+            .checked_mul(shape[1])
+            .ok_or_else(|| ClosureRefusal::InvalidChart("motif shape overflows".into()))?
+    };
+    if features.len() != expected || features.iter().any(|row| row.is_empty()) {
+        return Err(ClosureRefusal::InvalidChart(
+            "motif holdout feature count mismatch".into(),
+        ));
+    }
+    let holdout_extent = sweep_len - fit_extent;
+    let transverse_len = if rank == 1 { 1 } else { shape[1] };
+    let fit_shape = fit_shape_for(rank, shape, sweep_axis, fit_extent);
+    let fit_features = fit_features_for(rank, shape, features, sweep_axis, fit_extent, false);
+    let extraction = extract_motif_charts(
+        rank,
+        fit_shape,
+        &fit_features,
+        sweep_axis,
+        holdout_extent,
+        motif_count,
+        config,
+    )?;
+    let candidate_modes = holdout_predicted_modes(&extraction, sweep_axis);
+    let dictionary = &extraction.dictionary;
+    let fit_width = if rank == 1 { fit_extent } else if sweep_axis == 0 { fit_extent } else { shape[0] };
+    let persistence_mode_for = |transverse: usize| -> Option<usize> {
+        let index = if rank == 1 {
+            fit_extent - 1
+        } else if sweep_axis == 0 {
+            transverse.checked_mul(fit_width)?.checked_add(fit_extent - 1)?
+        } else {
+            (fit_extent - 1).checked_mul(fit_width)?.checked_add(transverse)?
+        };
+        extraction.cell_modes.get(index).copied()
+    };
+    let mut generated_cells = 0usize;
+    let mut candidate_mode_sum = 0.0f64;
+    let mut persistence_mode_sum = 0.0f64;
+    let mut candidate_feature_sum = 0.0f64;
+    let mut persistence_feature_sum = 0.0f64;
+    for (&(sweep, transverse), &candidate_mode) in &candidate_modes {
+        if sweep >= sweep_len || transverse >= transverse_len {
+            continue;
+        }
+        let source_index = cell_index(rank, shape, sweep_axis, sweep, transverse);
+        let truth_feature = &features[source_index];
+        let Some(truth_mode) = nearest_mode(dictionary, truth_feature) else {
+            continue;
+        };
+        let Some(candidate_row) = dictionary.get(candidate_mode) else {
+            continue;
+        };
+        generated_cells += 1;
+        candidate_mode_sum += f64::from(candidate_mode != truth_mode);
+        candidate_feature_sum += feature_l1(candidate_row, truth_feature);
+        if let Some(persistence_mode) = persistence_mode_for(transverse)
+            && let Some(persistence_row) = dictionary.get(persistence_mode)
+        {
+            persistence_mode_sum += f64::from(persistence_mode != truth_mode);
+            persistence_feature_sum += feature_l1(persistence_row, truth_feature);
+        } else {
+            persistence_mode_sum += 1.0;
+            persistence_feature_sum += 1.0;
+        }
+    }
+    // Control: reverse fit transverse order (rank 2) or sweep order (rank 1).
+    let control_features =
+        fit_features_for(rank, shape, features, sweep_axis, fit_extent, true);
+    let control_extraction = extract_motif_charts(
+        rank,
+        fit_shape,
+        &control_features,
+        sweep_axis,
+        holdout_extent,
+        motif_count,
+        config,
+    )?;
+    let control_modes = holdout_predicted_modes(&control_extraction, sweep_axis);
+    let mut control_cells = 0usize;
+    let mut control_mode_sum = 0.0f64;
+    let mut control_feature_sum = 0.0f64;
+    for (&(sweep, transverse), &control_mode) in &control_modes {
+        if !candidate_modes.contains_key(&(sweep, transverse))
+            || sweep >= sweep_len
+            || transverse >= transverse_len
+        {
+            continue;
+        }
+        let source_index = cell_index(rank, shape, sweep_axis, sweep, transverse);
+        let truth_feature = &features[source_index];
+        let Some(truth_mode) = nearest_mode(dictionary, truth_feature) else {
+            continue;
+        };
+        let Some(control_row) = control_extraction.dictionary.get(control_mode) else {
+            continue;
+        };
+        let mapped_mode = nearest_mode(dictionary, control_row).unwrap_or(usize::MAX);
+        control_cells += 1;
+        control_mode_sum += f64::from(mapped_mode != truth_mode);
+        control_feature_sum += feature_l1(control_row, truth_feature);
+    }
+    let total_holdout_cells = transverse_len * holdout_extent;
+    let coverage = if total_holdout_cells > 0 {
+        generated_cells as f64 / total_holdout_cells as f64
+    } else {
+        0.0
+    };
+    let candidate_mode_error = (generated_cells > 0)
+        .then(|| candidate_mode_sum / generated_cells as f64);
+    let persistence_mode_error = (generated_cells > 0)
+        .then(|| persistence_mode_sum / generated_cells as f64);
+    let candidate_feature_error = (generated_cells > 0)
+        .then(|| candidate_feature_sum / generated_cells as f64);
+    let persistence_feature_error = (generated_cells > 0)
+        .then(|| persistence_feature_sum / generated_cells as f64);
+    let control_mode_error =
+        (control_cells > 0).then(|| control_mode_sum / control_cells as f64);
+    let control_feature_error =
+        (control_cells > 0).then(|| control_feature_sum / control_cells as f64);
+    let improves_persistence = match (candidate_feature_error, persistence_feature_error) {
+        (Some(candidate), Some(persistence)) => candidate + 1.0e-12 < persistence,
+        _ => false,
+    };
+    let improves_control = match (candidate_feature_error, control_feature_error) {
+        (Some(candidate), Some(control)) if control_cells == generated_cells => {
+            candidate + 1.0e-12 < control
+        }
+        _ => false,
+    };
+    Ok(MotifHoldoutEvaluation {
+        rank,
+        shape,
+        sweep_axis: sweep_axis as u8,
+        fit_extent,
+        holdout_extent,
+        motif_count: extraction.motif_count,
+        swept_lines: extraction.swept_lines,
+        closed_lines: extraction.closed_lines,
+        generated_cells,
+        total_holdout_cells,
+        coverage,
+        candidate_mode_error,
+        persistence_mode_error,
+        control_mode_error,
+        candidate_feature_error,
+        persistence_feature_error,
+        control_feature_error,
+        control_cells,
+        improves_persistence,
+        improves_control,
+    })
+}
+
 /// Attach a finer measured appearance-order dictionary to an existing motif
 /// chart. Closure structure (coarse mode field/bands) is unchanged; renderer
 /// uses the fine mode prototypes and per-cell labels for appearance synthesis.
@@ -535,5 +866,40 @@ mod tests {
         with_appearance.validate().unwrap();
         assert_eq!(with_appearance.appearance_dictionary.len(), 5);
         assert_eq!(with_appearance.appearance_cell_modes.len(), 48);
+
+        let holdout = evaluate_motif_chart_holdout(
+            2,
+            [12, 4, 1],
+            &features,
+            0,
+            8,
+            4,
+            &config,
+        )
+        .unwrap();
+        assert_eq!(holdout.closed_lines, 3);
+        assert_eq!(holdout.generated_cells, 12);
+        assert!((holdout.coverage - 12.0 / 16.0).abs() < 1.0e-12);
+        assert!(holdout.candidate_mode_error.unwrap() < 1.0e-9);
+        assert!(holdout.candidate_feature_error.unwrap() < 1.0e-9);
+        assert!(holdout.persistence_feature_error.unwrap() > holdout.candidate_feature_error.unwrap());
+        assert!(holdout.improves_persistence);
+        let aperiodic_features: Vec<Vec<f64>> = [0, 2, 1, 2, 0, 1, 1, 2, 0, 0, 1, 2]
+            .iter()
+            .map(|class| features_for(*class))
+            .collect();
+        let rejected = evaluate_motif_chart_holdout(
+            1,
+            [12, 1, 1],
+            &aperiodic_features,
+            0,
+            8,
+            4,
+            &ClosureConfig::default(),
+        )
+        .unwrap();
+        assert_eq!(rejected.generated_cells, 0);
+        assert!(rejected.candidate_feature_error.is_none());
+        assert!(!rejected.improves_persistence);
     }
 }

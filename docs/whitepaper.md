@@ -456,6 +456,17 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   retention `.7335` passes). Canonical Pac-Man free-roam checks remain
   identical 9/9. Motif field synthesis is now wired, but generated spatial
   structure remains below the coherence threshold; no visual claim.
+  **Phase E holdout experiments (2026-12-20):** `evaluate_motif_chart_holdout`
+  on 196 real fit-view grids shows exact periodic/constant motif-band closure
+  never beats persistence or reversed-transverse controls on held-out columns
+  (0/12 aggregate configs; artifact digest `6548d3307c11`), so those bands are
+  rejected as a standalone generator. A deterministic per-row overlapping
+  context continuation prototype (`overlap.rs`, inner-fit stencil selection +
+  backoff) improves persistence on 8/12 aggregates (up to 16/16 Pac-Man
+  tile8/k8 grids; artifact digest `21caa43b0be0`) but remains far below L3
+  structure; research-guided next candidates are overlapping WFC/model
+  synthesis, hierarchical coarse→fine coupling, graph trend/bandlimited/Prony
+  modes and depth-aware PCA tangent charts for 3D.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,

@@ -18,11 +18,12 @@ pub use rheo_holomovement::{
     ChartHoldoutEvaluation, ClosureConfig, ClosureRefusal, Complex, ContactMatrix,
     CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure, CoreRenderProjection,
     CoreSurfaceTransport, HolomovementSeed as CoreSeed, InverseEvaluation, MotifChartBand,
-    MotifChartExtraction, ObservationOperator, OrderHierarchy,
-    ObservedSpanChart as CoreObservedSpanChart, PSet, PreSpaceComplex, Provenance, RegionChart,
-    RegionId, TemporalEnfolder, attach_motif_appearance_order, deterministic_kmeans,
-    evaluate_observed_chart_holdout, extend_observed_chart, extract_motif_charts,
-    extract_observed_chart_fit, pre_space_display_observer,
+    MotifChartExtraction, MotifHoldoutEvaluation, ObservationOperator, OrderHierarchy,
+    ObservedSpanChart as CoreObservedSpanChart, OverlapMotifHoldoutEvaluation, OverlapStencil,
+    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
+    attach_motif_appearance_order, deterministic_kmeans, evaluate_motif_chart_holdout,
+    evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout, extend_observed_chart,
+    extract_motif_charts, extract_observed_chart_fit, pre_space_display_observer,
 };
 
 use crate::implicate::ImplicateSeed;
