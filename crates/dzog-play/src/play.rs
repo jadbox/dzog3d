@@ -12019,11 +12019,31 @@ fn record(
                 });
             }
         }
-        renderer.set_core_pre_space_regions(&queue, &regions);
+        let local_lights: Vec<f32> = projection
+            .regions
+            .iter()
+            .filter(|row| row.visibility > 1.0e-6)
+            .map(|row| (row.radiance / row.visibility) as f32)
+            .collect();
+        let region_contrast = if local_lights.is_empty() {
+            0.0f32
+        } else {
+            let mean = local_lights.iter().sum::<f32>() / local_lights.len() as f32;
+            let var = local_lights
+                .iter()
+                .map(|value| (value - mean).powi(2))
+                .sum::<f32>()
+                / local_lights.len() as f32;
+            if mean > 1.0e-6 { var.sqrt() / mean } else { 0.0 }
+        };
+        renderer.set_core_pre_space_regions(
+            &queue,
+            &regions,
+            projection.luma_mean as f32,
+            region_contrast,
+        );
     };
-    if has_core_holomovement
-        && let Some(stream) = stream_state.as_ref()
-    {
+    if let Some(stream) = stream_state.as_ref() {
         upload_core_regions(
             &mut renderer,
             &stream.seed,
@@ -13085,16 +13105,14 @@ fn record(
                 ) {
                     Ok(brick) => {
                         stream.pack = Arc::new(brick.complex.pack());
-                        if has_core_holomovement {
-                            upload_core_regions(
-                                &mut renderer,
-                                &stream.seed,
-                                opts,
-                                stream.pack.support_origin,
-                                stream.pack.dims,
-                                stream.pack.support_cell,
-                            );
-                        }
+                        upload_core_regions(
+                            &mut renderer,
+                            &stream.seed,
+                            opts,
+                            stream.pack.support_origin,
+                            stream.pack.dims,
+                            stream.pack.support_cell,
+                        );
                         let (arch, metrics) =
                             rheo_dzog::unfoldment::planar_architecture_triangles(
                                 &stream.seed,

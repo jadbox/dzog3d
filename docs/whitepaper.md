@@ -264,9 +264,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   The gated core pre-space GI radiance transport now projects chart region
   AABBs and per-region p-sets into `HolonParams`; `classical_limit_shade` reads
   `core_pre_space_at(p)` instead of the GI volume lookup for core-seed bundles,
-  normalized by the core `gi_display_gain`, leaving canonical bundles
-  byte-identical. Packed HSEED4 Q2 passes 9/9 with continuation p-set
-  `.7840 -> .8276` (actions `11.1736`). After
+  normalized by the core `gi_display_gain`. The core region path is now
+  uploaded for all observed-world bundles and contrast-blended (p-set regional
+  light contrast gate: 0 at `0.22`, full at `0.30`): canonical free-roam gates
+  all pass 9/9 with continuation p-set Q2 `.7849 -> .8276`, Wolf `.8981 -> .9000`,
+  Doom II `.9246 -> .9246`, Raptor `.8076 -> .8646` (average `.8538 -> .8792`);
+  packed HSEED4 Q2 passes 9/9 at `.8272`. After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median

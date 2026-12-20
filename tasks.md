@@ -381,8 +381,17 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `gi_display_gain`. Only core-seed bundles upload regions; canonical bundles
   fall back to the unchanged classical field. Packed HSEED4 Q2 passes 9/9 with
   continuation p-set **`.7840 -> .8276`** and actions `11.1736`; all four
-  canonical free-roam reports remain byte-identical. Remaining oracle authority:
-  geometry raster/observed pages and the non-core fallback path.
+  canonical free-roam reports remain byte-identical. *All-bundle core GI blend
+  (2026-12-20):* the core pre-space region radiance path is now uploaded for all
+  observed-world bundles and blended by the p-set regional light contrast
+  (`region_contrast` in `core_params.w`; blend ramps from 0 at 0.22 to 1 at
+  0.30), so flat p-sets keep the classical spatial residual while structured
+  p-sets use core region radiance. All four canonical free-roam gates pass
+  9/9 with continuation p-set: Q2 `.7849 -> .8276`, Wolf `.8981 -> .9000`,
+  Doom II `.9246 -> .9246`, Raptor `.8076 -> .8646` (average `.8538 -> .8792`);
+  packed HSEED4 Q2 passes 9/9 at `.8272`; truth movement updated. Remaining
+  oracle authority: geometry raster/observed pages and the low-contrast blend
+  fallback.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

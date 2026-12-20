@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "9cd5ea875608158836d205d5efb28ee8d0d0634fe325b1a2c3ba993a3cd8b0be",
+      "sha256": "7323bf632f259f70e9fabc614eb5bef73ace3d70d8416edf38414a4c751696e0",
       "status": "open",
-      "movement_digest": "5afde3caec4099dc1703bad8d498cea6d03299e48573e80c05dbf5af3a8fdd81"
+      "movement_digest": "62e80412bcdd292b3df368df3169ea47233c2a33aea712c326d4c13435319f27"
     },
     "artifacts": {
       "baseline": {
@@ -2359,11 +2359,11 @@
       },
       "free_roam_q2": {
         "path": "/mnt/storage/opencode/truth_closure/free_roam.json",
-        "sha256": "f7e9116fd52d61a64d26ccc75e45ba84a948ab92b77dc78408149e237d68b33f"
+        "sha256": "b3efd95d08058d2cb246c4eaeb591d6ee069a4b652e84a4bf6cb35f1c3803633"
       },
       "free_roam_wolf": {
         "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
-        "sha256": "7232dd525c5bf2e52295b4a1b361e0779b8ff5102df56c9e2c6be9f4aaf90ade"
+        "sha256": "3f6402c381a5fe5d56d638d55b0fbee0214f953229b49dbea476aa3d20ffaa4e"
       },
       "free_roam_doom2": {
         "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
@@ -2371,7 +2371,7 @@
       },
       "free_roam_raptor": {
         "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
-        "sha256": "f216e26d425e95c445ac22af67bccc354ef91b3f5f9ba5fc5289dd7cdfb45b33"
+        "sha256": "128184e5f490f4ec36ad79283a6eee8eae3ab9792783dd3653b0eaa552418e36"
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",

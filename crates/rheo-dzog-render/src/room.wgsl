@@ -6041,6 +6041,31 @@ fn core_pre_space_at(p: vec3<f32>) -> vec4<f32> {
     return vec4<f32>(local_radiance, vals.x, vals.y, vals.z);
 }
 
+fn core_pre_space_center(p: vec3<f32>) -> vec3<f32> {
+    let count = min(u32(holon_params.core_params.x), 16u);
+    if (holon_params.core_params.y < 0.5 || count == 0u) {
+        return vec3<f32>(-1.0e9);
+    }
+    var best = -1;
+    var best_vol = 1.0e30;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let lo = holon_params.core_min[i].xyz;
+        let hi = holon_params.core_max[i].xyz;
+        if (all(p >= lo) && all(p <= hi)) {
+            let vol = max((hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z), 1.0e-6);
+            if (vol < best_vol) {
+                best_vol = vol;
+                best = i32(i);
+            }
+        }
+    }
+    if (best < 0) {
+        return vec3<f32>(-1.0e9);
+    }
+    let u = u32(best);
+    return 0.5 * (holon_params.core_min[u].xyz + holon_params.core_max[u].xyz);
+}
+
 fn classical_limit_shade(
     albedo_in: vec3<f32>,
     p: vec3<f32>,
@@ -6098,15 +6123,19 @@ fn classical_limit_shade(
     // observed video surface keeps its radiance as base; intervention lights
     // join as the field term. Under the gated HM5 core pre-space path the
     // ambient radiance transport comes from the projected region p-sets.
-    var field = ambient_field(p, n, albedo) + sky_flux(p, n, observed_light);
+    let classical_field = ambient_field(p, n, albedo) + sky_flux(p, n, observed_light);
+    var field = classical_field;
     if (holon_params.core_params.y > 0.5) {
         let core = core_pre_space_at(p);
         if (core.x >= 0.0) {
-            // Core p-set radiance is display-referred; unproject the core
-            // GI display gain to recover linear flux (same one calibration).
+            // Core pre-space region radiance replaces the classical GI volume
+            // lookup; blend by the p-set regional contrast so a flat p-set
+            // field only overrides where it carries spatial information.
             let core_gain = 1.0 / max(holon_params.arch7.x, 0.05);
             let core_flux = core.x * core_gain * (1.0 + 0.5 * core.w);
-            field = vec3<f32>(core_flux) + sky_flux(p, n, observed_light);
+            let core_field = vec3<f32>(core_flux) + sky_flux(p, n, observed_light);
+            let blend = clamp((holon_params.core_params.w - 0.22) / 0.08, 0.0, 1.0);
+            field = mix(classical_field, core_field, blend);
         }
     }
     if (video_radiance && wit.control2.x > 0.5) {

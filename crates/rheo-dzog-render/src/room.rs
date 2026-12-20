@@ -14555,11 +14555,15 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         &mut self,
         queue: &wgpu::Queue,
         regions: &[CorePreSpaceRegion],
+        luma_mean: f32,
+        region_contrast: f32,
     ) {
         let mut bytes = [0u8; 784];
         let count = regions.len().min(16);
         bytes[0..4].copy_from_slice(&(count as f32).to_le_bytes());
         bytes[4..8].copy_from_slice(&(if count > 0 { 1.0f32 } else { 0.0f32 }).to_le_bytes());
+        bytes[8..12].copy_from_slice(&luma_mean.max(0.0).to_le_bytes());
+        bytes[12..16].copy_from_slice(&region_contrast.max(0.0).to_le_bytes());
         for (index, region) in regions.iter().take(16).enumerate() {
             let min_base = 16 + index * 16;
             write_vec4(
