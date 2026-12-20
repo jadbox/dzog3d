@@ -47,7 +47,7 @@ to our magical dzog render.
 - **Rheo MCP first.** Use Rheo for reading, grepping, reviewing, editing and
   image/video inspection wherever it fits (`rheo.read`, `rheo.grep`,
   `rheo.review`, `rheo.ask`, `rheo.inspect_media`, `rheo.change`/`edit`).
-  Log every feedback item or bug in `../rheo-mcp/feedback.md`.
+  Log every feedback item or bug in `../rheo-lde/feedback.md`.
 - **Rotate seed videos frequently.** Do not overtune to one game; test across
   genres and resolutions (Q2, Wolf 3D, Doom II, Raptor 2D, SMB3, Pac-Man, ...).
   Download source seeds into `sources/` with `yt-dlp` and register them in
@@ -229,7 +229,7 @@ stills, and `rheo_inspect_video` for motion, glitches, and temporal questions
 the MCP tool.
 
 Use rheo mcp to help you write rust and python code and also review screenshots.
-Log any rheo feedback, issues, or requests in `../rheo-mcp/feedback.md`.
+Log any rheo feedback, issues, or requests in `../rheo-lde/feedback.md`.
 
 
 
