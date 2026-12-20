@@ -5061,6 +5061,10 @@ pub struct ClassicalLimitProjection {
     base_aperture: Vec<f32>,
     base_aperture_sub: Vec<f32>,
     base_room: ([f32; 3], [f32; 3]),
+    /// Pack/holon support projection cache: the projected grid is a pure
+    /// function of the immutable pack arc, grid dims and room bounds.
+    pack_support_key: Option<(usize, [usize; 3], [u32; 3], [u32; 3])>,
+    pack_support_cache: Option<(Vec<u8>, [usize; 3], Vec<f32>, Vec<f32>)>,
     holon_support_cells: usize,
     holon_generation_seen: u64,
     capsules_uploaded_count: usize,
@@ -9798,6 +9802,8 @@ impl ClassicalLimitProjection {
             base_aperture: Vec::new(),
             base_aperture_sub: Vec::new(),
             base_room: ([0.0; 3], [0.0; 3]),
+            pack_support_key: None,
+            pack_support_cache: None,
             holon_support_cells: 0,
             holon_generation_seen: 0,
             capsules_uploaded_count: 0,
@@ -11348,15 +11354,17 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             support_hash ^= u64::from(*value);
             support_hash = support_hash.wrapping_mul(1099511628211);
         }
-        let aperture: Vec<f32> = if support_aperture.len() == support_bytes.len() {
-            support_aperture.to_vec()
+        let aperture_owned: Vec<f32>;
+        let aperture: &[f32] = if support_aperture.len() == support_bytes.len() {
+            support_aperture
         } else {
-            support_bytes
+            aperture_owned = support_bytes
                 .iter()
                 .map(|value| if *value == 0 { 0.0 } else { 1.0 })
-                .collect()
+                .collect();
+            &aperture_owned
         };
-        for value in &aperture {
+        for value in aperture {
             hash_f32(&mut support_hash, *value);
         }
         let sub_dims = [
@@ -11365,12 +11373,15 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             self.gi_dims[2] * APERTURE_SUB,
         ];
         let expected_sub = sub_dims[0] * sub_dims[1] * sub_dims[2];
-        let aperture_sub: Vec<f32> = if support_aperture_sub.len() == expected_sub {
-            support_aperture_sub.to_vec()
+        let aperture_sub_owned: Vec<f32>;
+        let aperture_sub: &[f32] = if support_aperture_sub.len() == expected_sub {
+            support_aperture_sub
         } else {
-            expand_aperture_sub(support_bytes, &aperture, self.gi_dims, APERTURE_SUB)
+            aperture_sub_owned =
+                expand_aperture_sub(support_bytes, aperture, self.gi_dims, APERTURE_SUB);
+            &aperture_sub_owned
         };
-        for value in &aperture_sub {
+        for value in aperture_sub {
             hash_f32(&mut support_hash, *value);
         }
         for value in self.gi_dims {
@@ -11411,7 +11422,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 origin: wgpu::Origin3d::ZERO,
                 aspect: wgpu::TextureAspect::All,
             },
-            bytemuck::cast_slice(&aperture_sub),
+            bytemuck::cast_slice(aperture_sub),
             wgpu::TexelCopyBufferLayout {
                 offset: 0,
                 bytes_per_row: Some(sub_dims[0] as u32 * 4),
@@ -12791,19 +12802,47 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         // scene publishes a HolonPack, the support is its projection on an
         // all-free grid; an observed frame (no pack) is used exactly; the
         // authored builder is the final fallback. `--prespace` is the gate.
-        let selected_support = select_support_authority(
-            scene.options.holon_pack.as_deref(),
-            self.gi_dims,
-            scene.room_min,
-            scene.room_max,
-            frame.map(|frame| {
-                (
-                    frame.support.as_slice(),
-                    frame.support_counts,
-                    frame.aperture.as_slice(),
-                )
-            }),
-        )?;
+        let pack_key = scene.options.holon_pack.as_ref().map(|pack| {
+            (
+                std::sync::Arc::as_ptr(pack) as usize,
+                self.gi_dims,
+                scene.room_min.map(f32::to_bits),
+                scene.room_max.map(f32::to_bits),
+            )
+        });
+        let cached_pack_support = match (&pack_key, &self.pack_support_cache) {
+            (Some(_), Some((support, counts, aperture, sub)))
+                if self.pack_support_key == pack_key =>
+            {
+                Some((support.clone(), *counts, aperture.clone(), Some(sub.clone())))
+            }
+            _ => None,
+        };
+        let selected_support = if cached_pack_support.is_some() {
+            cached_pack_support
+        } else {
+            let selected = select_support_authority(
+                scene.options.holon_pack.as_deref(),
+                self.gi_dims,
+                scene.room_min,
+                scene.room_max,
+                frame.map(|frame| {
+                    (
+                        frame.support.as_slice(),
+                        frame.support_counts,
+                        frame.aperture.as_slice(),
+                    )
+                }),
+            )?;
+            if let (Some(key), Some((support, counts, aperture, Some(sub)))) =
+                (pack_key, &selected)
+            {
+                self.pack_support_key = Some(key);
+                self.pack_support_cache =
+                    Some((support.clone(), *counts, aperture.clone(), sub.clone()));
+            }
+            selected
+        };
         let (mut support_bytes, support_counts, mut support_aperture, selected_aperture_sub) =
             if let Some(selected) = selected_support {
                 selected
