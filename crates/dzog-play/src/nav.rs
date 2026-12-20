@@ -1137,45 +1137,169 @@ impl FieldSupport {
     }
 
     /// One support means one player-accessible connected floor from spawn.
-    /// Disconnected surface fragments stay rendered as ground (+ in the walk
-    /// map) but are marked void in the walkable support; returns the pruned
-    /// cell count so the caller can report the evidence.
+    /// Where an observed capture exists, disconnected floor fragments are
+    /// bridged through the shortest unblocked missing-support path so a
+    /// fragmented 2-D/sparse capture still has one walkable floor; without a
+    /// capture, disconnected surface fragments stay labelled ground and are
+    /// pruned from the walkable support (returns the pruned cell count).
     pub fn keep_spawn_connected(&mut self) -> usize {
-        let Some((x, z)) = self.nearest_walkable(self.spawn[0], self.spawn[2]) else {
-            return 0;
-        };
         let w = self.width;
         let h = self.height;
-        if w == 0 || h == 0 {
+        let n = w * h;
+        if n == 0 {
             return 0;
         }
-        let sx = ((x - self.min_x) / self.cell)
-            .floor()
-            .clamp(0.0, (w - 1) as f32) as usize;
-        let sz = ((z - self.min_z) / self.cell)
-            .floor()
-            .clamp(0.0, (h - 1) as f32) as usize;
-        let mut keep = vec![false; w * h];
-        let mut queue = std::collections::VecDeque::new();
-        keep[sz * w + sx] = true;
-        queue.push_back((sx, sz));
-        while let Some((ix, iz)) = queue.pop_front() {
-            for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
-                let nx = ix as i32 + dx;
-                let nz = iz as i32 + dz;
-                if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+        let label_components = |support: &Self| -> (Vec<usize>, usize) {
+            let mut labels = vec![usize::MAX; n];
+            let mut count = 0usize;
+            let mut queue = std::collections::VecDeque::new();
+            for seed in 0..n {
+                if !support.walkable[seed] || labels[seed] != usize::MAX {
                     continue;
                 }
-                let ni = nz as usize * w + nx as usize;
-                if self.walkable[ni] && !keep[ni] {
-                    keep[ni] = true;
-                    queue.push_back((nx as usize, nz as usize));
+                let label = count;
+                count += 1;
+                labels[seed] = label;
+                queue.push_back(seed);
+                while let Some(index) = queue.pop_front() {
+                    let ix = index % w;
+                    let iz = index / w;
+                    for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                        let nx = ix as i32 + dx;
+                        let nz = iz as i32 + dz;
+                        if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+                            continue;
+                        }
+                        let ni = nz as usize * w + nx as usize;
+                        if support.walkable[ni] && labels[ni] == usize::MAX {
+                            labels[ni] = label;
+                            queue.push_back(ni);
+                        }
+                    }
                 }
             }
+            (labels, count)
+        };
+        let nearest_walkable_cell = |support: &Self, x: f32, z: f32| -> Option<usize> {
+            let sx = ((x - support.min_x) / support.cell)
+                .round()
+                .clamp(0.0, (w - 1) as f32) as i32;
+            let sz = ((z - support.min_z) / support.cell)
+                .round()
+                .clamp(0.0, (h - 1) as f32) as i32;
+            let mut best: Option<(i32, usize)> = None;
+            for radius in 0..w.max(h) as i32 {
+                for dz in -radius..=radius {
+                    for dx in -radius..=radius {
+                        if radius > 0 && dx.abs() != radius && dz.abs() != radius {
+                            continue;
+                        }
+                        let ix = sx + dx;
+                        let iz = sz + dz;
+                        if ix < 0 || iz < 0 || ix >= w as i32 || iz >= h as i32 {
+                            continue;
+                        }
+                        let index = iz as usize * w + ix as usize;
+                        if support.walkable[index] {
+                            let d = dx * dx + dz * dz;
+                            if best.is_none_or(|(bd, _)| d < bd) {
+                                best = Some((d, index));
+                            }
+                        }
+                    }
+                }
+                if best.is_some() {
+                    break;
+                }
+            }
+            best.map(|(_, index)| index)
+        };
+        // One support means one connected floor. A sparse observed/pack
+        // support can leave the main floor as separate components (2-D or
+        // fragmented captures); connect them through the shortest unblocked
+        // gap rather than discarding every component except the spawn island.
+        // Only captured worlds get this bridge: a bare support without an
+        // observed trajectory keeps strict spawn-connected pruning.
+        let bridge_rounds = if self.capture.is_empty() { 0 } else { 32 };
+        for _ in 0..bridge_rounds {
+            let (labels, count) = label_components(self);
+            if count <= 1 {
+                break;
+            }
+            let Some(spawn_index) = nearest_walkable_cell(self, self.spawn[0], self.spawn[2]) else {
+                break;
+            };
+            let source_label = labels[spawn_index];
+            let mut prev = vec![usize::MAX; n];
+            let mut queue = std::collections::VecDeque::new();
+            for index in 0..n {
+                if labels[index] == source_label {
+                    prev[index] = index;
+                    queue.push_back(index);
+                }
+            }
+            let mut target: Option<usize> = None;
+            while let Some(cur) = queue.pop_front() {
+                let ix = cur % w;
+                let iz = cur / w;
+                for (dx, dz) in [(-1i32, 0i32), (1, 0), (0, -1), (0, 1)] {
+                    let nx = ix as i32 + dx;
+                    let nz = iz as i32 + dz;
+                    if nx < 0 || nz < 0 || nx >= w as i32 || nz >= h as i32 {
+                        continue;
+                    }
+                    let ni = nz as usize * w + nx as usize;
+                    if prev[ni] != usize::MAX || self.blocked[ni] {
+                        continue;
+                    }
+                    prev[ni] = cur;
+                    if labels[ni] != usize::MAX && labels[ni] != source_label {
+                        target = Some(ni);
+                        break;
+                    }
+                    queue.push_back(ni);
+                }
+                if target.is_some() {
+                    break;
+                }
+            }
+            let Some(mut cur) = target else {
+                break;
+            };
+            let floor = self.floor_y;
+            loop {
+                for dz in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let ix = (cur % w) as i32 + dx;
+                        let iz = (cur / w) as i32 + dz;
+                        if ix < 0 || iz < 0 || ix >= w as i32 || iz >= h as i32 {
+                            continue;
+                        }
+                        let ni = iz as usize * w + ix as usize;
+                        if self.blocked[ni] {
+                            continue;
+                        }
+                        if self.ground[ni].is_none() {
+                            self.ground[ni] = Some(floor);
+                        }
+                        self.walkable[ni] = true;
+                    }
+                }
+                let parent = prev[cur];
+                if parent == cur || parent == usize::MAX {
+                    break;
+                }
+                cur = parent;
+            }
         }
+        let (labels, _) = label_components(self);
+        let Some(spawn_index) = nearest_walkable_cell(self, self.spawn[0], self.spawn[2]) else {
+            return 0;
+        };
+        let keep_label = labels[spawn_index];
         let mut pruned = 0usize;
-        for (cell, kept) in self.walkable.iter_mut().zip(keep) {
-            if *cell && !kept {
+        for (index, cell) in self.walkable.iter_mut().enumerate() {
+            if *cell && labels[index] != keep_label {
                 *cell = false;
                 pruned += 1;
             }

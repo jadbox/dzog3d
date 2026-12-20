@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "e1ae18162cf95888f33a396992e7b471a711705d27ec71cfc5746f9419e32bf0",
+      "sha256": "2997c6d0d3f73234a80ec2df8efdbd3ef50f9a520a05ba85d84f240a8f645efa",
       "status": "open",
-      "movement_digest": "628ce1215bd537726357f966520e45d0b3b9b3c4b8ce1d5eb2318c45cd6493b0"
+      "movement_digest": "fa0e77a9a7240821fb6b2cbf1551d37b01e3d4a08fc187a9d9b83fbf63b4ceb5"
     },
     "artifacts": {
       "baseline": {
@@ -2367,7 +2367,7 @@
       },
       "free_roam_doom2": {
         "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
-        "sha256": "daa1ec403b22713bcb2fbfd09aba9921b129d079bcc99eebd56dc56fe7d9db48"
+        "sha256": "1f67d925edf0a69a38578610d6ea3c45915201eb3ae3f2cb7cc9fffb87d0eaf3"
       },
       "free_roam_raptor": {
         "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
@@ -2383,10 +2383,13 @@
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "1119e84b03c51db4f2a087305fb346fe2f1e0a9e0f269178630a769f9c77c735"
+        "sha256": "577910db4e61f179b3ed96b3d14c2ce1906f76284d24f5253e07030dd7221b75"
       },
       "free_roam_pacman": {
         "sha256": "cdee470ac35d9b35896f5c1036a378de3402d0d8c0e934a7b5a469714d0b0623"
+      },
+      "free_roam_smb3": {
+        "sha256": "886e292c539c00574ca2c4bbcc5b8bd3e8a63a38180763b1c41277d45cf77809"
       }
     },
     "checks": [
@@ -2449,7 +2452,7 @@
       {
         "label": "all free-roam reports pass nine checks",
         "ok": true,
-        "detail": "free_roam_doom2, free_roam_pacman, free_roam_q2, free_roam_raptor, free_roam_wolf"
+        "detail": "free_roam_doom2, free_roam_pacman, free_roam_q2, free_roam_raptor, free_roam_smb3, free_roam_wolf"
       },
       {
         "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",

@@ -17065,6 +17065,42 @@ mod overlay_tests {
     }
 
     #[test]
+    fn captured_sparse_support_bridges_missing_ground_components() {
+        let mut ground = vec![None; 14];
+        for iz in 0..2 {
+            for ix in [0usize, 1, 5, 6] {
+                ground[iz * 7 + ix] = Some(0.0);
+            }
+        }
+        let mut walkable = vec![false; 14];
+        for iz in 0..2 {
+            for ix in [0usize, 1, 5, 6] {
+                walkable[iz * 7 + ix] = true;
+            }
+        }
+        let mut support = crate::nav::FieldSupport {
+            min_x: 0.0,
+            min_z: 0.0,
+            cell: 1.0,
+            width: 7,
+            height: 2,
+            ground,
+            walkable,
+            blocked: vec![false; 14],
+            floor_y: 0.0,
+            down_y: -1.0,
+            spawn: [0.5, 0.0, 0.5],
+            spawn_yaw: 0.0,
+            capture: vec![([0.5, 0.0, 0.5], 0.0, 0.0)],
+        };
+        let pruned = support.keep_spawn_connected();
+        assert_eq!(pruned, 0);
+        assert!(support.walkable[5], "the distant observed floor remains connected");
+        assert!(support.walkable[3], "the missing-support gap is bridged");
+        assert!(support.ground[3].is_some(), "the bridge is grounded");
+    }
+
+    #[test]
     fn observed_support_obstacles_survive_holon_walk_merge() {
         let support = crate::nav::FieldSupport {
             min_x: 0.0,

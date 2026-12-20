@@ -34,6 +34,7 @@ ARTS = {
     "free_roam_doom2": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
     "free_roam_raptor": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
     "free_roam_pacman": "/mnt/storage/opencode/coherence/pacman_30/free_roam.json",
+    "free_roam_smb3": "/mnt/storage/opencode/coherence/smb3_90/free_roam.json",
     "holomovement_inverse": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
     "holomovement_renderer": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
     "holomovement_audit": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",

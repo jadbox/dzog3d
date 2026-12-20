@@ -529,7 +529,17 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   free-look and free-actions (`30.8259`), but still fails `one_support`
   (`walk.authority=route_fallback`, only `3/1866` support cells walkable) and
   `portal_traversal` (visited region only `[1]`): open generality blocker for
-  2D platformer support/navigation.
+  2D platformer support/navigation. *Captured support bridging (2026-12-20):*
+  `FieldSupport::keep_spawn_connected` now bridges disconnected floor
+  components through the shortest unblocked missing-support gap when an
+  observed capture trajectory exists, while supports without capture keep
+  strict spawn-connected pruning (existing island test passes). **SMB3 now
+  passes 9/9**: walk authority `support`, path `5.0 m`, visited regions
+  `[0, 3, 0]`, continuation pset `.6671 -> .6859`, actions `36.9052`, support
+  `132` walkable cells (was `3`); Pac-Man remains 9/9 `.7646`; canonical Q2/
+  Wolf/Doom/Raptor remain 9/9 with identical pset/action metrics (Doom support
+  walkable `5260 -> 5379`). Truth closure now archives **six** free-roam reports
+  (movement `fa0e77a9a724`, 14 checks, only G3 false).
 - [~] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
   Bodies/agents/props as conditional beables/excitations/limit cycles guided by
   core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,
