@@ -200,7 +200,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   data-anchored `FieldFrame` rather than an identity default; inferred closure
   now projects the observed biome through core pre-space/observer channels
   (`unfold_contact_closure`, `pre_space_from_biome`), dropping the legacy
-  closure wrapper (audit legacy witnesses `13 -> 9`, digest `18936bb19d11`). Full GPU
+  closure wrapper; provenance and cell/plane contact algebra now live in core
+  `rheo-holomovement` with p-set/chart projections (audit legacy witnesses
+  `13 -> 6`, digest `57f271c5bf2e`). Full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)

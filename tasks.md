@@ -262,7 +262,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   **10 -> 9** (digest `18936bb19d11`, `chamber_closure_kit` category removed);
   `rheo-dzog unfoldment` **95 tests pass**. Residual geometric plan stamping
   still uses the observed-contact region complex rather than full inverse
-  geometry replacement. *Core GPU atlas (2026-12-20):*
+  geometry replacement. *Core cell/contact algebra (2026-12-20):* the pure
+  provenance law (`Origin`/`ProducerRelation`/`ProvenanceRecord`) now lives in
+  `rheo-holomovement::provenance` (re-exported at the legacy
+  `rheo_dzog::provenance` path), and `HolonPlane`/`HolonRegion`/`HolonContact`
+  plus wedge/subdivision algebra moved to `rheo-holomovement::cell` with core
+  `RegionChart`/`PSet` projection bindings and contact-weight conversion.
+  `holon.rs` re-exports the core types. Audit witnesses drop **9 -> 6**
+  (digest `57f271c5bf2e`, `cell_plane_table` category removed); core suite
+  **78/78 tests pass**, `rheo-dzog holon` **25 tests pass**. *Core GPU atlas
+  (2026-12-20):*
   `rheo-dzog-render/src/holomovement_atlas.rs` packs `HolomovementSeed`
   region charts/p-sets/contacts into deterministic storage lanes and uploads
   `CoreAtlasGpu` buffers with digest/byte-size tests; `dzog-play` uploads the
