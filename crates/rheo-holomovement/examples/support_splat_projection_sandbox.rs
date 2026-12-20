@@ -37,6 +37,12 @@ fn main() -> Result<(), String> {
             normals.push([0.0, 0.0, 1.0]);
         }
     }
+    for iz in 0..31 {
+        for iy in 0..41 {
+            points.push([6.0, -2.0 + iy as f64 * 0.1, iz as f64 * 0.1]);
+            normals.push([1.0, 0.0, 0.0]);
+        }
+    }
     let chart = SupportSplatChart {
         rank: 3,
         fit_views: 1,
@@ -44,7 +50,9 @@ fn main() -> Result<(), String> {
         points,
         normals,
     };
-    let field = SupportSplatField::from_chart(&chart).map_err(|e| format!("{e:?}"))?;
+    let field = SupportSplatField::from_chart_if_structured(&chart, 0.15)
+        .map_err(|e| format!("{e:?}"))?
+        .ok_or("structured support gate refused room")?;
     let mut shuffled_chart = chart.clone();
     for normal in &mut shuffled_chart.normals {
         *normal = [1.0, 0.0, 0.0];
@@ -176,6 +184,17 @@ fn main() -> Result<(), String> {
         && candidate_mae < shuffled_mae
         && center_depth.map_or(false, |d| (d - 1.5).abs() < 1e-6)
         && outer_depth.map_or(false, |d| (d - 3.0).abs() < 1e-6);
+    let flat_chart = SupportSplatChart {
+        rank: 3,
+        fit_views: 1,
+        splat_radius: 0.16,
+        points: vec![[0.0, 0.0, 2.0], [0.1, 0.0, 2.0], [0.0, 0.1, 2.0]],
+        normals: vec![[0.0, 0.0, 1.0]; 3],
+    };
+    let flat_refused = SupportSplatField::from_chart_if_structured(&flat_chart, 0.15)
+        .map_err(|e| format!("{e:?}"))?
+        .is_none();
+    let room_spread = field.normal_spread();
     let output = serde_json::json!({
         "schema": "rheo-support-splat-projection-sandbox/1",
         "rays": rays,
@@ -199,7 +218,9 @@ fn main() -> Result<(), String> {
             "persistence_edge_iou": sweep_base_edge_iou,
             "pass": sweep_pass,
         },
-        "pass": pass,
+        "room_normal_spread": room_spread,
+        "flat_support_refused": flat_refused,
+        "pass": pass && flat_refused,
     });
     println!("{}", serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?);
     if !pass { return Err("splat projection sandbox failed controls".into()); }

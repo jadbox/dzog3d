@@ -21,7 +21,7 @@ pub use rheo_holomovement::{
     MotifChartExtraction, MotifHoldoutEvaluation, ObservationOperator, OrderHierarchy,
     HierarchicalOverlapHoldoutEvaluation, ObservedSpanChart as CoreObservedSpanChart,
     OverlapMotifHoldoutEvaluation, OverlapStencil, PSet, PreSpaceComplex, Provenance,
-    RegionChart, RegionId, SupportPlane, SupportPlaneChart, SupportSplatChart, TemporalEnfolder,
+    RegionChart, RegionId, SupportPlane, SupportPlaneChart, SupportSplatChart, SupportSplatField, TemporalEnfolder,
     attach_motif_appearance_order, deterministic_kmeans, evaluate_hierarchical_overlap_holdout,
     evaluate_motif_chart_holdout, evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout,
     extend_observed_chart, extract_motif_charts, extract_observed_chart_fit,
@@ -688,6 +688,19 @@ pub fn extract_fit_support_plane_chart(
     };
     chart.validate()?;
     Ok(Some(chart))
+}
+
+/// Build the renderer-facing structured support field from a seed's packed
+/// fit-only support-splat chart; flat/near-planar support returns `Ok(None)`.
+pub fn support_splat_field_from_seed(
+    seed: &HolomovementSeed,
+    min_normal_spread: f64,
+) -> Result<Option<SupportSplatField>, String> {
+    let Some(chart) = seed.support_splat_charts.first() else {
+        return Ok(None);
+    };
+    SupportSplatField::from_chart_if_structured(chart, min_normal_spread)
+        .map_err(|error| format!("support splat field: {error:?}"))
 }
 
 /// Attach validated fit-only support-splat charts to a canonical seed.

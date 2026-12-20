@@ -389,9 +389,18 @@ not renderer polish, threshold tuning or showreel promotion.
   Validates renderer-facing projection/visibility/refusal under camera motion;
   still synthetic, needs real-bundle flat parity before engine consumption.
   Digest `f84f518d619c`.
+- **Phase E3l (completed, structured-support gate):** core
+  `SupportSplatField::normal_spread` (sqrt trace normal covariance) and
+  `from_chart_if_structured(min_normal_spread)` refuse flat/near-planar support
+  so structured splat geometry is consumed only where normals are diverse;
+  bridge `support_splat_field_from_seed` exposes the gated renderer-facing
+  field. Synthetic room spread `.685` accepted, flat plane refused; real E3h
+  charts: Pac-Man spread `.0105` refused, Q2 spread `.8206` accepted (threshold
+  `.15`, controls pass). Artifact digest `1904f1ba3caf`. This resolves the flat
+  caveat operationally: flat worlds keep persistence/plane path.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `fa96260042d4`. Use this as the quick coherence check
+  all pass, suite digest `8e66bcf17b09`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -459,11 +468,11 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3k — support-splat free-roam sweep (completed).** Synthetic camera-motion
-   projection passes visibility/horizon/edge controls (digest `f84f518d619c`).
-   Next **E3l**: attach `SupportSplatField` to a sandbox bundle/player support
-   path behind an opt-in switch, verify flat-case parity and canonical free-roam
-   9/9, then gate renderer consumption.
+1. **E3l — structured-support gate (completed).** `normal_spread` gate refuses
+   flat Pac-Man support (`.0105`) and accepts Q2 (`.8206`), threshold `.15`;
+   bridge helper ready for opt-in consumption. Next **E3m**: attach gated
+   `SupportSplatField` to sandbox bundle/player support path behind opt-in
+   switch, verify flat-case parity and canonical free-roam 9/9.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

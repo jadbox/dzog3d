@@ -640,6 +640,52 @@ impl SupportSplatField {
         }
         best
     }
+    /// Spread of support normals: sqrt(trace(covariance of unit normals)).
+    /// A single planar support has ~0 spread; multi-surface 3D support is >0.
+    pub fn normal_spread(&self) -> f64 {
+        if self.normals.is_empty() {
+            return 0.0;
+        }
+        let count = self.normals.len() as f64;
+        let mut mean = [0.0f64; 3];
+        for normal in &self.normals {
+            for axis in 0..3 {
+                mean[axis] += normal[axis] / count;
+            }
+        }
+        let mut trace = 0.0f64;
+        for normal in &self.normals {
+            let delta = [
+                normal[0] - mean[0],
+                normal[1] - mean[1],
+                normal[2] - mean[2],
+            ];
+            trace += dot(delta, delta) / count;
+        }
+        trace.max(0.0).sqrt()
+    }
+
+    /// Construct a field only when support normals are sufficiently diverse
+    /// (`normal_spread >= min_normal_spread`); flat/degenerate planar support
+    /// returns `Ok(None)` so callers refuse splat geometry and keep the flat
+    /// persistence/plane path.
+    pub fn from_chart_if_structured(
+        chart: &SupportSplatChart,
+        min_normal_spread: f64,
+    ) -> Result<Option<Self>, TangentRefusal> {
+        if !min_normal_spread.is_finite() || min_normal_spread < 0.0 {
+            return Err(TangentRefusal::InvalidConfig(
+                "min_normal_spread must be finite and non-negative".into(),
+            ));
+        }
+        let field = Self::from_chart(chart)?;
+        if field.normal_spread() < min_normal_spread {
+            Ok(None)
+        } else {
+            Ok(Some(field))
+        }
+    }
+
     pub fn project_depth(
         &self,
         ray_origin: [f64; 3],
