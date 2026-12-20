@@ -355,10 +355,15 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   world/dynamics across observed+inferred, performance/storage budgets, no
   surviving parallel authority. *Falsifier:* claim without digest or old path
   still drives pixels.
-- [ ] **HM9 — Order of subtle levels (research, non-blocking).** Nested two-way
+- [~] **HM9 — Order of subtle levels (research, non-blocking).** Nested two-way
   active-information levels over the same state with measurable coupling and no
   decorative consciousness module. *Gate:* coupling changes dynamics, no
-  hard-coded terminal level, mutants fail.
+  hard-coded terminal level, mutants fail. *Progress (2026-12-20):*
+  `levels.rs` adds `SubtleHierarchy`/`SubtleLevel` arbitrary-depth chains over
+  one shared clock with symmetric two-way nearest-neighbor Hermitian coupling;
+  tests prove coupling changes dynamics vs uncoupled/one-way mutants, norm
+  conserved, depths 2/3/4 accepted without terminal-level special case. Core
+  suite **70/70 tests pass**; production coupling remains research.
 
 ### HV2 research lane — mathematical extensions worth carrying (2026-12-19)
 
