@@ -275,7 +275,15 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `rheo-holomovement::atom` with validation/heat tests and are re-exported
   from `rheo_dzog::implicate`; audit witnesses drop **9 -> 5** (digest
   `18bebf02853d`, only `SeedBiome` remains in `seed_scene_record`). Core
-  suite **79/79 tests pass**. *Core GPU atlas (2026-12-20):*
+  suite **79/79 tests pass**. *Core biome container migration (2026-12-20):*
+  `SeedBiome` is now the engine specialization of generic core
+  `rheo-holomovement::biome::SeedBiome` (source/observer digests, p-set
+  region/contact/motor/object records, merge policy, core summary and stable
+  JSON shape); conversion/validation methods are `SeedBiomeMethods`. Audit
+  witnesses drop **5 -> 4** (digest `b18db0c62c67`, all remaining are
+  `cartesian_renderer`); core suite **80/80 tests pass**, `rheo-dzog
+  implicate` **14 tests pass**, `dzog-play` **191 tests pass**. *Core GPU
+  atlas (2026-12-20):*
   `rheo-dzog-render/src/holomovement_atlas.rs` packs `HolomovementSeed`
   region charts/p-sets/contacts into deterministic storage lanes and uploads
   `CoreAtlasGpu` buffers with digest/byte-size tests; `dzog-play` uploads the

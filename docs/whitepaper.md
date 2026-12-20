@@ -202,8 +202,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   (`unfold_contact_closure`, `pre_space_from_biome`), dropping the legacy
   closure wrapper; provenance and cell/plane contact algebra now live in core
   `rheo-holomovement` with p-set/chart projections (audit legacy witnesses
-  `13 -> 6`; `SeedAtom`/`SeedPlane`/`SeedHeat` now live in core `atom.rs`
-  (audit `13 -> 5`, digest `18bebf02853d`). Full GPU
+  `13 -> 6`; `SeedAtom`/`SeedPlane`/`SeedHeat` live in core `atom.rs` and
+  `SeedBiome` is a specialization of generic core `biome.rs` (audit `13 -> 4`,
+  digest `b18db0c62c67`; only `cartesian_renderer` remains). Full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)
