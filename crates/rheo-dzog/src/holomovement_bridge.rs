@@ -305,34 +305,12 @@ pub fn core_display_target_from_observed_world(
     world: &ObservedWorld,
 ) -> Result<CoreDisplayTarget, String> {
     let pre_space = pre_space_from_observed_world(world)?;
-    let mut weight_sum = 0.0f64;
-    let mut light = 0.0f64;
-    let mut contrast = 0.0f64;
-    let mut chroma = 0.0f64;
-    for region in pre_space.region_ids() {
-        let values = pre_space
-            .p_sets
-            .values(region)
-            .ok_or_else(|| "core p-set missing region for display target".to_string())?;
-        if values.len() < OBSERVED_CHANNELS {
-            return Err("core p-set has too few channels for display target".into());
-        }
-        let weight = values[0].re.max(0.0);
-        if weight <= 0.0 {
-            continue;
-        }
-        weight_sum += weight;
-        light += weight * values[3].re;
-        contrast += weight * values[4].re;
-        chroma += weight * values[10].re.max(0.0);
-    }
-    if weight_sum <= 1.0e-12 {
-        return Err("core p-set display target has zero weight".into());
-    }
+    let observer = rheo_holomovement::pre_space_display_observer(&pre_space)?;
+    let projection = rheo_holomovement::project_observer_display(&pre_space, &observer)?;
     Ok(CoreDisplayTarget {
-        luma_mean: ((light / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
-        luma_contrast: ((contrast / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
-        saturation: (chroma / weight_sum).clamp(0.0, 1.0) as f32,
+        luma_mean: (projection.luma_mean * 255.0) as f32,
+        luma_contrast: (projection.luma_contrast * 255.0) as f32,
+        saturation: projection.saturation as f32,
     })
 }
 

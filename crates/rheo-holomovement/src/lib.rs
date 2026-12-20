@@ -19,6 +19,7 @@ pub mod observe;
 pub mod order;
 pub mod prespace;
 pub mod projective;
+pub mod projection;
 pub mod propagator;
 pub mod seed;
 pub mod two_qubit;
@@ -47,6 +48,7 @@ pub use prespace::{
     dual_pairing, local_chart,
 };
 pub use projective::{canonical_ray, projective_distance};
+pub use projection::{ObserverDisplayProjection, PROJECTION_CHANNELS, pre_space_display_observer, project_observer_display};
 pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationOperator};
 pub use two_qubit::{

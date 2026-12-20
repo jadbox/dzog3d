@@ -242,9 +242,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   (2026-12-20):* `FieldPageTable::new`/`FieldScene::new` now require an
   explicit data-anchored `FieldFrame` derived from the level bounds center;
   `pages.rs` no longer defaults an authoritative identity frame. Audit legacy
-  witnesses drop **11 -> 10** (digest `225ef6e77947`). Full GPU
-  visibility/radiance/material authority remains legacy Cartesian; the pass
-  still receives a CPU-composited frame.
+  witnesses drop **11 -> 10** (digest `225ef6e77947`). *Core observer
+  projection (2026-12-20):* `rheo-holomovement/src/projection.rs`
+  (`ObserverDisplayProjection`, `project_observer_display`,
+  `pre_space_display_observer`) projects observer visibility, luma,
+  contrast, material luma and saturation from the shared 11-channel p-set
+  complex; `holomovement_bridge::core_display_target_from_observed_world`
+  now consumes that core projection. Core suite **64/64 tests pass**; fresh
+  canonical free-roam reports are byte-identical (all nine checks pass).
+  Full GPU visibility/radiance/material authority remains legacy Cartesian;
+  the pass still receives a CPU-composited frame.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

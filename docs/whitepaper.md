@@ -199,7 +199,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   data-anchored `FieldFrame` rather than an identity default (audit legacy
   witnesses `13 -> 10`, digest `225ef6e77947`). Full GPU
   visibility/radiance/material replacement and the remaining
-  observed-world/closure production assembly remain open.
+  observed-world/closure production assembly remain open. The display target
+  now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)
+  over the shared 11-channel p-set complex rather than a bridge-local sum.
 
 ---
 
