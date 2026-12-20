@@ -175,11 +175,12 @@
         for (name, source) in [
             ("bloom", BLOOM_SHADER),
             ("fxaa", FXAA_SHADER),
-            ("billboard", BILLBOARD_SHADER),
         ] {
             naga::front::wgsl::parse_str(source)
                 .unwrap_or_else(|error| panic!("{name} shader: {error}"));
         }
+        let presentation = presentation_shader_source();
+        naga::front::wgsl::parse_str(&presentation).expect("presentation shader");
     }
 
     #[test]

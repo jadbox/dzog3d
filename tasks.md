@@ -1959,10 +1959,14 @@ attested measurement.
     `RuntimeLayerIds::ingest`, screen layers compose through one
     `PresentationFrame::screen_layer` over overlay/RGBA/HUD sources, and
     process metadata composes through `PresentationFrame::metadata_records`.
-    Sweep `parallel_transport` `27 -> 15`, digest `64fae9fdd240` (remaining:
-    billboard WGSL 8, presentation transport record types 3, screen WGSL 4);
-    all four free-roam gates remain byte-identical to canonical, lawful
-    projection 34/34, conformance 29/29, render/play tests pass.
+    Billboard and observer/UI screen shading now share one
+    `presentation.wgsl` module, one camera/atlas/sampler layout, one 32-byte
+    `PresentationVertex`, and one `vs_presentation`/`fs_presentation`
+    composition law (`billboard.wgsl`/`screen.wgsl` deleted). Sweep
+    `parallel_transport` `27 -> 3`, digest `52738de5fce7` (remaining only
+    `ScreenLayer`, `PresentedBillboard`, `ProcessPresentationRecord` record
+    types); all four free-roam gates remain byte-identical to canonical,
+    lawful projection 34/34, conformance 29/29, render/play tests pass.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1988,10 +1992,10 @@ attested measurement.
     `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
     standard gate suite. Cleared `env_switch` (`83 -> 0`),
     `fixed_style_constant` (`25 -> 0`), `role_branch` (`4 -> 0`) and
-    `light_loop` (`6 -> 0`); baseline red `15` witnesses
-    (`parallel_transport` 15), digest `64fae9fdd240`; role-branch rules cover
-    `room_surface_form.rs`, remaining work is G6 billboard/HUD transport
-    deletion.
+    `light_loop` (`6 -> 0`); baseline red `3` witnesses
+    (`parallel_transport` 3), digest `52738de5fce7`; role-branch rules cover
+    `room_surface_form.rs`, remaining work is G6 presentation record-type
+    collapse.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
   structured ledger carrying held-out gap trajectory, residual accept/refuse
@@ -2015,8 +2019,8 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `15` witnesses
-    (`parallel_transport` only), movement digest `bc5d5688be92`, all four
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `3` witnesses
+    (`parallel_transport` only), movement digest `b40529ccb1aa`, all four
     source-seed ledgers still I1–I5 green.
     `truth_closure_gate.py` now excludes volatile cascade `p95_ms` timing from
     the movement digest (self-test and repeated cascade reruns hold the digest

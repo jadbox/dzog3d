@@ -40,8 +40,7 @@ use rheo_dzog::volumetric::ParticipatingMedium;
 /// returns the complete deterministic source.
 pub const ROOM_WGSL_TEMPLATE: &str = include_str!("room.wgsl");
 pub const FXAA_SHADER: &str = include_str!("fxaa.wgsl");
-pub const BILLBOARD_SHADER: &str = include_str!("billboard.wgsl");
-pub const SCREEN_SHADER: &str = include_str!("screen.wgsl");
+pub const PRESENTATION_SHADER: &str = include_str!("presentation.wgsl");
 pub const BLOOM_SHADER: &str = include_str!("bloom.wgsl");
 pub const TAA_SHADER: &str = include_str!("taa.wgsl");
 pub const FXAA_LDR_SHADER: &str = include_str!("fxaa_ldr.wgsl");
@@ -138,9 +137,9 @@ fn room_shader_text() -> std::borrow::Cow<'static, str> {
 }
 
 /// Complete deterministic screen-layer shader source (generated prelude +
-/// raw `screen.wgsl`, or an external `RHEO_SHADER_DIR` override).
-pub fn screen_shader_source() -> String {
-    let raw = shader_text("screen.wgsl", SCREEN_SHADER);
+/// raw `presentation.wgsl`, or an external `RHEO_SHADER_DIR` override).
+pub fn presentation_shader_source() -> String {
+    let raw = shader_text("presentation.wgsl", PRESENTATION_SHADER);
     crate::renderer_constants::expand_room_shader(raw.as_ref())
 }
 
@@ -5337,6 +5336,7 @@ pub struct RoomRenderer {
     billboard_bind: Option<wgpu::BindGroup>,
     billboard_uniform: Option<wgpu::Buffer>,
     billboard_vertices: Option<wgpu::Buffer>,
+    screen_uniform: Option<wgpu::Buffer>,
     billboard_vertex_count: u32,
     billboard_atlas: (u32, u32),
     /// Observer/UI screen layers composited after the scene (shared transport,
@@ -5470,8 +5470,8 @@ fn field_atlas_mip_chain(rgba: &[u8], width: u32, height: u32) -> Vec<(u32, u32,
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
-struct ScreenVertex {
-    position: [f32; 2],
+struct PresentationVertex {
+    position: [f32; 4],
     uv: [f32; 2],
     alpha: f32,
     mode: u32,
@@ -9883,6 +9883,7 @@ impl RoomRenderer {
             billboard_bind: None,
             billboard_uniform: None,
             billboard_vertices: None,
+            screen_uniform: None,
             billboard_vertex_count: 0,
             billboard_atlas: (1, 1),
             screen_layers: Vec::new(),
@@ -15440,16 +15441,18 @@ fn build_architecture_bvh(
                 ],
             });
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("dzog billboard shader"),
-                source: wgpu::ShaderSource::Wgsl(shader_text("billboard.wgsl", BILLBOARD_SHADER)),
+                label: Some("dzog presentation shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(
+                    presentation_shader_source(),
+                )),
             });
             let pipeline_layout =
                 device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("dzog billboard pipeline layout"),
+                    label: Some("dzog presentation pipeline layout"),
                     bind_group_layouts: &[Some(&layout)],
                     immediate_size: 0,
                 });
-            let make_pipeline = |label: &'static str, entry: &'static str, blend: wgpu::BlendState| {
+            let make_pipeline = |label: &'static str, blend: wgpu::BlendState| {
                 timed_render(
                     device,
                     &wgpu::RenderPipelineDescriptor {
@@ -15457,26 +15460,31 @@ fn build_architecture_bvh(
                         layout: Some(&pipeline_layout),
                         vertex: wgpu::VertexState {
                             module: &module,
-                            entry_point: Some("vs_billboard"),
+                            entry_point: Some("vs_presentation"),
                             compilation_options: Default::default(),
                             buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: 24,
+                                array_stride: std::mem::size_of::<PresentationVertex>() as u64,
                                 step_mode: wgpu::VertexStepMode::Vertex,
                                 attributes: &[
                                     wgpu::VertexAttribute {
-                                        format: wgpu::VertexFormat::Float32x3,
+                                        format: wgpu::VertexFormat::Float32x4,
                                         offset: 0,
                                         shader_location: 0,
                                     },
                                     wgpu::VertexAttribute {
                                         format: wgpu::VertexFormat::Float32x2,
-                                        offset: 12,
+                                        offset: 16,
                                         shader_location: 1,
                                     },
                                     wgpu::VertexAttribute {
                                         format: wgpu::VertexFormat::Float32,
-                                        offset: 20,
+                                        offset: 24,
                                         shader_location: 2,
+                                    },
+                                    wgpu::VertexAttribute {
+                                        format: wgpu::VertexFormat::Uint32,
+                                        offset: 28,
+                                        shader_location: 3,
                                     },
                                 ],
                             })],
@@ -15492,7 +15500,7 @@ fn build_architecture_bvh(
                         multisample: wgpu::MultisampleState::default(),
                         fragment: Some(wgpu::FragmentState {
                             module: &module,
-                            entry_point: Some(entry),
+                            entry_point: Some("fs_presentation"),
                             compilation_options: Default::default(),
                             targets: &[Some(wgpu::ColorTargetState {
                                 format: self.format,
@@ -15506,26 +15514,10 @@ fn build_architecture_bvh(
                 )
             };
             self.billboard_pipelines = [
-                Some(make_pipeline(
-                    "dzog billboard opaque",
-                    "fs_billboard",
-                    wgpu::BlendState::REPLACE,
-                )),
-                Some(make_pipeline(
-                    "dzog billboard cutout",
-                    "fs_billboard_cutout",
-                    wgpu::BlendState::ALPHA_BLENDING,
-                )),
-                Some(make_pipeline(
-                    "dzog billboard blend",
-                    "fs_billboard",
-                    wgpu::BlendState::ALPHA_BLENDING,
-                )),
-                Some(make_pipeline(
-                    "dzog billboard additive",
-                    "fs_billboard_additive",
-                    wgpu::BlendState::ADDITIVE,
-                )),
+                Some(make_pipeline("dzog billboard opaque", wgpu::BlendState::REPLACE)),
+                Some(make_pipeline("dzog billboard cutout", wgpu::BlendState::ALPHA_BLENDING)),
+                Some(make_pipeline("dzog billboard blend", wgpu::BlendState::ALPHA_BLENDING)),
+                Some(make_pipeline("dzog billboard additive", wgpu::BlendState::ADDITIVE)),
             ];
             self.billboard_layout = Some(layout);
         }
@@ -15604,10 +15596,20 @@ fn build_architecture_bvh(
         });
         if self.screen_layout.is_none() {
             let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-                label: Some("dzog screen layout"),
+                label: Some("dzog presentation layout"),
                 entries: &[
                     wgpu::BindGroupLayoutEntry {
                         binding: 0,
+                        visibility: wgpu::ShaderStages::VERTEX,
+                        ty: wgpu::BindingType::Buffer {
+                            ty: wgpu::BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: None,
+                        },
+                        count: None,
+                    },
+                    wgpu::BindGroupLayoutEntry {
+                        binding: 1,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Texture {
                             sample_type: wgpu::TextureSampleType::Float { filterable: true },
@@ -15617,7 +15619,7 @@ fn build_architecture_bvh(
                         count: None,
                     },
                     wgpu::BindGroupLayoutEntry {
-                        binding: 1,
+                        binding: 2,
                         visibility: wgpu::ShaderStages::FRAGMENT,
                         ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
                         count: None,
@@ -15625,12 +15627,14 @@ fn build_architecture_bvh(
                 ],
             });
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
-                label: Some("dzog screen shader"),
-                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(screen_shader_source())),
+                label: Some("dzog presentation shader"),
+                source: wgpu::ShaderSource::Wgsl(std::borrow::Cow::Owned(
+                    presentation_shader_source(),
+                )),
             });
             let pipeline_layout =
                 device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("dzog screen pipeline layout"),
+                    label: Some("dzog presentation pipeline layout"),
                     bind_group_layouts: &[Some(&layout)],
                     immediate_size: 0,
                 });
@@ -15649,30 +15653,30 @@ fn build_architecture_bvh(
                         layout: Some(&pipeline_layout),
                         vertex: wgpu::VertexState {
                             module: &module,
-                            entry_point: Some("vs_screen"),
+                            entry_point: Some("vs_presentation"),
                             compilation_options: Default::default(),
                             buffers: &[Some(wgpu::VertexBufferLayout {
-                                array_stride: std::mem::size_of::<ScreenVertex>() as u64,
+                                array_stride: std::mem::size_of::<PresentationVertex>() as u64,
                                 step_mode: wgpu::VertexStepMode::Vertex,
                                 attributes: &[
                                     wgpu::VertexAttribute {
-                                        format: wgpu::VertexFormat::Float32x2,
+                                        format: wgpu::VertexFormat::Float32x4,
                                         offset: 0,
                                         shader_location: 0,
                                     },
                                     wgpu::VertexAttribute {
                                         format: wgpu::VertexFormat::Float32x2,
-                                        offset: 8,
+                                        offset: 16,
                                         shader_location: 1,
                                     },
                                     wgpu::VertexAttribute {
                                         format: wgpu::VertexFormat::Float32,
-                                        offset: 16,
+                                        offset: 24,
                                         shader_location: 2,
                                     },
                                     wgpu::VertexAttribute {
                                         format: wgpu::VertexFormat::Uint32,
-                                        offset: 20,
+                                        offset: 28,
                                         shader_location: 3,
                                     },
                                 ],
@@ -15683,7 +15687,7 @@ fn build_architecture_bvh(
                         multisample: wgpu::MultisampleState::default(),
                         fragment: Some(wgpu::FragmentState {
                             module: &module,
-                            entry_point: Some("fs_screen"),
+                            entry_point: Some("fs_presentation"),
                             compilation_options: Default::default(),
                             targets: &[Some(wgpu::ColorTargetState {
                                 format: self.format,
@@ -15699,7 +15703,22 @@ fn build_architecture_bvh(
             self.screen_pipelines = pipelines;
             self.screen_layout = Some(layout);
         }
-        let mut vertices: Vec<ScreenVertex> = Vec::with_capacity(layers.len() * 6);
+        let uniform = self.screen_uniform.get_or_insert_with(|| {
+            device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("dzog presentation screen camera"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        });
+        let identity = [
+            1.0f32, 0.0, 0.0, 0.0,
+            0.0, 1.0, 0.0, 0.0,
+            0.0, 0.0, 1.0, 0.0,
+            0.0, 0.0, 0.0, 1.0,
+        ];
+        queue.write_buffer(uniform, 0, bytemuck::cast_slice(&identity));
+        let mut vertices: Vec<PresentationVertex> = Vec::with_capacity(layers.len() * 6);
         for (layer, offset) in layers.iter().zip(offsets.iter()) {
             let x0 = layer.rect[0] * 2.0 - 1.0;
             let x1 = layer.rect[2] * 2.0 - 1.0;
@@ -15719,8 +15738,8 @@ fn build_architecture_bvh(
                 (x1, y_bottom, u1, v1),
                 (x0, y_bottom, u0, v1),
             ] {
-                vertices.push(ScreenVertex {
-                    position: [x, y],
+                vertices.push(PresentationVertex {
+                    position: [x, y, 0.0, 1.0],
                     uv: [u, v],
                     alpha,
                     mode,
@@ -15729,7 +15748,7 @@ fn build_architecture_bvh(
         }
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog screen vertices"),
-            size: (vertices.len() * std::mem::size_of::<ScreenVertex>()).max(24) as u64,
+            size: (vertices.len() * std::mem::size_of::<PresentationVertex>()).max(32) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -15741,10 +15760,18 @@ fn build_architecture_bvh(
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&view),
+                    resource: self
+                        .screen_uniform
+                        .as_ref()
+                        .expect("screen camera")
+                        .as_entire_binding(),
                 },
                 wgpu::BindGroupEntry {
                     binding: 1,
+                    resource: wgpu::BindingResource::TextureView(&view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
                     resource: wgpu::BindingResource::Sampler(&sampler),
                 },
             ],
@@ -18165,7 +18192,8 @@ fn build_architecture_bvh(
                         u[0] * v[1] - u[1] * v[0],
                     ]
                 };
-                let mut data: Vec<f32> = Vec::with_capacity(self.billboards.len() * 36);
+                let mut data: Vec<PresentationVertex> =
+                    Vec::with_capacity(self.billboards.len() * 6);
                 let mut v_offset = 0usize;
                 for billboard in &self.billboards {
                     let sprite = &billboard.sprite;
@@ -18208,6 +18236,7 @@ fn build_architecture_bvh(
                     let v1 = (v_offset + sprite.height_px.max(1)) as f32 / ah;
                     v_offset += sprite.height_px.max(1);
                     let alpha = billboard.alpha;
+                    let mode = crate::presentation_transport::composition_code(billboard.composition);
                     for (p, u, v) in [
                         (tl, u0, v0),
                         (bl, u0, v1),
@@ -18216,7 +18245,12 @@ fn build_architecture_bvh(
                         (br, u1, v1),
                         (tr, u1, v0),
                     ] {
-                        data.extend_from_slice(&[p[0], p[1], p[2], u, v, alpha]);
+                        data.push(PresentationVertex {
+                            position: [p[0], p[1], p[2], 1.0],
+                            uv: [u, v],
+                            alpha,
+                            mode,
+                        });
                     }
                 }
                 queue.write_buffer(vertices, 0, bytemuck::cast_slice(&data));

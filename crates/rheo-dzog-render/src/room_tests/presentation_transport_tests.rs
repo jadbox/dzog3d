@@ -335,16 +335,17 @@
                 .unwrap_or_else(|error| panic!("{name} projection: {error}"));
         }
 
-        let screen = screen_shader_source();
-        naga::front::wgsl::parse_str(&screen).expect("screen shader parses");
+        let presentation = presentation_shader_source();
+        naga::front::wgsl::parse_str(&presentation).expect("presentation shader parses");
         for token in [
-            "fn vs_screen",
-            "fn fs_screen",
+            "fn vs_presentation",
+            "fn fs_presentation",
             "COMPOSITION_CUTOUT",
             "COMPOSITION_ADDITIVE",
-            "screen_atlas",
+            "presentation_atlas",
+            "@location(3) mode: u32",
         ] {
-            assert!(screen.contains(token), "missing screen transport token: {token}");
+            assert!(presentation.contains(token), "missing presentation token: {token}");
         }
         for forbidden in [
             "observed_textures",
@@ -355,18 +356,9 @@
             "surface_carriers",
         ] {
             assert!(
-                !screen.contains(forbidden),
-                "screen shader must not bind world radiance/support: {forbidden}"
+                !presentation.contains(forbidden),
+                "presentation shader must not bind world radiance/support: {forbidden}"
             );
-        }
-        let billboard = BILLBOARD_SHADER;
-        naga::front::wgsl::parse_str(billboard).expect("billboard shader parses");
-        for token in [
-            "fs_billboard_cutout",
-            "fs_billboard_additive",
-            "@location(2) alpha: f32",
-        ] {
-            assert!(billboard.contains(token), "missing presented billboard token: {token}");
         }
         // Metadata table rows are 48 bytes and slot usage matches the Rust
         // capsulation of capsules, spheres and panels.
