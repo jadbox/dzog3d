@@ -442,6 +442,19 @@ not renderer polish, threshold tuning or showreel promotion.
   gate refused; both opt-in free-roam **9/9** canonical temporal. Report digest
   `9d93050c7436`. Next **E3q**: consume gated field in a sandbox visual
   geometry/support projection path with canonical parity + L2/L3 controls.
+- **Phase E3q (completed, visual geometry projection + strict monitor):**
+  `SupportSplatField::raycast_hit` exposes hit depth/normal; new sandbox
+  example renders 48-frame yaw-sweep normal/depth-shaded support geometry
+  from the E3p aligned Q2 chart: coverage mean `.402`, min `.358`, max `.447`,
+  threshold pass. Visual milestone `out/1407_support_splat_geometry_sweep_2s.mp4`
+  + contact sheet `out/1407_support_splat_geometry_sweep_contact.png`
+  (script `support_splat_visual_video.py`, digest `3b45878cddcb`).
+  `scripts/coherence_monitor.py` runs the synthetic suite and checks 13
+  frozen thresholds (suite/core, Q2 center coverage >=`.60`, min angle
+  >=`.30`, holdout coverage >=`.65`, MAE <= half persistence, normal >=`.85`,
+  edge >=`.60`, flat Pac-Man refusal, opt-in 9/9 parity, visual pass/video
+  exists): all pass, monitor digest `b27f0422c95f`. Report
+  `/mnt/storage/opencode/coherence/levels/e3q_monitor.json`.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `6c53b263d935`. Use this as the quick coherence check

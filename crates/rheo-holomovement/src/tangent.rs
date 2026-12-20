@@ -641,12 +641,16 @@ impl SupportSplatField {
         })
     }
 
-    pub fn raycast(&self, ray_origin: [f64; 3], direction: [f64; 3]) -> Option<f64> {
+    pub fn raycast_hit(
+        &self,
+        ray_origin: [f64; 3],
+        direction: [f64; 3],
+    ) -> Option<(f64, [f64; 3])> {
         let dir_len2 = dot(direction, direction);
         if !dir_len2.is_finite() || dir_len2 <= 1.0e-18 {
             return None;
         }
-        let mut best: Option<f64> = None;
+        let mut best: Option<(f64, [f64; 3])> = None;
         for (point, normal) in self.points.iter().zip(&self.normals) {
             let delta = [
                 point[0] - ray_origin[0],
@@ -682,11 +686,15 @@ impl SupportSplatField {
             if dot(offset, offset) > self.splat_radius * self.splat_radius {
                 continue;
             }
-            if best.is_none_or(|best_t| t < best_t) {
-                best = Some(t);
+            if best.is_none_or(|(best_t, _)| t < best_t) {
+                best = Some((t, *normal));
             }
         }
         best
+    }
+
+    pub fn raycast(&self, ray_origin: [f64; 3], direction: [f64; 3]) -> Option<f64> {
+        self.raycast_hit(ray_origin, direction).map(|(depth, _)| depth)
     }
     /// Spread of support normals: sqrt(trace(covariance of unit normals)).
     /// A single planar support has ~0 spread; multi-surface 3D support is >0.

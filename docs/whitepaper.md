@@ -587,10 +587,16 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `.486`), multi-angle yaw `±.5` coverage `.349/.392`, pitch `±.25`
   `.339/.627`; scene-gauge holdout coverage `.714`, MAE `1.01` vs persistence
   `3.842`, normal `.906`, edge `.675`; flat Pac-Man refused; opt-in free-roam
-  parity 9/9 (report digest `9d93050c7436`). Visual milestones for review:
+  parity 9/9 (report digest `9d93050c7436`). **Phase E3q** adds
+  `SupportSplatField::raycast_hit` and a yaw-sweep normal/depth-shaded visual
+  projection sandbox (48 frames, coverage mean `.402`, min `.358`, digest
+  `3b45878cddcb`; `out/1407_support_splat_geometry_sweep_2s.mp4`);
+  `coherence_monitor.py` enforces 13 frozen suite/geometry/coverage/parity
+  thresholds and passes (digest `b27f0422c95f`). Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`, and
-  `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention
+  `out/1406_support_splat_q2_pacman_geometry_4s.mp4`, and
+  `out/1407_support_splat_geometry_sweep_2s.mp4` (synthetic law/intervention
   and real-video geometry diagnostics, not full generative renderer fidelity).
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
