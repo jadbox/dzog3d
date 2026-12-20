@@ -457,7 +457,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   the 10 GB budget. A cold 1080p Q2 timing probe measured p50 `164.8 ms`, p95
   `599.5 ms` (8 frames, cold pipelines), well above the 16.7 ms target, so
   performance optimization and deletion of the demoted classical-limit oracle
-  remain open before showreel promotion. X6.7i capture
+  remain open before showreel promotion. *Warm 1080p optimization (2026-12-20):*
+  caching the bundle frame scale, mask-bounded parallel observer-face composite,
+  and caching the holon-pack support projection cut the 1080p Q2 headless frame
+  from median `105.3 ms` (p95 `114.1 ms`) to **median `29.4 ms`** (`31.4 ms`
+  over 60 frames, p95 `53.8 ms`; stage avg update `~12 ms`, readback `~18 ms`,
+  post `~5 ms`). Canonical Q2 free-roam report stays byte-identical
+  (`f7e9116fd52d`). p95 is still well above the `16.7 ms` target, so GPU
+  readback/update-path work remains open. X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
