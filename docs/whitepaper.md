@@ -570,7 +570,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `f84f518d619c`). **Phase E3l** adds a structured-support gate: normal-spread
   threshold `.15` refuses flat Pac-Man chart (`.0105`) and accepts Q2 (`.8206`),
   with bridge `support_splat_field_from_seed`; synthetic room accepted/flat
-  plane refused, suite digest `8e66bcf17b09`. Visual milestones for review:
+  plane refused, suite digest `8e66bcf17b09`). **Phase E3m** wires the gated
+  field into an opt-in player path (`RHEO_SUPPORT_SPLAT=1`): Q2 accepted
+  (coverage `.064` at observed-start camera, 576 rays), Pac-Man flat refused,
+  both keep 9/9 free-roam parity with default-off manifests unchanged (report
+  digest `d18ebd71a2d3`). Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`, and
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention

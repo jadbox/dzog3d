@@ -16048,7 +16048,7 @@ fn record(
     } else {
         Some(sorted_frame_times[(sorted_frame_times.len() * 95 / 100).min(sorted_frame_times.len() - 1)])
     };
-    let manifest = serde_json::json!({
+    let mut manifest = serde_json::json!({
         "schema": "rheo-run-manifest/2",
         "reports": {
             "schema": "rheo-report-chain/1",
@@ -16105,6 +16105,101 @@ fn record(
             "frame_ms_p95": frame_ms_p95,
         },
     });
+    if config.config.carrier.support_splat == Some(true) {
+        let diagnostic = std::fs::read(&options.bundle)
+            .ok()
+            .and_then(|bytes| read_section(&bytes, "holomovement").ok())
+            .and_then(|raw| {
+                if raw.starts_with(b"HSEED4\x00\x01") {
+                    rheo_dzog::holomovement_bridge::CoreSeed::decode_hseed4(&raw).ok()
+                } else {
+                    std::str::from_utf8(&raw)
+                        .ok()
+                        .and_then(|text| rheo_dzog::holomovement_bridge::CoreSeed::decode_json(text).ok())
+                }
+            })
+            .map(|seed| {
+                let Some(chart) = seed.support_splat_charts.first() else {
+                    return serde_json::json!({
+                        "enabled": true, "available": false, "reason": "no_support_splat_chart"
+                    });
+                };
+                let field = rheo_dzog::holomovement_bridge::SupportSplatField::from_chart(chart);
+                match field {
+                    Ok(field) => {
+                        let spread = field.normal_spread();
+                        let structured = spread >= 0.15;
+                        let mut coverage = 0.0f64;
+                        let mut rays = 0usize;
+                        let camera_pose = still_poses.first().cloned().or_else(|| {
+                            observed_views.first().map(|view| rheo_dzog_render::room::RoomCamera {
+                                position: view.position,
+                                yaw: view.yaw,
+                                pitch: view.pitch,
+                                fov_deg: view.fov_deg,
+                            })
+                        });
+                        if structured && let Some(camera) = camera_pose.as_ref() {
+                            let forward = camera.forward();
+                            let right = [
+                                forward[2],
+                                0.0,
+                                -forward[0],
+                            ];
+                            let right_len = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1.0e-6);
+                            let right = [right[0] / right_len, 0.0, right[2] / right_len];
+                            let up = [
+                                right[1] * forward[2] - right[2] * forward[1],
+                                right[2] * forward[0] - right[0] * forward[2],
+                                right[0] * forward[1] - right[1] * forward[0],
+                            ];
+                            let tan_half = (f64::from(camera.fov_deg).to_radians() * 0.5).tan();
+                            let aspect = options.width as f64 / options.height.max(1) as f64;
+                            let mut directions = Vec::with_capacity(32 * 18);
+                            for gy in 0..18usize {
+                                let ny = 1.0 - 2.0 * (gy as f64 + 0.5) / 18.0;
+                                for gx in 0..32usize {
+                                    let nx = 2.0 * (gx as f64 + 0.5) / 32.0 - 1.0;
+                                    let sx = nx * tan_half * aspect;
+                                    let sy = ny * tan_half;
+                                    directions.push([
+                                        f64::from(forward[0]) + sx * f64::from(right[0]) + sy * f64::from(up[0]),
+                                        f64::from(forward[1]) + sx * f64::from(right[1]) + sy * f64::from(up[1]),
+                                        f64::from(forward[2]) + sx * f64::from(right[2]) + sy * f64::from(up[2]),
+                                    ]);
+                                }
+                            }
+                            let origin = [
+                                f64::from(camera.position[0]),
+                                f64::from(camera.position[1]),
+                                f64::from(camera.position[2]),
+                            ];
+                            let hits = field.project_depth(origin, &directions).iter().filter(|hit| hit.is_some()).count();
+                            rays = directions.len();
+                            coverage = hits as f64 / rays.max(1) as f64;
+                        }
+                        serde_json::json!({
+                            "enabled": true,
+                            "available": true,
+                            "points": field.points.len(),
+                            "normal_spread": spread,
+                            "structured_gate": structured,
+                            "rays": rays,
+                            "coverage": coverage,
+                        })
+                    }
+                    Err(error) => serde_json::json!({
+                        "enabled": true, "available": false, "error": format!("{error:?}")
+                    }),
+                }
+            })
+            .unwrap_or_else(|| serde_json::json!({
+                "enabled": true, "available": false, "reason": "no_core_seed"
+            }));
+        if let Some(object) = manifest.as_object_mut() {
+            object.insert("support_splat".into(), diagnostic);
+        }
+    }
     if let Some(path) = options.manifest.as_ref() {
         if let Some(parent) = path.parent() {
             let _ = std::fs::create_dir_all(parent);

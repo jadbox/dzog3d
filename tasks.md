@@ -398,6 +398,17 @@ not renderer polish, threshold tuning or showreel promotion.
   charts: Pac-Man spread `.0105` refused, Q2 spread `.8206` accepted (threshold
   `.15`, controls pass). Artifact digest `1904f1ba3caf`. This resolves the flat
   caveat operationally: flat worlds keep persistence/plane path.
+- **Phase E3m (completed, opt-in player support path):** `CarrierConfig`
+  `support_splat` / `RHEO_SUPPORT_SPLAT=1` loads the bundle HSEED4
+  `SupportSplatChart` through `SupportSplatField`, applies the structured
+  normal-spread gate (`.15`), projects a 32×18 camera-ray diagnostic and writes
+  `support_splat` to the manifest only when enabled (default-off manifest
+  unchanged). Q2: structured accepted, 8,160 points, spread `.821`, 576 rays,
+  coverage `.064`; Pac-Man: flat refused, spread `.0105`, rays `0`. Opt-in
+  free-roam gates remain **9/9** on both rebuilt bundles with canonical
+  temporal metrics. Report `/mnt/storage/opencode/e3h_rebuild/e3m_player_report.json`
+  digest `d18ebd71a2d3`. Low spawn-view coverage exposes the next geometry
+  projection coverage work; no default behavior change.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `8e66bcf17b09`. Use this as the quick coherence check
@@ -468,11 +479,12 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3l — structured-support gate (completed).** `normal_spread` gate refuses
-   flat Pac-Man support (`.0105`) and accepts Q2 (`.8206`), threshold `.15`;
-   bridge helper ready for opt-in consumption. Next **E3m**: attach gated
-   `SupportSplatField` to sandbox bundle/player support path behind opt-in
-   switch, verify flat-case parity and canonical free-roam 9/9.
+1. **E3m — opt-in player support path (completed).** Gated `SupportSplatField`
+   loads from bundle HSEED4 under `RHEO_SUPPORT_SPLAT=1`, refuses flat Pac-Man,
+   reports Q2 coverage `.064`, and keeps 9/9 free-roam parity. Next **E3n**:
+   improve renderer-facing support projection coverage/density (obs-start Q2
+   coverage low), then gate any visual support projection change against
+   canonical parity/L2/L3.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction
