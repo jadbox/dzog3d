@@ -353,7 +353,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   play wiring remains open (its prior trial changed `free_actions`/intervention
   artifact deltas and was reverted to preserve the frozen intervention
   evidence), observed counterfactual capture (G3), and removal of remaining
-  per-object policy paths stay open.
+  per-object policy paths stay open. *Play wiring (2026-12-20):* the player
+  now gates the beable intervention path on a bundle carrying the core
+  `holomovement` section. Canonical bundles without that section remain
+  byte-identical (Q2 report sha `b9d9eb2033e7`, `free_actions` delta
+  `16.1981`); a Q2 bundle with a packed core seed section passes all nine
+  free-roam checks with the shared-clock gain active (`mean_abs_delta`
+  `16.413`).
 - [ ] **HM8 — Public scale, showreel promotion, archive.** X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

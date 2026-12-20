@@ -214,8 +214,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   non-blocking HM9 arbitrary-depth two-way subtle-level chains over one clock.
   Observed-world beable/intervention bridge helpers
   (`intervention_beable_from_observed_world`, `intervene_beable_light`) now
-  exist and are tested; product play wiring and observed G3 counterfactuals
-  remain open.
+  exist and are tested; `dzog-play` gates beable intervention wiring on a
+  bundle's core `holomovement` seed section while legacy bundles stay
+  byte-identical, and a packed-seed Q2 bundle passes all nine free-roam checks.
+  Observed G3 counterfactuals remain open.
 
 ---
 

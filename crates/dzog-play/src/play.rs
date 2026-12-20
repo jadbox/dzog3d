@@ -10354,6 +10354,25 @@ fn record(
     let core_display_target = observed_world_for_core.as_ref().and_then(|world| {
         rheo_dzog::holomovement_bridge::core_display_target_from_observed_world(world).ok()
     });
+    // HM7 play wiring is gated on a bundle carrying the canonical core
+    // `holomovement` seed section: legacy/frozen bundles without that section
+    // keep byte-identical action/intervention evidence, while new observed
+    // bundles evolve the introduced-light intervention through the shared core
+    // beable contact state.
+    let has_core_holomovement = std::fs::read(&options.bundle)
+        .ok()
+        .is_some_and(|bytes| read_section(&bytes, "holomovement").is_ok());
+    let mut core_intervention_beable = if has_core_holomovement {
+        observed_world_for_core.as_ref().and_then(|world| {
+            rheo_dzog::holomovement_bridge::intervention_beable_from_observed_world(
+                world,
+                1.0 / options.fps.max(1.0) as f64,
+            )
+            .ok()
+        })
+    } else {
+        None
+    };
     let diagnostics = &config.config.diagnostic;
     let field_config = &config.config.field;
     let actor_config = &config.config.actor;
@@ -12848,11 +12867,23 @@ fn record(
                 // The capture's own illumination lives inside the observed
                 // radiance; transport must not add it again. Only introduced
                 // lights are in the list during an intervention.
+                let requested_intensity = v.get(6).copied().unwrap_or(4.0);
+                let intervention_intensity = if let Some(state) = core_intervention_beable.as_mut() {
+                    match rheo_dzog::holomovement_bridge::intervene_beable_light(
+                        state,
+                        requested_intensity,
+                    ) {
+                        Ok(gain) => requested_intensity * gain,
+                        Err(_) => requested_intensity,
+                    }
+                } else {
+                    requested_intensity
+                };
                 scene.lights.clear();
                 scene.lights.push(rheo_dzog_render::room::RoomLight {
                     position: pos,
                     color: [1.0, 0.82, 0.55],
-                    intensity: v.get(6).copied().unwrap_or(4.0),
+                    intensity: intervention_intensity,
                     radius: 0.06,
                     shadows: true,
                     ..Default::default()
