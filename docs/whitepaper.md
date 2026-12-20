@@ -213,7 +213,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   derive their renderer lighting calibration from that projection, improving
   packed-seed Q2 continuation p-set `.7843 -> .7855`; `RenderCalibration::from_core_projection`
   and `LightingClosure::from_core_projection` replace the seed-lighting closure
-  entirely on core-seed bundles (packed Q2 p-set `.7858`).
+  entirely on core-seed bundles; the core GPU surface-transport pass now
+  computes visibility/radiance/material diffusion on the atlas and supplies the
+  core-seed display target (packed Q2 p-set `.7850`).
   Full deletion of the classical-limit oracle, full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target

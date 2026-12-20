@@ -323,8 +323,17 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   Packed-seed Q2 passes 9/9 free-roam checks and improves continuation p-set
   `.7843 -> .7855` (actions `16.2621`); legacy canonical Q2 report remains
   byte-identical (`b9d9eb2033e7`). *Core RenderCalibration path (2026-12-20):*
-  `RenderCalibration::from_core_projection` derives every renderer calibration
-  gain directly from `CoreRenderProjection`; core-seed bundles use it instead
+  *Core GPU transport pass (2026-12-20):* `transport.rs` adds
+  `CoreSurfaceTransport` direct-vs-contact-diffusion visibility/radiance/
+  material projection; `rheo-dzog-render/src/core_transport.{rs,wgsl}` mirrors
+  the same equation on the uploaded core atlas (`CoreTransportGpu`), with a
+  GPU-vs-CPU parity test `<1e-4`. `dzog-play` runs the GPU transport pass for
+  core-seed bundles and drives the display target from its result: packed
+  HSEED4 Q2 passes 9/9 checks with continuation p-set `.7850`, actions
+  `16.2534`; canonical Q2 report remains byte-identical (`b9d9eb2033e7`).
+  Core suite **83/83 tests pass**. `RenderCalibration::from_core_projection`
+  derives every renderer calibration gain directly from `CoreRenderProjection`;
+  core-seed bundles use it instead
   of `LightingClosure::from_seed`; second, `LightingClosure::from_core_projection`
   derives the complete renderer lighting closure (ambient, direct, bounce, sky,
   emissive, panel, wall, detail, GI/dust/relief/AO gains) from core material
