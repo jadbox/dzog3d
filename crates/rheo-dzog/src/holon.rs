@@ -769,6 +769,34 @@ impl HolonPack {
         support: &mut [u8],
         aperture: &mut [f32],
     ) -> Result<usize, String> {
+        self.project_support_filtered(dims, room_min, room_max, support, aperture, true)
+    }
+
+    /// Project the support of the inferred continuation, skipping observed-
+    /// evidence boundaries. A strongly planar sheet capture's observed leaf
+    /// is a single planar projection withheld from the carrier as soon as the
+    /// walker moves; its regions remain evidence, never collision walls in the
+    /// inferred world.
+    pub fn project_support_inferred(
+        &self,
+        dims: [usize; 3],
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+        support: &mut [u8],
+        aperture: &mut [f32],
+    ) -> Result<usize, String> {
+        self.project_support_filtered(dims, room_min, room_max, support, aperture, false)
+    }
+
+    fn project_support_filtered(
+        &self,
+        dims: [usize; 3],
+        room_min: [f32; 3],
+        room_max: [f32; 3],
+        support: &mut [u8],
+        aperture: &mut [f32],
+        include_observed: bool,
+    ) -> Result<usize, String> {
         let cells = dims[0] * dims[1] * dims[2];
         if dims.contains(&0) || support.len() != cells || aperture.len() != cells {
             return Err("holon support projection grid is invalid".into());
@@ -794,12 +822,20 @@ impl HolonPack {
             (room_max[2] - room_min[2]) / dims[2] as f32,
         ];
         let fine = self.support_cell.max(1.0e-4);
+        let observed_code = provenance_code(Origin::Observed);
+        let mirrored_code = provenance_code(Origin::Mirrored);
         let mut touched = 0usize;
         for region in 0..regions {
             let header = region * HOLON_HEADER_BYTES;
             let plane_count = u32_at(&self.headers, header + 32) as usize;
             if plane_count == 0 {
                 continue;
+            }
+            if !include_observed {
+                let provenance = u32_at(&self.headers, header + 40);
+                if provenance == observed_code || provenance == mirrored_code {
+                    continue;
+                }
             }
             let plane_offset = u32_at(&self.headers, header + 52) as usize;
             if self.planes.len() < (plane_offset + plane_count) * HOLON_PLANE_BYTES {
@@ -1487,6 +1523,42 @@ mod tests {
         let index = (0 * 8 + 5) * 8 + 0;
         assert_eq!(cells[index], 2);
         assert!((aperture[index] - 0.4).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn inferred_projection_skips_observed_boundaries() {
+        let support = HolonSupport::new([4, 4, 4], [0.0; 3], 0.5).expect("support");
+        let mut complex = HolonComplex::new(support);
+        let opaque = HolonPlane::new([1.0, 0.0, 0.0], 0.0, 1.0, 0.0).expect("opaque");
+        let observed = HolonRegion::from_planes(&[opaque], 0, Origin::Observed).expect("observed");
+        let inferred = HolonRegion::from_planes(&[opaque], 0, Origin::Inferred).expect("inferred");
+        complex.insert([1, 1, 1], observed).expect("insert observed");
+        complex.insert([2, 2, 2], inferred).expect("insert inferred");
+        let pack = complex.pack();
+        let dims = [4, 4, 4];
+        let observed_cell = (1 * 4 + 1) * 4 + 1;
+        let inferred_cell = (2 * 4 + 2) * 4 + 2;
+        let mut all = vec![1u8; 64];
+        let mut all_aperture = vec![1.0f32; 64];
+        pack.project_support(dims, [0.0; 3], [2.0; 3], &mut all, &mut all_aperture)
+            .expect("project all");
+        assert_eq!(all[observed_cell], 0);
+        assert_eq!(all[inferred_cell], 0);
+        let mut inferred_only = vec![1u8; 64];
+        let mut inferred_aperture = vec![1.0f32; 64];
+        pack.project_support_inferred(
+            dims,
+            [0.0; 3],
+            [2.0; 3],
+            &mut inferred_only,
+            &mut inferred_aperture,
+        )
+        .expect("project inferred");
+        assert_eq!(
+            inferred_only[observed_cell], 1,
+            "observed boundary is evidence, not an inferred collision wall"
+        );
+        assert_eq!(inferred_only[inferred_cell], 0);
     }
 
     #[test]

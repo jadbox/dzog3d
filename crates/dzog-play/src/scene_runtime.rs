@@ -41,15 +41,30 @@ pub const OBSERVED_HANDOFF_TRANSITION_M: f32 = 0.30;
 /// Frames over which a fast walk that skipped the distance transition still
 /// fades the last observed frame into the inferred carrier.
 pub const OBSERVED_HANDOFF_AFTERGLOW_FRAMES: u8 = 4;
+/// A strongly planar sheet capture (robust depth spread <= 5% of median depth)
+/// switches carrier from an exact planar observation to the inferred world; a
+/// longer bounded fade keeps the planar handoff smooth on a shared clock.
+pub const OBSERVED_HANDOFF_PLANAR_AFTERGLOW_FRAMES: u8 = 12;
+/// Maximum `(p95 - p05) / p50` depth spread for a strongly planar sheet.
+pub const PLANAR_SHEET_DEPTH_SPREAD_MAX: f32 = 0.05;
+
+/// Afterglow length for a handoff on the shared clock.
+pub fn observed_handoff_afterglow_frames(planar_sheet: bool) -> u8 {
+    if planar_sheet {
+        OBSERVED_HANDOFF_PLANAR_AFTERGLOW_FRAMES
+    } else {
+        OBSERVED_HANDOFF_AFTERGLOW_FRAMES
+    }
+}
 
 /// Weight of the last observed frame during a sub-frame handoff crossing.
-/// `remaining` counts down from `OBSERVED_HANDOFF_AFTERGLOW_FRAMES`; the
-/// sequence is 0.75, 0.5, 0.25, 0.0 over four shared-clock frames.
-pub fn observed_handoff_afterglow_weight(remaining: u8) -> f32 {
-    if remaining <= 1 {
+/// `remaining` counts down from `total`; weights step linearly from
+/// `(total - 1) / total` to 0 over `total` shared-clock frames.
+pub fn observed_handoff_afterglow_weight(remaining: u8, total: u8) -> f32 {
+    if remaining <= 1 || total <= 1 {
         0.0
     } else {
-        (remaining as f32 - 1.0) / OBSERVED_HANDOFF_AFTERGLOW_FRAMES as f32
+        (remaining as f32 - 1.0) / total as f32
     }
 }
 
@@ -1017,6 +1032,7 @@ pub fn load_mesh_carrier_from_bytes(
 pub struct ObservedCarrier {
     pub has_depth_views: bool,
     pub flat_depth: bool,
+    pub planar_sheet: bool,
     pub witness_warp: bool,
     pub observed_depth_pass: bool,
 }
@@ -1040,6 +1056,29 @@ pub fn observed_carrier(observed: &ObservedField, config: &CarrierConfig) -> Obs
             }
             lo.is_finite() && hi > 0.0 && (hi - lo) / hi > 0.08
         });
+    let planar_sheet = has_depth_views
+        && observed.views.iter().all(|v| {
+            if v.depth_width == 0 || v.depth.len() != v.depth_width * v.depth_height {
+                return false;
+            }
+            let mut samples: Vec<f32> = v
+                .depth
+                .iter()
+                .step_by(17)
+                .copied()
+                .filter(|d| d.is_finite() && *d > 0.05)
+                .collect();
+            if samples.len() < 4 {
+                return false;
+            }
+            samples.sort_by(f32::total_cmp);
+            let at = |q: f32| -> f32 {
+                let index = ((samples.len() - 1) as f32 * q).round() as usize;
+                samples[index.min(samples.len() - 1)]
+            };
+            let p50 = at(0.50);
+            p50 > 1.0e-6 && (at(0.95) - at(0.05)) / p50 <= PLANAR_SHEET_DEPTH_SPREAD_MAX
+        });
     let witness_warp = has_depth_views
         && !flat_depth
         && config.witness_warp.unwrap_or(true);
@@ -1048,6 +1087,7 @@ pub fn observed_carrier(observed: &ObservedField, config: &CarrierConfig) -> Obs
     ObservedCarrier {
         has_depth_views,
         flat_depth,
+        planar_sheet,
         witness_warp,
         observed_depth_pass,
     }
@@ -1436,12 +1476,14 @@ pub fn build_support_with_config(
             eprintln!("support spawn: view {vi} dist {bd:.2} m");
         }
     }
+    let planar_sheet = observed_carrier(observed, &config.carrier).planar_sheet;
     if let Some(pack) = scene.options.holon_pack.as_deref()
         && crate::play::apply_holon_support_with_observed(
             pack,
             &mut support,
             floor.0,
             &measured_observed,
+            planar_sheet,
         )
         .is_ok()
     {
@@ -3131,14 +3173,68 @@ pub(crate) mod tests {
 
     #[test]
     fn observed_handoff_afterglow_is_bounded_and_monotone() {
-        let weights: Vec<f32> = (1..=OBSERVED_HANDOFF_AFTERGLOW_FRAMES)
-            .rev()
-            .map(observed_handoff_afterglow_weight)
-            .collect();
-        assert_eq!(weights, vec![0.75, 0.5, 0.25, 0.0]);
-        assert!(weights.windows(2).all(|pair| pair[0] > pair[1]));
-        assert_eq!(observed_handoff_afterglow_weight(0), 0.0);
-        assert_eq!(observed_handoff_afterglow_weight(1), 0.0);
+        for planar in [false, true] {
+            let total = observed_handoff_afterglow_frames(planar);
+            let weights: Vec<f32> = (1..=total)
+                .rev()
+                .map(|remaining| observed_handoff_afterglow_weight(remaining, total))
+                .collect();
+            assert_eq!(
+                weights,
+                (1..=total)
+                    .rev()
+                    .map(|remaining| (remaining - 1) as f32 / total as f32)
+                    .collect::<Vec<_>>()
+            );
+            assert!(weights.windows(2).all(|pair| pair[0] > pair[1]));
+            assert_eq!(observed_handoff_afterglow_weight(0, total), 0.0);
+            assert_eq!(observed_handoff_afterglow_weight(1, total), 0.0);
+        }
+        assert_eq!(observed_handoff_afterglow_frames(false), 4);
+        assert_eq!(observed_handoff_afterglow_frames(true), 12);
+    }
+
+    #[test]
+    fn planar_sheet_requires_tight_robust_depth_spread() {
+        let field = |depth: Vec<f32>| ObservedField {
+            views: vec![ObservedView {
+                name: "v".into(),
+                position: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 60.0,
+                roll: 0.0,
+                width: 1,
+                height: 1,
+                rgba: vec![0; 4],
+                depth_width: 32,
+                depth_height: 32,
+                depth,
+                excitation: Vec::new(),
+                excitation_width: 0,
+                excitation_height: 0,
+            }],
+            panels: Vec::new(),
+            surfels: Vec::new(),
+            cell: 0.0,
+        };
+        let config = CarrierConfig::default();
+        let sheet = observed_carrier(&field(vec![2.0; 32 * 32]), &config);
+        assert!(sheet.has_depth_views && sheet.flat_depth && sheet.planar_sheet);
+        let mut varying = vec![1.92f32; 32 * 32];
+        for (index, value) in varying.iter_mut().enumerate() {
+            if index % 10 == 0 {
+                *value = 1.85;
+            } else if index % 10 == 5 {
+                *value = 1.99;
+            }
+        }
+        let raycaster = observed_carrier(&field(varying), &config);
+        assert!(raycaster.flat_depth, "range stays under the flat-depth bound");
+        assert!(
+            !raycaster.planar_sheet,
+            "robust spread above 5% is a flat raycaster, not a planar sheet"
+        );
     }
 
     #[test]

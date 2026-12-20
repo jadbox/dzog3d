@@ -74,7 +74,10 @@ frozen negative controls; no scalar override:**
    separation. Positive gaming controls — unmeasured grain/noise, unsharp/
    contrast, palette-only/flat blocks, generic closure, checkerboard, blurred
    source — must fail; if a control raises the score without improving I1/I2,
-   the instrument is miscalibrated.
+   the instrument is miscalibrated. The grain control is additive across the
+   display range (25% full scale on 1% of pixels), so pure-black pixels cannot
+   exempt dark or pixel-art sources: multiplicative grain let even an exact
+   source pass with margin 0.0146 < the frozen 0.015 control margin.
 4. **I4 — 100% free-roam capability.** One support/clock/provenance authority
    for walk, collision, visibility, GI, streaming, window and headless modes.
    An explorer/bot from the observed start must reach 100% of player-accessible
@@ -105,12 +108,23 @@ frozen negative controls; no scalar override:**
    >=0.5 mean abs delta, control <=0.05). When a walk ends the distance
    transition in fewer than four frames (including a fast planar walk that
    skips the band), the recorded loop continues from the observed weight
-   already shown (`1 - previous_transition`) scaled by the four shared-clock
-   steps 0.75/0.5/0.25/0.0 so the observed->inferred change cannot pop. The
-   merged Holon support keeps only the spawn-connected walkable support;
-   disconnected ground fragments remain rendered but are marked void in the
-   walk map (`+`, counted as `void_ground_cells` in the gate report) with one
-   walkable component.
+   already shown (`1 - previous_transition`) scaled by four shared-clock
+   steps 0.75/0.5/0.25/0.0. A strongly planar sheet capture (robust depth
+   spread `(p95 - p05) / p50 <= 0.05`) hands off from an exact planar
+   observation to the inferred world and uses twelve shared-clock steps from
+   11/12 down by 1/12 to 0, bounding the high-contrast handoff (four steps
+   measured 9.49 adjacent MAE against a 7.34 threshold; twelve steps measure
+   4.06 against 5.94). The merged Holon support keeps only the spawn-
+   connected walkable support; disconnected ground fragments remain rendered
+   but are marked void in the walk map (`+`, counted as `void_ground_cells`
+   in the gate report) with one walkable component. For a strongly planar
+   sheet capture the observed leaf is a planar projection withheld as soon as
+   the walker moves (`moved_distance > 0.001 m`); observed-provenance regions
+   are excluded from the Holon pack support projection and measured observed
+   obstacles do not block the inferred continuation, while the measured
+   observed floor still anchors spawn. This keeps support and visibility one
+   authority: a hidden planar observation plane cannot leave an invisible wall
+   across the inferred world.
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
@@ -138,6 +152,28 @@ videos and `.lvl` bundles; raw `sources/*.mp4` source seeds and source seed
 frames are retained. Rebuild begins from the source seed through C0→C4
 (coherence instruments → truthful observed-span projection → held-out/p-set
 coherence + closure/HUD → 100% free-roam gate → cross-domain re-gate).
+
+**C4 cross-domain closure (2026-12-19).** One projection law now passes the
+frozen I1–I5 vector and nine-check free-roam gate on four domains:
+**Q2** (`q2_clean3`, manifest digest `cf5c73c8…`, ledger `eb9a3b05…`):
+I1 MAE .0027/corr .9928/SSIM .9764/I1 .9754, I2 holdout MAE .0137/SSIM
+.8822/I1 .8770/pset .9852, I3 visual .9920, I4 support 2221/2221, temporal
+13.615/7.095, continuation pset .7687;
+**Wolf 3D** (`wolf30_501`, source 501.0 s @ 30 fps, ledger `e45d7488…`):
+I1 .9475, I2 .7376/pset .9936, I3 visual .9980, I4 support 14716/14716,
+temporal 16.278/8.74, continuation pset .7811;
+**Doom II** (`doom2_238`, source 238.2 s @ 60 fps, ledger `75ad8fc5…`):
+I1 .9540, I2 .7700/pset .9971, I3 visual .9957, I4 support 5260/5260,
+temporal 9.794/5.174, continuation pset .8609;
+**Raptor 2D** (`raptor_124`, source `raptor_call_of_the_shadows.mp4` sha
+`08ae8644…`, window 124.0 s / 0.65 s @ 30 fps, manifest digest `999ee364…`,
+ledger `da8a6958…`): I1 MAE .0067/corr .9443/SSIM .9519/edge .9067/I1 .9372,
+I2 holdout MAE .0333/SSIM .7596/I1 .6859/pset .9827, I3 visual .9891, I4
+support 3615/3615, temporal 4.055/2.97, action delta 21.8399, continuation
+pset .7445. All six adversarial controls are rejected in every domain. Seed
+rotation is mandatory (Q2, Wolf, Doom II, Raptor 2D, SMB3, Pac-Man; all
+listed in `sources/manifest.json`), and better graphics than the source (e.g.
+GI) are acceptable while the source-seed controls pass.
 
 ---
 
@@ -918,8 +954,12 @@ material grounding; the transition value is emitted per frame in the
 `handoff` trace event and recorded in the run manifest. When the distance
 transition ends in fewer than four frames (including a fast planar walk that
 skips the band), the recorded loop continues from the observed weight already
-shown (`1 - previous_transition`) scaled by the four steps 0.75/0.5/0.25/0.0,
-bounded to four frames on the same clock. Inferred continuation
+shown (`1 - previous_transition`) scaled by four steps 0.75/0.5/0.25/0.0; a
+strongly planar sheet capture (robust depth spread <= 0.05) uses twelve
+shared-clock steps from 11/12 down by 1/12 to 0. For a strongly planar sheet
+capture the observed leaf's planar boundaries are excluded from the Holon pack
+support projection so the hidden observation plane cannot leave an invisible
+wall across the inferred continuation. Inferred continuation
 triangles inherit the observed-start room's wall/accent/floor/ceiling
 material p-sets by role so remote whole-video regions cannot import an
 unrelated palette into the immediate continuation; remote observed decal

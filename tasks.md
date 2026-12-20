@@ -52,9 +52,9 @@
   from observed start; C4 cross-domain re-gate and promotion only when the
   whole vector improves with controls and free roam passes.
 
-### C0–C4 — Source-seed coherence slices (open)
+### C0–C4 — Source-seed coherence slices (complete)
 
-- [ ] **C0 — Coherence instrument panel + baseline ledger.** Implement
+- [x] **C0 — Coherence instrument panel + baseline ledger.** Implement
   `scripts/coherence_gate.py` and source-seed manifest builder; freeze Q2 /
   Wolf / Doom / Raptor manifests; record baseline and known-bad probes;
   publish vector/CIs/controls (no scalar override).
@@ -75,8 +75,10 @@
   video sha `dcccb8418fe6…`, manifest digest `cf5c73c8…`), `wolf3d`
   (300/75, source `d82db504438c…`, digest `dd461dea…`), `doom2` (20 frames,
   5 heldout fallback, source `5a003312cdc7…`, digest `54507e10…`).
-  Raptor source seed video is not present in `sources/`; recover from corpus
-  before freezing. Cold build completed in 2m24s; `motor_chain` added. Fixed
+  Raptor source seed video was absent at clean start; downloaded 2026-12-19
+  (`sources/raptor_call_of_the_shadows.mp4`) and frozen as `raptor_124`
+  (manifest digest `999ee3640674…`). Cold build completed in 2m24s;
+  `motor_chain` added. Fixed
   `rheo-track::observer::mask_frame_file` to decode image content by magic
   bytes (not `.jpg` extension); new integration test
   `frame_content_decode` confirmed red-before and green after via Rheo
@@ -84,7 +86,7 @@
   flags; added `scripts/observed_span_capture.py` to extract all bundle OBSV
   views and render at every certified pose. Q2 clean rebuild in progress
   (`world_build/q2_clean`).
-- [ ] **C1 — Observed-span source-seed reconstruction (I1).** Extend
+- [x] **C1 — Observed-span source-seed reconstruction (I1).** Extend
   `observed_start_gate` to every certified observed pose/clock; render
   observed pages/geometry/light from the seed with masked pixel-aligned
   metrics; beat closure/shuffle/other-game controls; fix any path that
@@ -371,48 +373,69 @@
   *C4 clean source-window closure (2026-12-19):* rebuilt contiguous, certified
   windows from the raw seed videos, with evidence fit 16 + unseen holdout 4
   and final engine (identity evidence playback, spawn-connected support,
-  scaled afterglow, pose-relative intervention light). **All three domains now
-  pass I1–I5.**
+  scaled afterglow, pose-relative intervention light, planar-sheet support).
+  **All four domains pass I1–I5.**
   **Q2** (`world_build/q2_clean3/unfolded.lvl`, manifest
   `coherence/q2_rtx/manifest.json`): I1 MAE .0027, corr .9928, SSIM .9764,
-  edge .9479, I1 .9754, pset .9970; I2 4 holdout MAE .0137, corr .9641, SSIM
-  .8822, edge .7393, I1 .8770, pset .9852; I3 pass; I4 pass all nine checks,
-  support 2221/2221 reachable (void ground 928), temporal 13.615/7.095, action
-  delta 38.6979 (max 138, zero 0), continuation pset .7687 / black .018 / luma
-  37.75; I5 pass; ledger digest `544884513b12d0e5…`.
+  edge .9479, I1 .9754, pset .9970, all six controls rejected (grain margin
+  .0531); I2 4 holdout MAE .0137, corr .9641, SSIM .8822, edge .7393, I1
+  .8770, pset .9852; I3 visual .9920; I4 pass all nine checks, support
+  2221/2221 reachable (grid 25600, void ground 928), temporal 13.615/7.095,
+  action delta 38.6979 (max 138, zero 0), continuation pset .7687 / black .018
+  / luma 37.75; I5 pass; ledger digest `eb9a3b0580e47f18…`.
   **Wolf 3D** (`world_build/wolf30_501/unfolded.lvl`, source 501.0 s, 0.65 s
   @ 30 fps; manifest `coherence/wolf30_501/manifest.json`): I1 MAE .0077, corr
-  .9562, SSIM .9625, edge .9408, I1 .9475, pset .9987; I2 4 holdout MAE .0385,
-  corr .7808, SSIM .8127, edge .7041, I1 .7376, pset .9936; I3 visual .9980;
-  I4 pass all nine, support 14716/14716 reachable (void 3933), temporal
-  16.278/8.74, action delta 50.6908 (max 162, zero 0), continuation pset .7811
-  / black .0001 / luma 93.43; I5 pass; ledger digest `d6360fd7d00b27f4…`.
+  .9562, SSIM .9625, edge .9408, I1 .9475, pset .9987, controls rejected
+  (grain margin .0716); I2 4 holdout MAE .0385, corr .7808, SSIM .8127, edge
+  .7041, I1 .7376, pset .9936; I3 visual .9980; I4 pass all nine, support
+  14716/14716 reachable (void 3933), temporal 16.278/8.74, action delta
+  50.6908 (max 162, zero 0), continuation pset .7811 / black .0001 / luma
+  93.43; I5 pass; ledger digest `e45d748810fec6c3…`.
   **Doom II** (`world_build/doom2_238/unfolded.lvl`, source 238.2 s, 0.325 s
   @ 60 fps; manifest `coherence/doom2_238/manifest.json`): I1 MAE .0036, corr
-  .9745, SSIM .9579, edge .8737, I1 .9540, pset .9994; I2 4 holdout MAE .0178,
-  corr .8726, SSIM .7893, edge .3685, I1 .7700, pset .9971; I3 visual .9957;
-  I4 pass all nine, support 5260/5260 reachable (void 4301), temporal
-  9.794/5.174, action delta 17.2651 (max 105, zero 0), continuation pset .8609
-  / black .3759 / luma 52.36; I5 pass; ledger digest `70b4c666f1aa14e3…`.
-  Engine fixes landed: `prune_far_points` near-quartile scene scale for
-  rotation-only/2D captures (`ccf710d4`); identity evidence playback for
-  duplicate near-static poses; pose-relative intervention light; continuous
-  partial-transition afterglow; spawn-connected support with disconnected
-  ground marked void (`02f8854b`). `coherence_gate.py` explicit pose-map
-  heldout flags precedence. `/mnt/storage/opencode` pruned to 2.7 GB.
-  **Raptor 2D remains blocked:** `sources/raptor_320x240.mp4` is absent; the
-  exact source video must be supplied/identified before manifest/capture.
-- [ ] **C2 — Held-out projection, p-set conservation, and seed-driven
+  .9745, SSIM .9579, edge .8737, I1 .9540, pset .9994, controls rejected
+  (grain margin .0772); I2 4 holdout MAE .0178, corr .8726, SSIM .7893, edge
+  .3685, I1 .7700, pset .9971; I3 visual .9957; I4 pass all nine, support
+  5260/5260 reachable (void 4301), temporal 9.794/5.174, action delta 17.2651
+  (max 105, zero 0), continuation pset .8609 / black .3759 / luma 52.36; I5
+  pass; ledger digest `75ad8fc56a734b64…`.
+  **Raptor 2D** (`sources/raptor_call_of_the_shadows.mp4`, sha
+  `08ae8644440a…`, 320x200 @ 30 fps; clean window start 124.0 s, 0.65 s;
+  manifest `coherence/raptor_124/manifest.json`, digest `999ee3640674…`;
+  bundle `world_build/raptor_124/unfolded.lvl`): I1 MAE .0067, corr .9443,
+  SSIM .9519, edge .9067, I1 .9372, pset .9965, all six controls rejected
+  (additive grain margin .0512); I2 4 holdout MAE .0333, corr .7217, SSIM
+  .7596, edge .5333, I1 .6859, pset .9827; I3 visual .9891 (palette .9940,
+  motif .9787, organic .9911, landmark .9957; other-game .4956 rejected); I4
+  pass all nine, support 3615/3615 reachable (grid 25600, void 2009), portal
+  traversal visited regions [0,3] (extended 160-frame detour budget), temporal
+  4.055/2.97, action delta 21.8399 (max 201, zero 0), continuation pset .7445
+  / black .0026 / luma 29.36; I5 pass; ledger digest `da8a69585d17cdbb…`.
+  Engine and instrument fixes landed: `prune_far_points` near-quartile scene
+  scale for rotation-only/2D captures (`ccf710d4`); identity evidence playback
+  for duplicate near-static poses; pose-relative intervention light; spawn-
+  connected support with disconnected ground marked void (`02f8854b`);
+  strongly planar sheet captures (`(p95-p05)/p50 <= 0.05`) exclude observed-
+  provenance regions and measured planar obstacles from the Holon support
+  projection (retaining observed floor spawn) and use a 12-step shared-clock
+  handoff afterglow (normal captures keep 4 steps); adversarial grain is
+  additive across the display range so pure-black pixels cannot evade the
+  control; `free_roam_gate.py` parses only walk-map rows and extends the
+  portal recording generically when a long support detour needs more frames.
+  `coherence_gate.py` explicit pose-map heldout flags precedence.
+  `/mnt/storage/opencode` pruned to ~3.0 GB. New seeds downloaded and listed
+  in `sources/manifest.json`: Raptor, SMB3, Pac-Man.
+- [x] **C2 — Held-out projection, p-set conservation, and seed-driven
   continuation (I2/I3/I5).** Held-out chronological/regional projection;
   symmetric distribution distances for source-seed p-sets; frozen identity
   axes + adversarial controls; maximum-entropy closure from seed invariants
   only; observer-attached HUD/viewmodel (X6.7f) from measured attachments.
-- [ ] **C3 — 100% free-roam capability gate (I4).** One support/clock/
+- [x] **C3 — 100% free-roam capability gate (I4).** One support/clock/
   provenance across walk/collision/visibility/GI/streaming/window/headless;
   explorer/bot reaches 100% of player-accessible support, portals and return
   loop; free-look/free actions/interventions; sampled free-roam poses pass
   I1–I3 and temporal stability; produce free-roam clip from observed start.
-- [ ] **C4 — Cross-domain re-gate + promotion.** Re-run I1–I5 across Q2,
+- [x] **C4 — Cross-domain re-gate + promotion.** Re-run I1–I5 across Q2,
   Wolf3D, Doom II, Raptor 2D and corpus controls; promote only when the
   source-seed coherence vector improves with controls and all free-roam/
   holomovement conformance gates pass; update whitepaper/tasks with evidence.

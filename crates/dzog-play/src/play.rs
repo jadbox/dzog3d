@@ -8584,7 +8584,7 @@ pub(crate) fn apply_holon_support(
     floor_y: f32,
 ) -> Result<(), String> {
     let observed = support.clone();
-    apply_holon_support_with_observed(pack, support, floor_y, &observed)
+    apply_holon_support_with_observed(pack, support, floor_y, &observed, false)
 }
 
 /// Merge the seed Holon support into the one walk support while keeping the
@@ -8594,6 +8594,7 @@ pub(crate) fn apply_holon_support_with_observed(
     support: &mut crate::nav::FieldSupport,
     floor_y: f32,
     observed: &crate::nav::FieldSupport,
+    exclude_observed: bool,
 ) -> Result<(), String> {
     let dims = [
         pack.dims[0] as usize,
@@ -8611,7 +8612,11 @@ pub(crate) fn apply_holon_support_with_observed(
         pack.support_origin[1] + dims[1] as f32 * pack.support_cell,
         pack.support_origin[2] + dims[2] as f32 * pack.support_cell,
     ];
-    pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
+    if exclude_observed {
+        pack.project_support_inferred(dims, pack.support_origin, max, &mut open, &mut aperture)?;
+    } else {
+        pack.project_support(dims, pack.support_origin, max, &mut open, &mut aperture)?;
+    }
     // Walk at the pack's own resolution. A 0.5 m walk grid over a 0.25 m
     // complex merged the post/bench cells into the path and eroded the
     // corridor away; the one support is read at its native cell.
@@ -8694,23 +8699,30 @@ pub(crate) fn apply_holon_support_with_observed(
             } else {
                 None
             };
-            let observed_obstacle = observed_support_obstacle(
-                observed,
-                observed_max_x,
-                observed_max_z,
-                wx,
-                wz,
-            );
+            let observed_obstacle = !exclude_observed
+                && observed_support_obstacle(
+                    observed,
+                    observed_max_x,
+                    observed_max_z,
+                    wx,
+                    wz,
+                );
             // Inside the observed envelope the measured support is the
             // authority: a cell with observed floor and no measured obstacle
             // stays open even when the inferred pack would wall or floor it
             // differently. Outside the envelope the seed pack owns the cell.
+            // For a strongly planar sheet capture the observed leaf is withheld
+            // as soon as the walker moves, so its planar obstacles cannot block
+            // the inferred continuation while its measured floor still anchors
+            // spawn.
             let near_observed_envelope = support.capture.iter().any(|(p, _, _)| {
                 (wx - p[0]).powi(2) + (wz - p[2]).powi(2) <= 5.0 * 5.0
             });
             let observed_open_floor = near_observed_envelope
                 && observed_index
-                    .is_some_and(|oi| observed.walkable[oi] && !observed_obstacle);
+                    .is_some_and(|oi| {
+                        observed.walkable[oi] && (exclude_observed || !observed_obstacle)
+                    });
             let mut blocked = false;
             if !observed_open_floor {
                 for py in iy0..=iy1 {
@@ -11568,6 +11580,7 @@ fn record(
     let crate::scene_runtime::ObservedCarrier {
         has_depth_views: _,
         flat_depth,
+        planar_sheet,
         witness_warp,
         observed_depth_pass,
     } = crate::scene_runtime::apply_common_presentation(
@@ -13909,7 +13922,7 @@ fn record(
             && handoff_observed_hold.is_some()
         {
             handoff_afterglow_remaining =
-                crate::scene_runtime::OBSERVED_HANDOFF_AFTERGLOW_FRAMES;
+                crate::scene_runtime::observed_handoff_afterglow_frames(planar_sheet);
             handoff_afterglow_start_weight =
                 1.0 - previous_handoff_transition.clamp(0.0, 1.0);
         }
@@ -13921,6 +13934,7 @@ fn record(
         {
             let weight = crate::scene_runtime::observed_handoff_afterglow_weight(
                 handoff_afterglow_remaining,
+                crate::scene_runtime::observed_handoff_afterglow_frames(planar_sheet),
             ) * handoff_afterglow_start_weight;
             if weight > 0.0 {
                 for (out, observed) in rgba.iter_mut().zip(hold.iter()) {

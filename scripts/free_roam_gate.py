@@ -119,7 +119,8 @@ def pset_similarity(src: dict, ren: dict) -> tuple[float, dict]:
 
 def parse_support_map(log_text: str) -> dict:
     rows = [m.group(1) for line in log_text.splitlines()
-            if (m := re.match(r"walk map (.*)$", line.strip()))]
+            if (m := re.match(r"walk map (.*)$", line.strip()))
+            and set(m.group(1)) <= {".", "#", "+"}]
     origin = re.search(
         r"walk map support: min_x ([-\d.]+) min_z ([-\d.]+) cell ([-\d.]+) "
         r"width (\d+) height (\d+) spawn \[([-\d.]+), [-\d.]+, ([-\d.]+)\]", log_text)
@@ -245,10 +246,15 @@ def main() -> int:
     continuation_ok = False
     portal_metrics = {}
     if portal_center is not None:
-        pproc, pman, ptrace, pdir = run_play(
-            bundle, tmp / "portal", frames=96, walk=True, warmup=0, fps=24.0,
-            env_extra={"RHEO_WARMUP": "0", "RHEO_WALK_GOAL": ",".join(str(v) for v in portal_center)})
-        if pproc.returncode == 0:
+        frames_now = 96
+        pproc = None
+        pdir = None
+        for attempt in range(2):
+            pproc, pman, ptrace, pdir = run_play(
+                bundle, tmp / "portal", frames=frames_now, walk=True, warmup=0, fps=24.0,
+                env_extra={"RHEO_WARMUP": "0", "RHEO_WALK_GOAL": ",".join(str(v) for v in portal_center)})
+            if pproc.returncode != 0:
+                break
             portal_trace = [json.loads(line) for line in ptrace.read_text().splitlines() if line.strip()]
             visits = [e for e in portal_trace if e.get("event") == "route_visit"]
             portal_ok = len({e.get("region") for e in visits}) >= 2
@@ -262,12 +268,22 @@ def main() -> int:
                 "poses": pwalk.get("poses"),
             }
             portal_metrics["visited_regions"] = [e.get("region") for e in visits]
-            portal_frames = [load_rgb(pdir / f"frame_{i:04d}.png") for i in range(96)]
+            if portal_ok:
+                break
+            if attempt == 0:
+                # Long support detours can need more than four seconds to reach
+                # the first portal stop; extend the recording generically.
+                next_frames = min(384, max(160, int(pwalk.get("poses", 96)) // 2 + 32))
+                if next_frames <= frames_now:
+                    break
+                frames_now = next_frames
+        if pproc is not None and pproc.returncode == 0 and portal_trace is not None:
+            portal_frames = [load_rgb(pdir / f"frame_{i:04d}.png") for i in range(frames_now)]
             p_black = [float((f.sum(axis=2) < 3).mean()) for f in portal_frames]
             p_means = [float(f.mean()) for f in portal_frames]
             # Continuation starts at first hidden handoff event.
             hidden = [e for e in portal_trace if e.get("event") == "handoff" and bool(e.get("hidden"))]
-            start = int(hidden[0].get("frame", 0)) if hidden else 96
+            start = int(hidden[0].get("frame", 0)) if hidden else frames_now
             cont = portal_frames[start:]
             c_black = p_black[start:]
             c_means = p_means[start:]

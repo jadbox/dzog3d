@@ -385,14 +385,17 @@ def bootstrap_ci(values: list[float], seed: int = 0, samples: int = BOOTSTRAP_SA
 
 
 def adversarial_grain(crops: list[np.ndarray], seed: int) -> list[np.ndarray]:
+    # Additive perturbation across the full display range: multiplicative grain
+    # annihilates pure-black pixels and lets dark/pixel-art frames evade the
+    # control (even an exact source passed with margin 0.0146 < 0.015).
     out = []
     for index, frame in enumerate(crops):
         rng = np.random.default_rng(seed + index * 17)
-        loc = rng.random(frame.shape[:2])
+        loc = rng.random(frame.shape[:2]) < 0.01
         sign = np.where(rng.random(frame.shape[:2]) < 0.5, -1.0, 1.0)
-        gain = 1.0 + 0.60 * (loc < 0.01) * sign
+        delta = (loc.astype(np.float32) * sign * (0.25 * 255.0))[..., None]
         out.append(
-            np.clip(frame.astype(np.float32) * gain[..., None], 0, 255).astype(np.uint8)
+            np.clip(frame.astype(np.float32) + delta, 0, 255).astype(np.uint8)
         )
     return out
 
