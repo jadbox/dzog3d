@@ -442,9 +442,11 @@
 
 ## Current status (2026-12-19)
 
-- **Priority reset (2026-12-19):** the governing plan above (`C0`–`C4`)
-  supersedes scalar X6.7e source-fidelity chasing. Old videos/`.lvl` bundles
-  were cleared for a clean seed-driven rebuild; the next action is C0/C1.
+- **Priority reset complete (2026-12-19):** `C0`–`C4` are closed on Q2,
+  Wolf 3D, Doom II and Raptor 2D; all four pass I1–I5 and the nine-check
+  free-roam gate (`sources/raptor_call_of_the_shadows.mp4` supplied, plus
+  SMB3/Pac-Man seeds registered). Scalar X6.7e chasing remains superseded;
+  secondary truth-closure leaves (G3/G5/G6/G8/G9) stay labelled open.
 - **Top priority: source-seed coherence + true free roam** — one holomovement
   seed, observed-projection truth, held-out p-set conservation, 100%
   free-roam playability, and cross-domain generality. Public-use bar is far
