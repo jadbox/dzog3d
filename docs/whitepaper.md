@@ -664,9 +664,20 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `6.9e-8`, zero misses/false hits/overhang hits (E4c had 4)/seam mismatches;
   probe requires overhang zero. Synthetic clip test shows unclipped overhang
   hit removed while interior hit stays; core 112/112, bridge 5/5. Report
-  `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio. Next E4e
-  integrates clipped generated streams into the real player diagnostic/render
-  path with L2/L3 + parity. Visual
+  `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio. **Phase
+  E4e** adds `generated_support_splat_from_window` and wires the active
+  `StreamState` window into the `RHEO_SUPPORT_SPLAT=1` player manifest
+  diagnostic. Generated fields are structured, clipped, mixed provenance and
+  high coverage (Q2 forms 1143, points 25648, coverage `.8628`; Pac-Man forms
+  163, points 7279, coverage `.9107`; seed chart flat-refused on Pac-Man).
+  Deterministic repeat, default-off, still+walk pixel parity and free-roam
+  opt-in 9/9 parity pass. Canonical L2/L3 are recorded honestly: Q2 L2 visual
+  `.6172`, L3 `best_i1 .3005`/SSIM `.3518`/edge `.1614` fail; Pac-Man L2/L3
+  pass (`.9621`; `.8827/.9372/.6833`) but novel continuation fails (`0`
+  inferred frames). Report `a8859e7d3e81`; monitor `d07856afaaa1` fails only
+  Q2 MAE ratio; core 112/112, bridge 6/6, dzog-play lib 194/194. This is player
+  diagnostic integration, not renderer consumption; next E4f consumes clipped
+  fields in rendered geometry and closes L2/L3 visual structure. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
@@ -695,7 +706,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 112/112; bridge 5/5).
+  rejection (core suite 112/112; bridge 6/6).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

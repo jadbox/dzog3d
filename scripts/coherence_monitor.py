@@ -26,6 +26,8 @@ def main() -> int:
     )
     suite = json.loads(suite_proc.stdout) if suite_proc.returncode == 0 else {"pass": False}
     e4 = json.loads(Path("/mnt/storage/opencode/e4_rebuild/e4d_report.json").read_text())
+    player = json.loads(Path("/mnt/storage/opencode/e4e_probe/e4e_player_report.json").read_text())
+    player_worlds = player.get("worlds") or {}
     q2 = e4["worlds"]["q2_clean3"]
     pac = e4["worlds"]["pacman_30"]
     angles = q2["player_support_splat"]["angle_coverage"]
@@ -57,6 +59,46 @@ def main() -> int:
         and biome.get("wrong_theme_control_bad", 0) > 0
         and biome.get("far_observed_hits", 1) == 0
     )
+    def player_world_ok(world: str) -> bool:
+        row = player_worlds.get(world) or {}
+        diag = (row.get("diagnostic") or {}).get("generated_biome") or {}
+        return bool(
+            row.get("pass")
+            and (row.get("diagnostic_checks") or {}).get("pass")
+            and row.get("deterministic_repeat")
+            and row.get("default_off")
+            and row.get("pixel_parity")
+            and row.get("walk_pixel_parity")
+            and (row.get("free_roam_opt_in") or {}).get("pass")
+            and (row.get("levels") or {}).get("measured")
+            and diag.get("forms", 0) > 0
+            and diag.get("observed_forms", 0) > 0
+            and diag.get("inferred_forms", 0) > 0
+            and diag.get("points", 0) > 0
+            and diag.get("clips", -1) == diag.get("points")
+            and diag.get("structured_gate")
+            and diag.get("coverage", 0.0) >= 0.80
+        )
+
+    player_ok = bool(player.get("pass")) and all(
+        player_world_ok(world) for world in ("q2_clean3", "pacman_30")
+    )
+    player_frames_ok = all(
+        bool(
+            (player_worlds.get(world) or {}).get("default_off")
+            and (player_worlds.get(world) or {}).get("pixel_parity")
+            and (player_worlds.get(world) or {}).get("walk_pixel_parity")
+        )
+        for world in ("q2_clean3", "pacman_30")
+    )
+    player_parity_ok = all(
+        bool((player_worlds.get(world) or {}).get("free_roam_opt_in", {}).get("pass"))
+        for world in ("q2_clean3", "pacman_30")
+    )
+    player_levels_ok = all(
+        bool((player_worlds.get(world) or {}).get("levels", {}).get("measured"))
+        for world in ("q2_clean3", "pacman_30")
+    )
     structural_ok = (
         bool(structural.get("pass"))
         and structural.get("coverage", 0.0) >= 0.95
@@ -72,6 +114,10 @@ def main() -> int:
         "splat_infinite_sandbox_pass": structural_ok,
         "splat_biome_sandbox_pass": biome_ok,
         "generated_biome_probe_pass": generated_ok,
+        "e4e_player_integration_pass": player_ok,
+        "e4e_default_off_frame_parity": player_frames_ok,
+        "e4e_free_roam_opt_in_parity": player_parity_ok,
+        "e4e_l2_l3_measured": player_levels_ok,
         "q2_player_center_coverage>=0.60": q2["player_support_splat"]["coverage"] >= 0.60,
         "q2_player_min_angle_coverage>=0.30": min_angle >= 0.30,
         "q2_holdout_coverage>=0.65": hold["coverage"] >= 0.65,
@@ -89,15 +135,16 @@ def main() -> int:
         "video_1411_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1411_support_splat_dedup_probe_4s.mp4").stat().st_size > 1000,
     }
     report = {
-        "schema": "rheo-coherence-monitor/8",
+        "schema": "rheo-coherence-monitor/9",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "suite_digest": suite.get("digest"),
         "e4d_report_digest": e4.get("digest"),
+        "e4e_player_report_digest": player.get("digest"),
         "checks": checks,
         "pass": all(checks.values()),
     }
     report["digest"] = digest(report)
-    out = Path("/mnt/storage/opencode/coherence/levels/e4d_monitor.json")
+    out = Path("/mnt/storage/opencode/coherence/levels/e4e_monitor.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

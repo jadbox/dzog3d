@@ -16106,6 +16106,8 @@ fn record(
         },
     });
     if config.config.carrier.support_splat == Some(true) {
+        const SUPPORT_SPLAT_MIN_SPREAD: f64 = 0.15;
+        const GENERATED_SPLAT_SPACING: f32 = 0.2;
         let diagnostic = std::fs::read(&options.bundle)
             .ok()
             .and_then(|bytes| read_section(&bytes, "holomovement").ok())
@@ -16128,7 +16130,7 @@ fn record(
                 match field {
                     Ok(field) => {
                         let spread = field.normal_spread();
-                        let structured = spread >= 0.15;
+                        let structured = spread >= SUPPORT_SPLAT_MIN_SPREAD;
                         let lattice = field.infer_lattice();
                         let lattice_cell_radius = 2i32;
                         let camera_pose = still_poses.first().cloned().or_else(|| {
@@ -16139,10 +16141,35 @@ fn record(
                                 fov_deg: view.fov_deg,
                             })
                         });
+                        let (generated_window, generated_error) = match stream_state.as_ref() {
+                            Some(state) => match rheo_dzog::holomovement_bridge::generated_support_splat_from_window(
+                                &state.seed,
+                                state.options,
+                                GENERATED_SPLAT_SPACING,
+                            ) {
+                                Ok(Some(window)) => (Some(window), None),
+                                Ok(None) => (None, Some("no_generated_forms".to_string())),
+                                Err(error) => (None, Some(error)),
+                            },
+                            None => (None, Some("no_stream_state".to_string())),
+                        };
+                        let generated_field = generated_window
+                            .as_ref()
+                            .and_then(|window| window.generated.field(0.0).ok().flatten());
+                        let generated_spread = generated_field
+                            .as_ref()
+                            .map(|field| field.normal_spread())
+                            .unwrap_or(0.0);
+                        let generated_structured = generated_spread >= SUPPORT_SPLAT_MIN_SPREAD;
                         let mut angle_coverage = serde_json::Map::new();
                         let mut coverage = 0.0f64;
                         let mut rays = 0usize;
-                        if structured && let Some(camera) = camera_pose.as_ref() {
+                        let mut generated_angle_coverage = serde_json::Map::new();
+                        let mut generated_coverage = 0.0f64;
+                        let mut generated_rays = 0usize;
+                        if (structured || generated_structured)
+                            && let Some(camera) = camera_pose.as_ref()
+                        {
                             let aspect = options.width as f64 / options.height.max(1) as f64;
                             let tan_half = (f64::from(camera.fov_deg).to_radians() * 0.5).tan();
                             for (angle_label, yaw_offset, pitch_offset) in [
@@ -16184,36 +16211,79 @@ fn record(
                                     f64::from(camera.position[1]),
                                     f64::from(camera.position[2]),
                                 ];
-                                let hits = if let Some(lattice) = lattice.as_ref() {
-                                    field
-                                        .project_depth_lattice(
-                                            origin,
-                                            &directions,
-                                            lattice,
-                                            lattice_cell_radius,
-                                        )
-                                        .iter()
-                                        .filter(|hit| hit.is_some())
-                                        .count()
-                                } else {
-                                    field
+                                let angle_rays = directions.len();
+                                if structured {
+                                    let hits = if let Some(lattice) = lattice.as_ref() {
+                                        field
+                                            .project_depth_lattice(
+                                                origin,
+                                                &directions,
+                                                lattice,
+                                                lattice_cell_radius,
+                                            )
+                                            .iter()
+                                            .filter(|hit| hit.is_some())
+                                            .count()
+                                    } else {
+                                        field
+                                            .project_depth(origin, &directions)
+                                            .iter()
+                                            .filter(|hit| hit.is_some())
+                                            .count()
+                                    };
+                                    let angle_cov = hits as f64 / angle_rays.max(1) as f64;
+                                    angle_coverage.insert(
+                                        angle_label.into(),
+                                        serde_json::json!({"hits": hits, "rays": angle_rays, "coverage": angle_cov}),
+                                    );
+                                    if angle_label == "center" {
+                                        rays = angle_rays;
+                                        coverage = angle_cov;
+                                    }
+                                }
+                                if generated_structured && let Some(generated) = generated_field.as_ref() {
+                                    let generated_hits = generated
                                         .project_depth(origin, &directions)
                                         .iter()
                                         .filter(|hit| hit.is_some())
-                                        .count()
-                                };
-                                let angle_rays = directions.len();
-                                let angle_cov = hits as f64 / angle_rays.max(1) as f64;
-                                angle_coverage.insert(
-                                    angle_label.into(),
-                                    serde_json::json!({"hits": hits, "rays": angle_rays, "coverage": angle_cov}),
-                                );
-                                if angle_label == "center" {
-                                    rays = angle_rays;
-                                    coverage = angle_cov;
+                                        .count();
+                                    let generated_cov = generated_hits as f64 / angle_rays.max(1) as f64;
+                                    generated_angle_coverage.insert(
+                                        angle_label.into(),
+                                        serde_json::json!({"hits": generated_hits, "rays": angle_rays, "coverage": generated_cov}),
+                                    );
+                                    if angle_label == "center" {
+                                        generated_rays = angle_rays;
+                                        generated_coverage = generated_cov;
+                                    }
                                 }
                             }
                         }
+                        let generated_diag = match generated_window.as_ref() {
+                            Some(window) => serde_json::json!({
+                                "enabled": true,
+                                "available": true,
+                                "forms": window.forms,
+                                "observed_regions": window.observed_regions,
+                                "inferred_regions": window.inferred_regions,
+                                "sampled_forms": window.generated.sampled_forms,
+                                "observed_forms": window.generated.observed_forms,
+                                "inferred_forms": window.generated.inferred_forms,
+                                "points": window.generated.chart.points.len(),
+                                "clips": window.generated.clips.len(),
+                                "splat_radius": window.generated.chart.splat_radius,
+                                "normal_spread": generated_spread,
+                                "structured_gate": generated_structured,
+                                "rays": generated_rays,
+                                "coverage": generated_coverage,
+                                "angle_coverage": generated_angle_coverage,
+                            }),
+                            None => serde_json::json!({
+                                "enabled": true,
+                                "available": false,
+                                "reason": generated_error,
+                            }),
+                        };
                         serde_json::json!({
                             "enabled": true,
                             "available": true,
@@ -16225,6 +16295,7 @@ fn record(
                             "rays": rays,
                             "coverage": coverage,
                             "angle_coverage": angle_coverage,
+                            "generated_biome": generated_diag,
                         })
                     }
                     Err(error) => serde_json::json!({

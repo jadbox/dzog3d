@@ -567,8 +567,26 @@ not renderer polish, threshold tuning or showreel promotion.
   with overhang required zero. Synthetic clip test proves unclipped overhang
   hit becomes a miss while interior hit remains (core 112/112, bridge 5/5).
   Report `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio.
-  Production default-off; next **E4e** wires generated clipped streams into the
-  real player diagnostic/render path with L2/L3 + parity.
+  Production default-off.
+- **Phase E4e (completed, real player diagnostic integration):** bridge
+  `generated_support_splat_from_window` unfolds the active `StreamState`
+  window and samples its clipped generated support field; synthetic bridge
+  test covers mixed form provenance, clips, structure and field validation.
+  `RHEO_SUPPORT_SPLAT=1` player manifest now reports `generated_biome` from the
+  real bundle seed/options/camera alongside the fit chart. Q2: generated
+  forms 1143 (17 observed/1126 inferred, regions 920/33235), points/clips
+  25648, radius `.1616`, spread `.9928`, coverage `.8628` (min angle `.7464`);
+  Pac-Man: forms 163 (1/162, regions 261/11881), points/clips 7279, radius
+  `.1932`, spread `.9856`, coverage `.9107` (min `.8293`); seed chart still
+  flat-refused on Pac-Man. Deterministic repeat, default-off, still+walk pixel
+  parity and free-roam opt-in 9/9 parity all true. Canonical L2/L3 measured
+  honestly: Q2 L2 visual `.6172` (<.72), L3 `best_i1 .3005`, SSIM `.3518`,
+  edge `.1614` fail; Pac-Man L2/L3 pass (`.9621`; `.8827/.9372/.6833`) but
+  novel continuation 0 inferred frames fails. Report `a8859e7d3e81`; monitor
+  `d07856afaaa1` fails only Q2 MAE ratio; core 112/112, bridge 6/6, dzog-play
+  lib 194/194. This is real player diagnostic integration, not renderer
+  consumption; next **E4f** feeds clipped fields into rendered geometry and
+  closes L2/L3 visual structure while keeping production off.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   eight synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
@@ -639,14 +657,15 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E4d — clipped generated biome support stream probe (completed).**
-   `SupportSplatClip` clips generated splats to source form tangent patches;
-   source-owned samples preserve adjacent-patch support. Q2 periodic stream
-   matches generating forms on all truth hits (RMSE ≤ `2.5e-8`), zero
-   misses/false hits/overhang/seam mismatches; biome contact breaks 0. Report
-   `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio; core
-   112/112, bridge 5/5. Next **E4e**: integrate clipped generated stream into
-   real player diagnostic/render path with L2/L3 + parity; keep production off.
+1. **E4e — real player diagnostic integration (completed).**
+   `generated_support_splat_from_window` + opt-in player manifest diagnostic
+   consume the active stream window; Q2/Pac-Man generated fields structured,
+   clipped, mixed provenance, coverage `.8628`/`.9107`, deterministic,
+   default-off and pixel/free-roam 9/9 parity. Canonical L2/L3 recorded (Q2
+   L2/L3 fail; Pac-Man L2/L3 pass but novel continuation fails). Report
+   `a8859e7d3e81`; monitor `d07856afaaa1` fails only Q2 MAE ratio; core
+   112/112, bridge 6/6, dzog-play lib 194/194. Next **E4f**: renderer carrier
+   consumption of clipped support fields + visual L2/L3 closure; keep off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

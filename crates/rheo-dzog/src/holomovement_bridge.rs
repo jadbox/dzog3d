@@ -904,6 +904,39 @@ impl GeneratedSupportSplat {
     }
 }
 
+/// Generated clipped support field for one active stream window, carrying the
+/// unfolded form and provenance counts needed by player diagnostics.
+#[derive(Clone, Debug)]
+pub struct GeneratedWindowSupportSplat {
+    pub generated: GeneratedSupportSplat,
+    pub forms: usize,
+    pub observed_regions: u32,
+    pub inferred_regions: u32,
+}
+
+/// Unfold the active window with the same law the player uses and sample its
+/// source-owned clipped support splats.
+pub fn generated_support_splat_from_window(
+    seed: &ImplicateSeed,
+    options: crate::unfoldment::UnfoldOptions,
+    spacing: f32,
+) -> Result<Option<GeneratedWindowSupportSplat>, String> {
+    let brick = crate::unfoldment::unfold_brick(
+        seed,
+        crate::unfoldment::BrickKey::new(0, 0, 0),
+        options,
+    )?;
+    let Some(generated) = support_splat_chart_from_forms(&brick.forms, spacing)? else {
+        return Ok(None);
+    };
+    Ok(Some(GeneratedWindowSupportSplat {
+        generated,
+        forms: brick.forms.len(),
+        observed_regions: brick.stats.observed_regions,
+        inferred_regions: brick.stats.inferred_regions,
+    }))
+}
+
 pub fn support_splat_chart_from_forms(
     forms: &[crate::unfoldment::FormSpec],
     spacing: f32,
@@ -1620,6 +1653,72 @@ mod tests {
             .expect("front plane");
         assert!((depth - 2.0).abs() < 1.0e-9);
         assert!(support_splat_chart_from_forms(&forms, 0.0).is_err());
+    }
+
+    #[test]
+    fn generated_support_splat_window_samples_unfolded_forms() {
+        use crate::implicate::{
+            ImplicateSeed, SeedAtom, SeedBounds, SeedHeat, SeedMaterial, SeedMotor, SeedPlane,
+        };
+        use crate::unfoldment::UnfoldOptions;
+
+        let bounds = SeedBounds::new([-1.0, -1.0, -1.0], [8.0, 4.0, 8.0]).unwrap();
+        let mut seed = ImplicateSeed::new(0.25, bounds, 4, [3u8; 32]).unwrap();
+        let wood = seed
+            .push_material(SeedMaterial {
+                albedo: [0.3, 0.2, 0.1],
+                roughness: 0.7,
+                form: 1,
+                weight: 1.0,
+            })
+            .unwrap();
+        for z in 0..8 {
+            for y in 0..2 {
+                seed.push_atom(SeedAtom {
+                    position: [0.5, 0.5 + y as f32 * 0.25, z as f32 * 0.25],
+                    plane: SeedPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 1.0).unwrap(),
+                    distinction: [1.0, 1.0, 0.0, 1.0],
+                    heat: SeedHeat::new(0.1, 0.2, 0.5, 0.1).unwrap(),
+                    scale: 0,
+                    material: wood,
+                    provenance: Origin::Observed,
+                    observations: 4,
+                    residual: 0.01,
+                })
+                .unwrap();
+            }
+        }
+        seed.push_atom(SeedAtom {
+            position: [0.5, 0.75, 1.0],
+            plane: SeedPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 1.0).unwrap(),
+            distinction: [1.0, 1.0, 0.0, 1.0],
+            heat: SeedHeat::new(0.5, 0.3, 0.0, 0.5).unwrap(),
+            scale: 2,
+            material: wood,
+            provenance: Origin::Observed,
+            observations: 8,
+            residual: 0.01,
+        })
+        .unwrap();
+        seed.push_motor(SeedMotor::new([0.0, 0.0, 2.0], [0.0, 0.0, 0.0, 1.0], 8.0, 2).unwrap())
+            .unwrap();
+        let mut options = UnfoldOptions::default();
+        options.observed_projection = false;
+        options.dims = [32, 24, 32];
+        options.cell = 0.25;
+        options.max_regions = 4096;
+        options.max_breadth = 3;
+        options.origin = Some([-1.0, -1.0, -1.0]);
+        let window = generated_support_splat_from_window(&seed, options, 0.25)
+            .unwrap()
+            .expect("generated window support");
+        assert!(window.forms > 0);
+        assert_eq!(window.generated.sampled_forms, window.forms);
+        assert!(window.generated.observed_forms > 0);
+        assert!(window.generated.inferred_forms > 0);
+        assert_eq!(window.generated.clips.len(), window.generated.chart.points.len());
+        assert!(window.generated.field(0.15).unwrap().is_some());
+        assert!(generated_support_splat_from_window(&seed, options, 0.0).is_err());
     }
 
     #[test]
