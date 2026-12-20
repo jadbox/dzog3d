@@ -2383,7 +2383,7 @@
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "9765ca2bd4524a5af5b7c72ce8b9161fba9f3fb451ac0aec61657dfb1256b0b7"
+        "sha256": "65e0b6e6e1b2f1898950ad651885fb52164c9f05be9d8bef45c554748d96131e"
       }
     },
     "checks": [
