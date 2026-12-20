@@ -582,7 +582,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   observed frame similarity to packed support charts
   (`SupportSplatChart::transformed`): Q2 observed-start player coverage rises
   `.064 -> .486`, flat Pac-Man stays refused, opt-in free-roam remains 9/9
-  (report digest `cdf50fee0fe7`). Visual milestones for review:
+  (report digest `cdf50fee0fe7`). **Phase E3p** switches support radius to
+  local 4th-nearest-neighbor spacing: Q2 observed-start coverage `.766` (was
+  `.486`), multi-angle yaw `±.5` coverage `.349/.392`, pitch `±.25`
+  `.339/.627`; scene-gauge holdout coverage `.714`, MAE `1.01` vs persistence
+  `3.842`, normal `.906`, edge `.675`; flat Pac-Man refused; opt-in free-roam
+  parity 9/9 (report digest `9d93050c7436`). Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`, and
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention

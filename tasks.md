@@ -432,6 +432,16 @@ not renderer polish, threshold tuning or showreel promotion.
   Report `/mnt/storage/opencode/e3o_rebuild/e3o_report.json` digest
   `cdf50fee0fe7`. Coverage is now meaningful but partial; next visual
   projection/coverage density work.
+- **Phase E3p (completed, density/multi-angle coverage):** support radius now
+  derives from the 4th-nearest local neighbor (closing single-view sampling
+  gaps instead of duplicate-inflated nearest distance); player diagnostic
+  reports multi-angle coverage. Rebuilt Q2/Pac-Man sandbox bundles: Q2 radius
+  `.04495`, observed-start coverage **`.766`** (was `.486`), yaw ±.5 coverage
+  `.349/.392`, pitch ±.25 `.339/.627`; scene-gauge holdout coverage `.714`,
+  MAE `1.01` vs persistence `3.842`, normal `.906`, edge `.675`. Flat Pac-Man
+  gate refused; both opt-in free-roam **9/9** canonical temporal. Report digest
+  `9d93050c7436`. Next **E3q**: consume gated field in a sandbox visual
+  geometry/support projection path with canonical parity + L2/L3 controls.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `6c53b263d935`. Use this as the quick coherence check
@@ -502,11 +512,11 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3o — scene-gauge alignment (completed).** Aligned packed charts raise Q2
-   observed-start coverage `.064 -> .486`; flat Pac-Man refused; opt-in parity
-   9/9; report `cdf50fee0fe7`. Next **E3p**: improve multi-angle support
-   coverage/density and consume gated field in a sandbox visual geometry
-   projection path, gating against canonical parity/L2/L3.
+1. **E3p — density/multi-angle coverage (completed).** 4th-neighbor radius
+   raises Q2 observed-start coverage `.486 -> .766` and multi-angle coverage;
+   holdout coverage `.714`, depth `1.01` vs persistence `3.842`; opt-in parity
+   9/9. Next **E3q**: consume gated field in a sandbox visual geometry/support
+   projection path, gating canonical parity and L2/L3 before any promotion.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

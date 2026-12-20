@@ -796,9 +796,11 @@ pub fn extract_fit_support_splat_chart(
         return Ok(None);
     }
     let stride = (points.len() / 256).max(1);
-    let mut nearest = Vec::new();
+    let mut local_radius = Vec::new();
     for sample in points.iter().step_by(stride).take(256) {
-        let mut best = f64::INFINITY;
+        // Local support density: 4th nearest neighbour closes single-view
+        // sampling gaps instead of the duplicate-inflated 1st neighbour.
+        let mut nearest = [f64::INFINITY; 4];
         for candidate in &points {
             let d = [
                 sample[0] - candidate[0],
@@ -806,22 +808,27 @@ pub fn extract_fit_support_splat_chart(
                 sample[2] - candidate[2],
             ];
             let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-            if d2 > 1.0e-18 && d2 < best {
-                best = d2;
+            if d2 <= 1.0e-18 {
+                continue;
+            }
+            let distance = d2.sqrt();
+            if distance < nearest[3] {
+                nearest[3] = distance;
+                nearest.sort_by(f64::total_cmp);
             }
         }
-        if best.is_finite() {
-            nearest.push(best.sqrt());
+        if nearest[3].is_finite() {
+            local_radius.push(nearest[3]);
         }
     }
-    if nearest.is_empty() {
+    if local_radius.is_empty() {
         return Ok(None);
     }
-    nearest.sort_by(f64::total_cmp);
+    local_radius.sort_by(f64::total_cmp);
     let chart = SupportSplatChart {
         rank: 3,
         fit_views,
-        splat_radius: nearest[nearest.len() / 2],
+        splat_radius: local_radius[local_radius.len() / 2],
         points,
         normals,
     };

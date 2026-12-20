@@ -16129,8 +16129,6 @@ fn record(
                     Ok(field) => {
                         let spread = field.normal_spread();
                         let structured = spread >= 0.15;
-                        let mut coverage = 0.0f64;
-                        let mut rays = 0usize;
                         let camera_pose = still_poses.first().cloned().or_else(|| {
                             observed_views.first().map(|view| rheo_dzog_render::room::RoomCamera {
                                 position: view.position,
@@ -16139,44 +16137,67 @@ fn record(
                                 fov_deg: view.fov_deg,
                             })
                         });
+                        let mut angle_coverage = serde_json::Map::new();
+                        let mut coverage = 0.0f64;
+                        let mut rays = 0usize;
                         if structured && let Some(camera) = camera_pose.as_ref() {
-                            let forward = camera.forward();
-                            let right = [
-                                forward[2],
-                                0.0,
-                                -forward[0],
-                            ];
-                            let right_len = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1.0e-6);
-                            let right = [right[0] / right_len, 0.0, right[2] / right_len];
-                            let up = [
-                                forward[1] * right[2] - forward[2] * right[1],
-                                forward[2] * right[0] - forward[0] * right[2],
-                                forward[0] * right[1] - forward[1] * right[0],
-                            ];
-                            let tan_half = (f64::from(camera.fov_deg).to_radians() * 0.5).tan();
                             let aspect = options.width as f64 / options.height.max(1) as f64;
-                            let mut directions = Vec::with_capacity(32 * 18);
-                            for gy in 0..18usize {
-                                let ny = 1.0 - 2.0 * (gy as f64 + 0.5) / 18.0;
-                                for gx in 0..32usize {
-                                    let nx = 2.0 * (gx as f64 + 0.5) / 32.0 - 1.0;
-                                    let sx = nx * tan_half * aspect;
-                                    let sy = ny * tan_half;
-                                    directions.push([
-                                        f64::from(forward[0]) + sx * f64::from(right[0]) + sy * f64::from(up[0]),
-                                        f64::from(forward[1]) + sx * f64::from(right[1]) + sy * f64::from(up[1]),
-                                        f64::from(forward[2]) + sx * f64::from(right[2]) + sy * f64::from(up[2]),
-                                    ]);
+                            let tan_half = (f64::from(camera.fov_deg).to_radians() * 0.5).tan();
+                            for (angle_label, yaw_offset, pitch_offset) in [
+                                ("center", 0.0f32, 0.0f32),
+                                ("yaw_left", -0.5, 0.0),
+                                ("yaw_right", 0.5, 0.0),
+                                ("pitch_up", 0.0, 0.25),
+                                ("pitch_down", 0.0, -0.25),
+                            ] {
+                                let yaw = camera.yaw + yaw_offset;
+                                let pitch = (camera.pitch + pitch_offset).clamp(-1.4, 1.4);
+                                let (sy, cy) = yaw.sin_cos();
+                                let (sp, cp) = pitch.sin_cos();
+                                let forward = [sy * cp, sp, cy * cp];
+                                let mut right = [forward[2], 0.0, -forward[0]];
+                                let right_len = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1.0e-6);
+                                right = [right[0] / right_len, 0.0, right[2] / right_len];
+                                let up = [
+                                    forward[1] * right[2] - forward[2] * right[1],
+                                    forward[2] * right[0] - forward[0] * right[2],
+                                    forward[0] * right[1] - forward[1] * right[0],
+                                ];
+                                let mut directions = Vec::with_capacity(32 * 18);
+                                for gy in 0..18usize {
+                                    let ny = 1.0 - 2.0 * (gy as f64 + 0.5) / 18.0;
+                                    for gx in 0..32usize {
+                                        let nx = 2.0 * (gx as f64 + 0.5) / 32.0 - 1.0;
+                                        let sx = nx * tan_half * aspect;
+                                        let sy = ny * tan_half;
+                                        directions.push([
+                                            f64::from(forward[0]) + sx * f64::from(right[0]) + sy * f64::from(up[0]),
+                                            f64::from(forward[1]) + sx * f64::from(right[1]) + sy * f64::from(up[1]),
+                                            f64::from(forward[2]) + sx * f64::from(right[2]) + sy * f64::from(up[2]),
+                                        ]);
+                                    }
+                                }
+                                let origin = [
+                                    f64::from(camera.position[0]),
+                                    f64::from(camera.position[1]),
+                                    f64::from(camera.position[2]),
+                                ];
+                                let hits = field
+                                    .project_depth(origin, &directions)
+                                    .iter()
+                                    .filter(|hit| hit.is_some())
+                                    .count();
+                                let angle_rays = directions.len();
+                                let angle_cov = hits as f64 / angle_rays.max(1) as f64;
+                                angle_coverage.insert(
+                                    angle_label.into(),
+                                    serde_json::json!({"hits": hits, "rays": angle_rays, "coverage": angle_cov}),
+                                );
+                                if angle_label == "center" {
+                                    rays = angle_rays;
+                                    coverage = angle_cov;
                                 }
                             }
-                            let origin = [
-                                f64::from(camera.position[0]),
-                                f64::from(camera.position[1]),
-                                f64::from(camera.position[2]),
-                            ];
-                            let hits = field.project_depth(origin, &directions).iter().filter(|hit| hit.is_some()).count();
-                            rays = directions.len();
-                            coverage = hits as f64 / rays.max(1) as f64;
                         }
                         serde_json::json!({
                             "enabled": true,
@@ -16186,6 +16207,7 @@ fn record(
                             "structured_gate": structured,
                             "rays": rays,
                             "coverage": coverage,
+                            "angle_coverage": angle_coverage,
                         })
                     }
                     Err(error) => serde_json::json!({
