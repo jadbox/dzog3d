@@ -215,7 +215,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   and `LightingClosure::from_core_projection` replace the seed-lighting closure
   entirely on core-seed bundles; the core GPU surface-transport pass now
   computes visibility/radiance/material diffusion on the atlas and supplies the
-  core-seed display target (packed Q2 p-set `.7850`).
+  core-seed display target (packed Q2 p-set `.7850`). Core lighting closure
+  and renderer calibration now apply to all canonical play bundles: fresh
+  free-roam gates pass 9/9 with continuation p-set Q2 `.7849`, Wolf `.8981`,
+  Doom II `.9246`, Raptor `.8076` (truth movement `8b7e249c21f4`).
   Full deletion of the classical-limit oracle, full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target

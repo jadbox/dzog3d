@@ -322,7 +322,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   renderer's architecture fit and `RenderCalibration` for core-seed bundles.
   Packed-seed Q2 passes 9/9 free-roam checks and improves continuation p-set
   `.7843 -> .7855` (actions `16.2621`); legacy canonical Q2 report remains
-  byte-identical (`b9d9eb2033e7`). *Core RenderCalibration path (2026-12-20):*
+  byte-identical (`b9d9eb2033e7`). *All-bundle core closure (2026-12-20):*
+  the core projection lighting closure now applies to **all** play bundles,
+  not only bundles with a `holomovement` section. Fresh canonical free-roam
+  gates pass 9/9 with all-domain continuation p-set improvements:
+  Q2 `.7843 -> .7849`, Wolf `.8976 -> .8981`, Doom II `.9233 -> .9246`,
+  Raptor `.7954 -> .8076` (backup
+  `/tmp/opencode/canonical_free_roam_pre_allbundles/`; truth movement
+  `8b7e249c21f4`, 14 checks). *Core RenderCalibration path (2026-12-20):*
   *Core GPU transport pass (2026-12-20):* `transport.rs` adds
   `CoreSurfaceTransport` direct-vs-contact-diffusion visibility/radiance/
   material projection; `rheo-dzog-render/src/core_transport.{rs,wgsl}` mirrors
