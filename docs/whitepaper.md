@@ -212,8 +212,8 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   aggregate residual `0.000001`, digest `b3058c2601b4`); core-seed bundles
   derive their renderer lighting calibration from that projection, improving
   packed-seed Q2 continuation p-set `.7843 -> .7855`; `RenderCalibration::from_core_projection`
-  now replaces the seed-lighting closure entirely on core-seed bundles
-  (packed Q2 p-set `.7858`).
+  and `LightingClosure::from_core_projection` replace the seed-lighting closure
+  entirely on core-seed bundles (packed Q2 p-set `.7858`).
   Full deletion of the classical-limit oracle, full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target

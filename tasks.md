@@ -320,10 +320,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   byte-identical (`b9d9eb2033e7`). *Core RenderCalibration path (2026-12-20):*
   `RenderCalibration::from_core_projection` derives every renderer calibration
   gain directly from `CoreRenderProjection`; core-seed bundles use it instead
-  of `LightingClosure::from_seed` (packed Q2 continuation p-set `.7858`,
-  actions `16.2179`, all 9/9 checks pass); canonical reports remain
-  byte-identical. Full deletion of the classical-limit oracle
-  and full GPU visibility/radiance/material replacement remain open for HM8.
+  of `LightingClosure::from_seed`; second, `LightingClosure::from_core_projection`
+  derives the complete renderer lighting closure (ambient, direct, bounce, sky,
+  emissive, panel, wall, detail, GI/dust/relief/AO gains) from core material
+  luma/saturation/contrast, replacing seed-material lighting everywhere
+  downstream on core-seed bundles. Packed Q2 passes 9/9 (continuation p-set
+  `.7858`, actions `16.2172`); canonical reports remain byte-identical
+  (`b9d9eb2033e7`). Full deletion of the classical-limit oracle and full GPU
+  visibility/radiance/material replacement remain open for HM8.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
