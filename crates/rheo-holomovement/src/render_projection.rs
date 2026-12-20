@@ -24,6 +24,16 @@ pub struct ProjectedRegionSample {
     pub observed: bool,
 }
 
+/// Bounded renderer calibration derived from the core observer projection:
+/// ambient/sky scale from core luma, direct scale from core contrast, and
+/// material/bounce scale from core material luma.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoreLightingCalibration {
+    pub ambient_scale: f64,
+    pub direct_scale: f64,
+    pub material_scale: f64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CoreRenderProjection {
     pub schema: String,
@@ -112,6 +122,14 @@ impl CoreRenderProjection {
             classical_limit_saturation: classical.saturation,
             classical_limit_material_luma: classical.material_luma,
         })
+    }
+
+    pub fn lighting_calibration(&self) -> CoreLightingCalibration {
+        CoreLightingCalibration {
+            ambient_scale: (0.85 + 0.30 * self.luma_mean).clamp(0.85, 1.25),
+            direct_scale: (0.70 + 1.20 * self.luma_contrast).clamp(0.70, 1.30),
+            material_scale: (0.5 + self.material_luma).clamp(0.5, 1.5),
+        }
     }
 
     pub fn all_finite(&self) -> bool {
@@ -208,5 +226,9 @@ mod tests {
         assert_eq!(zero.classical_limit_residual, 0.0);
         assert!(zero.regions[0].observed);
         assert!(!zero.regions[1].observed);
+        let calibration = step.lighting_calibration();
+        assert!(calibration.ambient_scale.is_finite() && calibration.ambient_scale > 0.0);
+        assert!(calibration.direct_scale.is_finite() && calibration.direct_scale > 0.0);
+        assert!(calibration.material_scale.is_finite() && calibration.material_scale > 0.0);
     }
 }

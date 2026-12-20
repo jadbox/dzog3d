@@ -311,8 +311,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   (**pass**, residual `0.000001`, digest `b3058c2601b4`; all four worlds retain
   observed region provenance). Core suite **82/82 tests pass**; truth ledger
   adds the artifact check (movement `e426c09baa43`, 13 checks; only G3 false).
-  Full deletion of the classical-limit oracle and full GPU
-  visibility/radiance/material replacement remain open for HM8.
+  *Core lighting calibration (2026-12-20):* `CoreRenderProjection::
+  lighting_calibration` derives bounded ambient/direct/material scales from
+  core luma/contrast/material; `dzog-play` applies them to the classical-limit
+  renderer's architecture fit and `RenderCalibration` for core-seed bundles.
+  Packed-seed Q2 passes 9/9 free-roam checks and improves continuation p-set
+  `.7843 -> .7855` (actions `16.2621`); legacy canonical Q2 report remains
+  byte-identical (`b9d9eb2033e7`). Full deletion of the classical-limit oracle
+  and full GPU visibility/radiance/material replacement remain open for HM8.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

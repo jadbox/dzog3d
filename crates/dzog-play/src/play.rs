@@ -10369,6 +10369,18 @@ fn record(
             rheo_dzog::holomovement_bridge::core_display_target_from_observed_world(world).ok()
         }
     });
+    let core_lighting_calibration = if has_core_holomovement {
+        observed_world_for_core.as_ref().and_then(|world| {
+            rheo_dzog::holomovement_bridge::core_lighting_calibration_from_observed_world(
+                world,
+                1.0 / options.fps.max(1.0) as f64,
+                1,
+            )
+            .ok()
+        })
+    } else {
+        None
+    };
     let mut core_intervention_beable = if has_core_holomovement {
         observed_world_for_core.as_ref().and_then(|world| {
             rheo_dzog::holomovement_bridge::intervention_beable_from_observed_world(
@@ -10583,6 +10595,17 @@ fn record(
             if let Some(v) = fit_light_gain { bundle_arch_fit.light_gain = v; }
             if let Some(v) = fit_bounce_gain { bundle_arch_fit.bounce_gain = v; }
             if let Some(v) = fit_sky_gain { bundle_arch_fit.sky_gain = v; }
+        }
+        if let Some(core) = core_lighting_calibration.as_ref() {
+            let ambient = core.ambient_scale as f32;
+            let direct = core.direct_scale as f32;
+            let material = core.material_scale as f32;
+            for channel in &mut bundle_arch_fit.ambient {
+                *channel *= ambient;
+            }
+            bundle_arch_fit.light_gain *= direct;
+            bundle_arch_fit.bounce_gain *= 0.5 + 0.5 * material;
+            bundle_arch_fit.sky_gain *= 0.5 + 0.5 * ambient;
         }
         // Configured fit overrides still win for solver trials.
         fit_cfg.apply_to_arch_fit(&mut bundle_arch_fit);
@@ -11731,10 +11754,13 @@ fn record(
     )?;
     renderer.set_gi_period(gi_period);
     if let Some(lighting) = seed_lighting.as_ref() {
-        renderer.set_render_calibration(
-            &queue,
-            rheo_dzog_render::room::RenderCalibration::from_lighting(lighting),
-        );
+        let mut calibration = rheo_dzog_render::room::RenderCalibration::from_lighting(lighting);
+        if let Some(core) = core_lighting_calibration.as_ref() {
+            calibration.direct_gain *= core.direct_scale as f32;
+            calibration.gi_display_gain *= core.material_scale as f32;
+            calibration.emissive_gain *= core.ambient_scale as f32;
+        }
+        renderer.set_render_calibration(&queue, calibration);
     }
     // Witness-warp appearance and observed-depth flags are one runtime
     // decision shared with the window adapter.

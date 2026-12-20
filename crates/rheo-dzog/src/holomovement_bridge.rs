@@ -549,6 +549,17 @@ pub fn core_render_projection_from_observed_world(
     CoreRenderProjection::project(&pre_space, &observer, dt, steps)
 }
 
+/// Core-derived lighting calibration from the observed world's pre-space
+/// visibility/radiance/material projection.
+pub fn core_lighting_calibration_from_observed_world(
+    world: &ObservedWorld,
+    dt: f64,
+    steps: u32,
+) -> Result<rheo_holomovement::CoreLightingCalibration, String> {
+    let projection = core_render_projection_from_observed_world(world, dt, steps)?;
+    Ok(projection.lighting_calibration())
+}
+
 /// Fit the HM6 temporal inverse enfolder on the observed seed's fit split and
 /// project its future region p-set distributions into display targets. These
 /// targets let inferred continuation frames consume the inverse-enfolded
