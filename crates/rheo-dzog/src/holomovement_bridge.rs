@@ -19,9 +19,10 @@ pub use rheo_holomovement::{
     CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure, CoreRenderProjection,
     CoreSurfaceTransport, HolomovementSeed as CoreSeed, InverseEvaluation, MotifChartBand,
     MotifChartExtraction, MotifHoldoutEvaluation, ObservationOperator, OrderHierarchy,
-    ObservedSpanChart as CoreObservedSpanChart, OverlapMotifHoldoutEvaluation, OverlapStencil,
-    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
-    attach_motif_appearance_order, deterministic_kmeans, evaluate_motif_chart_holdout,
+    HierarchicalOverlapHoldoutEvaluation, ObservedSpanChart as CoreObservedSpanChart,
+    OverlapMotifHoldoutEvaluation, OverlapStencil, PSet, PreSpaceComplex, Provenance,
+    RegionChart, RegionId, TemporalEnfolder, attach_motif_appearance_order,
+    deterministic_kmeans, evaluate_hierarchical_overlap_holdout, evaluate_motif_chart_holdout,
     evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout, extend_observed_chart,
     extract_motif_charts, extract_observed_chart_fit, pre_space_display_observer,
 };

@@ -464,9 +464,14 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   context continuation prototype (`overlap.rs`, inner-fit stencil selection +
   backoff) improves persistence on 8/12 aggregates (up to 16/16 Pac-Man
   tile8/k8 grids; artifact digest `21caa43b0be0`) but remains far below L3
-  structure; research-guided next candidates are overlapping WFC/model
-  synthesis, hierarchical coarse→fine coupling, graph trend/bandlimited/Prony
-  modes and depth-aware PCA tangent charts for 3D.
+  structure. A hierarchy-coupled E2b prototype (coarse overlap continuation +
+  fine `(coarse target, fine left)` transitions; artifact digest
+  `23ee4a49b2b9`) improves persistence on Pac-Man tile16/c4 (`16/16`) and
+  Raptor tile16/c4 (`15/16`) but loses to the reversed-fine-row control on
+  Raptor/Pac-Man tile8 and remains mixed, so it is not promoted. Research-
+  guided next candidates are overlapping WFC/model synthesis with a causal
+  shuffled fine-association control, graph trend/bandlimited/Prony modes and
+  depth-aware PCA tangent charts for 3D.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,

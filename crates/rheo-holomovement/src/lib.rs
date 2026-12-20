@@ -64,7 +64,8 @@ pub use motif::{
 };
 pub use observe::deterministic_kmeans;
 pub use overlap::{
-    OverlapMotifHoldoutEvaluation, OverlapStencil, evaluate_overlap_motif_holdout,
+    HierarchicalOverlapHoldoutEvaluation, OverlapMotifHoldoutEvaluation, OverlapStencil,
+    evaluate_hierarchical_overlap_holdout, evaluate_overlap_motif_holdout,
 };
 pub use field_functional::{
     FieldMode, FieldTruncationBound, FockModeState, GaussianFieldFunctional, ModeFieldFunctional,

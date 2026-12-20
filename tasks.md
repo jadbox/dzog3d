@@ -94,6 +94,22 @@ not renderer polish, threshold tuning or showreel promotion.
   still far below the structural L3 requirement. Artifact
   `/mnt/storage/opencode/chart_closure_probe/motif_overlap_holdout_probe.json`
   digest `21caa43b0be0`.
+- **Phase E2b (prototype, mixed):** core
+  `evaluate_hierarchical_overlap_holdout` couples coarse overlap continuation
+  to fine appearance modes via observed `(coarse target, fine left) -> fine`
+  transitions with coarse-target row-prior backoff. Probe
+  `hierarchical_overlap_holdout_probe.py` + example controls pass (synthetic
+  hierarchical periodic exact). Real fit-view holdout (tile 8/16, coarse k4/8,
+  fine k32): Pac-Man tile16/c4 improves persistence on `16/16` grids
+  (`.05052` vs `.06104`, 17.2%) and control on `11/16`; Raptor tile16/c4
+  improves persistence `15/16` (`.04748` vs `.06410`, 25.9%) but loses to
+  reversed-fine-row control (`.04002`, only `1/16` control wins); SMB3
+  tile8/c4 improves persistence `9/17` (`.07954` vs `.08095`) and control
+  `17/17` (control `.36376`); other configs are mixed/degrade. Not promoted;
+  row-reversal control is asymmetric across worlds and fine context needs
+  stronger causal/contact conditioning. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/hierarchical_overlap_holdout_probe.json`
+  digest `23ee4a49b2b9`.
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -116,14 +132,14 @@ observed fit cells as generative success. Each experiment records artifact,
 digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Next controlled experiments (in order).**
-1. **E2b — hierarchical/contact-constrained structure (researched direction).**
-   Prototype deterministic overlapping-pattern/model-synthesis and
-   hierarchical coarse→fine coupling on the same E1/E2 holdout grids, with
-   inner-fit stencil/order selection and reversed-transverse/shuffled-context
-   controls. Require a clear held-out structural gain over E2 and current L3
-   (`.2055` SSIM / `.1696` edge) before wiring renderer again. Compare graph
-   trend filtering / bandlimited graph modes / Prony recurrence on the same
-   splits; reject methods that do not beat persistence/control.
+1. **E2c — robust hierarchical/contact structure.** E2b is mixed; next run
+   narrower controlled experiments with a causal/shuffled fine-association
+   control (permute fine-mode association per row/contact while preserving
+   marginals) and inner-fit selection of fine context (not only coarse
+   stencil), plus graph trend filtering / bandlimited graph modes / Prony
+   recurrence on the same splits. Require a clear held-out structural gain over
+   E2/E2b and current L3 (`.2055` SSIM / `.1696` edge) before wiring renderer
+   again.
 2. **E3 — 3D/depth observed local chart.** Extract local surface charts from
    fit views using pose/depth/surface support (PCA tangent charts over
    depth-discontinuity-segmented neighborhoods; TSDF optional) for
