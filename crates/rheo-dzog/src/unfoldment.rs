@@ -20,6 +20,7 @@ use crate::holon::{MAX_HOLON_PLANES, HolonComplex, HolonPlane, HolonRegion, Holo
 use crate::implicate::{ImplicateSeed, SeedAtom, SeedBounds, SeedFeature, SeedMaterial, SeedMotor, SeedPlane, SeedRoom};
 use crate::observed_world::{MeasuredRadiance, SpatialFormStats};
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
+use crate::implicate::SeedBiomeMethods as _;
 
 /// One macro brick in world space.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]

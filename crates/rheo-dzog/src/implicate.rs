@@ -806,27 +806,29 @@ pub struct BiomeMergePolicy {
     pub process_tracks: Vec<BiomeProcessTrack>,
 }
 
-/// Ordered whole-video biome invariants with source and observer digests.
-/// One undivided record: regions (material/aperture/plane-family p-sets),
-/// contact matrix edges, recurrent motors, and the two provenance digests.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SeedBiome {
-    pub source_digest: [u8; 32],
-    pub observer_digest: [u8; 32],
-    pub regions: Vec<BiomeRegion>,
-    pub contacts: Vec<BiomeContact>,
-    pub motors: Vec<BiomeMotor>,
-    /// World object p-sets preserved from the v2 observed record.
-    /// (Serde default keeps legacy biome JSON compact and byte-stable.)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub objects: Vec<BiomeObject>,
-    /// World-record material merge policy (v2).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub world_merge: Option<BiomeMergePolicy>,
+/// Engine biome record specialization over the core generic biome container.
+pub type SeedBiome = rheo_holomovement::biome::SeedBiome<
+    BiomeRegion,
+    BiomeContact,
+    BiomeMotor,
+    BiomeObject,
+    BiomeMergePolicy,
+>;
+
+/// Engine conversion/validation methods on the core biome container.
+pub trait SeedBiomeMethods {
+    fn validate(&self, materials: usize, levels: u8) -> Result<(), String>;
+    fn from_observed_world(
+        seed: &ImplicateSeed,
+        world: &crate::observed_world::ObservedWorld,
+        material_map: &[u16],
+        observer_digest: [u8; 32],
+    ) -> Result<SeedBiome, String>;
+    fn from_implicate(seed: &ImplicateSeed, observer_digest: [u8; 32]) -> Result<SeedBiome, String>;
 }
 
-impl SeedBiome {
-    pub fn validate(&self, materials: usize, levels: u8) -> Result<(), String> {
+impl SeedBiomeMethods for SeedBiome {
+    fn validate(&self, materials: usize, levels: u8) -> Result<(), String> {
         if self.regions.len() > MAX_BIOME_REGIONS
             || self.contacts.len() > MAX_BIOME_CONTACTS
             || self.motors.len() > MAX_BIOME_MOTORS
@@ -872,7 +874,7 @@ impl SeedBiome {
     /// indices are mapped through the explicit world -> seed map produced by
     /// `append_observed_world`; measured region/contact fields and world
     /// objects are preserved rather than recomputed from lossy room records.
-    pub fn from_observed_world(
+    fn from_observed_world(
         seed: &ImplicateSeed,
         world: &crate::observed_world::ObservedWorld,
         material_map: &[u16],
@@ -1203,10 +1205,10 @@ impl SeedBiome {
     /// Extract the biome record from an observed enfolded seed. The observer
     /// digest is supplied by the whole-video observation pass; no view-local
     /// or game-specific branch enters the record.
-    pub fn from_implicate(
+    fn from_implicate(
         seed: &ImplicateSeed,
         observer_digest: [u8; 32],
-    ) -> Result<Self, String> {
+    ) -> Result<SeedBiome, String> {
         let mut regions = Vec::with_capacity(seed.rooms.len());
         for (index, room) in seed.rooms.iter().enumerate() {
             let mut normal_sum = [0.0f64; 3];
@@ -1328,22 +1330,7 @@ impl SeedBiome {
         Ok(biome)
     }
 
-    pub fn summary(&self) -> String {
-        let hex = |digest: &[u8; 32]| -> String {
-            digest[..4]
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect::<String>()
-        };
-        format!(
-            "biome regions={} contacts={} motors={} source={} observer={}",
-            self.regions.len(),
-            self.contacts.len(),
-            self.motors.len(),
-            hex(&self.source_digest),
-            hex(&self.observer_digest)
-        )
-    }
+
 }
 
 /// The enfolded invariants of one observed world.

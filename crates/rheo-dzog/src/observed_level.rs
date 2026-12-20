@@ -42,6 +42,7 @@ use crate::tuning::AppearanceConfig;
 use crate::residual_refine::{
     MaterialTarget, ObjectTarget, ResidualConfig, refine_observed_world_with_objects_and_holdout,
 };
+use crate::implicate::SeedBiomeMethods as _;
 
 /// Magic of a bundle `observed/rooms` section.
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";

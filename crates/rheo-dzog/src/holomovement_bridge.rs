@@ -21,6 +21,7 @@ pub use rheo_holomovement::{
 
 use crate::observed_world::ObservedWorld;
 use crate::provenance::Origin;
+use crate::implicate::SeedBiomeMethods as _;
 
 pub const OBSERVED_CHANNELS: usize = 11;
 

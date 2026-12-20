@@ -22,6 +22,7 @@ use crate::nav::{BODY_HEIGHT, STEP_HEIGHT};
 use serde::Deserialize;
 
 use crate::config::{ResolvedConfig, RunConfig};
+use rheo_dzog::implicate::SeedBiomeMethods as _;
 use crate::scene_runtime::{
     DEFAULT_STREAM_STEP, DEFAULT_WALK_SPEED, FIELD_COMPLEX_BOUNCES, FIELD_COMPLEX_RADIUS,
     GI_DIMS,

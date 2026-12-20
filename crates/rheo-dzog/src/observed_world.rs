@@ -22,6 +22,7 @@ use crate::implicate::{
 use crate::observed_level::ObservedRoomSet;
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 use crate::residual_refine::ResidualReport;
+use crate::implicate::SeedBiomeMethods as _;
 
 /// Schema string carried by every current `ObservedWorld` and its JSON section.
 pub const OBSERVED_WORLD_SCHEMA: &str = "rheo-observed-world/2";

@@ -10,6 +10,7 @@ pub mod active;
 pub mod atom;
 pub mod algebra;
 pub mod beable;
+pub mod biome;
 pub mod cell;
 pub mod channel;
 pub mod clifford;

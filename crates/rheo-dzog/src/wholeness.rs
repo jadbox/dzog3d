@@ -13,6 +13,7 @@ use crate::observed_level::ObservedRoomSet;
 use crate::observed_world::{ObservedWorld, ObservedWorldBinding, append_observed_world};
 use crate::observer::ObserverRecord;
 use crate::provenance::Origin;
+use crate::implicate::SeedBiomeMethods as _;
 
 pub const WHOLENESS_SCHEMA: &str = "dzog.wholeness/1";
 
