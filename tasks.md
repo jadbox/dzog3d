@@ -1916,6 +1916,20 @@ attested measurement.
     self-tests pass, lawful projection 34/34, holon conformance 29/29;
     all four free-roam gates match stored nine-check reports and canonical
     ledgers remain I1–I5 green with unchanged digests.
+  - Progress (2026-12-19, renderer role deletion): deleted
+    `ROLE_FALLBACK_PROFILES` and the renderer `descriptor_profile` role
+    argument; `ArchitectureSurfaceInput` carries only carrier data. The sweep
+    role-branch rules now scan the real `room_surface_form.rs` and its seeded
+    mutant self-test passes. The play grounding pass keeps each carrier's
+    explicit descriptor (lamp closure included) and raw measured
+    `material_form` identity instead of relying on renderer role fallback;
+    continuation p-set improves Q2 `.7688 -> .7830`, Wolf `.7814 -> .8139`,
+    Doom II `.8686`, Raptor `.7442`, all four free-roam reports pass all nine
+    checks (temporal max `13.615` / `16.876` / `9.794` / `3.641`), canonical
+    ledger digests stay `257fabf54597` / `1d87f0b930b1` / `073ffe053014` /
+    `9c1859547060`; observed span frames are unchanged except Wolf holdout
+    18–19 refreshed with identical I1/I2 metrics and ledger digest; lawful
+    projection 34/34, holon conformance 29/29, all four package tests pass.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1942,8 +1956,9 @@ attested measurement.
     standard gate suite. Cleared `env_switch` (`83 -> 0`),
     `fixed_style_constant` (`25 -> 0`) and `role_branch` (`4 -> 0`);
     baseline red `33` witnesses (`light_loop` 6, `parallel_transport` 27),
-    digest `a310f66343ec`; remaining are G5 light loop and G6 billboard/HUD
-    transport deletion.
+    digest `a310f66343ec`; role-branch rules now cover
+    `room_surface_form.rs` and all role branches are deleted, remaining are G5
+    light loop and G6 billboard/HUD transport deletion.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
   structured ledger carrying held-out gap trajectory, residual accept/refuse
@@ -1968,7 +1983,10 @@ attested measurement.
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
     G3/G6/G8 land. Refreshed 2026-12-19: ontology red `33` witnesses, movement
-    digest `58fd805523a6`, all four source-seed ledgers still I1–I5 green.
+    digest `314f75910e82`, all four source-seed ledgers still I1–I5 green.
+    `truth_closure_gate.py` now excludes volatile cascade `p95_ms` timing from
+    the movement digest (self-test and repeated cascade reruns hold the digest
+    stable).
 
 
 ## Verification ladder (each slice)

@@ -578,7 +578,6 @@ pub fn compile_material_surface_form(
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ArchitectureSurfaceInput {
-    pub role: u32,
     pub material_form: u32,
     pub form_scale: f32,
     pub roughness: f32,
@@ -807,11 +806,6 @@ pub(crate) fn prepare_legacy_architecture_carriers(
     let mut forms = Vec::with_capacity(triangles.len());
     let mut carriers = Vec::with_capacity(triangles.len());
     for (tri_index, tri) in triangles.iter().enumerate() {
-        let role = if tri.normal[3] <= -4100.0 {
-            (-tri.normal[3] - 4100.0).round().max(0.0) as u32
-        } else {
-            0
-        };
         let origin = decode_architecture_provenance(tri.p2[3])
             .unwrap_or(rheo_dzog::provenance::Origin::Inferred);
         let material_form = if tri.uv0[1].is_finite() {
@@ -827,7 +821,6 @@ pub(crate) fn prepare_legacy_architecture_carriers(
             None => Some(0),
         };
         let input = ArchitectureSurfaceInput {
-            role,
             material_form,
             form_scale: tri.uv0[0],
             roughness: tri.uv0[2],
@@ -1335,7 +1328,7 @@ pub(crate) fn spatial_form_bits(spatial: Option<rheo_dzog::observed_world::Spati
 }
 
 pub(crate) fn architecture_form_key(input: &ArchitectureSurfaceInput) -> ArchitectureFormKey {
-    let descriptor = descriptor_profile(input.material_form, input.role);
+    let descriptor = descriptor_profile(input.material_form);
     ArchitectureFormKey {
         descriptor: descriptor_profile_key(&descriptor),
         material_form: input.material_form,
@@ -1619,66 +1612,12 @@ pub(crate) const DESCRIPTOR_PROFILES: &[DescriptorProfile] = &[
     DescriptorProfile { material_form: ARCH_FORM_LAMP, level: LevelRule::Fixed(0.16), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: true },
 ];
 
-/// Role fallback profile used only when no material form is measured
-/// (`material_form == 0`).
-pub(crate) const ROLE_FALLBACK_PROFILES: &[(u32, LevelRule, MixRule, NeutralTone, u32, bool)] = &[
-    // Unmeasured-form walls default to the coherent masonry lattice, not the
-    // flat default noise profile.
-    (2, LevelRule::Fixed(0.36), MixRule::Zero, NeutralTone::Trim, 3, false),
-    (1, LevelRule::Fixed(1.12), MixRule::Zero, NeutralTone::Trim, 4, false),
-    (9, LevelRule::Fixed(1.12), MixRule::Zero, NeutralTone::Trim, 4, false),
-    (3, LevelRule::Fixed(0.125), MixRule::Zero, NeutralTone::Trim, 6, false),
-    (4, LevelRule::Fixed(0.50), MixRule::Zero, NeutralTone::Trim, 5, false),
-    (5, LevelRule::Fixed(0.30), MixRule::Zero, NeutralTone::Trim, 7, false),
-    (6, LevelRule::Fixed(0.22), MixRule::Zero, NeutralTone::Trim, 5, false),
-    (7, LevelRule::Fixed(0.085), MixRule::Zero, NeutralTone::Trim, 5, false),
-    // Luminaires are emitters, not white diffuse cards: keep the fixture
-    // body dark/measured while lamp_closure drives emission.
-    (8, LevelRule::Fixed(0.16), MixRule::Zero, NeutralTone::Trim, 0, true),
-];
-
-pub(crate) fn descriptor_profile(material_form: u32, role: u32) -> DescriptorProfile {
-    // Luminaire role carries one optical closure independent of the material
-    // form that owns its fixture geometry (a door-form lamp is still a lamp).
-    if role == 8 {
-        if let Some(&(_, level, mix, neutral, spatial_form, lamp_closure)) =
-            ROLE_FALLBACK_PROFILES
-                .iter()
-                .find(|(candidate, ..)| *candidate == role)
-        {
-            return DescriptorProfile {
-                material_form,
-                level,
-                gain: 0.62,
-                mix,
-                neutral,
-                spatial_form,
-                lamp_closure,
-            };
-        }
-    }
+pub(crate) fn descriptor_profile(material_form: u32) -> DescriptorProfile {
     if let Some(profile) = DESCRIPTOR_PROFILES
         .iter()
         .find(|profile| profile.material_form == material_form)
     {
         return *profile;
-    }
-    if material_form == 0 {
-        if let Some(&(_, level, mix, neutral, spatial_form, lamp_closure)) =
-            ROLE_FALLBACK_PROFILES
-                .iter()
-                .find(|(candidate, ..)| *candidate == role)
-        {
-            return DescriptorProfile {
-                material_form,
-                level,
-                gain: 0.62,
-                mix,
-                neutral,
-                spatial_form,
-                lamp_closure,
-            };
-        }
     }
     DescriptorProfile {
         material_form,
@@ -1692,13 +1631,12 @@ pub(crate) fn descriptor_profile(material_form: u32, role: u32) -> DescriptorPro
 }
 
 pub(crate) fn architecture_spatial_data(
-    role: u32,
     material_form: u32,
     form_scale: f32,
     rough: f32,
     closure: [f32; 4],
 ) -> (f32, f32, f32, [f32; 3], SurfaceSpatialData) {
-    let profile = descriptor_profile(material_form, role);
+    let profile = descriptor_profile(material_form);
     let trim_level = if closure[2].is_finite() && closure[2] >= 0.0 {
         closure[2]
     } else {
@@ -1784,7 +1722,6 @@ pub fn architecture_surface_form_with_appearance(
         clamp01(input.closure[3]),
     ];
     let (level, gain, neutral_mix, neutral_color, spatial) = architecture_spatial_data(
-        input.role,
         input.material_form,
         input.form_scale,
         input.roughness,
@@ -1844,7 +1781,7 @@ pub fn architecture_surface_form_with_appearance(
     } else {
         FIELD_ATLAS_SLOTS as u16
     };
-    let descriptor = descriptor_profile(input.material_form, input.role);
+    let descriptor = descriptor_profile(input.material_form);
     let emission = if descriptor.lamp_closure {
         input.emission.max(if closure[1] > 0.0 { closure[1] } else { 0.88 })
     } else {

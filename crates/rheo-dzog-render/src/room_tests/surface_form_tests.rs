@@ -12,9 +12,8 @@
         }
     }
 
-    fn arch(role: u32, material_form: u32) -> ArchitectureSurfaceInput {
+    fn arch(material_form: u32) -> ArchitectureSurfaceInput {
         ArchitectureSurfaceInput {
-            role,
             material_form,
             form_scale: 0.5,
             roughness: 0.55,
@@ -32,8 +31,8 @@
 
     #[test]
     fn architecture_form_key_is_role_blind_for_measured_forms() {
-        let a = arch(10, ARCH_FORM_WALL_PANEL);
-        let b = arch(11, ARCH_FORM_WALL_PANEL);
+        let a = arch(ARCH_FORM_WALL_PANEL);
+        let b = arch(ARCH_FORM_WALL_PANEL);
         assert_eq!(architecture_form_key(&a), architecture_form_key(&b));
         let fa = architecture_surface_form(&a).expect("a form");
         let fb = architecture_surface_form(&b).expect("b form");
@@ -71,7 +70,7 @@
             relief: 0.25,
             roughness: 0.44,
         };
-        let mut input = arch(10, ARCH_FORM_WALL_PANEL);
+        let mut input = arch(ARCH_FORM_WALL_PANEL);
         let prior = architecture_surface_form(&input).expect("prior form");
         input.spatial = Some(measured);
         let form = architecture_surface_form(&input).expect("measured form");
@@ -81,7 +80,7 @@
         assert!((form.form_scale - prior.form_scale).abs() < 1.0e-6);
         assert_ne!(
             architecture_form_key(&input),
-            architecture_form_key(&arch(10, ARCH_FORM_WALL_PANEL))
+            architecture_form_key(&arch(ARCH_FORM_WALL_PANEL))
         );
     }
 
@@ -223,7 +222,7 @@
 
     #[test]
     fn architecture_form_compiler_is_data_driven_and_provenance_isolated() {
-        let base = arch(10, 34);
+        let base = arch(34);
         let form = compile_architecture_surface_form(&base).expect("arch form");
         assert_eq!(form.appearance[0], SURFACE_FACE_REFLECTANCE);
         assert_eq!(form.appearance[1], SURFACE_ATLAS_NONE);
@@ -279,7 +278,7 @@
         let form = compile_material_surface_form(0, &brick).expect("form");
         table.set_synth(0, form).expect("synth slot");
         assert!(table.set_synth(SYNTH_SURFACE_FORM_SLOTS, form).is_err());
-        let a = arch(10, 34);
+        let a = arch(34);
         let form_a = compile_architecture_surface_form(&a).expect("form");
         let first = table.intern_arch(&a, form_a).expect("intern");
         let second = table.intern_arch(&a, form_a).expect("intern");
@@ -330,7 +329,7 @@
             texture: [0.2, 0.5, 0.2, 0.72],
             ..AppearanceOrder::default()
         };
-        let mut input = arch(10, 0);
+        let mut input = arch(0);
         input.order = Some(order);
         let mut cfg = AppearanceConfig::default();
         let gpu = compile_architecture_surface_form(&input).expect("default organic");
@@ -381,7 +380,7 @@
             grid,
             grid_meta: [0.75, 0.8, 0.5, 0.7],
         };
-        let mut input = arch(10, 0);
+        let mut input = arch(0);
         input.order = Some(order);
         let gpu = compile_architecture_surface_form(&input).expect("motif gpu");
         let expected_word = u32::from(cells[0])
@@ -437,7 +436,7 @@
         };
         let neutral = [0.42, 0.42, 0.42];
         let make = |form: u32| {
-            let mut input = arch(10, form);
+            let mut input = arch(form);
             input.albedo = neutral;
             input.origin = Origin::Inferred;
             input.field_atlas = None;
@@ -464,7 +463,7 @@
         assert!(door.stats[3] > 0.5 && panel.stats[3] > 0.5);
         // Observed door carriers pass provenance, field tile and measured
         // scale/roughness through.
-        let mut observed = arch(10, ARCH_FORM_DOOR);
+        let mut observed = arch(ARCH_FORM_DOOR);
         observed.origin = Origin::Observed;
         observed.field_atlas = Some(23);
         observed.form_scale = 0.37;
@@ -606,7 +605,7 @@
             ARCH_FORM_DECAL, ARCH_FORM_DOOR, ARCH_FORM_MACHINE, ARCH_FORM_VENT,
             ARCH_FORM_WALL_PANEL,
         };
-        let mut observed = arch(6, ARCH_FORM_DECAL);
+        let mut observed = arch(ARCH_FORM_DECAL);
         observed.origin = Origin::Observed;
         observed.field_atlas = Some(17);
         let decal = compile_architecture_surface_form(&observed).expect("observed decal");
@@ -614,7 +613,7 @@
         assert_eq!(decal.appearance[0], SURFACE_FACE_REFLECTANCE);
         assert_eq!(decal.appearance[1], 17);
         // Inferred carriers never receive a field atlas even if one is passed.
-        let mut inferred = arch(6, ARCH_FORM_DECAL);
+        let mut inferred = arch(ARCH_FORM_DECAL);
         inferred.field_atlas = Some(17);
         let inferred_form =
             compile_architecture_surface_form(&inferred).expect("inferred decal");
@@ -626,14 +625,14 @@
             u32::from(rheo_dzog::provenance::ProducerRelation::InferredClosure.code())
         );
 
-        let mut observed_door = arch(6, ARCH_FORM_DOOR);
+        let mut observed_door = arch(ARCH_FORM_DOOR);
         observed_door.origin = Origin::Observed;
         observed_door.field_atlas = Some(23);
         observed_door.roughness = 0.41;
         let door = compile_architecture_surface_form(&observed_door).expect("observed door");
         assert_eq!(door.appearance[1], 23);
         assert_eq!(door.albedo[3], 0.41);
-        let panel = compile_architecture_surface_form(&arch(6, ARCH_FORM_WALL_PANEL))
+        let panel = compile_architecture_surface_form(&arch(ARCH_FORM_WALL_PANEL))
             .expect("panel");
         assert_ne!(door.bands, panel.bands);
         assert_ne!(door.uv, panel.uv);
@@ -641,9 +640,9 @@
 
         // Object-volume descriptors keep distinct compiled forms and stay
         // reflectance-only (no radiance face).
-        let machine = compile_architecture_surface_form(&arch(17, ARCH_FORM_MACHINE))
+        let machine = compile_architecture_surface_form(&arch(ARCH_FORM_MACHINE))
             .expect("machine");
-        let vent = compile_architecture_surface_form(&arch(16, ARCH_FORM_VENT))
+        let vent = compile_architecture_surface_form(&arch(ARCH_FORM_VENT))
             .expect("vent");
         assert_eq!(machine.appearance[0], SURFACE_FACE_REFLECTANCE);
         assert_eq!(vent.appearance[0], SURFACE_FACE_REFLECTANCE);

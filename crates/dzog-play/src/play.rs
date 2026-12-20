@@ -9001,7 +9001,18 @@ fn ground_inferred_materials_in_observed_start(
         if let Some(material) = seed.materials.get(target as usize) {
             tri.material = target;
             tri.color = material.albedo;
-            tri.form = material.form;
+            let carrier_descriptor = tri.form;
+            tri.form = if carrier_descriptor == rheo_dzog::unfoldment::ARCH_FORM_LAMP {
+                // Luminaire closure is a carrier identity independent of the
+                // grounded wall p-set form.
+                carrier_descriptor
+            } else if material.form != 0 {
+                material.form
+            } else {
+                // Keep the explicit carrier descriptor produced by the engine;
+                // grounding changes the p-set, not the carrier class.
+                carrier_descriptor
+            };
             tri.roughness = material.roughness;
             tri.spatial = None;
         }
@@ -9103,7 +9114,6 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 .map(|pset| pset.order)
                 .unwrap_or_default();
             let input = ArchitectureSurfaceInput {
-                role: t.role,
                 material_form: t.form,
                 form_scale: t.form_scale,
                 roughness: t.roughness,

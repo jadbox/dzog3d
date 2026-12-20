@@ -549,12 +549,14 @@ impl SurfaceForm {
     /// fields through the one descriptor/prior table. Measurements always win;
     /// priors fill only unmeasured scale/spatial/optics.
     pub fn from_carrier(sample: &SurfaceCarrierSample) -> Self {
-        let descriptor = if sample.material_form == 10 {
-            SURFACE_FORM_DESCRIPTOR_DOOR
-        } else {
-            sample
-                .descriptor
-                .unwrap_or_else(|| material_form_descriptor(sample.material_form))
+        let descriptor = match (sample.material_form, sample.descriptor) {
+            // An explicit luminaire descriptor is an optical closure identity:
+            // a door-form fixture body is still a lamp.
+            (10, Some(SURFACE_FORM_DESCRIPTOR_LAMP)) => SURFACE_FORM_DESCRIPTOR_LAMP,
+            // Measured door form stays authoritative over other carrier hints.
+            (10, _) => SURFACE_FORM_DESCRIPTOR_DOOR,
+            (_, Some(descriptor)) => descriptor,
+            (_, None) => material_form_descriptor(sample.material_form),
         };
         let prior = carrier_prior(descriptor, sample.material_form);
         let roughness = if sample.roughness.is_finite() {
@@ -1546,6 +1548,24 @@ mod tests {
         assert!((floor.form_scale - 1.28).abs() < 1.0e-6);
         assert!((ceiling.form_scale - 0.65).abs() < 1.0e-6);
         assert!((lamp.form_scale - 0.50).abs() < 1.0e-6);
+        let door_lamp = SurfaceForm::from_carrier(&SurfaceCarrierSample {
+            slot: 4,
+            role: 8,
+            material_form: 10,
+            descriptor: Some(SURFACE_FORM_DESCRIPTOR_LAMP),
+            albedo: [0.4; 3],
+            roughness: 0.6,
+            metallic: 0.0,
+            emission: 0.0,
+            form_scale: 0.0,
+            spatial: None,
+            order: None,
+            appearance: None,
+            coverage: None,
+            confidence: None,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        assert_eq!(door_lamp.form, SURFACE_FORM_DESCRIPTOR_LAMP);
     }
 
     #[test]

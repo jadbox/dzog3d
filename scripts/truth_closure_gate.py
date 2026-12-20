@@ -157,9 +157,9 @@ def summarize(name: str, data: dict) -> dict:
             "edge_peak_diff": data.get("edge_peak_diff"),
             "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
             "exact": {k: data.get("exact", {}).get(k) for k in (
-                "key_lights", "field_emitters", "p95_ms", "gi_bounces", "field_2x_ratio")},
+                "key_lights", "field_emitters", "gi_bounces", "field_2x_ratio")},
             "refined": {k: data.get("refined", {}).get(k) for k in (
-                "key_lights", "field_emitters", "p95_ms", "gi_bounces", "field_2x_ratio")},
+                "key_lights", "field_emitters", "gi_bounces", "field_2x_ratio")},
         }
     if name == "interventions":
         seed_controls = {

@@ -1976,7 +1976,8 @@ environment reads in exactly one gateway (`crates/rheo-env/src/lib.rs`); any
 other `std::env::var/var_os` is a red `env_switch` witness. The sweep is red
 until the witnesses are deleted or made unrepresentable, never masked by a
 threshold. Current red inventory is 33 witnesses (`light_loop` 6,
-`parallel_transport` 27); `role_branch`, `env_switch`, `fixed_style_constant`
+`parallel_transport` 27); `role_branch` (including the renderer surface-form
+profile table in `room_surface_form.rs`), `env_switch`, `fixed_style_constant`
 and `gi_limit` are green. This foundation adds measurement only; G2–G9 close
 the gaps. The sparse
 residual acceptance law (`rheo_dzog::residual_accept::ResidualAcceptance`) is
@@ -3013,9 +3014,15 @@ producer data: `material_form_descriptor` resolves measured material forms
 architecture producer selects its carrier descriptor (floor, ceiling, lamp,
 trim, reveal, decal, screen, rib, accent, vent, machine, wall stock) at the
 emission site. Unmeasured-form carrier priors preserve the measured scales
-and renderer profiles with no role-indexed table, and measured door form stays
-authoritative in `SurfaceForm::from_carrier`. Unmeasured descriptor fallback
-priors are data only: measured carrier fields always override them.
+and renderer profiles with no role-indexed table. `descriptor_profile` takes
+only the carrier descriptor/material form (`ROLE_FALLBACK_PROFILES` is
+deleted), and the play grounding pass preserves each carrier's explicit
+descriptor when it swaps in the observed-start material p-set (keeping raw
+measured `material_form` for identity), so luminaires remain luminaires in
+any wall p-set form. Measured door form stays authoritative in
+`SurfaceForm::from_carrier`, with the explicit luminaire closure retaining
+its lamp identity. Unmeasured descriptor fallback priors are data only:
+measured carrier fields always override them.
 
 **The gauge is not observability.** SfM recovers a world only up to a similarity;
 the metric scale is a separate inference. The engine's prior is the camera's
