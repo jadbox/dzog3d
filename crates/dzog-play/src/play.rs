@@ -11839,6 +11839,30 @@ fn record(
     } else {
         None
     };
+    // HM5 sparse active pre-space atlas: bundles carrying the core seed section
+    // upload one GPU p-set/contact atlas alongside the projection pass. Legacy
+    // bundles without that section keep the byte-identical render path.
+    let _core_atlas_gpu = if has_core_holomovement {
+        std::fs::read(&options.bundle)
+            .ok()
+            .and_then(|bytes| read_section(&bytes, "holomovement").ok())
+            .and_then(|raw| {
+                let seed = if raw.starts_with(b"HSEED4\x00\x01") {
+                    rheo_dzog::holomovement_bridge::CoreSeed::decode_hseed4(&raw).ok()?
+                } else {
+                    std::str::from_utf8(&raw)
+                        .ok()
+                        .and_then(|text| {
+                            rheo_dzog::holomovement_bridge::CoreSeed::decode_json(text).ok()
+                        })?
+                };
+                let atlas = rheo_dzog_render::holomovement_atlas::CoreAtlas::from_seed(&seed).ok()?;
+                rheo_dzog_render::holomovement_atlas::CoreAtlasGpu::upload(&device, &queue, &atlas)
+                    .ok()
+            })
+    } else {
+        None
+    };
     let mut previous: Option<Vec<u8>> = None;
     // Control protocol: one running player, many experiments. A JSON file
     // named by RHEO_CONTROL carries {pose, shot, quit}; the apply is read only

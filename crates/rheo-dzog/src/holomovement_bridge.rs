@@ -10,12 +10,13 @@
 use std::collections::BTreeMap;
 
 use rheo_holomovement::{
-    BeableExcitation, BoundaryLink, Complex, ContactMatrix, DualTransform, HolomovementClock,
-    HolomovementSeed, ObservationOperator, OrderHierarchy, PSet, PreSpaceComplex, Provenance,
-    RegionChart, RegionId, SharedBeableState,
+    BeableExcitation, BoundaryLink, DualTransform, HolomovementClock, HolomovementSeed,
+    SharedBeableState,
 };
 pub use rheo_holomovement::{
-    HolomovementSeed as CoreSeed, InverseEvaluation, TemporalEnfolder,
+    Complex, ContactMatrix, HolomovementSeed as CoreSeed, InverseEvaluation,
+    ObservationOperator, OrderHierarchy, PSet, PreSpaceComplex, Provenance, RegionChart,
+    RegionId, TemporalEnfolder,
 };
 
 use crate::observed_world::ObservedWorld;
