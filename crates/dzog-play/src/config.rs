@@ -221,6 +221,7 @@ pub struct CarrierConfig {
     pub witness_warp: Option<bool>,
     pub observed_depth: Option<bool>,
     pub observed_field: Option<bool>,
+    pub motif_charts: Option<bool>,
     pub mesh: Option<bool>,
     pub mesh_override: Option<PathBuf>,
 }
@@ -1314,6 +1315,7 @@ fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     config.carrier.witness_warp = env_present(get, "RHEO_NO_WITNESS_WARP").map(|_| false);
     config.carrier.observed_depth = env_present(get, "RHEO_NO_OBSERVED_DEPTH").map(|_| false);
     config.carrier.observed_field = env_present(get, "RHEO_NO_OBSERVED_FIELD").map(|_| false);
+    config.carrier.motif_charts = env_flag(get, "RHEO_MOTIF_CHARTS");
     config.carrier.mesh = env_present(get, "RHEO_NO_MESH").map(|_| false);
     config.carrier.mesh_override = env_path(get, "RHEO_MESH_OVERRIDE");
 
@@ -1900,6 +1902,7 @@ mod tests {
             ("RHEO_DENSITY_GAIN", "1.4"),
             ("RHEO_NO_OBSERVED_FIELD", ""),
             ("RHEO_NO_FIELD_TEXTURE", ""),
+            ("RHEO_MOTIF_CHARTS", "1"),
             ("RHEO_DIMS_gi", "24x18x36"),
             ("RHEO_GI_PERIOD", "2"),
             ("RHEO_WALK_SPEED", "3.25"),
@@ -1921,6 +1924,7 @@ mod tests {
         assert_eq!(env.density.gain, Some(1.4));
         assert_eq!(env.carrier.observed_field, Some(false));
         assert_eq!(env.carrier.field_texture, Some(false));
+        assert_eq!(env.carrier.motif_charts, Some(true));
         assert_eq!(env.walk.speed, Some(3.25));
         assert_eq!(env.walk.floor, Some([0.1, -0.2]));
         assert_eq!(env.walk.cell, Some(0.5));

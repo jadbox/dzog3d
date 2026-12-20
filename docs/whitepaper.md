@@ -481,7 +481,17 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   preserving row marginals; controls pass but candidate gains are mostly
   captured by row-prior-only and disrupted by shuffled-association/reversed-row
   controls on tile8 (artifact digest `251539018a94`), so hierarchical
-  fine-context continuation is rejected for renderer promotion. Research-guided
+  fine-context continuation is rejected for renderer promotion. **Phase E4
+  (production rebuild):** clean `pacman_30` and `q2_clean3` rebuilds through
+  current `dzog-gen` fit-view extraction produce deterministic HSEED4 seeds
+  (`d9ef39f2ed27` with 1 motif chart/14 closed lines/4 bands for Pac-Man;
+  `d8a199b02fbe` with 0 motif charts for 3D Q2) with byte-identical decode/
+  re-encode roundtrip and observed worlds `eaa79ed1105b`/`ed8a82472e5f`.
+  Rendering packed motif charts by default regressed Pac-Man free-roam
+  `temporal_stability` (handoff adjacent MAE `11.454` > `5.0`); motif chart
+  attachment is therefore opt-in via `RHEO_MOTIF_CHARTS=1` (default off),
+  restoring 9/9 free-roam parity on both rebuilt bundles (report sha256
+  `346fb82ff8bc`). Motif renderer remains unpromoted by default. Research-guided
   next candidates are representation-level overlapping WFC/model synthesis or
   graph trend/bandlimited/Prony modes with a causal shuffled-association
   control, and contact-conditioned region/TSDF chart association for 3D.
@@ -489,8 +499,8 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,
   persistence/control separation, motif band extraction/refusal, tangent chart
-  fit/holdout/transfer, context-coupled holdout and seed-chart tamper rejection
-  (core suite 103/103; bridge 3/3).
+  fit/holdout/transfer, context-coupled holdout, HSEED4 roundtrip and seed-chart
+  tamper rejection (core suite 103/103; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

@@ -12979,7 +12979,9 @@ fn record(
     } else {
         None
     };
-    if let Some(chart) = planar_chart.as_mut() {
+    if config.config.carrier.motif_charts == Some(true)
+        && let Some(chart) = planar_chart.as_mut()
+    {
         chart.attach_motif_charts(&core_motif_charts);
     }
     // Register every carrier class into the GPU table atomically; the exact

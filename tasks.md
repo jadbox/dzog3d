@@ -148,6 +148,26 @@ not renderer polish, threshold tuning or showreel promotion.
   Current hierarchical fine-context class is rejected for renderer promotion.
   Artifact `/mnt/storage/opencode/chart_closure_probe/context_coupled_holdout_probe.json`
   digest `251539018a94`.
+- **Phase E4 (completed, parity restored by opt-in gate):** clean rebuilds of
+  canonical planar `pacman_30` and 3D `q2_clean3` through `rebuild_world.py`
+  and current `dzog-gen observe` fit-view extraction under
+  `/mnt/storage/opencode/e4_rebuild/`. Pac-Man produced 1 motif chart
+  (14 closed lines, 4 bands), HSEED4 digest `d9ef39f2ed27` (sha256
+  `7825d4fabc12`, 1,164,155 bytes), observed world `eaa79ed1105b` identical to
+  canonical; Q2 produced 0 motif charts (3D), HSEED4 digest `d8a199b02fbe`
+  (sha256 `e779baed3634`, 55,283 bytes), observed world `ed8a82472e5f`
+  (current capture has 21 cameras vs old canonical 20). Both seeds pass
+  byte-identical HSEED4 decode/re-encode and JSON roundtrip via
+  `examples/hseed4_roundtrip.rs`. **Parity finding:** rebuilt Pac-Man with
+  motif charts rendered by default failed free-roam `temporal_stability`
+  (handoff adjacent MAE `11.454` > limit `5.0` at frame 1, observed start→motif
+  jump; 8/9 checks). Motif chart rendering is now opt-in via
+  `RHEO_MOTIF_CHARTS=1` (default off, `CarrierConfig.motif_charts`); rebuilt
+  Pac-Man passes 9/9 with canonical temporal metrics (max adjacent MAE
+  `.3.836`, handoff `0.0`), rebuilt Q2 passes 9/9 (max adjacent MAE `13.773`
+  within limit `34.727`, handoff `5.718` within `16.925`). Report
+  `/mnt/storage/opencode/e4_rebuild/e4_parity_report.json` sha256
+  `346fb82ff8bc`. Motif renderer remains unpromoted by default.
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -185,10 +205,10 @@ digest, refusal causes and outcome in `tasks.md` (negative results kept).
    window origin, with reversed-normal/shuffled-region controls. Require
    cross-view transfer to beat persistence and best-axis before consuming
    charts in `dzog-gen`.
-3. **E4 — production seed rebuild and parity.** Rebuild one canonical planar and
-   one 3D bundle through core `dzog-gen` fit-view extraction (fit-only, no
-   holdout leak), verify deterministic HSEED4 round-trip, observed share and
-   canonical free-roam parity; refresh truth closure only after real evidence.
+3. **E4 — production seed rebuild and parity (completed).** Rebuilt Pac-Man and
+   Q2 bundles pass HSEED4 roundtrip and free-roam 9/9 only with motif rendering
+   opt-in; default-off gate preserves canonical parity. Refresh truth closure
+   only after real evidence.
 4. Keep G3 explicitly blocked until observed counterfactual pairs exist; no
    `predicted_only` promotion.
 
