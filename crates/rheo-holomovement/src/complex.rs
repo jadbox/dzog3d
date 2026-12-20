@@ -65,6 +65,13 @@ impl std::ops::Sub for Complex {
     }
 }
 
+impl std::ops::SubAssign for Complex {
+    fn sub_assign(&mut self, rhs: Self) {
+        self.re -= rhs.re;
+        self.im -= rhs.im;
+    }
+}
+
 impl std::ops::Neg for Complex {
     type Output = Self;
     fn neg(self) -> Self {

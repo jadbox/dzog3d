@@ -143,7 +143,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   correlations `-a·b`, CHSH `>2.8`, isotropic marginals and local
   no-signalling `<1e-12`, conditional opposite-B context. Remaining:
   replace legacy `bohm.rs`/`pilot.rs` on product paths (HM5/HM6 integration).
-- [ ] **HM4 — Whole configuration charts and super-implicate field functional.**
+- [~] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock
   sectors, classical field limit, higher-order two-way coupling hook. *Gate:*
@@ -152,6 +152,19 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   classical limits and two-slit/Pfleegor interference; truncation error reported;
   seeded mutants fail. *Falsifier:* independent fields/per-object timers,
   rigid intrinsic spin, amplitude-threshold proxy, silent truncation.
+  *Progress (2026-12-19):* `whole.rs` `WholeChart` joint complex state over
+  active configuration factors with split matrix, reduced density/purity,
+  Schmidt rank, factorized detection, and explicit rank-k projection returning
+  `TruncationBound { achieved_rank, residual_norm, relative_residual }`;
+  tests pin product rank1/purity1 exact, Bell/GHZ rank2 with rank-1 residual
+  `1/√2` and exact rank2, random state rank-1 residual equals actual projection
+  error, rank-2 exact. `field_functional.rs` `ModeFieldFunctional` coherent/
+  Gaussian normal modes: ground state static/local `Q=Σω/4`, zero momenta;
+  coherent `|Q|/E` falls from `.167` at α=1 to `.000975` at α=16; invalid
+  modes rejected. Core suite **45/45 tests pass**. Remaining HM4: explicit
+  multi-mode super-Q nonlocal coupling, Pfleegor-Mandel/interference mode
+  superposition, higher-order two-way coupling hook, and Fock/non-Gaussian
+  sector with certified truncation.
 - [ ] **HM5 — Explicate projection renderer + GPU Holomovement kernel.**
   Implement sparse active pre-space `RegionChart` atlas, complex/Clifford p-set
   and mode storage, one propagator update, observer conditional-projection
