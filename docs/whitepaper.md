@@ -526,8 +526,28 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   asset and roaming excitation predicts 16 held-out frames at MAE `0.0`/edge
   IoU `1.0` vs persistence `.119`/`.211` and shuffled `.054`/`.417` (2D) and
   `.033`/`.734`, `.016`/`.827` (3D); contact-edit branch diverges raster MAE
-  `.00284` with present unchanged (digest `9ec00ad77d77`). This is a synthetic
-  law-consistency result, not real-video fidelity.
+  `.00284` with present unchanged (digest `9ec00ad77d77`). **Synthetic partial
+  observation:** with 1/3 deterministic occlusion and low noise, constrained
+  latent inference + fitted contact rate `.2146` (true `.22`) and phase
+  frequency `1.048` (true `1.047`) predicts 12 held-out frames at MAE
+  `.00044`/`.000145` and edge IoU `.995`/`.999` vs persistence
+  `.0134`/`.0048` and `.667`/`.848`, and contact-edit branch error `.00034`
+  vs baseline `.00934` (digest `02035fc60613`). **E3e** support-radius bounds
+  still fail Q2 geometry (`30.93` vs `15.78` persistence; digest
+  `8b2c2df07d95`), and the planar global cosine-mode field is rejected
+  (`1f54658e9223`).
+  **Harmonious path assertion:** one contact/order field, many lawful
+  projections — 2D/3D geometry, appearance and beable process are projections
+  of the same pre-space; explicate charts (motif tiles, tangent/support
+  planes) are measurements/boundary conditions, never Cartesian primitives.
+  Geometry must emerge from connected support/visibility or TSDF contact
+  regions (E3d/E3e falsify infinite/radius planes); appearance must be a
+  global/order-conditioned field projection, not local patch interpolation or
+  fixed basis extension (E2c/E2e/planar-order falsifiers); process is contact
+  transport on one shared clock, validated by synthetic exact/partial raster
+  and intervention controls before real-video counterfactual evidence (G3).
+  Production stays default-off until L2/L3, parity, and real observed
+  counterfactual gates pass.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,

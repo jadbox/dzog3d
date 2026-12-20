@@ -477,6 +477,9 @@ pub struct SupportPlane {
     pub normal: [f64; 3],
     pub offset: f64,
     pub inliers: usize,
+    /// Bounded support radius from the plane origin (0 = legacy unbounded).
+    #[serde(default)]
+    pub support_radius: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -514,6 +517,8 @@ impl SupportPlaneChart {
                 .chain(&plane.normal)
                 .any(|value| !value.is_finite())
                 || !plane.offset.is_finite()
+                || !plane.support_radius.is_finite()
+                || plane.support_radius < 0.0
                 || plane.inliers < 3
             {
                 return Err("support plane chart plane is invalid".into());
@@ -562,6 +567,21 @@ fn nearest_plane_hit(
     let mut best: Option<(usize, f64)> = None;
     for (index, plane) in planes.iter().enumerate() {
         if let Some(t) = ray_plane_depth(origin, direction, plane) {
+            if plane.support_radius > 0.0 {
+                let hit = [
+                    origin[0] + t * direction[0],
+                    origin[1] + t * direction[1],
+                    origin[2] + t * direction[2],
+                ];
+                let delta = [
+                    hit[0] - plane.origin[0],
+                    hit[1] - plane.origin[1],
+                    hit[2] - plane.origin[2],
+                ];
+                if dot(delta, delta) > plane.support_radius * plane.support_radius {
+                    continue;
+                }
+            }
             if best.is_none_or(|(_, best_t)| t < best_t) {
                 best = Some((index, t));
             }
@@ -659,6 +679,7 @@ pub fn evaluate_support_plane_raycast(
                 normal,
                 offset: dot(normal, plane.origin),
                 inliers: plane.inliers,
+                support_radius: plane.support_radius,
             }
         })
         .collect();
@@ -953,11 +974,24 @@ pub fn extract_support_planes(
         }
         let inlier_set: std::collections::BTreeSet<usize> = inliers.iter().copied().collect();
         remaining.retain(|index| !inlier_set.contains(index));
+        let support_radius = inliers
+            .iter()
+            .map(|&index| {
+                let point = fit_points[index];
+                let delta = [
+                    point[0] - origin[0],
+                    point[1] - origin[1],
+                    point[2] - origin[2],
+                ];
+                dot(delta, delta).sqrt()
+            })
+            .fold(0.0f64, f64::max);
         planes.push(SupportPlane {
             origin,
             normal,
             offset,
             inliers: inliers.len(),
+            support_radius,
         });
     }
     Ok((planes, assignments))
@@ -1219,12 +1253,14 @@ mod tests {
                     normal: [0.0, 0.0, 1.0],
                     offset: 2.0,
                     inliers: 20,
+                    support_radius: 0.0,
                 },
                 SupportPlane {
                     origin: [5.0, 0.0, 0.0],
                     normal: [1.0, 0.0, 0.0],
                     offset: 5.0,
                     inliers: 20,
+                    support_radius: 0.0,
                 },
             ],
         };

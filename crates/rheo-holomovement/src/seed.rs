@@ -707,6 +707,7 @@ mod tests {
                 normal: [0.0, 0.0, 1.0],
                 offset: 0.0,
                 inliers: 12,
+                support_radius: 2.0,
             }],
         };
         let with_chart = base

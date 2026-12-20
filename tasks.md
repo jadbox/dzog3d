@@ -268,6 +268,42 @@ not renderer polish, threshold tuning or showreel promotion.
   `/mnt/storage/opencode/chart_closure_probe/synthetic_raster_frames/contact_sheet.png`;
   artifact digest `9ec00ad77d77`. Controlled synthetic law-consistency pass,
   not real-video/gameplay fidelity.
+- **Phase E3e (completed, negative):** added `SupportPlane.support_radius`
+  (inlier max radius, serde default 0); bounded-radius raycast probe
+  `scripts/bounded_support_raycast_probe.py` control passes but Q2 still fails
+  (coverage `1.0`, depth MAE `30.93` vs persistence `15.78`, normal `.489` vs
+  shuffled `.591`, edge IoU `.206` vs `.738`); Pac-Man `.0479` vs persistence
+  `.0417`. Radius bounds alone do not fix infinite-plane false occlusions;
+  geometry consumption needs support connectivity/visibility or TSDF.
+  Artifact digest `8b2c2df07d95`.
+- **Synthetic partial-observation raster sandbox (completed, controlled pass):**
+  `synthetic_partial_raster_sandbox.rs` observes paired 2D/3D rasters with
+  deterministic 1/3 scattered occlusion and ±0.0015 noise, infers latent
+  probabilities/phase by constrained least squares, fits contact rate and
+  sinusoidal phase recurrence from the 12-frame prefix, and predicts 12
+  held-out frames + contact-edit branch. Fitted rate `.2146/.2151` vs true
+  `.22`; phase frequency `1.048` vs `2π/6=1.047`; candidate MAE `.00044`/
+  `.000145` vs persistence `.0134`/`.0048`, replay `.0274`/`.0099`, shuffled
+  contact `.0092`/`.0031`; edge IoU `.995`/`.999` vs persistence `.667`/`.848`.
+  Contact-edit branch: truth delta `.00922`, model-vs-baseline error `.00934`
+  → model edited error `.00034`. Artifact digest `02035fc60613`.
+- **Planar order/contact-global sandbox (completed, negative):**
+  `scripts/planar_order_field_probe.py` fits global 2D cosine/bandlimited
+  field modes with inner-selected rank on the same 196 grids; synthetic
+  cosine control exact, but real grid candidate loses row mean on all 6
+  configs and loses persistence on SMB3/Raptor (e.g. SMB3 tile8 `.191` vs
+  persistence `.079`/row-mean `.115`; Pac-Man tile8 `.066` vs row-mean `.062`).
+  Reject global cosine modes as planar carrier; next planar law needs
+  contact/order-conditioned field closure, not fixed basis extension. Artifact
+  digest `1f54658e9223`.
+- **Harmonious path assertion (2026-12-20):** one contact/order field,
+  projected into 2D/3D geometry, appearance and process; explicate charts
+  (motif tiles, planes) are measurements/projections, not primitives. Synthetic
+  exact + partial-observation raster tests prove the law projection/intervention
+  protocol with controls; E3b/E3c prove fit-only support charts pack/parity;
+  E3d/E3e prove geometry needs bounded visibility/contact connectivity/TSDF;
+  E2c/E2e/order-field prove local/fixed-basis appearance interpolation fails L3.
+  Keep production default-off until L2/L3 + parity + real counterfactual (G3).
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -307,21 +343,21 @@ explicit world-level falsifiers before any mainline HM6/HM7/HM8 promotion:
   showreel/performance, and record every sandbox loser with artifact + digest.
 
 **Next controlled experiments (in order).**
-1. **E3e — bounded support-region geometry.** E3d rejects infinite-plane
-   raycasting; add support bounds/visibility or support-region labels (e.g.
-   per-plane inlier hull/bbox or TSDF cells) to the support chart and re-test
-   held-out depth/normal/edge reconstruction against persistence/shuffled
-   controls before any renderer consumption.
-2. **Synthetic raster with fitted/partial observation.** The controlled raster
-   sandbox currently predicts from exact shared state; next hide part of the
-   state (camera clipping, noisy projections, unseen region transitions) and
-   fit the contact/order field from observed frames, requiring held-out raster
-   and intervention prediction against persistence/shuffle/observed-replay
-   controls.
-3. **Planar structural representation after E2e rejection.** E2d/E2e local
-   continuous pattern synthesis fails the render structural gate and controls;
-   next planar candidate must be order/contact-global rather than local kNN
-   patch interpolation, and must beat current L3 floors before wiring.
+1. **E3f — support-connected/TSDF geometry closure.** Radius bounds failed
+   (E3e); build a distance/visibility support field (TSDF voxel cells or
+   region-connected planar/curved charts) from fit views, project held-out
+   views, and require depth/normal/edge gains over persistence/shuffled/axis
+   controls before any renderer wiring. Synthetic occlusion/visibility controls
+   accompany real Q2/Doom/Wolf tests.
+2. **Synthetic multi-entity/occlusion sandbox.** Extend partial-observation
+   raster sandbox with camera visibility/occlusion, two interacting excitations
+   (localized animated asset vs roaming entity under hostile/contact change),
+   and fitted contact/periodic parameters; require held-out raster + branch
+   prediction over persistence/replay/shuffled controls.
+3. **Planar contact/order field closure.** Local kNN and global cosine modes
+   both fail E2e/order-field controls; next planar candidate must derive a
+   global contact/order field (not fixed tile/patch basis) and beat current L3
+   floors plus observed-replay/copy controls before wiring.
 4. **E4 — production seed rebuild and parity (completed).** Rebuilt Pac-Man and
    Q2 bundles pass HSEED4 roundtrip and free-roam 9/9 only with motif rendering
    opt-in; default-off gate preserves canonical parity. Refresh truth closure
