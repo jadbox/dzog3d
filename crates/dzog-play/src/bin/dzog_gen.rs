@@ -787,8 +787,8 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             &repo,
         )?;
         let core_seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?;
-        let holo_path = work.join("holomovement_seed.json");
-        std::fs::write(&holo_path, core_seed.encode_json()?)
+        let holo_path = work.join("holomovement_seed.hseed4");
+        std::fs::write(&holo_path, core_seed.encode_hseed4()?)
             .map_err(|e| format!("{}: {e}", holo_path.display()))?;
         run_logged(
             "python3",
@@ -804,13 +804,14 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             &repo,
         )?;
         let core_summary = rheo_dzog::holomovement_bridge::core_seed_summary(&core_seed)?;
+        let hseed_digest = core_seed.digest_hseed4()?;
         eprintln!(
-            "dzog-gen: holomovement seed {} regions / {} contacts / {} channels / {} observations, digest {}",
+            "dzog-gen: HSEED4 seed {} regions / {} contacts / {} channels / {} observations, digest {}",
             core_summary.regions,
             core_summary.contacts,
             core_summary.channels,
             core_summary.observations,
-            &core_summary.digest[..12],
+            &hseed_digest[..12],
         );
         eprintln!(
             "dzog-gen: observed world {} regions / {} materials / {} features, {} valid / {} frames (unknown {:.2}) ({:.1}s)",

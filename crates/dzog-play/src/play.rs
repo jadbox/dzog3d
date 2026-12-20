@@ -14437,9 +14437,14 @@ fn record(
         .as_deref()
         .and_then(|bytes| read_section(bytes, "holomovement").ok())
     {
-        let holomovement_summary = match std::str::from_utf8(&raw)
-            .map_err(|error| error.to_string())
-            .and_then(rheo_dzog::holomovement_bridge::CoreSeed::decode_json)
+        let decoded_seed = if raw.starts_with(b"HSEED4\x00\x01") {
+            rheo_dzog::holomovement_bridge::CoreSeed::decode_hseed4(&raw)
+        } else {
+            std::str::from_utf8(&raw)
+                .map_err(|error| error.to_string())
+                .and_then(rheo_dzog::holomovement_bridge::CoreSeed::decode_json)
+        };
+        let holomovement_summary = match decoded_seed
             .and_then(|seed| rheo_dzog::holomovement_bridge::core_seed_summary(&seed))
         {
             Ok(summary) => serde_json::json!({

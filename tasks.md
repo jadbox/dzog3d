@@ -282,8 +282,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   parity, unitary evolution and contact-edit sensitivity. Core-seed bundles in
   `dzog-play` use the propagated display target (packed Q2 test bundle passes
   9/9 checks, p-set `.7843`, actions `16.413`); legacy bundles remain
-  byte-identical (`b9d9eb2033e7`). Core suite **81/81 tests pass**. *Core
-  biome container migration (2026-12-20):*
+  byte-identical (`b9d9eb2033e7`). Core suite **81/81 tests pass**. *HSEED4
+  production packing (2026-12-20):* `dzog-gen observe` writes
+  `work/holomovement_seed.hseed4` and packs the binary content-addressed
+  envelope into the bundle `holomovement` section; `dzog-play` decodes both
+  HSEED4 and legacy JSON seeds in its world summary. Packed-seed Q2 free-roam
+  checks keep passing (`.7858`, actions `16.2172`). *Core biome container
+  migration (2026-12-20):*
   `SeedBiome` is now the engine specialization of generic core
   `rheo-holomovement::biome::SeedBiome` (source/observer digests, p-set
   region/contact/motor/object records, merge policy, core summary and stable
