@@ -797,9 +797,25 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   beats persistence. Artifact `/mnt/storage/opencode/chart_closure_probe/span_probe.json`
   digest `d521caa21ae9`. Conclusion: raw screen/time p-sets are not a lawful
   observed local-order chart; the next extraction must operate on observed
-  contact/order modes (motif/contact charts). Production `dzog-gen` fit-view
-  extraction and renderer consumption of `ChartClosureExtension` remain open;
-  no production visual claim until multi-level coherence passes. R1
+  contact/order modes (motif/contact charts). **Motif-mode extraction
+  (2026-12-20):** added `deterministic_kmeans` and `extract_motif_charts`:
+  observed local cell features quantize into a deterministic motif dictionary,
+  cells become one-hot motif-mode p-sets on a local contact chart, and only
+  contiguous transverse bands whose motif sequences pass the hardened closure
+  gate extend into inferred slices. `MotifChartExtraction::validate`,
+  `HolomovementSeed.motif_charts` (empty seeds byte-identical), bridge
+  `core_seed_with_motif_charts`, `observed_level::tile_feature_grid` (12
+  observed cell statistics), and fit-only `dzog-gen` fit-view extraction
+  (best lawful extraction over 8/16 px tiles × 4/8 motifs) are wired.
+  `scripts/motif_chart_probe.py` + core `examples/motif_probe.rs` pass
+  periodic/constant controls and shuffled-row rejection: Pac-Man fit view gives
+  `14/22` closed lines / 3 bands / 112 generated cells at tile8/k4 (tile16:
+  `7/11`, 2 bands), Raptor `4/22` / 2 bands / 32 cells (tile16 `2/11`), SMB3
+  `4/22` / 1 band / 32 cells; Q2/Wolf/Doom yield zero bands (correct refusal).
+  Artifact `/mnt/storage/opencode/chart_closure_probe/motif_chart_probe.json`
+  digest `d19f7a6da6c5`; core suite **99/99** and bridge tests pass; `dzog-gen`
+  compiles. Renderer consumption of motif bands remains open; extracted bands
+  are local seeds, not whole-frame visual success. R1
   assessment: the spike's `positive_gap 1.17e-15` is exact cubic symmetry
   degeneracy, not a doubler zero mode (lowest |eigen| `.4005` is the mass
   gap); Clifford-Dirac can later supply one propagator/connection/holonomy,

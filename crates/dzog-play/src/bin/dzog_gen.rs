@@ -96,7 +96,7 @@ fn real_main() -> Result<(), String> {
                 .appearance,
             None => rheo_dzog::tuning::AppearanceConfig::default(),
         };
-        let world = observe_video_world(
+        let (world, _motif_charts) = observe_video_world(
             &video,
             &work,
             width.min(320).max(64),
@@ -764,7 +764,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     {
         let stage = std::time::Instant::now();
         let scan_width = width.min(320).max(64);
-        let world = observe_video_world(
+        let (world, motif_charts) = observe_video_world(
             &video,
             &work,
             scan_width,
@@ -786,7 +786,9 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             ],
             &repo,
         )?;
-        let core_seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?;
+        let core_seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?
+            .with_motif_charts(motif_charts)
+            .map_err(|error| format!("dzog-gen: fit-view motif charts: {error}"))?;
         let holo_path = work.join("holomovement_seed.hseed4");
         std::fs::write(&holo_path, core_seed.encode_hseed4()?)
             .map_err(|e| format!("{}: {e}", holo_path.display()))?;
@@ -805,12 +807,25 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         )?;
         let core_summary = rheo_dzog::holomovement_bridge::core_seed_summary(&core_seed)?;
         let hseed_digest = core_seed.digest_hseed4()?;
+        let motif_bands: usize = core_seed
+            .motif_charts
+            .iter()
+            .map(|chart| chart.bands.len())
+            .sum();
+        let motif_lines: usize = core_seed
+            .motif_charts
+            .iter()
+            .map(|chart| chart.closed_lines)
+            .sum();
         eprintln!(
-            "dzog-gen: HSEED4 seed {} regions / {} contacts / {} channels / {} observations, digest {}",
+            "dzog-gen: HSEED4 seed {} regions / {} contacts / {} channels / {} observations / {} motif chart(s) ({} bands, {} closed lines), digest {}",
             core_summary.regions,
             core_summary.contacts,
             core_summary.channels,
             core_summary.observations,
+            core_seed.motif_charts.len(),
+            motif_bands,
+            motif_lines,
             &hseed_digest[..12],
         );
         eprintln!(
@@ -2546,16 +2561,72 @@ fn seed_build_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn extract_fit_view_motif_charts(
+    views: &[rheo_dzog::observed_level::ObserverView],
+) -> Result<Vec<rheo_dzog::holomovement_bridge::MotifChartExtraction>, String> {
+    let config = rheo_dzog::holomovement_bridge::ClosureConfig::for_rank(2)
+        .map_err(|error| format!("motif chart config: {error}"))?;
+    let mut best: Option<(
+        (usize, usize, usize),
+        rheo_dzog::holomovement_bridge::MotifChartExtraction,
+    )> = None;
+    for view in views {
+        for tile in [8usize, 16usize] {
+            let Ok((shape, features)) =
+                rheo_dzog::observed_level::tile_feature_grid(&view.frame, tile)
+            else {
+                continue;
+            };
+            for motifs in [4usize, 8usize] {
+                let Ok(extraction) = rheo_dzog::holomovement_bridge::extract_motif_charts(
+                    2, shape, &features, 0, 8, motifs, &config,
+                ) else {
+                    continue;
+                };
+                if extraction.bands.is_empty() {
+                    continue;
+                }
+                let generated: usize = extraction
+                    .bands
+                    .iter()
+                    .map(|band| band.extension.generated.len())
+                    .sum();
+                let score = (
+                    extraction.closed_lines,
+                    extraction.bands.len(),
+                    generated,
+                );
+                if best
+                    .as_ref()
+                    .is_none_or(|(best_score, _)| score > *best_score)
+                {
+                    best = Some((score, extraction));
+                }
+            }
+        }
+    }
+    Ok(best
+        .map(|(_, extraction)| vec![extraction])
+        .unwrap_or_default())
+}
+
 fn observe_video_world(
     video: &Path,
     work: &Path,
     scan_width: usize,
     appearance: &rheo_dzog::tuning::AppearanceConfig,
-) -> Result<rheo_dzog::observed_world::ObservedWorld, String> {
+) -> Result<
+    (
+        rheo_dzog::observed_world::ObservedWorld,
+        Vec<rheo_dzog::holomovement_bridge::MotifChartExtraction>,
+    ),
+    String,
+> {
     // One undivided seed: the whole source video scan supplies the full
     // appearance/place field, while the fit-split observer views supply the
     // pose/depth scaffold for geometry/support. Holdout views remain unseen
-    // truth (load_observer_views filters to the fit split).
+    // truth (load_observer_views filters to the fit split). Motif-mode charts
+    // are extracted from those fit views only.
     let views = load_observer_views(work);
     let frames = load_video_scan_frames(video, work, scan_width)?;
     let masks = scan_observer_masks(&frames);
@@ -2565,12 +2636,20 @@ fn observe_video_world(
         masks.iter().filter(|mask| mask.is_some()).count(),
         views.len()
     );
-    rheo_dzog::observed_level::observe_world_with_observer_config(
+    let world = rheo_dzog::observed_level::observe_world_with_observer_config(
         &frames,
         &masks,
         &views,
         appearance,
-    )
+    )?;
+    let motif_charts = extract_fit_view_motif_charts(&views)?;
+    eprintln!(
+        "dzog-gen: fit-view motif charts {} chart(s), {} closed lines, {} bands",
+        motif_charts.len(),
+        motif_charts.iter().map(|chart| chart.closed_lines).sum::<usize>(),
+        motif_charts.iter().map(|chart| chart.bands.len()).sum::<usize>(),
+    );
+    Ok((world, motif_charts))
 }
 
 /// One observer pass: screen-stable HUD/overlay masks computed on the same
@@ -2813,6 +2892,7 @@ fn observe_video_room_set(
         scan_width,
         &rheo_dzog::tuning::AppearanceConfig::default(),
     )?
+    .0
     .project_room_set()?)
 }
 

@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::closure::ObservedSpanChart;
 use crate::complex::Complex;
 use crate::field_functional::ModeFieldFunctional;
+use crate::motif::MotifChartExtraction;
 use crate::prespace::{PSet, PreSpaceComplex, Provenance, RegionId};
 use crate::whole::WholeChart;
 
@@ -167,6 +168,11 @@ pub struct HolomovementSeed {
     /// slices (optional; absent seeds keep canonical bytes unchanged).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub local_chart: Option<ObservedSpanChart>,
+    /// Fit-only observed motif-mode charts (deterministic motif dictionary +
+    /// one-hot contact chart + inferred ordered bands); empty seeds stay
+    /// byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub motif_charts: Vec<MotifChartExtraction>,
 }
 
 impl HolomovementSeed {
@@ -183,6 +189,7 @@ impl HolomovementSeed {
             whole,
             field,
             local_chart: None,
+            motif_charts: Vec::new(),
         };
         seed.validate()?;
         Ok(seed)
@@ -193,6 +200,19 @@ impl HolomovementSeed {
     pub fn with_local_chart(mut self, chart: ObservedSpanChart) -> Result<Self, String> {
         chart.validate()?;
         self.local_chart = Some(chart);
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Attach validated fit-only motif-mode charts with their inferred bands.
+    pub fn with_motif_charts(
+        mut self,
+        charts: Vec<MotifChartExtraction>,
+    ) -> Result<Self, String> {
+        for chart in &charts {
+            chart.validate()?;
+        }
+        self.motif_charts = charts;
         self.validate()?;
         Ok(self)
     }
@@ -250,6 +270,9 @@ impl HolomovementSeed {
             }
         }
         if let Some(chart) = &self.local_chart {
+            chart.validate()?;
+        }
+        for chart in &self.motif_charts {
             chart.validate()?;
         }
         Ok(())
@@ -584,6 +607,55 @@ mod tests {
             .extension
             .generated[0]
             .provenance = Provenance::Observed;
+        assert!(tampered.validate().is_err());
+    }
+
+    #[test]
+    fn seed_carries_motif_charts_without_changing_legacy_bytes() {
+        use crate::closure::ClosureConfig;
+        use crate::motif::extract_motif_charts;
+
+        let complex = mini_complex();
+        let observation = ObservationOperator::new(
+            1,
+            0,
+            vec![(RegionId(0), Complex::ONE)],
+            1.0,
+            Provenance::Observed,
+        )
+        .unwrap();
+        let base = HolomovementSeed::new(complex, vec![observation], None, None).unwrap();
+        assert!(base.motif_charts.is_empty());
+        assert!(!base.encode_json().unwrap().contains("motif_charts"));
+        let features = vec![
+            vec![0.0, 0.0],
+            vec![1.0, 0.0],
+            vec![0.0, 0.0],
+            vec![1.0, 0.0],
+        ];
+        let chart = extract_motif_charts(
+            1,
+            [4, 1, 1],
+            &features,
+            0,
+            2,
+            2,
+            &ClosureConfig::default(),
+        )
+        .unwrap();
+        chart.validate().unwrap();
+        assert_eq!(chart.closed_lines, 1);
+        assert_eq!(chart.bands.len(), 1);
+        let with_chart = base.clone().with_motif_charts(vec![chart.clone()]).unwrap();
+        assert_ne!(
+            base.digest_hseed4().unwrap(),
+            with_chart.digest_hseed4().unwrap()
+        );
+        let encoded = with_chart.encode_hseed4().unwrap();
+        let decoded = HolomovementSeed::decode_hseed4(&encoded).unwrap();
+        assert_eq!(decoded.motif_charts, vec![chart]);
+        let mut tampered = with_chart.clone();
+        tampered.motif_charts[0].cell_modes[0] = 99;
         assert!(tampered.validate().is_err());
     }
 

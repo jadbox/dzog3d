@@ -419,11 +419,31 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `/mnt/storage/opencode/chart_closure_probe/span_probe.json` digest
   `d521caa21ae9`. Raw screen/time p-sets are therefore measured as **not** a
   lawful local-order chart; extraction must target observed contact/order
-  modes (motifs/contact chart), not raw rows. Tests cover exact 2D/3D
-  periodic-motif and quadratic/linear continuation, continuous
-  harmonic/polynomial field synthesis, complex gauge/phase and field-dual
-  transform equivariance, provenance, all refusal cases, persistence/control
-  separation and seed-chart tamper rejection (core suite 96/96; bridge 3/3).
+  modes (motifs/contact chart), not raw rows. **Motif-mode extraction
+  (2026-12-20):** `deterministic_kmeans` + `extract_motif_charts` quantize
+  observed local cell features into a deterministic observed motif dictionary,
+  encode cells as one-hot motif-mode p-sets on a local contact chart, and extend
+  only contiguous transverse bands whose motif sequences pass the same order/
+  periodic/persistence closure gate. `MotifChartExtraction` validates dictionary,
+  cell modes, band ranges and inferred provenance; `HolomovementSeed.motif_charts`
+  and bridge `core_seed_with_motif_charts` carry validated charts (empty charts
+  keep legacy seed bytes). `dzog-gen` builds seed motif charts from fit-view
+  frames only via `observed_level::tile_feature_grid` (best lawful extraction
+  at 8/16 px tiles and 4/8 motifs). Probe
+  `scripts/motif_chart_probe.py` (compiled core `examples/motif_probe.rs`)
+  passes periodic/constant synthetic controls and shuffled-row rejection:
+  real fit-view tile charts yield nonzero lawful bands for Pac-Man
+  (`14/22` lines at tile8/k4, 3 bands, 112 generated cells), Raptor (`4/22`,
+  2 bands, 32 cells), and SMB3 (`4/22`, 1 band, 32 cells); Q2/Wolf/Doom yield
+  zero motif bands (correct refusal of non-local/unordered perspective grids).
+  Artifact `/mnt/storage/opencode/chart_closure_probe/motif_chart_probe.json`
+  digest `d19f7a6da6c5`. Renderer consumption of motif bands remains open;
+  extracted bands are local world seeds, not whole-frame coherence proof.
+  Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
+  continuous harmonic/polynomial field synthesis, complex gauge/phase and
+  field-dual transform equivariance, provenance, all refusal cases,
+  persistence/control separation, motif band extraction/refusal and seed-chart
+  tamper rejection (core suite 99/99; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

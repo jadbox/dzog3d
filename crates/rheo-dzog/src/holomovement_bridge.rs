@@ -10,17 +10,18 @@
 use std::collections::BTreeMap;
 
 use rheo_holomovement::{
-    BeableExcitation, BoundaryLink, ClosureConfig, DualTransform, HolomovementClock,
-    HolomovementSeed, ObservedChartPatch, ObservedSpanChart, SharedBeableState,
+    BeableExcitation, BoundaryLink, DualTransform, HolomovementClock, HolomovementSeed,
+    ObservedChartPatch, ObservedSpanChart, SharedBeableState,
 };
 pub use rheo_holomovement::{
-    ChartClosureExtension, ChartControlKind, ChartHoldoutEvaluation, ClosureRefusal, Complex,
-    ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure,
-    CoreRenderProjection, CoreSurfaceTransport, HolomovementSeed as CoreSeed,
-    InverseEvaluation, ObservationOperator, OrderHierarchy, ObservedSpanChart as CoreObservedSpanChart,
-    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
-    evaluate_observed_chart_holdout, extend_observed_chart, extract_observed_chart_fit,
-    pre_space_display_observer,
+    ChartClosureExtension, ChartControlKind, ChartHoldoutEvaluation, ClosureConfig,
+    ClosureRefusal, Complex, ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration,
+    CoreMaterialClosure, CoreRenderProjection, CoreSurfaceTransport,
+    HolomovementSeed as CoreSeed, InverseEvaluation, MotifChartBand, MotifChartExtraction,
+    ObservationOperator, OrderHierarchy, ObservedSpanChart as CoreObservedSpanChart, PSet,
+    PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
+    deterministic_kmeans, evaluate_observed_chart_holdout, extend_observed_chart,
+    extract_motif_charts, extract_observed_chart_fit, pre_space_display_observer,
 };
 
 use crate::implicate::ImplicateSeed;
@@ -554,6 +555,14 @@ pub fn core_seed_with_observed_chart(
     seed.clone().with_local_chart(chart)
 }
 
+/// Attach validated fit-only motif-mode charts to a canonical seed.
+pub fn core_seed_with_motif_charts(
+    seed: &HolomovementSeed,
+    charts: Vec<MotifChartExtraction>,
+) -> Result<HolomovementSeed, String> {
+    seed.clone().with_motif_charts(charts)
+}
+
 /// Observable summary of the core seed built from one observed world; used by
 /// generator CLI diagnostics and HM6 evidence without changing legacy records.
 #[derive(Clone, Debug, PartialEq)]
@@ -982,5 +991,29 @@ mod tests {
         let encoded = with_chart.encode_hseed4().unwrap();
         let decoded = HolomovementSeed::decode_hseed4(&encoded).unwrap();
         assert_eq!(decoded.local_chart.as_ref(), Some(chart));
+
+        let motif_chart = extract_motif_charts(
+            1,
+            [4, 1, 1],
+            &[
+                vec![0.0, 0.0],
+                vec![1.0, 0.0],
+                vec![0.0, 0.0],
+                vec![1.0, 0.0],
+            ],
+            0,
+            2,
+            2,
+            &ClosureConfig::default(),
+        )
+        .unwrap();
+        let with_motifs =
+            core_seed_with_motif_charts(&seed, vec![motif_chart.clone()]).unwrap();
+        assert_eq!(with_motifs.motif_charts, vec![motif_chart]);
+        assert!(with_motifs.motif_charts[0].bands[0]
+            .extension
+            .generated
+            .iter()
+            .all(|generated| generated.provenance == Provenance::Inferred));
     }
 }

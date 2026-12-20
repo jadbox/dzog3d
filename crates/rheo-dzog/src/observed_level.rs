@@ -184,6 +184,90 @@ impl RoomFrame {
     }
 }
 
+/// Extract a fit-view local tile feature grid for motif-mode chart closure.
+/// Returns `(shape, row-major cell features)`; every feature is a finite
+/// observed appearance statistic in `[0, 1]` or edge energy normalized by
+/// pixel scale. No source image is stored or returned.
+pub fn tile_feature_grid(
+    frame: &RoomFrame,
+    tile: usize,
+) -> Result<([usize; 3], Vec<Vec<f64>>), String> {
+    if tile < 2 {
+        return Err("tile feature grid needs tile >= 2".into());
+    }
+    if frame.width < tile || frame.height < tile || frame.rgb.len() != frame.width * frame.height {
+        return Err("frame dimensions do not support tile feature grid".into());
+    }
+    let gw = frame.width / tile;
+    let gh = frame.height / tile;
+    if gw == 0 || gh == 0 {
+        return Err("tile feature grid is empty".into());
+    }
+    let pixel = |x: usize, y: usize| -> [f64; 3] {
+        let p = frame.rgb[y * frame.width + x];
+        [p[0] as f64 / 255.0, p[1] as f64 / 255.0, p[2] as f64 / 255.0]
+    };
+    let luma = |p: [f64; 3]| -> f64 { 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2] };
+    let half = tile / 2;
+    let mut out = Vec::with_capacity(gw * gh);
+    for ty in 0..gh {
+        for tx in 0..gw {
+            let x0 = tx * tile;
+            let y0 = ty * tile;
+            let mut sum = [0.0f64; 3];
+            let mut luma_sum = 0.0f64;
+            let mut luma_sq = 0.0f64;
+            let mut sat_sum = 0.0f64;
+            let mut edge_x = 0.0f64;
+            let mut edge_y = 0.0f64;
+            let mut quad = [0.0f64; 4];
+            let mut quad_count = [0usize; 4];
+            for dy in 0..tile {
+                for dx in 0..tile {
+                    let p = pixel(x0 + dx, y0 + dy);
+                    for c in 0..3 {
+                        sum[c] += p[c];
+                    }
+                    let l = luma(p);
+                    luma_sum += l;
+                    luma_sq += l * l;
+                    let high = p[0].max(p[1]).max(p[2]);
+                    let low = p[0].min(p[1]).min(p[2]);
+                    sat_sum += if high > 1.0e-6 { (high - low) / high } else { 0.0 };
+                    if dx + 1 < tile {
+                        edge_x += (l - luma(pixel(x0 + dx + 1, y0 + dy))).abs();
+                    }
+                    if dy + 1 < tile {
+                        edge_y += (l - luma(pixel(x0 + dx, y0 + dy + 1))).abs();
+                    }
+                    let quadrant = (if dy >= half { 2 } else { 0 }) + usize::from(dx >= half);
+                    quad[quadrant] += l;
+                    quad_count[quadrant] += 1;
+                }
+            }
+            let count = (tile * tile) as f64;
+            let mean_luma = luma_sum / count;
+            let variance = (luma_sq / count - mean_luma * mean_luma).max(0.0);
+            let edge_pairs = ((tile - 1) * tile) as f64;
+            out.push(vec![
+                sum[0] / count,
+                sum[1] / count,
+                sum[2] / count,
+                mean_luma,
+                variance.sqrt(),
+                sat_sum / count,
+                edge_x / edge_pairs,
+                edge_y / edge_pairs,
+                quad[0] / quad_count[0].max(1) as f64,
+                quad[1] / quad_count[1].max(1) as f64,
+                quad[2] / quad_count[2].max(1) as f64,
+                quad[3] / quad_count[3].max(1) as f64,
+            ]);
+        }
+    }
+    Ok(([gw, gh, 1], out))
+}
+
 /// Ordered observed room set plus the material records it references.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservedRoomSet {
@@ -9439,4 +9523,32 @@ mod tests {
         assert_eq!(kept_slots, vec![0, 1, 2, 3, 4]);
     }
 
+    #[test]
+    fn tile_feature_grid_preserves_observed_cell_order_and_statistics() {
+        let mut rgb = Vec::new();
+        for y in 0..4 {
+            for x in 0..4 {
+                if x < 2 && y < 2 {
+                    rgb.push([10, 20, 30]);
+                } else {
+                    rgb.push([200, 100, 50]);
+                }
+            }
+        }
+        let frame = RoomFrame {
+            width: 4,
+            height: 4,
+            rgb,
+        };
+        let (shape, features) = tile_feature_grid(&frame, 2).unwrap();
+        assert_eq!(shape, [2, 2, 1]);
+        assert_eq!(features.len(), 4);
+        assert!(features.iter().all(|row| row.len() == 12));
+        let dark = features[0][3];
+        let bright = features[1][3];
+        assert!(dark < 0.15);
+        assert!(bright > 0.4);
+        assert!(tile_feature_grid(&frame, 1).is_err());
+        assert!(tile_feature_grid(&frame, 8).is_err());
+    }
 }

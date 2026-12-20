@@ -21,6 +21,7 @@ pub mod density;
 pub mod field_functional;
 pub mod inverse;
 pub mod levels;
+pub mod motif;
 pub mod observe;
 pub mod order;
 pub mod prespace;
@@ -56,6 +57,8 @@ pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
 pub use inverse::{InverseEvaluation, TemporalEnfolder};
 pub use levels::{SubtleHierarchy, SubtleLevel};
+pub use motif::{MotifChartBand, MotifChartExtraction, extract_motif_charts};
+pub use observe::deterministic_kmeans;
 pub use field_functional::{
     FieldMode, FieldTruncationBound, FockModeState, GaussianFieldFunctional, ModeFieldFunctional,
     SingleQuantumMode,

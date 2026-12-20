@@ -60,6 +60,99 @@ pub fn compact_cluster_centers(
 }
 
 
+/// Deterministic unweighted k-means over local feature samples. Farthest-first
+/// initialization from sample 0 (smallest-index tie), fixed nearest-centroid
+/// assignment and mean updates. Returns `(centers, labels)`; fewer centers are
+/// returned when the samples contain fewer distinct points than `k`.
+pub fn deterministic_kmeans(
+    samples: &[Vec<f64>],
+    k: usize,
+) -> Result<(Vec<Vec<f64>>, Vec<usize>), String> {
+    if samples.is_empty() || k == 0 {
+        return Err("kmeans needs non-empty samples and positive k".into());
+    }
+    let dim = samples[0].len();
+    if dim == 0
+        || samples
+            .iter()
+            .any(|row| row.len() != dim || row.iter().any(|value| !value.is_finite()))
+    {
+        return Err("kmeans samples must be finite and share a positive dimension".into());
+    }
+    let distance_sq = |a: &[f64], b: &[f64]| -> f64 {
+        a.iter()
+            .zip(b)
+            .map(|(x, y)| (x - y) * (x - y))
+            .sum()
+    };
+    let mut centers = vec![samples[0].clone()];
+    let target = k.min(samples.len());
+    while centers.len() < target {
+        let mut best_index = 0usize;
+        let mut best_distance = -1.0f64;
+        for (index, sample) in samples.iter().enumerate() {
+            let nearest = centers
+                .iter()
+                .map(|center| distance_sq(sample, center))
+                .fold(f64::INFINITY, f64::min);
+            if nearest > best_distance + 1.0e-12 {
+                best_distance = nearest;
+                best_index = index;
+            }
+        }
+        if best_distance <= 1.0e-12 {
+            break;
+        }
+        centers.push(samples[best_index].clone());
+    }
+    let active = centers.len();
+    let mut labels = vec![0usize; samples.len()];
+    for _ in 0..16 {
+        for (label, sample) in labels.iter_mut().zip(samples) {
+            let mut best = 0usize;
+            let mut best_distance = f64::INFINITY;
+            for (index, center) in centers.iter().enumerate() {
+                let distance = distance_sq(sample, center);
+                if distance < best_distance - 1.0e-12 {
+                    best_distance = distance;
+                    best = index;
+                }
+            }
+            *label = best;
+        }
+        let mut sums = vec![vec![0.0f64; dim]; active];
+        let mut counts = vec![0usize; active];
+        for (sample, &label) in samples.iter().zip(&labels) {
+            counts[label] += 1;
+            for (sum, value) in sums[label].iter_mut().zip(sample) {
+                *sum += *value;
+            }
+        }
+        for index in 0..active {
+            if counts[index] > 0 {
+                let inv = 1.0 / counts[index] as f64;
+                for (center, sum) in centers[index].iter_mut().zip(&sums[index]) {
+                    *center = *sum * inv;
+                }
+            }
+        }
+    }
+    // Final deterministic assignment after the last center update.
+    for (label, sample) in labels.iter_mut().zip(samples) {
+        let mut best = 0usize;
+        let mut best_distance = f64::INFINITY;
+        for (index, center) in centers.iter().enumerate() {
+            let distance = distance_sq(sample, center);
+            if distance < best_distance - 1.0e-12 {
+                best_distance = distance;
+                best = index;
+            }
+        }
+        *label = best;
+    }
+    Ok((centers, labels))
+}
+
 /// Deterministic weighted k-means palette over a 64-bin 4x4x4 colour
 /// histogram. Returns `(weight, rgb)` entries sorted by weight descending.
 pub fn weighted_palette_p_set(
@@ -185,6 +278,34 @@ mod tests {
         assert_eq!(labels, vec![0, 0, 1]);
         assert!((centers[0][0] - 0.1).abs() < 1.0e-6);
         assert_eq!(centers[1], vec![1.0, 1.0]);
+    }
+
+    #[test]
+    fn deterministic_kmeans_separates_two_clusters_and_caps_to_distinct_points() {
+        let samples = vec![
+            vec![0.0, 0.0],
+            vec![0.1, 0.0],
+            vec![0.0, 0.2],
+            vec![10.0, 10.0],
+            vec![10.1, 10.0],
+            vec![10.0, 10.2],
+        ];
+        let (centers, labels) = deterministic_kmeans(&samples, 2).unwrap();
+        assert_eq!(centers.len(), 2);
+        assert_eq!(labels, vec![0, 0, 0, 1, 1, 1]);
+        let (same_centers, same_labels) = deterministic_kmeans(&samples, 2).unwrap();
+        assert_eq!(centers, same_centers);
+        assert_eq!(labels, same_labels);
+        let (capped, capped_labels) = deterministic_kmeans(
+            &[vec![1.0], vec![1.0], vec![1.0]],
+            8,
+        )
+        .unwrap();
+        assert_eq!(capped.len(), 1);
+        assert_eq!(capped_labels, vec![0, 0, 0]);
+        assert!(deterministic_kmeans(&[], 2).is_err());
+        assert!(deterministic_kmeans(&[vec![0.0]], 0).is_err());
+        assert!(deterministic_kmeans(&[vec![f64::NAN]], 1).is_err());
     }
 
     #[test]
