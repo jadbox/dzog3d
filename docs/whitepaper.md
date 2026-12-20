@@ -1485,7 +1485,11 @@ measured ceiling support is materially brighter and more varied than the wall
 support (`luma ratio > 1.15`, ceiling luma `> 0.25`, std `> 0.03`), inferred
 closure emits a ceiling light-panel field whose layout follows room dimensions
 and whose emission follows the measured ceiling/wall contrast (`0.06..0.50`),
-instead of only a fixed pendant lamp. The field atlas samples on the
+instead of only a fixed pendant lamp. Inferred closure shell quads also consume
+the measured support chromaticity per floor/wall/ceiling slot: luminance is
+preserved (region light factor) while the quad's chromaticity blends toward
+the sample-weighted, luma-normalized measured support radiance (low-sample or
+dark records refused; emissive lamps keep their own closure). The field atlas samples on the
 world-projected plane frame at the physical swatch period; inferred carriers
 never claim a field tile or observed page, and the provenance gate precedes
 every observed atlas read.

@@ -724,6 +724,15 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     `rheo-dzog` 564/564, `dzog-seed` 50/50, `x5_biome_place_gate` 7/7
     (`q2_console` 18/40, `wolf3d_f6` 12/69, `raptor_2d_f6` 4/17),
     `source_fidelity_gate` pass=True (`0.7368` Q2, `0.7174` Wolf).
+  - Progress (2026-12-19, support-radiance chromaticity in inferred closure):
+    `tint_inferred_support_radiance` blends inferred shell/wall quad
+    chromaticity toward the node's measured `support_radiance[slot]` mean RGB
+    (luma preserved, bounded `0.25..0.65` sample weight, low-sample/dark
+    refused, lamp/emissive quads untouched); test
+    `measured_support_radiance_tints_inferred_closure_chroma_without_changing_luma`.
+    Canonical probes with metric support radiance (Q2 regions 2/8/9,
+    Doom II region 7) carry the law; all four free-roam gates pass unchanged
+    (Q2/Doom continuation pset `.7688/.8686`, temporal identical).
   - Progress (2026-12-18, measured spatial form into inferred SurfaceForm):
     `BiomeRegionDetail.support_spatial` (additive serde field) is populated
     from observed material appearances and flows to

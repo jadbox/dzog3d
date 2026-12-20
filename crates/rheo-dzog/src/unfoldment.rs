@@ -11884,6 +11884,15 @@ fn inferred_surface_closure_impl(
     )
 }
 
+fn closure_support_slot(role: u32, normal: [f32; 3]) -> usize {
+    match role {
+        1 | 9 => 0,
+        3 => 2,
+        8 if normal[1] < -0.5 => 2,
+        _ => 1,
+    }
+}
+
 /// Support slot spatial form for a closure carrier role: floor/ceiling roles
 /// take their own support, lamp quads take the ceiling when downward-facing
 /// and the wall otherwise, and walls/trim/portals/dressing use the wall slot.
@@ -11892,13 +11901,7 @@ fn closure_support_spatial(
     role: u32,
     normal: [f32; 3],
 ) -> Option<SpatialFormStats> {
-    let slot = match role {
-        1 | 9 => 0,
-        3 => 2,
-        8 if normal[1] < -0.5 => 2,
-        _ => 1,
-    };
-    node.support_spatial[slot]
+    node.support_spatial[closure_support_slot(role, normal)]
 }
 
 /// Per-region measured luminance prior: source display-referred region light
@@ -11950,6 +11953,60 @@ fn scale_inferred_luminance(quads: &mut [ArchQuad], factor: f32) {
         }
         for channel in &mut quad.color {
             *channel = (*channel * factor).clamp(0.0, 1.0);
+        }
+    }
+}
+
+fn luma(rgb: [f32; 3]) -> f32 {
+    0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+}
+
+/// Consume the measured world-space support radiance (X6.4b) on inferred
+/// closure quads: preserve each quad's luminance (already set by the measured
+/// region light factor) while pulling its chromaticity toward the measured
+/// wall/floor/ceiling radiance. Emissive/lamp carriers keep their own colour;
+/// low-sample or dark measurements are ignored.
+fn tint_inferred_support_radiance(
+    quads: &mut [ArchQuad],
+    radiance: &[Option<MeasuredRadiance>; 3],
+) {
+    for quad in quads {
+        if quad.role == 8 || quad.emission > 0.0 {
+            continue;
+        }
+        let slot = closure_support_slot(quad.role, quad.normal);
+        let Some(measured) = radiance[slot] else {
+            continue;
+        };
+        if measured.samples < 32
+            || !measured.luma_mean.is_finite()
+            || measured.luma_mean < 0.03
+            || measured
+                .mean_rgb
+                .iter()
+                .any(|value| !value.is_finite() || *value <= 0.0)
+        {
+            continue;
+        }
+        let target_luma = luma(measured.mean_rgb);
+        let current_luma = luma(quad.color);
+        if target_luma <= 1.0e-4 || current_luma <= 1.0e-4 {
+            continue;
+        }
+        let mut target = [
+            (measured.mean_rgb[0] / target_luma).clamp(0.25, 2.75),
+            (measured.mean_rgb[1] / target_luma).clamp(0.25, 2.75),
+            (measured.mean_rgb[2] / target_luma).clamp(0.25, 2.75),
+        ];
+        let norm = luma(target).max(1.0e-4);
+        for channel in &mut target {
+            *channel /= norm;
+        }
+        let weight = (measured.samples as f32 / 1024.0).clamp(0.25, 0.65);
+        for channel in 0..3 {
+            let current = quad.color[channel] / current_luma;
+            let mixed = current * (1.0 - weight) + target[channel] * weight;
+            quad.color[channel] = (mixed * current_luma).clamp(0.0, 1.0);
         }
     }
 }
@@ -12046,6 +12103,7 @@ fn inferred_surface_closure_on_plan(
         let start = out.len();
         emit_node_shell_and_walls(&mut out, seed, frame, plan, node, &portal_builds);
         scale_inferred_luminance(&mut out[start..], node_luma_factor(node));
+        tint_inferred_support_radiance(&mut out[start..], &node.support_radiance);
         for quad in &mut out[start..] {
             quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
         }
@@ -21257,6 +21315,54 @@ mod tests {
             measured_ceiling_emission(mk(0.46, 0.01), wall).is_none(),
             "uniform bright ceiling without measured variation is not a light grid"
         );
+    }
+
+    #[test]
+    fn measured_support_radiance_tints_inferred_closure_chroma_without_changing_luma() {
+        let mk = |mean_rgb: [f32; 3], luma_mean: f32| MeasuredRadiance {
+            mean_rgb,
+            luma_mean,
+            luma_std: 0.1,
+            samples: 128,
+        };
+        let radiance = [
+            Some(mk([0.12, 0.13, 0.12], 0.12)),
+            Some(mk([0.18, 0.30, 0.16], 0.22)),
+            Some(mk([0.10, 0.11, 0.12], 0.11)),
+        ];
+        let quad = |color: [f32; 3], normal: [f32; 3], role: u32, emission: f32| ArchQuad {
+            corners: [[0.0; 3]; 4],
+            normal,
+            color,
+            emission,
+            role,
+            material: 0,
+            roughness: 0.7,
+            metallic: 0.0,
+            form_scale: 0.0,
+            form: 0,
+            spatial: None,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        };
+        let mut quads = vec![
+            quad([0.40, 0.40, 0.40], [0.0, 0.0, 1.0], 2, 0.0),
+            quad([0.40, 0.40, 0.40], [0.0, -1.0, 0.0], 8, 2.0),
+        ];
+        let before_luma = luma(quads[0].color);
+        let before_lamp = quads[1].color;
+        tint_inferred_support_radiance(&mut quads, &radiance);
+        assert!((luma(quads[0].color) - before_luma).abs() < 1.0e-5);
+        assert!(
+            quads[0].color[1] > quads[0].color[0] * 1.08,
+            "measured green wall radiance must tint inferred wall chroma: {:?}",
+            quads[0].color
+        );
+        assert_eq!(quads[1].color, before_lamp, "emissive lamp colour is preserved");
+        // Absent measurement leaves the quad untouched.
+        let untouched = vec![quad([0.4, 0.3, 0.2], [0.0, 1.0, 0.0], 1, 0.0)];
+        let mut copy = untouched.clone();
+        tint_inferred_support_radiance(&mut copy, &[None, None, None]);
+        assert_eq!(copy, untouched);
     }
 
     #[test]
