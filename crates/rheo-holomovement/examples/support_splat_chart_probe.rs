@@ -141,7 +141,7 @@ fn main() -> Result<(), String> {
         let field = SupportSplatField::from_chart(&world.chart)
             .map_err(|error| format!("{}: {error:?}", world.name))?;
         for view in &world.views {
-            let evaluation = evaluate_support_splat_raycast(
+            let evaluation = match evaluate_support_splat_raycast(
                 &world.chart.points,
                 &world.chart.normals,
                 world.chart.splat_radius,
@@ -151,8 +151,19 @@ fn main() -> Result<(), String> {
                 &view.baseline_depths,
                 &view.observed_normals,
                 view.grid,
-            )
-            .map_err(|error| format!("{}/{}: {error:?}", world.name, view.name))?;
+            ) {
+                Ok(evaluation) => evaluation,
+                Err(rheo_holomovement::TangentRefusal::EmptyHoldout) => {
+                    rows.push(serde_json::json!({
+                        "name": format!("{}/{}", world.name, view.name),
+                        "refused": "EmptyHoldout",
+                    }));
+                    continue;
+                }
+                Err(error) => {
+                    return Err(format!("{}/{}: {error:?}", world.name, view.name));
+                }
+            };
             if let Some(dir) = render_dir {
                 std::fs::create_dir_all(dir).map_err(|error| format!("{}: {error}", dir.display()))?;
                 let predicted: Vec<Option<f64>> = view

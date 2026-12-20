@@ -626,6 +626,98 @@ pub struct SupportSplatField {
     pub splat_radius: f64,
 }
 
+const SUPPORT_SPLAT_CONSENSUS_MIN_HITS: usize = 3;
+
+fn support_splat_plane_hits(
+    points: &[[f64; 3]],
+    normal_at: impl Fn(usize) -> Option<[f64; 3]>,
+    splat_radius: f64,
+    ray_origin: [f64; 3],
+    direction: [f64; 3],
+) -> Vec<(usize, f64)> {
+    let dir_len2 = dot(direction, direction);
+    if !dir_len2.is_finite() || dir_len2 <= 1.0e-18 {
+        return Vec::new();
+    }
+    let radius_sq = splat_radius * splat_radius;
+    let mut hits = Vec::new();
+    for (index, point) in points.iter().enumerate() {
+        let Some(normal) = normal_at(index) else { continue };
+        let delta = [
+            point[0] - ray_origin[0],
+            point[1] - ray_origin[1],
+            point[2] - ray_origin[2],
+        ];
+        let t_along = dot(delta, direction) / dir_len2;
+        if t_along <= 0.05 {
+            continue;
+        }
+        let perpendicular = [
+            delta[0] - t_along * direction[0],
+            delta[1] - t_along * direction[1],
+            delta[2] - t_along * direction[2],
+        ];
+        if dot(perpendicular, perpendicular) > radius_sq {
+            continue;
+        }
+        let denom = dot(normal, direction);
+        if denom.abs() <= 1.0e-9 {
+            continue;
+        }
+        let t = (dot(normal, *point) - dot(normal, ray_origin)) / denom;
+        if !t.is_finite() || t <= 0.05 {
+            continue;
+        }
+        let hit = [
+            ray_origin[0] + t * direction[0],
+            ray_origin[1] + t * direction[1],
+            ray_origin[2] + t * direction[2],
+        ];
+        let offset = [hit[0] - point[0], hit[1] - point[1], hit[2] - point[2]];
+        if dot(offset, offset) > radius_sq {
+            continue;
+        }
+        hits.push((index, t));
+    }
+    hits
+}
+
+/// Nearest depth-consensus cluster: overlapping noisy tangent planes can lie
+/// slightly in front of the true surface, so a single nearest splat biases
+/// depth toward the viewer. Require at least three support hits within one
+/// splat radius and return their median depth.
+fn support_splat_consensus_hit(
+    points: &[[f64; 3]],
+    normal_at: impl Fn(usize) -> Option<[f64; 3]>,
+    splat_radius: f64,
+    ray_origin: [f64; 3],
+    direction: [f64; 3],
+) -> Option<(usize, f64)> {
+    let mut hits = support_splat_plane_hits(points, normal_at, splat_radius, ray_origin, direction);
+    if hits.is_empty() {
+        return None;
+    }
+    hits.sort_by(|a, b| a.1.total_cmp(&b.1));
+    let mut start = 0usize;
+    while start < hits.len() {
+        let mut end = start + 1;
+        while end < hits.len() && hits[end].1 - hits[end - 1].1 <= splat_radius {
+            end += 1;
+        }
+        if end - start >= SUPPORT_SPLAT_CONSENSUS_MIN_HITS {
+            let mid = (start + end) / 2;
+            let depth = if (end - start) % 2 == 1 {
+                hits[mid].1
+            } else {
+                0.5 * (hits[mid - 1].1 + hits[mid].1)
+            };
+            return Some((hits[mid].0, depth));
+        }
+        start = end;
+    }
+    None
+}
+
 impl SupportSplatField {
     pub fn from_chart(chart: &SupportSplatChart) -> Result<Self, TangentRefusal> {
         chart.validate().map_err(TangentRefusal::InvalidConfig)?;
@@ -646,51 +738,14 @@ impl SupportSplatField {
         ray_origin: [f64; 3],
         direction: [f64; 3],
     ) -> Option<(f64, [f64; 3])> {
-        let dir_len2 = dot(direction, direction);
-        if !dir_len2.is_finite() || dir_len2 <= 1.0e-18 {
-            return None;
-        }
-        let mut best: Option<(f64, [f64; 3])> = None;
-        for (point, normal) in self.points.iter().zip(&self.normals) {
-            let delta = [
-                point[0] - ray_origin[0],
-                point[1] - ray_origin[1],
-                point[2] - ray_origin[2],
-            ];
-            let t_along = dot(delta, direction) / dir_len2;
-            if t_along <= 0.05 {
-                continue;
-            }
-            let perpendicular = [
-                delta[0] - t_along * direction[0],
-                delta[1] - t_along * direction[1],
-                delta[2] - t_along * direction[2],
-            ];
-            if dot(perpendicular, perpendicular) > self.splat_radius * self.splat_radius {
-                continue;
-            }
-            let denom = dot(*normal, direction);
-            if denom.abs() <= 1.0e-9 {
-                continue;
-            }
-            let t = (dot(*normal, *point) - dot(*normal, ray_origin)) / denom;
-            if !t.is_finite() || t <= 0.05 {
-                continue;
-            }
-            let hit = [
-                ray_origin[0] + t * direction[0],
-                ray_origin[1] + t * direction[1],
-                ray_origin[2] + t * direction[2],
-            ];
-            let offset = [hit[0] - point[0], hit[1] - point[1], hit[2] - point[2]];
-            if dot(offset, offset) > self.splat_radius * self.splat_radius {
-                continue;
-            }
-            if best.is_none_or(|(best_t, _)| t < best_t) {
-                best = Some((t, *normal));
-            }
-        }
-        best
+        let (index, depth) = support_splat_consensus_hit(
+            &self.points,
+            |index| self.normals.get(index).copied(),
+            self.splat_radius,
+            ray_origin,
+            direction,
+        )?;
+        Some((depth, self.normals[index]))
     }
 
     pub fn raycast(&self, ray_origin: [f64; 3], direction: [f64; 3]) -> Option<f64> {
@@ -775,8 +830,10 @@ pub struct SupportSplatRaycastEvaluation {
 /// Consume oriented contact support points (bounded tangent splats) as a
 /// support-connected surface: cast depth-parameterized rays against each
 /// support point's tangent plane, accepting only hits within `splat_radius`
-/// of the observed point and choosing the nearest positive hit. Normals are
-/// deterministically shifted by half the cloud as the shuffled-normal control.
+/// of the observed point and choosing the nearest supported depth-consensus
+/// cluster (at least three hits within one splat radius, median depth).
+/// Normals are deterministically shifted by half the cloud as the
+/// shuffled-normal control.
 pub fn evaluate_support_splat_raycast(
     fit_points: &[[f64; 3]],
     fit_normals: &[[f64; 3]],
@@ -830,51 +887,6 @@ pub fn evaluate_support_splat_raycast(
             normals_unit[(index + fit_points.len() / 2) % fit_points.len()]
         })
         .collect();
-    let intersect = |normals: &[Option<[f64; 3]>], direction: [f64; 3]| -> Option<(usize, f64)> {
-        let dir_len2 = dot(direction, direction);
-        let mut best: Option<(usize, f64)> = None;
-        for (index, point) in fit_points.iter().enumerate() {
-            let Some(normal) = normals[index] else { continue };
-            let delta = [
-                point[0] - ray_origin[0],
-                point[1] - ray_origin[1],
-                point[2] - ray_origin[2],
-            ];
-            let t_along = dot(delta, direction) / dir_len2.max(1.0e-18);
-            if t_along <= 0.05 {
-                continue;
-            }
-            let perpendicular = [
-                delta[0] - t_along * direction[0],
-                delta[1] - t_along * direction[1],
-                delta[2] - t_along * direction[2],
-            ];
-            if dot(perpendicular, perpendicular) > splat_radius * splat_radius {
-                continue;
-            }
-            let denom = dot(normal, direction);
-            if denom.abs() <= 1.0e-9 {
-                continue;
-            }
-            let t = (dot(normal, *point) - dot(normal, ray_origin)) / denom;
-            if !t.is_finite() || t <= 0.05 {
-                continue;
-            }
-            let hit = [
-                ray_origin[0] + t * direction[0],
-                ray_origin[1] + t * direction[1],
-                ray_origin[2] + t * direction[2],
-            ];
-            let offset = [hit[0] - point[0], hit[1] - point[1], hit[2] - point[2]];
-            if dot(offset, offset) > splat_radius * splat_radius {
-                continue;
-            }
-            if best.is_none_or(|(_, best_t)| t < best_t) {
-                best = Some((index, t));
-            }
-        }
-        best
-    };
     let mut hits = 0usize;
     let mut candidate_sq = 0.0f64;
     let mut persistence_sq = 0.0f64;
@@ -888,7 +900,14 @@ pub fn evaluate_support_splat_raycast(
         if !observed.is_finite() || observed <= 0.05 {
             continue;
         }
-        if let Some((plane_index, depth)) = intersect(&shifted_normals, directions[index]) {
+        let direction = directions[index];
+        if let Some((plane_index, depth)) = support_splat_consensus_hit(
+            fit_points,
+            |index| shifted_normals[index],
+            splat_radius,
+            ray_origin,
+            direction,
+        ) {
             shuffled_map[index] = depth;
             let diff = depth - observed;
             shuffled_sq += diff * diff;
@@ -903,7 +922,13 @@ pub fn evaluate_support_splat_raycast(
             let diff = baseline_depths[index] - observed;
             shuffled_sq += diff * diff;
         }
-        if let Some((plane_index, depth)) = intersect(&normals_unit, directions[index]) {
+        if let Some((plane_index, depth)) = support_splat_consensus_hit(
+            fit_points,
+            |index| normals_unit[index],
+            splat_radius,
+            ray_origin,
+            direction,
+        ) {
             hits += 1;
             candidate_map[index] = depth;
             let diff = depth - observed;
@@ -1778,6 +1803,80 @@ mod tests {
         )
         .is_err());
     }
+    #[test]
+    fn support_splat_consensus_rejects_near_outlier_bias() {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        for y in -2i32..=2 {
+            for x in -2i32..=2 {
+                points.push([x as f64 * 0.2, y as f64 * 0.2, 2.0]);
+                normals.push([0.0, 0.0, 1.0]);
+            }
+        }
+        // Two isolated noisy near-splats: below the three-hit consensus.
+        points.push([0.0, 0.0, 1.85]);
+        normals.push([0.0, 0.0, 1.0]);
+        points.push([0.05, 0.0, 1.90]);
+        normals.push([0.0, 0.0, 1.0]);
+        let evaluation = evaluate_support_splat_raycast(
+            &points,
+            &normals,
+            0.25,
+            [0.0, 0.0, 0.0],
+            &[[0.0, 0.0, 1.0]; 4],
+            &[2.0; 4],
+            &[3.0; 4],
+            &[[0.0, 0.0, 1.0]; 4],
+            [2, 2],
+        )
+        .unwrap();
+        assert_eq!(evaluation.hits, 4, "{evaluation:?}");
+        assert!(evaluation.candidate_depth_mae < 1.0e-9, "{evaluation:?}");
+        let chart = SupportSplatChart {
+            rank: 3,
+            fit_views: 2,
+            splat_radius: 0.25,
+            points,
+            normals,
+        };
+        let field = SupportSplatField::from_chart(&chart).unwrap();
+        let (depth, normal) = field.raycast_hit([0.0; 3], [0.0, 0.0, 1.0]).unwrap();
+        assert!((depth - 2.0).abs() < 1.0e-9, "{depth}");
+        assert_eq!(normal, [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn support_splat_consensus_preserves_occlusion_order() {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        for y in -1i32..=1 {
+            for x in -1i32..=1 {
+                points.push([x as f64 * 0.1, y as f64 * 0.1, 1.0]);
+                normals.push([0.0, 0.0, 1.0]);
+            }
+        }
+        for y in -10i32..=10 {
+            for x in -10i32..=10 {
+                points.push([x as f64 * 0.1, y as f64 * 0.1, 3.0]);
+                normals.push([0.0, 0.0, 1.0]);
+            }
+        }
+        let evaluation = evaluate_support_splat_raycast(
+            &points,
+            &normals,
+            0.15,
+            [0.0, 0.0, 0.0],
+            &[[0.0, 0.0, 1.0], [0.3, 0.0, 1.0]],
+            &[1.0, 3.0],
+            &[4.0, 4.0],
+            &[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
+            [2, 1],
+        )
+        .unwrap();
+        assert_eq!(evaluation.hits, 2, "{evaluation:?}");
+        assert!(evaluation.candidate_depth_mae < 1.0e-9, "{evaluation:?}");
+    }
+
     #[test]
     fn support_splat_chart_scene_transform_preserves_geometry() {
         let chart = SupportSplatChart {

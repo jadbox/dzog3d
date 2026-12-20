@@ -16163,11 +16163,11 @@ fn record(
                                     forward[2] * right[0] - forward[0] * right[2],
                                     forward[0] * right[1] - forward[1] * right[0],
                                 ];
-                                let mut directions = Vec::with_capacity(32 * 18);
-                                for gy in 0..18usize {
-                                    let ny = 1.0 - 2.0 * (gy as f64 + 0.5) / 18.0;
-                                    for gx in 0..32usize {
-                                        let nx = 2.0 * (gx as f64 + 0.5) / 32.0 - 1.0;
+                                let mut directions = Vec::with_capacity(33 * 19);
+                                for gy in 0..19usize {
+                                    let ny = 1.0 - 2.0 * (gy as f64 + 0.5) / 19.0;
+                                    for gx in 0..33usize {
+                                        let nx = 2.0 * (gx as f64 + 0.5) / 33.0 - 1.0;
                                         let sx = nx * tan_half * aspect;
                                         let sy = ny * tan_half;
                                         directions.push([

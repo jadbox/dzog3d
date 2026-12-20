@@ -601,14 +601,25 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `.6363`, RMSE `.5173` vs persistence `.5380`, normal `.9085` vs `.3722`,
   edge `.6598` vs persistence `.7658`; Pac-Man `.0956` vs `.0841`. The E3p/E3q
   holdout numbers were self-consistent with the mirrored convention and are
-  superseded. Opt-in parity stays 9/9; monitor fails 3 frozen checks
-  (digest `ea57292d1bb9`), so support-splat is not promoted. Visual
-  milestones (diagnostic, not renderer claims): `out/1404_synthetic_paired_world_4s.mp4`,
+  superseded. Opt-in parity stays 9/9; monitor fails 3 frozen coverage checks
+  (`ea57292d1bb9`), so support-splat is not promoted. **Phase E3s** adds
+  three-hit depth-consensus support raycast (median of nearest cluster within
+  one splat radius) shared by field and evaluation, plus non-aligned 33×19
+  holdout/player ray grids (32×18 aligned with extraction inflated
+  coverage/persistence). Synthetic consensus-bias and occlusion controls pass
+  (core 110/110). Q2 honest holdout: coverage `.2751`, RMSE `.1955` vs
+  persistence `.5976`, normal `.9384`, edge `.6866`; flat Pac-Man rows refuse
+  `EmptyHoldout`. Player non-aligned coverage is `.0654` center; chart is
+  15–16 near-duplicate views with per-view spacing `.276`/`.177` scene, so
+  deduplication and single-view radius estimation are next (`1b14d51502cf`,
+  coverage checks only fail). Visual milestones (diagnostic, not renderer
+  claims): `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4`,
   `out/1407_support_splat_geometry_sweep_2s.mp4`,
-  `out/1408_support_splat_geometry_sweep_clear_2s.mp4`, and
-  `out/1409_support_splat_probe_corrected_4s.mp4`.
+  `out/1408_support_splat_geometry_sweep_clear_2s.mp4`,
+  `out/1409_support_splat_probe_corrected_4s.mp4`, and
+  `out/1410_support_splat_consensus_probe_4s.mp4`.
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support
@@ -628,7 +639,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 108/108; bridge 3/3).
+  rejection (core suite 110/110; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

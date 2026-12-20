@@ -32,6 +32,9 @@ WORKS = {
     ),
 }
 UNBOUNDED_DEPTH_M = 40.0
+# Holdout rays deliberately avoid the 32x18 extraction grid so coverage and
+# persistence comparisons cannot pass by exact sample alignment.
+EVAL_GRID = (19, 33)
 
 
 def load_scene_frame(bundle: Path) -> tuple[float, np.ndarray, np.ndarray]:
@@ -50,17 +53,20 @@ def load_scene_frame(bundle: Path) -> tuple[float, np.ndarray, np.ndarray]:
     )
 
 
-def masked_grid(work: Path, cam: dict, shape: tuple[int, int]) -> np.ndarray:
+def masked_grid(
+    work: Path, cam: dict, shape: tuple[int, int], grid_shape: tuple[int, int] = EVAL_GRID
+) -> np.ndarray:
+    gh, gw = grid_shape
     path = work / "observer_masks" / f"{cam['name']}.png"
     if not path.exists():
-        return np.zeros((18, 32), dtype=bool)
+        return np.zeros((gh, gw), dtype=bool)
     mask = np.asarray(Image.open(path).convert("L"))
     height, width = shape
-    out = np.zeros((18, 32), dtype=bool)
-    for gy in range(18):
-        sy = min(height - 1, int((gy + 0.5) * height / 18))
-        for gx in range(32):
-            sx = min(width - 1, int((gx + 0.5) * width / 32))
+    out = np.zeros((gh, gw), dtype=bool)
+    for gy in range(gh):
+        sy = min(height - 1, int((gy + 0.5) * height / gh))
+        for gx in range(gw):
+            sx = min(width - 1, int((gx + 0.5) * width / gw))
             my = min(mask.shape[0] - 1, int(sy * mask.shape[0] / height))
             mx = min(mask.shape[1] - 1, int(sx * mask.shape[1] / width))
             out[gy, gx] = mask[my, mx] < 128
@@ -102,9 +108,15 @@ def scene_gauge_view(
     return ray_origin, dirs_world.tolist(), observed_world, normals_world.tolist()
 
 
-def filtered_grid(evidence: dict, work: Path, cam: dict, raw: np.ndarray) -> np.ndarray:
-    _, grid = ss.grids(evidence, cam, raw)
-    grid[masked_grid(work, cam, raw.shape)] = np.nan
+def filtered_grid(
+    evidence: dict,
+    work: Path,
+    cam: dict,
+    raw: np.ndarray,
+    grid_shape: tuple[int, int] = EVAL_GRID,
+) -> np.ndarray:
+    _, grid = ss.grids(evidence, cam, raw, grid_shape)
+    grid[masked_grid(work, cam, raw.shape, grid_shape)] = np.nan
     grid[grid > UNBOUNDED_DEPTH_M] = np.nan
     return grid
 
@@ -177,7 +189,9 @@ def main() -> int:
                 evidence, cam, grid, raw.shape, scale, origin, rotation
             )
             nearest = int(np.argmin(((fit_centers - center) ** 2).sum(axis=1)))
-            base = fit_depths.get(fit_cams[nearest]["name"], np.full((18, 32), 2.0))
+            base = fit_depths.get(
+                fit_cams[nearest]["name"], np.full(EVAL_GRID, 2.0)
+            )
             baseline = [
                 float(v * scale) if np.isfinite(v) and v > 0.05 else 2.0 * scale
                 for v in base.reshape(-1)
@@ -189,7 +203,7 @@ def main() -> int:
                 "observed_depths": observed,
                 "baseline_depths": baseline,
                 "observed_normals": normals,
-                "grid": [32, 18],
+                "grid": [EVAL_GRID[1], EVAL_GRID[0]],
             })
             names.append(Path(cam["name"]).stem)
         worlds.append({"name": f"world/{world}", "chart": chart, "views": views})
@@ -227,10 +241,14 @@ def main() -> int:
     ), **control}}
     controls_pass = all(r["pass"] for r in controls.values())
     agg = {}
+    refusals = {}
     for row in rows:
         if not row["name"].startswith("world/"):
             continue
         world = row["name"].split("/")[1]
+        if "evaluation" not in row:
+            refusals[world] = refusals.get(world, 0) + 1
+            continue
         ev = row["evaluation"]
         a = agg.setdefault(world, {"views": 0, "rays": 0, "hits": 0, "cand": 0.0,
                                    "pers": 0.0, "shuf": 0.0, "norm": 0.0,
@@ -292,7 +310,7 @@ def main() -> int:
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "input_digest": hashlib.sha256(input_path.read_bytes()).hexdigest(),
         "worlds": metadata, "controls": controls, "controls_pass": controls_pass,
-        "summary": summary, "rows": rows,
+        "summary": summary, "refusals": refusals, "rows": rows,
     }
     report["digest"] = canonical_digest(report)
     args.out.parent.mkdir(parents=True, exist_ok=True)

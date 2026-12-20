@@ -479,10 +479,31 @@ not renderer polish, threshold tuning or showreel promotion.
   `16683ef836e7`. Strict monitor now reads E3r and **fails 3 frozen checks**:
   min-angle coverage `.2726 < .30`, holdout coverage `.6363 < .65`, MAE not
   <= half persistence; monitor digest `ea57292d1bb9`. Support-splat remains
-  sandbox-only/opt-in; geometry fidelity is not yet better than persistence.
+  sandbox-only/opt-in.
+- **Phase E3s (completed, depth-consensus + non-aligned evaluation):**
+  `support_splat_consensus_hit` requires >=3 tangent hits within one splat
+  radius and returns their median depth (shared by `SupportSplatField::raycast_hit`
+  and `evaluate_support_splat_raycast`), removing near-selection bias. Synthetic
+  controls `support_splat_consensus_rejects_near_outlier_bias` and
+  `support_splat_consensus_preserves_occlusion_order` pass; core **110/110**.
+  Critical measurement fix: 32×18 holdout/player rays were aligned with the
+  extraction grid, inflating coverage/persistence; probe and player diagnostic
+  now use non-aligned 33×19 rays. Q2 honest holdout: coverage `.2751`, RMSE
+  `.1955` vs persistence `.5976` (shuffled `.5180`, ratio `.327`), normal
+  `.9384` vs `.1953`, edge `.6866` vs persistence `.7584`; flat Pac-Man rows
+  refuse `EmptyHoldout` (4/4). Player non-aligned coverage collapses to
+  `.0654` center (worst `.0383`), exposing true sparsity: chart is 15–16
+  near-duplicate views (global 4nn radius `.043` Q2 / `.009` Pac-Man vs
+  per-view spacing `.276`/`.177` scene). Opt-in free-roam parity remains 9/9.
+  Probe digest `5ae3aed6baea`, report digest `bb11749cbb1c`; monitor digest
+  `1b14d51502cf` fails only three frozen coverage checks (center/min-angle/
+  holdout), passing MAE ratio, normal, edge, flat refusal and parity. Video
+  `out/1410_support_splat_consensus_probe_4s.mp4`. Next **E3t**: deduplicate
+  near-duplicate views and derive support radius from single-view spacing
+  before denser sampling; support-splat stays sandbox-only/opt-in.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `6c53b263d935`. Use this as the quick coherence check
+  all pass, suite digest `6a75ffaecfe9`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -550,14 +571,13 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3r — coherent support path (completed, negative geometry).** Fixed
-   y-up unprojection, observer mask, unbounded depth gate, and splat raster
-   vertical projection. Honest Q2 holdout is only marginal vs persistence
-   (`.5173` vs `.5380`; edge worse `.660` vs `.766`); E3p/E3q numbers were
-   mirrored self-consistency artifacts. Opt-in parity 9/9; monitor fails 3
-   frozen checks (`ea57292d1bb9`). Next **E3s**: improve Q2 support geometry
-   honestly (e.g., proper depth model/masking or visibility-aware splat
-   selection) before visual/player promotion.
+1. **E3s — depth-consensus + non-aligned evaluation (completed).** Three-hit
+   median consensus cuts Q2 non-aligned holdout RMSE `.5976` persistence to
+   `.1955`; normal `.9384`, edge `.6866`; coverage `.2751` and player center
+   `.0654` remain too low. E3p/E3q numbers were mirrored artifacts; E3r aligned
+   numbers were alignment-biased. Monitor fails 3 coverage checks only
+   (`1b14d51502cf`). Next **E3t**: deduplicate near-duplicate views and use
+   single-view spacing radius before denser sampling; keep production off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

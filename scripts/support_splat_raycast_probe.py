@@ -39,18 +39,19 @@ def rot(q):
     ], dtype=np.float64)
 
 
-def grids(evidence, camera, depth):
+def grids(evidence, camera, depth, grid_shape=(GRID_H, GRID_W)):
+    gh, gw = grid_shape
     h, w = depth.shape
     intr = evidence["intrinsics"]
     fx, fy, cx, cy = float(intr["fx"]), float(intr["fy"]), float(intr["cx"]), float(intr["cy"])
     rotation = rot(camera["quaternion"])
     center = np.asarray(camera["center"], dtype=np.float64)
-    pts = np.full((GRID_H, GRID_W, 3), np.nan)
-    dep = np.full((GRID_H, GRID_W), np.nan)
-    for gy in range(GRID_H):
-        sy = min(h - 1, int((gy + 0.5) * h / GRID_H))
-        for gx in range(GRID_W):
-            sx = min(w - 1, int((gx + 0.5) * w / GRID_W))
+    pts = np.full((gh, gw, 3), np.nan)
+    dep = np.full((gh, gw), np.nan)
+    for gy in range(gh):
+        sy = min(h - 1, int((gy + 0.5) * h / gh))
+        for gx in range(gw):
+            sx = min(w - 1, int((gx + 0.5) * w / gw))
             z = float(depth[sy, sx])
             if not np.isfinite(z) or z <= 0.05:
                 continue
@@ -94,18 +95,19 @@ def median_spacing(points):
 
 
 def view_rays(evidence, camera, grid, depth_shape):
+    gh, gw = grid.shape
     h, w = depth_shape
     intr = evidence["intrinsics"]
     fx, fy, cx, cy = float(intr["fx"]), float(intr["fy"]), float(intr["cx"]), float(intr["cy"])
     rotation = rot(camera["quaternion"])
     center = np.asarray(camera["center"], dtype=np.float64)
     directions, observed = [], []
-    normals = [[0.0, 0.0, 1.0] for _ in range(GRID_W * GRID_H)]
-    world_grid = np.full((GRID_H, GRID_W, 3), np.nan)
-    for gy in range(GRID_H):
-        sy = min(h - 1, int((gy + 0.5) * h / GRID_H))
-        for gx in range(GRID_W):
-            sx = min(w - 1, int((gx + 0.5) * w / GRID_W))
+    normals = [[0.0, 0.0, 1.0] for _ in range(gw * gh)]
+    world_grid = np.full((gh, gw, 3), np.nan)
+    for gy in range(gh):
+        sy = min(h - 1, int((gy + 0.5) * h / gh))
+        for gx in range(gw):
+            sx = min(w - 1, int((gx + 0.5) * w / gw))
             z = float(grid[gy, gx])
             d = np.array([(sx - cx) / fx, (cy - sy) / fy, 1.0])
             directions.append((rotation.T @ d).tolist())
@@ -115,19 +117,19 @@ def view_rays(evidence, camera, grid, depth_shape):
             observed.append(z)
             pc = np.array([(sx - cx) / fx * z, (cy - sy) / fy * z, z])
             world_grid[gy, gx] = center + rotation.T @ pc
-    for gy in range(GRID_H):
-        for gx in range(GRID_W):
+    for gy in range(gh):
+        for gx in range(gw):
             if not np.all(np.isfinite(world_grid[gy, gx])):
                 continue
-            x0, x1 = max(0, gx - 1), min(GRID_W - 1, gx + 1)
-            y0, y1 = max(0, gy - 1), min(GRID_H - 1, gy + 1)
+            x0, x1 = max(0, gx - 1), min(gw - 1, gx + 1)
+            y0, y1 = max(0, gy - 1), min(gh - 1, gy + 1)
             if x0 == gx or x1 == gx or y0 == gy or y1 == gy:
                 continue
             n = np.cross(world_grid[gy, x1] - world_grid[gy, x0],
                          world_grid[y1, gx] - world_grid[y0, gx])
             length = np.linalg.norm(n)
             if length > 1.0e-9:
-                normals[gy * GRID_W + gx] = (n / length).tolist()
+                normals[gy * gw + gx] = (n / length).tolist()
     return directions, observed, normals
 
 
