@@ -2308,7 +2308,7 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "7323bf632f259f70e9fabc614eb5bef73ace3d70d8416edf38414a4c751696e0",
+      "sha256": "5e05fec03df38e626df39e0cc152a34f2bfc3db9d6ebf56a36d7dde328c364a2",
       "status": "open",
       "movement_digest": "62e80412bcdd292b3df368df3169ea47233c2a33aea712c326d4c13435319f27"
     },
@@ -2383,7 +2383,7 @@
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "65e0b6e6e1b2f1898950ad651885fb52164c9f05be9d8bef45c554748d96131e"
+        "sha256": "be6957968a4033b814094903c34a374de3c6b697cbd490d13764bfc2479d4b42"
       }
     },
     "checks": [
