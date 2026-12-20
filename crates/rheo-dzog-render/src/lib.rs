@@ -48,11 +48,11 @@ pub use presentation_transport::{
     COMPOSITION_ADDITIVE, COMPOSITION_BLEND, COMPOSITION_CUTOUT, COMPOSITION_OPAQUE,
     MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_NONE,
     PROCESS_METADATA_ROW_BYTES, PROCESS_METADATA_SLOTS, PROCESS_PRIMITIVE_CAPSULE,
-    PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE, PresentedBillboard,
-    ProcessMetadataGpu, ProcessPresentationRecord, process_metadata_bytes,
-    process_metadata_rows, process_metadata_upload_bytes, validate_process_metadata_rows,
-    ProcessPrimitiveKind, ScreenComposite, ScreenLayer, composite_screen_layers,
-    composition_code, composition_from_code, presentation_form_placeholder,
+    PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE, PresentationRecord,
+    PresentationRecordKind, ProcessMetadataGpu, ProcessPrimitiveKind, ScreenComposite,
+    composite_screen_layers, composition_code, composition_from_code,
+    presentation_form_placeholder, process_metadata_bytes, process_metadata_rows,
+    process_metadata_upload_bytes, validate_process_metadata_rows,
 };
 pub use probe::{RailHit, RailProbe, RailSample, WolfRoom, rail_cast, ray_aabb, room_certificate};
 pub use room::{

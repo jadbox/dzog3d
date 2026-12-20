@@ -2019,7 +2019,7 @@ impl WindowState {
             let image = crate::overlay::rasterize(&lines);
             if let Some(mut layer) = presentation.screen_layer(
                 &self.runtime_layers,
-                crate::presentation::ScreenLayerSource::Rgba {
+                crate::presentation::PresentationRecordSource::Rgba {
                     rgba: image,
                     width: crate::overlay::WIDTH,
                     height: crate::overlay::HEIGHT,

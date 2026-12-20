@@ -13510,7 +13510,7 @@ fn record(
         if let Some(overlay) = overlay.as_ref()
             && let Some(layer) = presentation.screen_layer(
                 &runtime_layers,
-                crate::presentation::ScreenLayerSource::Overlay(overlay),
+                crate::presentation::PresentationRecordSource::Overlay(overlay),
                 options.width,
                 options.height,
             )?
@@ -13520,7 +13520,7 @@ fn record(
         if observed.is_none() && density_carrier.is_none() && !renderer.density_active() {
             if let Some(layer) = presentation.screen_layer(
                 &runtime_layers,
-                crate::presentation::ScreenLayerSource::Hud(&status),
+                crate::presentation::PresentationRecordSource::Hud(&status),
                 options.width,
                 options.height,
             )? {

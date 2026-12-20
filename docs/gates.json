@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "25af1074f14d436b12d8eb656d44ddb4f5e1c759aafcaa2e0f5ba47e8f8d6026",
+      "sha256": "857680762926d1e0345264a3a598de1c9991cf56a3a0c900dfecb903dab59648",
       "status": "open",
-      "movement_digest": "b40529ccb1aa2e17850414201fdd7376eb15e20da32080bb442f081db668194e"
+      "movement_digest": "a0c408ea5477ecafc00ae0ad60ef4dac712817be1da713aba1af2dcafcd3987f"
     },
     "artifacts": {
       "baseline": {
@@ -2339,7 +2339,7 @@
       },
       "ontology_sweep": {
         "path": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
-        "sha256": "5b96d59981b7b4bd86aa14d3435e549c3330e0b820d66984d88e9192c8b4fc51"
+        "sha256": "54b3f933e82dfb22a1012ed21b7c7bd96f151ad0a626b27d1365954b395d1e5d"
       }
     },
     "checks": [
@@ -2376,8 +2376,8 @@
       },
       {
         "label": "ontology sweep green (no parallel transport/role witness)",
-        "ok": false,
-        "detail": "verdict=red witnesses=3"
+        "ok": true,
+        "detail": "verdict=green witnesses=0"
       },
       {
         "label": "cascade edge parity and 2x invariance green",

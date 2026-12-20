@@ -467,8 +467,8 @@
   see the slices below and the archive. The current canonical artifacts were
   removed by the clean-start reset; do not promote old scalar probe clips.
 - **X0–X6.1 closed and archived**; **F0–F6 closed and archived**; **G0/G1/G2/
-  G4/G5/G7 closed**; secondary truth closure leaves **G3 `[ ]`**, **G6/G8/G9
-  `[~]`**.
+  G4/G5/G6/G7 closed**; secondary truth closure leaves **G3 `[ ]`**,
+  **G8/G9 `[~]`**.
 - **X6.7a complete (commits `f90d926d`, `9815b60e`, `b07c64ea` + X6.7g/h/j):**
   run-level face palette + explicit dark mortar, zero-mean chroma gating,
   measured aspect/joint/width/course/tone/texture order, harmonic field basis
@@ -1870,7 +1870,7 @@ attested measurement.
     digests; ontology `light_loop` `6 -> 0`, red inventory `33 -> 27` (only
     `parallel_transport`), digest `5c5564ee90de`; four package test suites,
     lawful projection 34/34 and conformance 29/29 pass.
-- [~] **G6 — One seed-derived material law; fold every transport into one
+- [x] **G6 — One seed-derived material law; fold every transport into one
   complex/active set.** Collapse materials into one seed-derived material law
   with no role branch; fold billboards, HUD, query registries and environment
   switches into the same complex and active set. No fixed per-style constant
@@ -1963,10 +1963,16 @@ attested measurement.
     `presentation.wgsl` module, one camera/atlas/sampler layout, one 32-byte
     `PresentationVertex`, and one `vs_presentation`/`fs_presentation`
     composition law (`billboard.wgsl`/`screen.wgsl` deleted). Sweep
-    `parallel_transport` `27 -> 3`, digest `52738de5fce7` (remaining only
-    `ScreenLayer`, `PresentedBillboard`, `ProcessPresentationRecord` record
-    types); all four free-roam gates remain byte-identical to canonical,
-    lawful projection 34/34, conformance 29/29, render/play tests pass.
+    `parallel_transport` `27 -> 3`, digest `52738de5fce7`.
+  - Progress (2026-12-19, presentation record collapse — G6 closed):
+    `ScreenLayer`, `PresentedBillboard` and `ProcessPresentationRecord` are
+    one `PresentationRecord` (`PresentationRecordKind::{Screen, Billboard,
+    Process}`) carrying shared provenance/alpha/composition/`SurfaceForm`;
+    validation dispatches by payload kind and process metadata rows require a
+    process record. Ontology sweep is **green: 0 witnesses** (digest
+    `4f53cda18c2b`), all six seeded-mutant categories killed; all four
+    free-roam gates remain byte-identical to canonical; lawful projection
+    34/34, conformance 29/29, render/play tests pass.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1992,10 +1998,9 @@ attested measurement.
     `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
     standard gate suite. Cleared `env_switch` (`83 -> 0`),
     `fixed_style_constant` (`25 -> 0`), `role_branch` (`4 -> 0`) and
-    `light_loop` (`6 -> 0`); baseline red `3` witnesses
-    (`parallel_transport` 3), digest `52738de5fce7`; role-branch rules cover
-    `room_surface_form.rs`, remaining work is G6 presentation record-type
-    collapse.
+    `light_loop` (`6 -> 0`); baseline green `0` witnesses
+    (`parallel_transport` 3 -> 0), digest `4f53cda18c2b`; all six sweep
+    categories green and the seeded-mutant self-test still kills each.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
   structured ledger carrying held-out gap trajectory, residual accept/refuse
@@ -2019,9 +2024,10 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `3` witnesses
-    (`parallel_transport` only), movement digest `b40529ccb1aa`, all four
-    source-seed ledgers still I1–I5 green.
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology **green 0** witnesses,
+    movement digest `a0c408ea5477`, all four source-seed ledgers still I1–I5
+    green; only G3 observed counterfactuals and G9 truth-closure checks remain
+    open.
     `truth_closure_gate.py` now excludes volatile cascade `p95_ms` timing from
     the movement digest (self-test and repeated cascade reruns hold the digest
     stable).

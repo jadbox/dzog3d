@@ -14,7 +14,7 @@ use rheo_dzog::process::{
 use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 use rheo_dzog::surface_form::SurfaceForm;
 use rheo_dzog_render::presentation_transport::{
-    PresentedBillboard, ProcessPresentationRecord, ProcessPrimitiveKind, ScreenLayer,
+    PresentationRecord, PresentationRecordKind, ProcessPrimitiveKind,
     presentation_form_placeholder,
 };
 use rheo_dzog_render::room::{BillboardSprite, Capsule};
@@ -376,7 +376,7 @@ pub struct PresentationFrame {
 }
 
 /// One screen-layer source in the active-set presentation normal form.
-pub enum ScreenLayerSource<'a> {
+pub enum PresentationRecordSource<'a> {
     Overlay(&'a PlayOverlay),
     Rgba { rgba: Vec<u8>, width: u32, height: u32 },
     Hud(&'a crate::overlay::HudStatus),
@@ -662,13 +662,13 @@ impl PresentationFrame {
         style: &StyleData,
         ids: &RuntimeLayerIds,
         taken_supports: &[[f32; 3]],
-    ) -> Result<Vec<PresentedBillboard>, String> {
+    ) -> Result<Vec<PresentationRecord>, String> {
         let mut out = Vec::new();
         for (layer, sprite, alpha) in
             self.composed_billboard_entries(style, ids, taken_supports)
         {
             let form = Self::isolated_form(&layer)?;
-            let mut billboard = PresentedBillboard::new(
+            let mut billboard = PresentationRecord::billboard(
                 sprite,
                 alpha,
                 layer.composition,
@@ -719,9 +719,9 @@ impl PresentationFrame {
         height: u32,
         rgba: Vec<u8>,
         alpha: f32,
-    ) -> Result<ScreenLayer, String> {
+    ) -> Result<PresentationRecord, String> {
         let form = Self::isolated_form(layer)?;
-        let mut screen = ScreenLayer::new(
+        let mut screen = PresentationRecord::screen(
             rect,
             width,
             height,
@@ -742,12 +742,12 @@ impl PresentationFrame {
     pub fn screen_layer(
         &self,
         ids: &RuntimeLayerIds,
-        source: ScreenLayerSource<'_>,
+        source: PresentationRecordSource<'_>,
         output_width: u32,
         output_height: u32,
-    ) -> Result<Option<ScreenLayer>, String> {
+    ) -> Result<Option<PresentationRecord>, String> {
         match source {
-            ScreenLayerSource::Overlay(overlay) => {
+            PresentationRecordSource::Overlay(overlay) => {
                 let Some((rect, alpha)) =
                     self.overlay_rect(ids, output_width, output_height)
                 else {
@@ -777,7 +777,7 @@ impl PresentationFrame {
                 )
                 .map(Some)
             }
-            ScreenLayerSource::Rgba { rgba, width, height } => {
+            PresentationRecordSource::Rgba { rgba, width, height } => {
                 let Some((rect, alpha)) =
                     self.overlay_rect(ids, output_width, output_height)
                 else {
@@ -800,7 +800,7 @@ impl PresentationFrame {
                 Self::screen_layer_from_composed(layer, rect, width, height, rgba, alpha)
                     .map(Some)
             }
-            ScreenLayerSource::Hud(status) => {
+            PresentationRecordSource::Hud(status) => {
                 let alpha = self.viewport_opacity(ids);
                 if alpha <= 0.0 {
                     return Ok(None);
@@ -891,7 +891,7 @@ impl PresentationFrame {
         capsules: &[ComposedCapsule],
         sphere_count: usize,
         panel_count: usize,
-    ) -> Result<Vec<ProcessPresentationRecord>, String> {
+    ) -> Result<Vec<PresentationRecord>, String> {
     let mut records = Vec::with_capacity(capsules.len() + sphere_count + panel_count);
     for (index, entry) in capsules.iter().enumerate() {
         let index = index as u32;
@@ -906,7 +906,7 @@ impl PresentationFrame {
                 )
                 .map_err(|error| format!("process form placeholder: {error}"))?,
             };
-            records.push(ProcessPresentationRecord::new(
+            records.push(PresentationRecord::process(
                 layer.id,
                 ProcessPrimitiveKind::Capsule,
                 index,
@@ -924,7 +924,7 @@ impl PresentationFrame {
                 0,
                 entry.capsule.material.emission.max(0.0),
             )?;
-            records.push(ProcessPresentationRecord::new(
+            records.push(PresentationRecord::process(
                 0x8000_0000u32.saturating_add(index),
                 ProcessPrimitiveKind::Capsule,
                 index,
@@ -941,7 +941,7 @@ impl PresentationFrame {
         let index = index as u32;
         let provenance = ProvenanceRecord::inferred_closure(0);
         let form = presentation_form_placeholder(provenance, 0, 0.0)?;
-        records.push(ProcessPresentationRecord::new(
+        records.push(PresentationRecord::process(
             0x9000_0000u32.saturating_add(index),
             ProcessPrimitiveKind::Sphere,
             index,
@@ -957,7 +957,7 @@ impl PresentationFrame {
         let index = index as u32;
         let provenance = ProvenanceRecord::inferred_closure(0);
         let form = presentation_form_placeholder(provenance, 0, 0.0)?;
-        records.push(ProcessPresentationRecord::new(
+        records.push(PresentationRecord::process(
             0xa000_0000u32.saturating_add(index),
             ProcessPrimitiveKind::Panel,
             index,
@@ -1409,7 +1409,7 @@ mod tests {
         let frame = PresentationFrame::compose(&tl);
         let overlay = overlay();
         let layer = frame
-            .screen_layer(&ids, ScreenLayerSource::Overlay(&overlay), 640, 360)
+            .screen_layer(&ids, PresentationRecordSource::Overlay(&overlay), 640, 360)
             .unwrap()
             .expect("overlay screen layer");
         let (rect, alpha) = frame.overlay_rect(&ids, 640, 360).unwrap();
@@ -1437,7 +1437,7 @@ mod tests {
             style: HudStyle::default(),
         };
         let hud = frame
-            .screen_layer(&ids, ScreenLayerSource::Hud(&status), 640, 360)
+            .screen_layer(&ids, PresentationRecordSource::Hud(&status), 640, 360)
             .unwrap()
             .expect("hud screen layer");
         assert_eq!(hud.process_id, ids.viewport);
@@ -1450,7 +1450,7 @@ mod tests {
         hud.validate().unwrap();
 
         let window_layer = frame
-            .screen_layer(&ids, ScreenLayerSource::Rgba { rgba: vec![10, 20, 30, 255], width: 1, height: 1 }, 640, 360)
+            .screen_layer(&ids, PresentationRecordSource::Rgba { rgba: vec![10, 20, 30, 255], width: 1, height: 1 }, 640, 360)
             .unwrap()
             .expect("window overlay layer");
         assert_eq!(window_layer.rect, rect);
@@ -1463,7 +1463,7 @@ mod tests {
             ProducerRelation::ObservedEvidence,
             1,
         );
-        let error = ScreenLayer::new(
+        let error = PresentationRecord::screen(
             [0.0, 0.0, 1.0, 1.0],
             1,
             1,
@@ -1535,7 +1535,7 @@ mod tests {
         );
         observed_form.appearance = rheo_dzog::observed_world::AppearanceRecord::observed_reflectance(0.8, 7);
         observed_form.coverage = 0.8;
-        assert!(PresentedBillboard::new(
+        assert!(PresentationRecord::billboard(
             billboard.sprite.clone(),
             1.0,
             CompositionRelation::Blend,
@@ -1623,7 +1623,7 @@ mod tests {
             0.0,
         )
         .unwrap();
-        let error = ProcessPresentationRecord::new(
+        let error = PresentationRecord::process(
             9,
             ProcessPrimitiveKind::Capsule,
             0,

@@ -156,31 +156,65 @@ pub fn presentation_form_placeholder(
     Ok(value)
 }
 
-/// One observer/UI screen layer: normalized `[x0, y0, x1, y1]` rect
-/// (top-left origin), RGBA8 source, alpha, composition relation, provenance and
-/// compiled `SurfaceForm`/material record. It is composited over the final
-/// viewer image by the shared presentation transport; it never enters world
-/// radiance, GI, depth or observed pages.
+/// Which active-set presentation payload one record carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PresentationRecordKind {
+    Screen,
+    Billboard,
+    Process,
+}
+
+/// One unified presentation record: observer/UI screen layer, world billboard
+/// or dynamic process metadata. All three share provenance, composition,
+/// alpha and a compiled SurfaceForm; only the payload fields differ.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ScreenLayer {
-    /// Normalized `[x0, y0, x1, y1]`, origin top-left.
-    pub rect: [f32; 4],
-    pub width: u32,
-    pub height: u32,
-    /// Row-major RGBA8, `width * height * 4` bytes.
-    pub rgba: Vec<u8>,
-    /// Whole-layer alpha in `[0, 1]`.
+pub struct PresentationRecord {
+    pub record_kind: PresentationRecordKind,
+    /// Optional process id linking this record to the one process clock.
+    pub process_id: u32,
+    /// Whole-record alpha in `[0, 1]`.
     pub alpha: f32,
     pub composition: CompositionRelation,
     pub provenance: ProvenanceRecord,
     pub form: SurfaceForm,
-    /// Optional process id linking this layer to the one process clock.
-    pub process_id: u32,
+    /// Screen payload: normalized `[x0, y0, x1, y1]`, top-left origin.
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+    /// Row-major RGBA8, `width * height * 4` bytes (screen or billboard).
+    pub rgba: Vec<u8>,
+    /// Billboard payload: world crop and support geometry.
+    pub sprite: BillboardSprite,
+    /// Process payload: primitive kind, index, material and attachment scope.
+    pub kind: ProcessPrimitiveKind,
+    pub index: u32,
+    pub material: u16,
+    pub observer_attached: bool,
 }
 
-impl ScreenLayer {
+impl PresentationRecord {
+    fn base(record_kind: PresentationRecordKind, alpha: f32, composition: CompositionRelation, provenance: ProvenanceRecord, form: SurfaceForm) -> Self {
+        Self {
+            record_kind,
+            process_id: 0,
+            alpha,
+            composition,
+            provenance,
+            form,
+            rect: [0.0; 4],
+            width: 0,
+            height: 0,
+            rgba: Vec::new(),
+            sprite: BillboardSprite::default(),
+            kind: ProcessPrimitiveKind::Capsule,
+            index: 0,
+            material: 0,
+            observer_attached: false,
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
-    pub fn new(
+    pub fn screen(
         rect: [f32; 4],
         width: u32,
         height: u32,
@@ -190,158 +224,183 @@ impl ScreenLayer {
         provenance: ProvenanceRecord,
         form: SurfaceForm,
     ) -> Result<Self, String> {
-        let layer = Self {
+        let record = Self {
             rect,
             width,
             height,
             rgba,
-            alpha,
-            composition,
-            provenance,
-            form,
-            process_id: 0,
+            ..Self::base(PresentationRecordKind::Screen, alpha, composition, provenance, form)
         };
-        layer.validate()?;
-        Ok(layer)
+        record.validate()?;
+        Ok(record)
     }
 
-    pub fn validate(&self) -> Result<(), String> {
-        if self
-            .rect
-            .iter()
-            .any(|value| !value.is_finite())
-            || self.rect[0] < 0.0
-            || self.rect[1] < 0.0
-            || self.rect[2] > 1.0
-            || self.rect[3] > 1.0
-            || self.rect[2] <= self.rect[0]
-            || self.rect[3] <= self.rect[1]
-        {
-            return Err("screen layer rect must be normalized [x0,y0,x1,y1] with x1>x0, y1>y0".into());
-        }
-        if self.width == 0
-            || self.height == 0
-            || self.width > MAX_SCREEN_LAYER_DIMENSION
-            || self.height > MAX_SCREEN_LAYER_DIMENSION
-        {
-            return Err("screen layer dimensions are invalid".into());
-        }
-        let expected = (self.width as usize)
-            .checked_mul(self.height as usize)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| "screen layer dimensions overflow".to_string())?;
-        if self.rgba.len() != expected {
-            return Err(format!(
-                "screen layer has {} rgba bytes, expected {expected}",
-                self.rgba.len()
-            ));
-        }
-        if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha) {
-            return Err("screen layer alpha is invalid".into());
-        }
-        valid_observer_provenance(self.provenance)
-            .map_err(|error| format!("screen layer provenance: {error}"))?;
-        validate_isolated_form(&self.form, "screen layer")?;
-        Ok(())
-    }
-}
-
-/// One world-space presented billboard: the sprite plus its presentation
-/// record. World-only: observer producers belong in [`ScreenLayer`].
-#[derive(Clone, Debug, PartialEq)]
-pub struct PresentedBillboard {
-    pub sprite: BillboardSprite,
-    pub alpha: f32,
-    pub composition: CompositionRelation,
-    pub provenance: ProvenanceRecord,
-    pub form: SurfaceForm,
-    /// Optional process id linking this billboard to the one process clock.
-    pub process_id: u32,
-}
-
-impl PresentedBillboard {
-    pub fn new(
+    pub fn billboard(
         sprite: BillboardSprite,
         alpha: f32,
         composition: CompositionRelation,
         provenance: ProvenanceRecord,
         form: SurfaceForm,
     ) -> Result<Self, String> {
-        let billboard = Self {
+        let record = Self {
             sprite,
-            alpha,
-            composition,
-            provenance,
-            form,
-            process_id: 0,
+            ..Self::base(PresentationRecordKind::Billboard, alpha, composition, provenance, form)
         };
-        billboard.validate()?;
-        Ok(billboard)
+        record.validate()?;
+        Ok(record)
     }
 
-    /// Compatibility constructor for the legacy `set_billboards` API: the
-    /// caller supplies only a sprite, so provenance defaults to an inferred
-    /// continuation with an isolated reflectance form (no observed page).
-    pub fn legacy(sprite: BillboardSprite) -> Result<Self, String> {
+    pub fn legacy_billboard(sprite: BillboardSprite) -> Result<Self, String> {
         let provenance = ProvenanceRecord::inferred_closure(0);
         let form = presentation_form_placeholder(provenance, 0, 0.0)
             .map_err(|error| format!("legacy billboard form: {error}"))?;
-        Self::new(
-            sprite,
-            1.0,
-            CompositionRelation::Blend,
-            provenance,
-            form,
-        )
+        Self::billboard(sprite, 1.0, CompositionRelation::Blend, provenance, form)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn process(
+        process_id: u32,
+        kind: ProcessPrimitiveKind,
+        index: u32,
+        material: u16,
+        alpha: f32,
+        composition: CompositionRelation,
+        provenance: ProvenanceRecord,
+        observer_attached: bool,
+        form: SurfaceForm,
+    ) -> Result<Self, String> {
+        let record = Self {
+            process_id,
+            kind,
+            index,
+            material,
+            observer_attached,
+            ..Self::base(PresentationRecordKind::Process, alpha, composition, provenance, form)
+        };
+        record.validate()?;
+        Ok(record)
     }
 
     pub fn validate(&self) -> Result<(), String> {
-        let sprite = &self.sprite;
-        if sprite.position.iter().any(|value| !value.is_finite())
-            || sprite.width_px == 0
-            || sprite.height_px == 0
-            || !sprite.width.is_finite()
-            || sprite.width <= 0.0
-            || !sprite.height.is_finite()
-            || sprite.height <= 0.0
-            || sprite.up.iter().any(|value| !value.is_finite())
-        {
-            return Err("presented billboard geometry is invalid".into());
-        }
-        let up_len2 = sprite.up[0] * sprite.up[0]
-            + sprite.up[1] * sprite.up[1]
-            + sprite.up[2] * sprite.up[2];
-        if up_len2 <= 1.0e-12 {
-            return Err("presented billboard up vector is zero".into());
-        }
-        let expected = sprite
-            .width_px
-            .checked_mul(sprite.height_px)
-            .and_then(|pixels| pixels.checked_mul(4))
-            .ok_or_else(|| "presented billboard dimensions overflow".to_string())?;
-        if sprite.rgba.len() != expected {
-            return Err(format!(
-                "presented billboard has {} rgba bytes, expected {expected}",
-                sprite.rgba.len()
-            ));
-        }
-        if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha) {
-            return Err("presented billboard alpha is invalid".into());
-        }
-        if observer_producer(self.provenance.producer) {
-            return Err(
-                "presented billboard is world-only; observer layers belong in ScreenLayer".into(),
-            );
-        }
-        self.provenance.validate()?;
-        self.form.validate()?;
-        let joined = join_provenance(self.provenance, self.form.provenance)?;
-        if !joined.origin.writes_evidence() && !form_is_isolated(&self.form) {
-            return Err(
-                "inferred presented billboard cannot read observed radiance or pages".into(),
-            );
+        match self.record_kind {
+            PresentationRecordKind::Screen => {
+                if self.rect.iter().any(|value| !value.is_finite())
+                    || self.rect[0] < 0.0
+                    || self.rect[1] < 0.0
+                    || self.rect[2] > 1.0
+                    || self.rect[3] > 1.0
+                    || self.rect[2] <= self.rect[0]
+                    || self.rect[3] <= self.rect[1]
+                {
+                    return Err("screen layer rect must be normalized [x0,y0,x1,y1] with x1>x0, y1>y0".into());
+                }
+                if self.width == 0
+                    || self.height == 0
+                    || self.width > MAX_SCREEN_LAYER_DIMENSION
+                    || self.height > MAX_SCREEN_LAYER_DIMENSION
+                {
+                    return Err("screen layer dimensions are invalid".into());
+                }
+                let expected = (self.width as usize)
+                    .checked_mul(self.height as usize)
+                    .and_then(|pixels| pixels.checked_mul(4))
+                    .ok_or_else(|| "screen layer dimensions overflow".to_string())?;
+                if self.rgba.len() != expected {
+                    return Err(format!("screen layer has {} rgba bytes, expected {expected}", self.rgba.len()));
+                }
+                if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha) {
+                    return Err("screen layer alpha is invalid".into());
+                }
+                valid_observer_provenance(self.provenance)
+                    .map_err(|error| format!("screen layer provenance: {error}"))?;
+                validate_isolated_form(&self.form, "screen layer")?;
+            }
+            PresentationRecordKind::Billboard => {
+                let sprite = &self.sprite;
+                if sprite.position.iter().any(|value| !value.is_finite())
+                    || sprite.width_px == 0
+                    || sprite.height_px == 0
+                    || !sprite.width.is_finite()
+                    || sprite.width <= 0.0
+                    || !sprite.height.is_finite()
+                    || sprite.height <= 0.0
+                    || sprite.up.iter().any(|value| !value.is_finite())
+                {
+                    return Err("presented billboard geometry is invalid".into());
+                }
+                let up_len2 = sprite.up[0] * sprite.up[0]
+                    + sprite.up[1] * sprite.up[1]
+                    + sprite.up[2] * sprite.up[2];
+                if up_len2 <= 1.0e-12 {
+                    return Err("presented billboard up vector is zero".into());
+                }
+                let expected = sprite
+                    .width_px
+                    .checked_mul(sprite.height_px)
+                    .and_then(|pixels| pixels.checked_mul(4))
+                    .ok_or_else(|| "presented billboard dimensions overflow".to_string())?;
+                if sprite.rgba.len() != expected {
+                    return Err(format!(
+                        "presented billboard has {} rgba bytes, expected {expected}",
+                        sprite.rgba.len()
+                    ));
+                }
+                if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha) {
+                    return Err("presented billboard alpha is invalid".into());
+                }
+                if observer_producer(self.provenance.producer) {
+                    return Err("presented billboard is world-only; observer layers belong in ScreenLayer".into());
+                }
+                self.provenance.validate()?;
+                self.form.validate()?;
+                let joined = join_provenance(self.provenance, self.form.provenance)?;
+                if !joined.origin.writes_evidence() && !form_is_isolated(&self.form) {
+                    return Err("inferred presented billboard cannot read observed radiance or pages".into());
+                }
+            }
+            PresentationRecordKind::Process => {
+                if self.index >= self.kind.capacity() {
+                    return Err(format!(
+                        "process metadata {} index {} is out of bounds",
+                        match self.kind {
+                            ProcessPrimitiveKind::Capsule => "capsule",
+                            ProcessPrimitiveKind::Sphere => "sphere",
+                            ProcessPrimitiveKind::Panel => "panel",
+                        },
+                        self.index
+                    ));
+                }
+                if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha) {
+                    return Err("process metadata alpha is invalid".into());
+                }
+                self.form.validate()?;
+                if self.observer_attached {
+                    valid_observer_provenance(self.provenance)
+                        .map_err(|error| format!("observer process provenance: {error}"))?;
+                    validate_isolated_form(&self.form, "observer process")?;
+                } else {
+                    if observer_producer(self.provenance.producer) {
+                        return Err("world process cannot carry an observer-attached producer".into());
+                    }
+                    self.provenance.validate()?;
+                    let joined = join_provenance(self.provenance, self.form.provenance)?;
+                    if !joined.origin.writes_evidence() && !form_is_isolated(&self.form) {
+                        return Err("inferred process metadata cannot read observed radiance or pages".into());
+                    }
+                }
+            }
         }
         Ok(())
+    }
+
+    pub fn slot(&self) -> u32 {
+        self.kind.slot(self.index)
+    }
+
+    pub fn writes_world_evidence(&self) -> bool {
+        self.record_kind == PresentationRecordKind::Process
+            && !self.observer_attached
+            && self.provenance.origin.writes_evidence()
     }
 }
 
@@ -392,128 +451,6 @@ impl ProcessPrimitiveKind {
     }
 }
 
-/// One process metadata record for a dynamic capsule, sphere or panel. The
-/// table slot is derived from `(kind, index)` and matches the renderer's
-/// dynamic upload arrays; existing `RoomScene` capsules/spheres/panels remain
-/// the rendering compatibility path.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProcessPresentationRecord {
-    pub process_id: u32,
-    pub kind: ProcessPrimitiveKind,
-    /// Index into the matching `RoomScene` array (capsule/sphere/panel).
-    pub index: u32,
-    pub material: u16,
-    pub alpha: f32,
-    pub composition: CompositionRelation,
-    pub provenance: ProvenanceRecord,
-    pub observer_attached: bool,
-    pub form: SurfaceForm,
-}
-
-impl ProcessPresentationRecord {
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        process_id: u32,
-        kind: ProcessPrimitiveKind,
-        index: u32,
-        material: u16,
-        alpha: f32,
-        composition: CompositionRelation,
-        provenance: ProvenanceRecord,
-        observer_attached: bool,
-        form: SurfaceForm,
-    ) -> Result<Self, String> {
-        let record = Self {
-            process_id,
-            kind,
-            index,
-            material,
-            alpha,
-            composition,
-            provenance,
-            observer_attached,
-            form,
-        };
-        record.validate()?;
-        Ok(record)
-    }
-
-    /// Convert one `rheo_dzog::process::ProcessRecord` into the dynamic
-    /// metadata record for its primitive kind/index. A missing compiled form
-    /// uses the neutral isolated placeholder carrying the process provenance.
-    pub fn from_process(
-        process: &ProcessRecord,
-        kind: ProcessPrimitiveKind,
-        index: u32,
-    ) -> Result<Self, String> {
-        let form = match process.surface_form {
-            Some(form) => form,
-            None => presentation_form_placeholder(
-                process.provenance,
-                process.form,
-                process.emission,
-            )
-            .map_err(|error| format!("process form placeholder: {error}"))?,
-        };
-        Self::new(
-            process.id,
-            kind,
-            index,
-            process.material,
-            process.alpha,
-            process.composition,
-            process.provenance,
-            process.observer_attached,
-            form,
-        )
-    }
-
-    pub fn slot(&self) -> u32 {
-        self.kind.slot(self.index)
-    }
-
-    pub fn writes_world_evidence(&self) -> bool {
-        !self.observer_attached && self.provenance.origin.writes_evidence()
-    }
-
-    pub fn validate(&self) -> Result<(), String> {
-        if self.index >= self.kind.capacity() {
-            return Err(format!(
-                "process metadata {} index {} is out of bounds",
-                match self.kind {
-                    ProcessPrimitiveKind::Capsule => "capsule",
-                    ProcessPrimitiveKind::Sphere => "sphere",
-                    ProcessPrimitiveKind::Panel => "panel",
-                },
-                self.index
-            ));
-        }
-        if !self.alpha.is_finite() || !(0.0..=1.0).contains(&self.alpha) {
-            return Err("process metadata alpha is invalid".into());
-        }
-        self.form.validate()?;
-        if self.observer_attached {
-            valid_observer_provenance(self.provenance)
-                .map_err(|error| format!("observer process provenance: {error}"))?;
-            validate_isolated_form(&self.form, "observer process")?;
-        } else {
-            if observer_producer(self.provenance.producer) {
-                return Err(
-                    "world process cannot carry an observer-attached producer".into(),
-                );
-            }
-            self.provenance.validate()?;
-            let joined = join_provenance(self.provenance, self.form.provenance)?;
-            if !joined.origin.writes_evidence() && !form_is_isolated(&self.form) {
-                return Err(
-                    "inferred process metadata cannot read observed radiance or pages".into(),
-                );
-            }
-        }
-        Ok(())
-    }
-}
-
 /// One GPU process metadata row (48 bytes, three `vec4<u32>`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, bytemuck::Pod, bytemuck::Zeroable)]
@@ -542,7 +479,10 @@ impl ProcessMetadataGpu {
         }
     }
 
-    pub fn from_record(record: &ProcessPresentationRecord) -> Result<Self, String> {
+    pub fn from_record(record: &PresentationRecord) -> Result<Self, String> {
+        if record.record_kind != PresentationRecordKind::Process {
+            return Err("process metadata row requires a process presentation record".into());
+        }
         record.validate()?;
         let writes_world = record.writes_world_evidence();
         let tile = if writes_world && record.form.provenance.origin.writes_evidence() {
@@ -710,7 +650,7 @@ pub fn default_process_metadata_rows() -> Vec<ProcessMetadataGpu> {
 }
 
 pub fn process_metadata_rows(
-    records: &[ProcessPresentationRecord],
+    records: &[PresentationRecord],
 ) -> Result<Vec<ProcessMetadataGpu>, String> {
     let mut rows = default_process_metadata_rows();
     for (index, record) in records.iter().enumerate() {
@@ -804,7 +744,7 @@ pub fn composite_screen_layers(
     base: &[[u8; 4]],
     width: usize,
     height: usize,
-    layers: &[ScreenLayer],
+    layers: &[PresentationRecord],
 ) -> Result<ScreenComposite, String> {
     if width == 0 || height == 0 {
         return Err("screen composite dimensions must be non-zero".into());
@@ -959,7 +899,7 @@ mod tests {
 
     #[test]
     fn screen_layers_isolate_observer_provenance_and_compose() {
-        let layer = ScreenLayer::new(
+        let layer = PresentationRecord::screen(
             [0.0, 0.0, 1.0, 1.0],
             1,
             1,
@@ -977,7 +917,7 @@ mod tests {
             ProducerRelation::ObservedEvidence,
             0,
         );
-        let error = ScreenLayer::new(
+        let error = PresentationRecord::screen(
             [0.0, 0.0, 1.0, 1.0],
             1,
             1,
@@ -995,7 +935,7 @@ mod tests {
             0,
         ));
         radiance.appearance.face = AppearanceFace::Radiance;
-        let error = ScreenLayer::new(
+        let error = PresentationRecord::screen(
             [0.0, 0.0, 1.0, 1.0],
             1,
             1,
@@ -1013,7 +953,7 @@ mod tests {
         let blend = composite_screen_layers(&base, 1, 1, &[layer]).unwrap();
         assert_eq!(blend.rgba[0], [105, 60, 40, 255]);
         assert_eq!(blend.observer_layer_bit, vec![true]);
-        let additive = ScreenLayer::new(
+        let additive = PresentationRecord::screen(
             [0.0, 0.0, 1.0, 1.0],
             1,
             1,
@@ -1028,7 +968,7 @@ mod tests {
         assert_eq!(added.rgba[0], [110, 20, 30, 255]);
         assert!(added.observer_layer_bit[0]);
         // Cutout threshold and alpha=0 are deterministic.
-        let cutout = ScreenLayer::new(
+        let cutout = PresentationRecord::screen(
             [0.0, 0.0, 1.0, 1.0],
             1,
             1,
@@ -1049,7 +989,7 @@ mod tests {
             ProducerRelation::ObservedEvidence,
             1,
         );
-        let observed = PresentedBillboard::new(
+        let observed = PresentationRecord::billboard(
             sprite(),
             0.75,
             CompositionRelation::Blend,
@@ -1062,7 +1002,7 @@ mod tests {
         assert!(observed.provenance.origin.writes_evidence());
 
         let inferred_provenance = ProvenanceRecord::inferred_closure(0);
-        let inferred = PresentedBillboard::new(
+        let inferred = PresentationRecord::billboard(
             sprite(),
             1.0,
             CompositionRelation::Cutout,
@@ -1073,7 +1013,7 @@ mod tests {
         assert!(!inferred.provenance.origin.writes_evidence());
 
         // Inferred carrier borrowing observed form/page is refused.
-        let error = PresentedBillboard::new(
+        let error = PresentationRecord::billboard(
             sprite(),
             1.0,
             CompositionRelation::Opaque,
@@ -1086,7 +1026,7 @@ mod tests {
         let mut borrowed = isolated_form(inferred_provenance);
         borrowed.appearance = AppearanceRecord::observed_reflectance(0.8, 7);
         borrowed.coverage = 0.8;
-        let error = PresentedBillboard::new(
+        let error = PresentationRecord::billboard(
             sprite(),
             1.0,
             CompositionRelation::Blend,
@@ -1096,7 +1036,7 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("inferred presented billboard"), "{error}");
         // World-only: observer producers are refused.
-        let error = PresentedBillboard::new(
+        let error = PresentationRecord::billboard(
             sprite(),
             1.0,
             CompositionRelation::Blend,
@@ -1106,7 +1046,7 @@ mod tests {
         .unwrap_err();
         assert!(error.contains("world-only"), "{error}");
         // Legacy wrapper remains accepted for direct callers.
-        let legacy = PresentedBillboard::legacy(sprite()).unwrap();
+        let legacy = PresentationRecord::legacy_billboard(sprite()).unwrap();
         assert_eq!(legacy.composition, CompositionRelation::Blend);
         assert!(!legacy.provenance.origin.writes_evidence());
     }
@@ -1114,7 +1054,7 @@ mod tests {
     #[test]
     fn process_metadata_channel_carries_provenance_composition_and_isolates_observer() {
         let inferred = ProvenanceRecord::inferred_closure(2);
-        let capsule = ProcessPresentationRecord::new(
+        let capsule = PresentationRecord::process(
             7,
             ProcessPrimitiveKind::Capsule,
             3,
@@ -1127,7 +1067,7 @@ mod tests {
         )
         .expect("world capsule metadata");
         assert_eq!(capsule.slot(), 3);
-        let observer = ProcessPresentationRecord::new(
+        let observer = PresentationRecord::process(
             9,
             ProcessPrimitiveKind::Sphere,
             2,
@@ -1141,7 +1081,7 @@ mod tests {
         .expect("observer sphere metadata");
         assert!(!observer.writes_world_evidence());
         assert_eq!(observer.slot(), (MAX_CAPSULES + 2) as u32);
-        let panel = ProcessPresentationRecord::new(
+        let panel = PresentationRecord::process(
             11,
             ProcessPrimitiveKind::Panel,
             5,
@@ -1174,7 +1114,7 @@ mod tests {
         assert!(!observer_row.writes_world_evidence());
         assert_eq!(observer_row.field_tile(), SURFACE_ATLAS_NONE);
         // An observer-attached record can never claim observed world radiance.
-        let error = ProcessPresentationRecord::new(
+        let error = PresentationRecord::process(
             1,
             ProcessPrimitiveKind::Capsule,
             0,
@@ -1189,7 +1129,7 @@ mod tests {
         assert!(error.contains("world observed radiance"), "{error}");
         // Observed world process metadata carries evidence and its tile;
         // observer-attached records never write evidence or carry a tile.
-        let observed = ProcessPresentationRecord::new(
+        let observed = PresentationRecord::process(
             12,
             ProcessPrimitiveKind::Capsule,
             4,
@@ -1209,7 +1149,7 @@ mod tests {
         validate_process_metadata_rows(&rows).unwrap();
         assert_eq!(rows[4].field_tile(), 7);
         // Duplicate slot and out-of-bounds indices are refused atomically.
-        let duplicate = ProcessPresentationRecord::new(
+        let duplicate = PresentationRecord::process(
             8,
             ProcessPrimitiveKind::Capsule,
             3,
@@ -1222,7 +1162,7 @@ mod tests {
         )
         .unwrap();
         assert!(process_metadata_rows(&[capsule.clone(), duplicate]).is_err());
-        let bad_index = ProcessPresentationRecord::new(
+        let bad_index = PresentationRecord::process(
             1,
             ProcessPrimitiveKind::Sphere,
             MAX_SPHERES as u32,

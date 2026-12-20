@@ -1,8 +1,7 @@
     use super::*;
     use crate::presentation_transport::{
-        composition_code, ProcessMetadataGpu, ProcessPresentationRecord,
-        ProcessPrimitiveKind, PROCESS_METADATA_ROW_BYTES,
-        PROCESS_METADATA_SLOTS,
+        composition_code, PresentationRecord, ProcessMetadataGpu, ProcessPrimitiveKind,
+        PROCESS_METADATA_ROW_BYTES, PROCESS_METADATA_SLOTS,
     };
     use crate::surface_query::{
         carrier_form_placeholder, SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable,
@@ -190,7 +189,7 @@
         .unwrap();
         let table = SurfaceCarrierGpuTable::from_records(&[observed]).unwrap();
         let inferred = inferred_provenance();
-        let process = ProcessPresentationRecord::new(
+        let process = PresentationRecord::process(
             5,
             ProcessPrimitiveKind::Capsule,
             2,

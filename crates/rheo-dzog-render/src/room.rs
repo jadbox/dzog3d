@@ -20,8 +20,8 @@ use crate::field_scene::{
 use crate::holon_upload::HolonTable;
 use crate::pages::PageLod;
 use crate::presentation_transport::{
-    composition_index, ProcessMetadataGpu, ProcessPresentationRecord, ScreenLayer,
-    PresentedBillboard, MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_ROW_BYTES,
+    composition_index, PresentationRecord, PresentationRecordKind, ProcessMetadataGpu,
+    MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_ROW_BYTES,
     PROCESS_METADATA_SLOTS,
 };
 use crate::renderer_constants::{CameraField, CAMERA_BYTES};
@@ -5330,7 +5330,7 @@ pub struct RoomRenderer {
     /// Hash of the chart-index relation.
     field_index_hash: u64,
     format: wgpu::TextureFormat,
-    billboards: Vec<PresentedBillboard>,
+    billboards: Vec<PresentationRecord>,
     billboard_pipelines: [Option<wgpu::RenderPipeline>; 4],
     billboard_layout: Option<wgpu::BindGroupLayout>,
     billboard_bind: Option<wgpu::BindGroup>,
@@ -5342,7 +5342,7 @@ pub struct RoomRenderer {
     /// Observer/UI screen layers composited after the scene (shared transport,
     /// isolated from world radiance/GI/depth). Four blend-state pipelines key
     /// by `composition_index`.
-    screen_layers: Vec<ScreenLayer>,
+    screen_layers: Vec<PresentationRecord>,
     screen_pipelines: [Option<wgpu::RenderPipeline>; 4],
     screen_layout: Option<wgpu::BindGroupLayout>,
     screen_bind: Option<wgpu::BindGroup>,
@@ -5574,9 +5574,9 @@ fn create_presentation_atlas(
 /// One active-set presentation upload bundle. Missing payloads are left
 /// unchanged; supplied payloads go through `RoomRenderer::set_presentation`.
 pub struct PresentationUpload<'a> {
-    pub billboards: Option<&'a [PresentedBillboard]>,
-    pub screen_layers: Option<&'a [ScreenLayer]>,
-    pub process_metadata: Option<&'a [ProcessPresentationRecord]>,
+    pub billboards: Option<&'a [PresentationRecord]>,
+    pub screen_layers: Option<&'a [PresentationRecord]>,
+    pub process_metadata: Option<&'a [PresentationRecord]>,
 }
 
 impl RoomRenderer {
@@ -10957,7 +10957,7 @@ impl RoomRenderer {
     fn apply_process_metadata(
         &mut self,
         queue: &wgpu::Queue,
-        records: &[ProcessPresentationRecord],
+        records: &[PresentationRecord],
     ) -> Result<(), String> {
         let rows = crate::presentation_transport::process_metadata_rows(records)?;
         crate::presentation_transport::validate_process_metadata_rows(&rows)?;
@@ -15333,7 +15333,7 @@ fn build_architecture_bvh(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        billboards: &[PresentedBillboard],
+        billboards: &[PresentationRecord],
     ) -> Result<(), String> {
         if billboards.len() > MAX_PRESENTED_BILLBOARDS {
             return Err(format!(
@@ -15559,7 +15559,7 @@ fn build_architecture_bvh(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
-        layers: &[ScreenLayer],
+        layers: &[PresentationRecord],
     ) -> Result<(), String> {
         if layers.len() > MAX_SCREEN_LAYERS {
             return Err(format!(

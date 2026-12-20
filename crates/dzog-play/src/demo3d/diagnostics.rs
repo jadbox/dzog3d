@@ -4273,9 +4273,9 @@ pub fn run_forest() -> Result<(), String> {
                 rgba: glow.clone(),
             });
         }
-        let presented: Vec<rheo_dzog_render::PresentedBillboard> = sprites
+        let presented: Vec<rheo_dzog_render::PresentationRecord> = sprites
             .into_iter()
-            .map(rheo_dzog_render::PresentedBillboard::legacy)
+            .map(rheo_dzog_render::PresentationRecord::legacy_billboard)
             .collect::<Result<_, String>>()?;
         renderer.set_presentation(
             &device,
