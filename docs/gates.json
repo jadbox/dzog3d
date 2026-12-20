@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "5247dd119b26c93e07fdddf27418a296901411a6e1e2739d78844a953f583fd2",
+      "sha256": "d36a0c5c320210c8618e83d41d19557aa87c33b70edb22729c6985c2a15fc28b",
       "status": "open",
-      "movement_digest": "a83855e45ac58cd69401903867dd8263446dcc149cc27365bf08c10c42b0c6ef"
+      "movement_digest": "c157ee7fe35b9264495c717142d8607187f765211a100a0a947e2098e77d345b"
     },
     "artifacts": {
       "baseline": {
@@ -2379,11 +2379,11 @@
       },
       "holomovement_renderer": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
-        "sha256": "d5f7618a6fe7babe7140a6499ded08f997471223090ddbc29b15a7c8f3fd8282"
+        "sha256": "fc3780e1c17435cf30e24eb15caa01c9e22f685877bb86ac194fd4fae32ccb4d"
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "c9794aa2f86d02f7cce0b74a566447e9d1d3f31abd4208ec9cfff1766c9f4cbb"
+        "sha256": "9f32c5680ab7498caaa4b726321a781e076406c65647decd0d8b6f15b78a47d9"
       }
     },
     "checks": [
@@ -2461,7 +2461,7 @@
       {
         "label": "holomovement core pre-space visibility/radiance/material projection passes with recorded classical-limit residual",
         "ok": true,
-        "detail": "residual=7.9413125874915e-06 digest=448f9e47a249"
+        "detail": "residual=7.360534352427557e-06 digest=7694136499b8"
       }
     ],
     "updated": "2026-12-20"

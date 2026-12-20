@@ -247,9 +247,13 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `pacman_30` world `eaa79ed1105b`, HSEED4 `ff495db71109`), expanding the
   held-out inverse panel to six canonical worlds (`pass`, aggregate
   improvement `.03108 -> .05826`, digest `bfccd142ac30`) and the renderer
-  projection gate to six worlds (`pass`, residual `0.000008`, digest
-  `448f9e47a249`). Truth closure archives the passing audit (14 checks,
-  movement `a83855e45ac5`; only G3 observed counterfactuals false). After
+  projection gate to six worlds, now including core pre-space aerial-haze
+  closure channels (`CoreRenderProjection::aerial_haze_closure`; `pass`,
+  residual `0.000007`, digest `7694136499b8`). The renderer's aerial in-scatter
+  transport now derives from the core pre-space p-set openness/aperture/scale
+  channels (`AerialHazeClosure::from_core_projection`), with all four canonical
+  free-roam reports byte-identical. Truth closure archives the passing audit
+  (14 checks, movement `c157ee7fe35b`; only G3 observed counterfactuals false). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median

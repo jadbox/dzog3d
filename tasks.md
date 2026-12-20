@@ -347,8 +347,18 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   luma/saturation/contrast, replacing seed-material lighting everywhere
   downstream on core-seed bundles. Packed Q2 passes 9/9 (continuation p-set
   `.7858`, actions `16.2172`); canonical reports remain byte-identical
-  (`b9d9eb2033e7`). Full deletion of the classical-limit oracle and full GPU
-  visibility/radiance/material replacement remain open for HM8.
+  (`b9d9eb2033e7`). *Core pre-space aerial-haze transport (2026-12-20):*
+  `ObserverDisplayProjection` now also projects p-set openness/aperture/
+  region-scale channels (5/7/2) and `CoreRenderProjection::aerial_haze_closure`
+  derives the renderer's aerial in-scatter closure from them; `play` uses
+  `AerialHazeClosure::from_core_projection` for all observed-world bundles
+  (seed closure only as no-world fallback), replacing the classical-limit seed
+  haze authority. All four canonical free-roam reports stay byte-identical
+  (`f7e9116fd52d`, `7232dd525c5b`, `1f5b7ea279ac`, `f216e26d425e`) and packed
+  HSEED4 Q2 passes 9/9 (pset `.7840`); six-world renderer gate passes residual
+  `0.000007`, digest `7694136499b8`; truth movement `c157ee7fe35b` (14 checks,
+  only G3 false). Full deletion of the classical-limit oracle and remaining
+  geometry/visibility/radiance/material replacement remain open for HM8.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
