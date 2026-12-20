@@ -296,7 +296,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   for h0; GPU render p50 fell `11.6 -> 9.0 ms` and canonical gates pass 9/9
   with unchanged continuation p-set at 4 decimals (Q2 `.8242`, Wolf `.9063`,
   Doom II `.9207`, Raptor `.8651`, average `.8791`), packed HSEED4 Q2 `.8236`,
-  truth movement `6759f0814378` (14 checks, only G3 false). After
+  truth movement `6759f0814378` (14 checks, only G3 false). Faded sub-pixel
+  micro-term evaluations are guarded out in `micro_terms`; canonical gates
+  remain 9/9 at Q2 `.8242`, Wolf `.9063`, Doom II `.9207`, Raptor `.8651`
+  (average `.8791`) and packed HSEED4 Q2 `.8236`, truth movement
+  `90ac1018b147` (14 checks, only G3 false). Clean embedded 120-frame inferred
+  1080p Q2 timing is median `11.60 ms`, p95 `14.43 ms`. After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
@@ -309,10 +314,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   8-ray stratum; retiring the structural shadow BVH ray under the core path
   moving the display projection onto the rendered texture and replacing
   finite-difference surface relief with screen-space height derivatives give
-  inferred 1080p Q2 100-frame median `11.2-11.4 ms`, p95 `14.2-15.6 ms` (a
-  120-frame run measured `14.4 / 17.3 ms`; post `6.9 -> 0.5 ms`), at the
-  `16.7 ms` p95 target with residual run-to-run variance, so HM8
-  performance/showreel promotion is close but remains open
+  inferred 1080p Q2 timing through band-limited micro-term guards to a clean
+  embedded 120-frame median `11.60 ms`, p95 `14.43 ms`, within the `16.7 ms`
+  p95 budget (post `6.9 -> 0.5 ms`), so the performance budget is met while
+  remaining HM5/HM6/HM7 oracle and counterfactual items leave HM8 showreel
+  promotion open
   stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.

@@ -427,9 +427,17 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   variance around the `16.7 ms` target); 640x360 frames differ MAE `~0.01`,
   max `3`. Canonical gates pass 9/9 with Q2 `.8242`, Wolf `.9063`, Doom II
   `.9207`, Raptor `.8651` (average `.8791`), packed HSEED4 Q2 9/9 at `.8236`;
-  truth movement `6759f0814378` (14 checks, only G3 false). Remaining oracle
-  authority: geometry raster/observed pages/gbuffer and the low-contrast blend
-  fallback.
+  truth movement `6759f0814378` (14 checks, only G3 false).
+  *Band-limited micro-term guards (2026-12-20):* `micro_terms` now skips
+  sub-pixel wave octaves, grain, rivet, plate, streak and mottle evaluations
+  whose `detail_fade` is zero. Canonical pset metrics remain unchanged to 4
+  decimals (`.8242 / .9063 / .9207 / .8651`, average `.8791`), packed HSEED4 Q2
+  `.8236`, and free-action deltas are effectively unchanged; clean embedded
+  120-frame inferred 1080p Q2 timing measured median **`11.60 ms`**, p95
+  **`14.43 ms`** (stage avg pre `0.24`, update `1.69`, submit `2.12`, readback
+  `9.83`, post `0.51 ms`), now under the `16.7 ms` p95 target. Truth movement
+  `90ac1018b147` (14 checks, only G3 false). Remaining oracle authority:
+  geometry raster/observed pages/gbuffer and the low-contrast blend fallback.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
@@ -599,7 +607,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   cut GPU render p50 `11.6 -> 9.0 ms` and inferred 1080p Q2 100-frame median to
   `11.2-11.4 ms` with p95 `14.2-15.6 ms` (120-frame run `14.4 / 17.3 ms`);
   canonical gates 9/9 at average `.8791`, packed HSEED4 Q2 9/9 at `.8236`,
-  truth movement `6759f0814378` (only G3 false). X6.7i capture
+  truth movement `6759f0814378` (only G3 false). *Band-limited micro-term guards
+  (2026-12-20):* skipping faded sub-pixel micro terms gave a clean embedded
+  120-frame inferred 1080p Q2 median **`11.60 ms`**, p95 **`14.43 ms`** under
+  the `16.7 ms` budget; canonical gates pass 9/9 at average `.8791`, packed
+  HSEED4 Q2 9/9 at `.8236`, truth movement `90ac1018b147` (only G3 false).
+  X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
