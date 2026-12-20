@@ -2,6 +2,7 @@
 resolver = "3"
 members = [
     "crates/rheo-env",
+    "crates/rheo-holomovement",
     "crates/rheo-dzog",
     "crates/rheo-dzog-render",
     "crates/dzog-play",

@@ -5045,6 +5045,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rheo-holomovement"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "rheo-ingest"
 version = "0.2.0"
 dependencies = [

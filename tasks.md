@@ -66,20 +66,42 @@ declared book level, not a claim of Planck-scale physics or consciousness.
 
 ### HV2 phases (open until gate + seeded controls green)
 
-- [ ] **HM0 — Baseline audit and contract freeze.** Run/archive
+- [x] **HM0 — Baseline audit and contract freeze.** Run/archive
   `holomovement_audit_gate.py` on current HEAD; freeze `out/1395` baseline
   (observed span, I1–I5, free-roam, visual identity fail, truth ledger);
   create `crates/rheo-holomovement` types and exact reference skeleton; add HV
   gates/ledger schema. *Gate:* audit lists every Cartesian/legacy authority and
   unbacked Holomovement claim with hashes; new conformance gate red with seeded
   mutants. *Falsifier:* relabeled current engine passes; claim lacks digest.
-- [ ] **HM1 — Pre-space complex, p-sets and contact algebra.** Implement
+  *Progress (2026-12-19):* `scripts/holomovement_audit_gate.py` + baseline
+  `/mnt/storage/opencode/truth_closure/holomovement_audit.json` (schema
+  `rheo-holomovement-audit/1`): **red 15 legacy witnesses** across 7 categories
+  (`cartesian_renderer` 4, `cell_plane_table` 3, `chamber_closure_kit` 1,
+  `colour_clustering_world` 2, `identity_frame_default` 1, `seed_scene_record`
+  2, `toy_quantum_potential` 2), digest `35ca53b4a6c8`; self-test kills every
+  seeded category; baseline hashes frozen for `out/1395` (`6da1b474de66…`),
+  Q2/Wolf/Doom/Raptor coherence, free-roam, visual identity, ontology sweep
+  and truth ledger. New pure crate `crates/rheo-holomovement` added to the
+  workspace; no legacy authority removed yet (by design).
+- [~] **HM1 — Pre-space complex, p-sets and contact algebra.** Implement
   extended `RegionChart`, `PSet`, `ContactMatrix`, `DualTransform`,
   `OrderHierarchy`, locality/horizon reduction, projective→affine→metric chart
   extraction, deterministic codec. *Gate:* exact 15.21–15.25 dual invariance;
   locally-connected lattice recovers chart; irreducible/curved C refused;
   seeded mutants fail. *Falsifier:* contact table is decoration, points/grid
   remain primitive, nonlocal C forced local.
+  *Progress (2026-12-19):* `rheo-holomovement` `prespace.rs`/`complex.rs`/
+  `order.rs`/`projective.rs`/`propagator.rs`/`channel.rs`; **18/18 tests
+  pass** (`cargo test --profile fast -p rheo-holomovement`). Exact dual pairing
+  invariant under `α ⊗ M` (`<1e-10`), local 4×4 grid contact extracts a
+  dimension-2 spectral chart (`neighbor_distance_cv` finite), all-to-all dense
+  contact refuses with `NotLocallyConnected`, deterministic JSON codec round
+  trips same digest, contact mutation moves digest, OrderHierarchy uniform/
+  quadratic/scale-invariant tests pass. Projective ray/gauge tests, causal
+  unfold/adjoint round-trip, and channel-dilation provenance schema tests also
+  pass. Remaining for HM1: explicit projective→affine→metric hierarchy and
+  contact-reduction under known enfoldment transforms (R1a connection/holonomy
+  proof).
 - [ ] **HM2 — Propagator, transformation algebra, Clifford density element.**
   Implement one `T`/Green propagator, partial groupoid composition,
   noncommuting generators, complex superposition/interference over left/right
@@ -88,6 +110,10 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   interference differs from mixture, `P²=P`, `T†T=I`, pure-state preservation,
   Clifford current/observables; seeded mutants fail. *Falsifier:* per-object
   update, probability-mixture proxy, collapse reset, identity frame default.
+  *Progress (2026-12-19):* initial `Propagator` wrapper landed with compose,
+  unitary check, `unfold` = `Tψ`, `enfold` = `T†ψ`, inner-product adjoint test
+  (3 tests); full groupoid/noncommuting/Clifford density/projection algebra
+  remains open.
 - [ ] **HM3 — Active information and quantum potential core.** Implement state-
   derived `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac
   current, form-not-amplitude scaling, node/density-phase handling,
@@ -182,6 +208,8 @@ seeded mutants, and cost/benefit measurement before entering an HM phase.
   leaves `Q` at `8.1e-14` and current at `8.1e-16` relative error; changing
   spatial form moves `Q`/current by ~`1.0`. *Disposition:* low-cost, high-value;
   make gauge-quotient normalization part of HM2 state and HM3 law tests.
+  *Landed (HM0/HM1):* `projective.rs` `canonical_ray`/`projective_distance`
+  with scale/phase-invariance tests.
 - [~] **R3 — Certified hierarchical whole algebra (carry into HM4).**
   Represent many-body/active wholes by conditional configuration charts /
   tensor-network-like decompositions with explicit coupling rank and truncation
@@ -203,6 +231,8 @@ seeded mutants, and cost/benefit measurement before entering an HM phase.
   that supports inverse enfolding without retrocausal beable updates.
   *Disposition:* carry as an explicit type/operation distinction and gate;
   generator uses `T†`, beables use `T`.
+  *Landed (HM0/HM1):* `propagator.rs` `Propagator::{unfold,enfold,compose}`
+  and `inner_product` with adjoint/unitary tests.
 - [~] **R5 — Channel dilation provenance (carry schema into HM2/HM3; full
   environment modes later).** Derive `Observed`/`Inferred`/potentiality from
   explicit system–apparatus–environment channel dilation instead of manual
@@ -212,6 +242,8 @@ seeded mutants, and cost/benefit measurement before entering an HM phase.
   environment-mode cost must be budgeted in HM5/HM6. *Disposition:* carry
   channel IDs/provenance derivation into core schema; defer full dilation
   simulation if cost exceeds budget, but never regress to untracked tags.
+  *Landed (HM0/HM1):* `channel.rs` `ChannelDilation`/`ChannelRecord` schema and
+  probability/kind validation tests; state-derived dilation remains for HM2/HM3.
 - [~] **R6 — Super-implicate coherent/Gaussian field sector (carry into
   HM4/HM5 with bounded residual).** Represent the classical field sector as
   coherent/Gaussian modes and keep `Q[φ]`/non-Gaussian residual explicitly.
