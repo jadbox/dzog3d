@@ -653,6 +653,20 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   120-frame inferred 1080p Q2 median **`11.60 ms`**, p95 **`14.43 ms`** under
   the `16.7 ms` budget; canonical gates pass 9/9 at average `.8791`, packed
   HSEED4 Q2 9/9 at `.8236`, truth movement `90ac1018b147` (only G3 false).
+  *4 s Q2 visual milestone (2026-12-20):* rendered
+  `out/1397_q2_holomovement_4s.mp4` (1280x720, SSAA2, 24 fps, AV1 Main
+  yuv420p + AAC-LC stereo, 4.000 s, 96 frames; walk authority `support`,
+  path `10.25 m`, visited regions `2`, source digest `997ad5c2e5ab`, world
+  digest `e990c01fd727`). Rheo advisory review of frames 12 and 72 described
+  coherent Q2 industrial/stone scenes with weapon/UI overlay and no new
+  host-authority leak; both frames were also checked for texture/geometry
+  artifacts. Smooth core-region Gaussian interpolation (`core_pre_space_smooth`)
+  was probed as a low-contrast GI fallback replacement and rejected: canonical
+  psets regressed (Q2 `.7874`, Wolf `.8979`, Doom `.9120`, Raptor `.8443`)
+  and free-action response was lost, so the contrast-gated spatial fallback
+  remains. Tightening the blend ramp to `.22..0.26` raised Q2 `.8253`, Raptor
+  `.8700`, and packed HSEED4 Q2 `.8246`, but regressed Wolf `.9063 -> .9052`
+  and actions `44.3488 -> 44.1650`; the baseline `.22..0.30` law is retained.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

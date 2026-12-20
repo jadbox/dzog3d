@@ -319,7 +319,16 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   remain 9/9 at Q2 `.8242`, Wolf `.9063`, Doom II `.9207`, Raptor `.8651`
   (average `.8791`) and packed HSEED4 Q2 `.8236`, truth movement
   `90ac1018b147` (14 checks, only G3 false). Clean embedded 120-frame inferred
-  1080p Q2 timing is median `11.60 ms`, p95 `14.43 ms`. After
+  1080p Q2 timing is median `11.60 ms`, p95 `14.43 ms`. A 4 s Q2 walk clip
+  `out/1397_q2_holomovement_4s.mp4` (1280x720 SSAA2, 24 fps, AV1/AAC, 96
+  frames; walk `support` path 10.25 m, 2 visited regions) was rendered and
+  advisory-reviewed for visual milestone evidence. Smooth core-region Gaussian
+  interpolation was probed for the low-contrast GI fallback and rejected:
+  canonical psets regressed (Q2 `.7874`, Wolf `.8979`, Doom `.9120`, Raptor
+  `.8443`) and free-action response was lost. Tightening the contrast ramp to
+  `.22..0.26` improved Q2 `.8253`, Raptor `.8700`, and packed HSEED4 Q2
+  `.8246`, but regressed Wolf `.9063 -> .9052` and actions
+  `44.3488 -> 44.1650`; the baseline `.22..0.30` law is retained. After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
