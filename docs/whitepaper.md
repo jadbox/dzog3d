@@ -1980,7 +1980,10 @@ threshold. Current inventory is **green (0 witnesses)**: `light_loop`,
 `room_surface_form.rs`), `parallel_transport`, `env_switch`,
 `fixed_style_constant` and `gi_limit` are all green. The three presentation
 records collapsed into one `PresentationRecord` carrying shared provenance,
-alpha, composition and `SurfaceForm`. Carrier selection now lives directly on
+alpha, composition and `SurfaceForm`. The truth ledger also carries semantic
+summaries and hashes of all four source-seed coherence ledgers (I1–I5) and all
+four free-roam reports, with checks for both; only G3 observed counterfactuals
+remain absent. Carrier selection now lives directly on
 `RoomSurfaceDispatch`/`SurfaceHit::select` (no separate query registry), the
 legacy billboard wrapper is removed, and process metadata compiles into the
 bounded row table without a separate wrapper type. This foundation adds measurement only; G2–G9 close

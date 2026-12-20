@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "857680762926d1e0345264a3a598de1c9991cf56a3a0c900dfecb903dab59648",
+      "sha256": "ac090d1832686456f0ea48d1ee49a6bc13bb99792598ecf1ee4def1bd428bf75",
       "status": "open",
-      "movement_digest": "a0c408ea5477ecafc00ae0ad60ef4dac712817be1da713aba1af2dcafcd3987f"
+      "movement_digest": "2fc9e342ac2bd8b291e0535ba10357d61e24a8b5191b78b586398b7011735118"
     },
     "artifacts": {
       "baseline": {
@@ -2340,6 +2340,38 @@
       "ontology_sweep": {
         "path": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
         "sha256": "54b3f933e82dfb22a1012ed21b7c7bd96f151ad0a626b27d1365954b395d1e5d"
+      },
+      "coherence_q2": {
+        "path": "/mnt/storage/opencode/coherence/q2_rtx/observed_span_full/ledger.json",
+        "sha256": "96a7079290f3bace3b8ad4354cb1b22e44703f37374f0d1af0347bd70bbf4d4f"
+      },
+      "coherence_wolf": {
+        "path": "/mnt/storage/opencode/coherence/wolf30_501/observed_span_full/ledger.json",
+        "sha256": "1e03fda34ea2a7b7f48e20693b6932d85c94b38cb25b41c7f04c9bf20430d14c"
+      },
+      "coherence_doom2": {
+        "path": "/mnt/storage/opencode/coherence/doom2_238/observed_span_full/ledger.json",
+        "sha256": "4bcfa0fa6d299dc8d07327429e04f394bc5b94ed536c3f48466810927410bc48"
+      },
+      "coherence_raptor": {
+        "path": "/mnt/storage/opencode/coherence/raptor_124/observed_span_full/ledger.json",
+        "sha256": "63fd1a3b51957081f9c12778267d8475f9c34ff5ab8586023b88eb6f8502d572"
+      },
+      "free_roam_q2": {
+        "path": "/mnt/storage/opencode/truth_closure/free_roam.json",
+        "sha256": "9e096b3bc276ee120be83dd8e84b67c0d405ae60f8e233e2e2007a288064d797"
+      },
+      "free_roam_wolf": {
+        "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
+        "sha256": "0c1b49003c0a5f37114e1dccc644cd90861b767ab9d6894ce4e9c82ce1371e19"
+      },
+      "free_roam_doom2": {
+        "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
+        "sha256": "3c6cb23fdcb7e702c60cc21f3e4f9be74139376124cc71023282b4e2979a391b"
+      },
+      "free_roam_raptor": {
+        "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
+        "sha256": "04513488d0dd9907ce87029e7d9d84f9df90fe82a254a30c8f6dcaa04721432e"
       }
     },
     "checks": [
@@ -2393,6 +2425,16 @@
         "label": "seed negative controls diverge from matched lamp response by frozen margin",
         "ok": true,
         "detail": "flat_heat:+2.4416>=0.50, observed_only:+3.5852>=0.50, shuffled_motors:+1.8029>=0.50, single_scale:+0.5004>=0.50"
+      },
+      {
+        "label": "all four source-seed coherence ledgers pass I1\u2013I5",
+        "ok": true,
+        "detail": "coherence_doom2:073ffe053014, coherence_q2:257fabf54597, coherence_raptor:9c1859547060, coherence_wolf:1d87f0b930b1"
+      },
+      {
+        "label": "all four free-roam reports pass nine checks",
+        "ok": true,
+        "detail": "free_roam_doom2, free_roam_q2, free_roam_raptor, free_roam_wolf"
       }
     ],
     "updated": "2026-12-19"

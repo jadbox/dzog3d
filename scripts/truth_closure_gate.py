@@ -25,6 +25,14 @@ ARTS = {
     "ontology_sweep": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
     "cascade_parity": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
     "interventions": "/mnt/storage/opencode/truth_closure/interventions.json",
+    "coherence_q2": "/mnt/storage/opencode/coherence/q2_rtx/observed_span_full/ledger.json",
+    "coherence_wolf": "/mnt/storage/opencode/coherence/wolf30_501/observed_span_full/ledger.json",
+    "coherence_doom2": "/mnt/storage/opencode/coherence/doom2_238/observed_span_full/ledger.json",
+    "coherence_raptor": "/mnt/storage/opencode/coherence/raptor_124/observed_span_full/ledger.json",
+    "free_roam_q2": "/mnt/storage/opencode/truth_closure/free_roam.json",
+    "free_roam_wolf": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
+    "free_roam_doom2": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
+    "free_roam_raptor": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
 }
 
 
@@ -181,6 +189,70 @@ def summarize(name: str, data: dict) -> dict:
             "seed_control_margin": data.get("seed_control_margin"),
             "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
         }
+    if name.startswith("coherence_"):
+        instruments = data.get("instruments") or {}
+
+        def inst(key: str) -> dict:
+            return instruments.get(key) or {}
+
+        def matched(key: str) -> dict:
+            row = inst(key).get("matched") or {}
+            return {
+                metric: (row.get(metric) or {}).get("mean")
+                for metric in ("mae", "ssim", "i1_score", "pset_similarity")
+            }
+
+        i1 = inst("I1")
+        i2 = inst("I2")
+        i3 = inst("I3")
+        i4 = inst("I4")
+        i5 = inst("I5")
+        return {
+            "schema": data.get("schema"),
+            "label": data.get("label"),
+            "ledger_digest": data.get("ledger_digest"),
+            "pass": data.get("pass"),
+            "I1": {"pass": i1.get("pass"), "status": i1.get("status"),
+                   "matched": matched("I1"), "controls_pass": i1.get("controls_pass")},
+            "I2": {"pass": i2.get("pass"), "status": i2.get("status"),
+                   "seed_heldout": i2.get("seed_heldout"),
+                   "matched": matched("I2"), "controls_pass": i2.get("controls_pass")},
+            "I3": {"pass": i3.get("pass"), "status": i3.get("status"),
+                   "axes": i3.get("axes"), "controls_pass": i3.get("controls_pass")},
+            "I4": {"pass": i4.get("pass"), "status": i4.get("status"),
+                   "reachable_fraction": i4.get("reachable_fraction"),
+                   "checks": i4.get("checks")},
+            "I5": {"pass": i5.get("pass"), "status": i5.get("status"),
+                   "checks": i5.get("checks")},
+        }
+    if name.startswith("free_roam_"):
+        portal = (data.get("portal") or {}).get("continuation") or {}
+        temporal = data.get("temporal") or {}
+        actions = data.get("free_actions") or {}
+        return {
+            "schema": data.get("schema"),
+            "pass": data.get("pass"),
+            "reachable_fraction": data.get("reachable_fraction"),
+            "checks": data.get("checks"),
+            "temporal": {
+                "median_adjacent_mae": temporal.get("median_adjacent_mae"),
+                "max_adjacent_mae": temporal.get("max_adjacent_mae"),
+                "max_black_fraction": temporal.get("max_black_fraction"),
+            },
+            "portal": {
+                "visited_regions": (data.get("portal") or {}).get("visited_regions"),
+                "continuation": {
+                    "pset_similarity": portal.get("pset_similarity"),
+                    "max_black_fraction": portal.get("max_black_fraction"),
+                    "mean_luma": portal.get("mean_luma"),
+                },
+            },
+            "free_actions": {
+                "mean_abs_delta": actions.get("mean_abs_delta"),
+                "zero_control_delta": actions.get("zero_control_delta"),
+                "same_world_digest": actions.get("same_world_digest"),
+            },
+        }
     return {"keys": sorted(data.keys())}
 
 
@@ -271,6 +343,34 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
                     for name, row in sorted(i["seed_controls"].items())
                 ),
             })
+    coherence = {k: v for k, v in summaries.items() if k.startswith("coherence_")}
+    if coherence:
+        required = ("I1", "I2", "I3", "I4", "I5")
+        checks.append({
+            "label": "all four source-seed coherence ledgers pass I1–I5",
+            "ok": len(coherence) == 4 and all(
+                row.get("pass") is True
+                and all((row.get(key) or {}).get("pass") is True for key in required)
+                for row in coherence.values()
+            ),
+            "detail": ", ".join(
+                f"{name}:{(row.get('ledger_digest') or '')[:12]}"
+                for name, row in sorted(coherence.items())
+            ),
+        })
+    free_roam = {k: v for k, v in summaries.items() if k.startswith("free_roam_")}
+    if free_roam:
+        checks.append({
+            "label": "all four free-roam reports pass nine checks",
+            "ok": len(free_roam) == 4 and all(
+                row.get("pass") is True
+                and isinstance(row.get("checks"), dict)
+                and len(row["checks"]) == 9
+                and all(bool(ok) for ok in row["checks"].values())
+                for row in free_roam.values()
+            ),
+            "detail": ", ".join(sorted(free_roam.keys())),
+        })
     return {
         "schema": SCHEMA,
         "artifacts": provenance,

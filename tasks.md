@@ -2028,6 +2028,15 @@ attested measurement.
     movement digest `a0c408ea5477`, all four source-seed ledgers still I1–I5
     green; only G3 observed counterfactuals and G9 truth-closure checks remain
     open.
+  - Progress (2026-12-19, coherence-ledger integration): the truth ledger now
+    hashes and summarizes all four source-seed coherence ledgers (I1
+    matched/control, I2 held-out/p-set, I3 identity axes/controls, I4
+    reachability/checks, I5 conformance) and all four free-roam capability
+    reports (nine checks, continuation p-set/black/luma, temporal envelope,
+    intervention delta); two new checks verify I1–I5 green across Q2/Wolf/
+    Doom II/Raptor and all 36 free-roam capability checks green. Movement
+    digest `2fc9e342ac2b`; only the explicit G3 intervention outcome check
+    remains false (`predicted_only`, observed counterfactuals unavailable).
     `truth_closure_gate.py` now excludes volatile cascade `p95_ms` timing from
     the movement digest (self-test and repeated cascade reruns hold the digest
     stable).
