@@ -592,12 +592,23 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   projection sandbox (48 frames, coverage mean `.402`, min `.358`, digest
   `3b45878cddcb`; `out/1407_support_splat_geometry_sweep_2s.mp4`);
   `coherence_monitor.py` enforces 13 frozen suite/geometry/coverage/parity
-  thresholds and passes (digest `b27f0422c95f`). Visual milestones for review:
-  `out/1404_synthetic_paired_world_4s.mp4`,
-  `out/1405_synthetic_multi_entity_world_4s.mp4`, and
-  `out/1406_support_splat_q2_pacman_geometry_4s.mp4`, and
-  `out/1407_support_splat_geometry_sweep_2s.mp4` (synthetic law/intervention
-  and real-video geometry diagnostics, not full generative renderer fidelity).
+  thresholds and passes (digest `b27f0422c95f`). **Phase E3r (correction)**
+  fixes the evidence y-up unprojection (`(cy-sy)/fy`), observer-mask and
+  40 m unbounded-depth gates in support extraction, the probe's scene-gauge
+  transform, and the splat vertical projection (`v = (0.5 - 0.5*y/tan_half)`).
+  Q2 support chart is 7,140 points (radius `.04312`, spread `.7547`, bbox
+  `[-0.59,-0.03,-3.45]..[6.49,3.79,3.99]`). Honest Q2 holdout: coverage
+  `.6363`, RMSE `.5173` vs persistence `.5380`, normal `.9085` vs `.3722`,
+  edge `.6598` vs persistence `.7658`; Pac-Man `.0956` vs `.0841`. The E3p/E3q
+  holdout numbers were self-consistent with the mirrored convention and are
+  superseded. Opt-in parity stays 9/9; monitor fails 3 frozen checks
+  (digest `ea57292d1bb9`), so support-splat is not promoted. Visual
+  milestones (diagnostic, not renderer claims): `out/1404_synthetic_paired_world_4s.mp4`,
+  `out/1405_synthetic_multi_entity_world_4s.mp4`,
+  `out/1406_support_splat_q2_pacman_geometry_4s.mp4`,
+  `out/1407_support_splat_geometry_sweep_2s.mp4`,
+  `out/1408_support_splat_geometry_sweep_clear_2s.mp4`, and
+  `out/1409_support_splat_probe_corrected_4s.mp4`.
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support

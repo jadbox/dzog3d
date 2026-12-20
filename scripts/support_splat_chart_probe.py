@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Phase E3i: consume packed E3h support-splat charts for held-out geometry
-metrics and diagnostic video frames (observed / predicted / persistence / error)."""
+"""Phase E3r: consume packed support-splat charts in scene gauge with observer
+mask and unbounded-depth gates for held-out geometry metrics and diagnostic
+video frames (observed / predicted / persistence / error)."""
 from __future__ import annotations
 
 import argparse
@@ -21,9 +22,49 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import support_splat_raycast_probe as ss  # noqa: E402
 
 WORKS = {
-    "q2_clean3": Path("/mnt/storage/opencode/e3h_rebuild/q2_clean3/work"),
-    "pacman_30": Path("/mnt/storage/opencode/e3h_rebuild/pacman_30/work"),
+    "q2_clean3": (
+        Path("/mnt/storage/opencode/e3r_rebuild/q2_clean3/work"),
+        Path("/mnt/storage/opencode/e3r_rebuild/q2_clean3/unfolded.lvl"),
+    ),
+    "pacman_30": (
+        Path("/mnt/storage/opencode/e3r_rebuild/pacman_30/work"),
+        Path("/mnt/storage/opencode/e3r_rebuild/pacman_30/unfolded.lvl"),
+    ),
 }
+UNBOUNDED_DEPTH_M = 40.0
+
+
+def load_scene_frame(bundle: Path) -> tuple[float, np.ndarray, np.ndarray]:
+    with tempfile.TemporaryDirectory(prefix="scene_frame_") as td:
+        out = Path(td)
+        subprocess.run(
+            [str(ROOT / "target/fast/dzog-tool"), "bundle", "unpack", str(bundle), str(out)],
+            check=True, capture_output=True,
+        )
+        scene = json.loads((out / "sections/scene.bin").read_text())
+        frame = scene["observed"]["frame"]
+    return (
+        float(frame["scale"]),
+        np.asarray(frame["origin"], dtype=np.float64),
+        np.asarray(frame["rotation"], dtype=np.float64),
+    )
+
+
+def masked_grid(work: Path, cam: dict, shape: tuple[int, int]) -> np.ndarray:
+    path = work / "observer_masks" / f"{cam['name']}.png"
+    if not path.exists():
+        return np.zeros((18, 32), dtype=bool)
+    mask = np.asarray(Image.open(path).convert("L"))
+    height, width = shape
+    out = np.zeros((18, 32), dtype=bool)
+    for gy in range(18):
+        sy = min(height - 1, int((gy + 0.5) * height / 18))
+        for gx in range(32):
+            sx = min(width - 1, int((gx + 0.5) * width / 32))
+            my = min(mask.shape[0] - 1, int(sy * mask.shape[0] / height))
+            mx = min(mask.shape[1] - 1, int(sx * mask.shape[1] / width))
+            out[gy, gx] = mask[my, mx] < 128
+    return out
 
 
 def canonical_digest(payload: dict) -> str:
@@ -43,6 +84,31 @@ def load_chart(seed_path: Path) -> dict:
     return charts[0]
 
 
+def scene_gauge_view(
+    evidence: dict,
+    cam: dict,
+    grid: np.ndarray,
+    raw_shape: tuple[int, int],
+    scale: float,
+    origin: np.ndarray,
+    rotation: np.ndarray,
+) -> tuple[np.ndarray, list, list, list]:
+    directions, observed, normals = ss.view_rays(evidence, cam, grid, raw_shape)
+    center = np.asarray(cam["center"], dtype=np.float64)
+    ray_origin = scale * (rotation @ center - origin)
+    dirs_world = (rotation @ np.asarray(directions, dtype=np.float64).T).T
+    normals_world = (rotation @ np.asarray(normals, dtype=np.float64).T).T
+    observed_world = [float(v * scale) if v > 0.05 else 0.0 for v in observed]
+    return ray_origin, dirs_world.tolist(), observed_world, normals_world.tolist()
+
+
+def filtered_grid(evidence: dict, work: Path, cam: dict, raw: np.ndarray) -> np.ndarray:
+    _, grid = ss.grids(evidence, cam, raw)
+    grid[masked_grid(work, cam, raw.shape)] = np.nan
+    grid[grid > UNBOUNDED_DEPTH_M] = np.nan
+    return grid
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path,
@@ -50,9 +116,9 @@ def main() -> int:
     parser.add_argument("--render-dir", type=Path,
                         default=Path("/mnt/storage/opencode/chart_closure_probe/support_splat_chart_frames"))
     parser.add_argument("--video-out", type=Path,
-                        default=ROOT / "out/1406_support_splat_q2_pacman_geometry_4s.mp4")
+                        default=ROOT / "out/1409_support_splat_probe_corrected_4s.mp4")
     parser.add_argument("--sheet", type=Path,
-                        default=ROOT / "out/1406_support_splat_geometry_contact.png")
+                        default=ROOT / "out/1409_support_splat_probe_contact.png")
     args = parser.parse_args()
     worlds = []
     # Synthetic control packed as a SupportSplatChart.
@@ -80,14 +146,15 @@ def main() -> int:
     })
     metadata = {}
     args.render_dir.mkdir(parents=True, exist_ok=True)
-    for world, work in WORKS.items():
+    for world, (work, bundle) in WORKS.items():
         seed = work / "holomovement_seed.hseed4"
         evidence_path = work / "evidence.json"
-        if not seed.exists() or not evidence_path.exists():
+        if not seed.exists() or not evidence_path.exists() or not bundle.exists():
             metadata[world] = {"available": False}
             continue
         chart = load_chart(seed)
         evidence = json.loads(evidence_path.read_text())
+        scale, origin, rotation = load_scene_frame(bundle)
         fit_cams = [c for c in evidence["cameras"] if c["split"] == "fit"]
         hold_cams = [c for c in evidence["cameras"] if c["split"] == "holdout"]
         depth_dir = work / "dp2_depth"
@@ -96,8 +163,7 @@ def main() -> int:
             path = depth_dir / f"{Path(cam['name']).stem}.npy"
             if path.exists():
                 raw = np.load(path).astype(np.float64)
-                _, grid = ss.grids(evidence, cam, raw)
-                fit_depths[cam["name"]] = grid
+                fit_depths[cam["name"]] = filtered_grid(evidence, work, cam, raw)
         fit_centers = np.asarray([c["center"] for c in fit_cams], dtype=np.float64)
         views, names = [], []
         for cam in hold_cams:
@@ -105,15 +171,20 @@ def main() -> int:
             if not path.exists():
                 continue
             raw = np.load(path).astype(np.float64)
-            _, grid = ss.grids(evidence, cam, raw)
-            directions, observed, normals = ss.view_rays(evidence, cam, grid, raw.shape)
+            grid = filtered_grid(evidence, work, cam, raw)
             center = np.asarray(cam["center"], dtype=np.float64)
+            ray_origin, directions, observed, normals = scene_gauge_view(
+                evidence, cam, grid, raw.shape, scale, origin, rotation
+            )
             nearest = int(np.argmin(((fit_centers - center) ** 2).sum(axis=1)))
             base = fit_depths.get(fit_cams[nearest]["name"], np.full((18, 32), 2.0))
-            baseline = [float(v) if np.isfinite(v) and v > 0.05 else 2.0 for v in base.reshape(-1)]
+            baseline = [
+                float(v * scale) if np.isfinite(v) and v > 0.05 else 2.0 * scale
+                for v in base.reshape(-1)
+            ]
             views.append({
                 "name": Path(cam["name"]).stem,
-                "ray_origin": cam["center"],
+                "ray_origin": ray_origin.tolist(),
                 "directions": directions,
                 "observed_depths": observed,
                 "baseline_depths": baseline,
@@ -124,6 +195,7 @@ def main() -> int:
         worlds.append({"name": f"world/{world}", "chart": chart, "views": views})
         metadata[world] = {
             "available": True,
+            "frame_scale": scale,
             "packed_points": len(chart["points"]),
             "packed_fit_views": chart["fit_views"],
             "splat_radius": chart["splat_radius"],

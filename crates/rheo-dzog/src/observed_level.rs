@@ -48,6 +48,8 @@ use crate::implicate::SeedBiomeMethods as _;
 pub const ROOM_SECTION_MAGIC: [u8; 4] = *b"ROOM";
 /// Binary format version.
 pub const ROOM_SECTION_VERSION: u32 = 2;
+/// Geometry-derived sky/unbounded depth gate (metres); shared with HV2 bridges.
+pub(crate) const SKY_UNBOUNDED_DEPTH_M: f32 = 40.0;
 /// Hard bound on observed room records.
 pub const MAX_OBSERVED_ROOMS: usize = 64;
 
@@ -6034,9 +6036,6 @@ fn attach_observer_support(
     let mut radiance_luma = vec![[0.0f64; 3]; region_count];
     let mut radiance_luma2 = vec![[0.0f64; 3]; region_count];
     let mut radiance_count = vec![[0u64; 3]; region_count];
-    // Geometry-derived sky gate (form, not magnitude): a bright indoor ceiling
-    // has bounded overhead depth, whereas open sky runs past this range.
-    const SKY_UNBOUNDED_DEPTH_M: f32 = 40.0;
     const SKY_MIN_UNBOUNDED_FRACTION: f32 = 0.05;
     for (view_index, view) in views.iter().enumerate() {
         let (Some(pose), Some(depth)) = (view.pose, view.depth.as_ref()) else {

@@ -82,7 +82,7 @@ fn main() -> Result<(), String> {
                 continue;
             }
             let u = (x / (tan_half * aspect) * 0.5 + 0.5) * width as f64;
-            let v = (1.0 - y / tan_half * 0.5) * height as f64;
+            let v = (0.5 - 0.5 * y / tan_half) * height as f64;
             let radius_px = (field.splat_radius * height as f64 / (2.0 * tan_half * depth)).clamp(1.0, 80.0);
             let r_int = radius_px.ceil() as i32 + 1;
             let u0 = u.floor() as i32;

@@ -727,6 +727,7 @@ pub fn extract_fit_support_splat_chart(
         };
         let width = view.frame.width;
         let height = view.frame.height;
+        let mask = view.mask.as_deref();
         if width == 0 || height == 0 || depth.len() != width * height
             || pose.fx.abs() <= 1.0e-9 || pose.fy.abs() <= 1.0e-9 {
             continue;
@@ -740,8 +741,14 @@ pub fn extract_fit_support_splat_chart(
             for gx in 0..GRID_W {
                 let sx = (((gx as f32 + 0.5) * width as f32 / GRID_W as f32) as usize)
                     .min(width - 1);
+                if mask.is_some_and(|mask| mask.get(sy * width + sx).copied().unwrap_or(false)) {
+                    continue;
+                }
                 let z = f64::from(depth[sy * width + sx]);
-                if !z.is_finite() || z <= 0.05 {
+                if !z.is_finite()
+                    || z <= 0.05
+                    || z > f64::from(crate::observed_level::SKY_UNBOUNDED_DEPTH_M)
+                {
                     continue;
                 }
                 let pc = [

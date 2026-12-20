@@ -455,6 +455,31 @@ not renderer polish, threshold tuning or showreel promotion.
   edge >=`.60`, flat Pac-Man refusal, opt-in 9/9 parity, visual pass/video
   exists): all pass, monitor digest `b27f0422c95f`. Report
   `/mnt/storage/opencode/coherence/levels/e3q_monitor.json`.
+- **Phase E3r (completed, critical coherency correction):** visual review of
+  full-res splats exposed four compounding bugs in the E3 support path:
+  (1) extraction/probe unprojected image `y` with `(sy-cy)/fy` although bundle
+  cameras are y-up; (2) extraction ignored the observer mask; (3) DepthPro2
+  emitted ~100 m values on the Q2 HUD/viewmodel that passed as far geometry;
+  (4) the splat rasterizer used a half-height vertical projection formula.
+  Fixes: extraction uses `(cy-sy)/fy`, skips masked cells and depth above the
+  shared `SKY_UNBOUNDED_DEPTH_M` 40 m sky gate; probe transforms holdout views
+  into scene gauge with masks/unbounded gate; visual split uses correct
+  `v = (0.5 - 0.5*y/tan_half)*height`. Rebuilt Q2: 7,140 points, radius
+  `.04312`, normal spread `.7547`, bbox `[-0.59,-0.03,-3.45]..[6.49,3.79,3.99]`;
+  Pac-Man 6,736 points, flat gate refused. Q2 honest holdout: coverage
+  `.6363`, RMSE `.5173` vs persistence `.5380` (shuffled `.6142`), normal
+  `.9085` vs `.3722`, edge `.6598` vs persistence `.7658`; Pac-Man RMSE
+  `.0956` vs persistence `.0841`. E3p/E3q holdout claims were self-consistent
+  with the mirrored convention and are **superseded**. Q2 opt-in parity
+  remains 9/9; full-res visual `out/1408_support_splat_geometry_sweep_clear_2s.mp4`
+  (`ae394f76d9d4`, coverage mean `.4767`, min `.3295`, depth `.70..6.94`);
+  corrected probe video `out/1409_support_splat_probe_corrected_4s.mp4`
+  (probe digest `7557120fda58`). Report
+  `/mnt/storage/opencode/e3r_rebuild/e3r_report.json` digest
+  `16683ef836e7`. Strict monitor now reads E3r and **fails 3 frozen checks**:
+  min-angle coverage `.2726 < .30`, holdout coverage `.6363 < .65`, MAE not
+  <= half persistence; monitor digest `ea57292d1bb9`. Support-splat remains
+  sandbox-only/opt-in; geometry fidelity is not yet better than persistence.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `6c53b263d935`. Use this as the quick coherence check
@@ -525,11 +550,14 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3p — density/multi-angle coverage (completed).** 4th-neighbor radius
-   raises Q2 observed-start coverage `.486 -> .766` and multi-angle coverage;
-   holdout coverage `.714`, depth `1.01` vs persistence `3.842`; opt-in parity
-   9/9. Next **E3q**: consume gated field in a sandbox visual geometry/support
-   projection path, gating canonical parity and L2/L3 before any promotion.
+1. **E3r — coherent support path (completed, negative geometry).** Fixed
+   y-up unprojection, observer mask, unbounded depth gate, and splat raster
+   vertical projection. Honest Q2 holdout is only marginal vs persistence
+   (`.5173` vs `.5380`; edge worse `.660` vs `.766`); E3p/E3q numbers were
+   mirrored self-consistency artifacts. Opt-in parity 9/9; monitor fails 3
+   frozen checks (`ea57292d1bb9`). Next **E3s**: improve Q2 support geometry
+   honestly (e.g., proper depth model/masking or visibility-aware splat
+   selection) before visual/player promotion.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

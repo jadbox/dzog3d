@@ -72,7 +72,7 @@ def main() -> int:
         draw = ImageDraw.Draw(canvas)
         yaw = yaw0 - 0.6 + 1.2 * (index / max(frames - 1, 1))
         draw.text((10, 8), "Observed Q2 start view (reference evidence, static)", fill=(235, 240, 250))
-        draw.text((650, 8), "E3p support-splat field | full-res depth-buffered oriented splats", fill=(235, 240, 250))
+        draw.text((650, 8), "E3r support-splat field | full-res depth-buffered oriented splats", fill=(235, 240, 250))
         draw.text((10, 374), "left: observed source frame 0001 | right: fit-only support geometry, normal/depth shaded", fill=(170, 200, 230))
         draw.text((650, 374), f"yaw {yaw:+.2f} rad | coverage {report['coverage_mean']:.3f} mean | dark = no observed support", fill=(170, 200, 230))
         canvas.save(annotated / f"frame_{index:04d}.png")

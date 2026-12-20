@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Strict coherence monitor: run synthetic suite and check frozen E3p/E3q
-support-geometry and player-parity thresholds, sealing one monitoring digest."""
+support-geometry and player-parity thresholds against the corrected E3r
+report, sealing one monitoring digest."""
 from __future__ import annotations
 
 import hashlib
@@ -24,14 +25,13 @@ def main() -> int:
         cwd=ROOT, capture_output=True, text=True, timeout=600,
     )
     suite = json.loads(suite_proc.stdout) if suite_proc.returncode == 0 else {"pass": False}
-    e3p = json.loads(Path("/mnt/storage/opencode/e3p_rebuild/e3p_report.json").read_text())
-    q2 = e3p["worlds"]["q2_clean3"]
-    pac = e3p["worlds"]["pacman_30"]
+    e3r = json.loads(Path("/mnt/storage/opencode/e3r_rebuild/e3r_report.json").read_text())
+    q2 = e3r["worlds"]["q2_clean3"]
+    pac = e3r["worlds"]["pacman_30"]
     angles = q2["player_support_splat"]["angle_coverage"]
     min_angle = min(v["coverage"] for v in angles.values())
-    hold = e3p["q2_scene_holdout"]
-    visual_path = Path("/mnt/storage/opencode/chart_closure_probe/support_splat_visual_report.json")
-    visual = json.loads(visual_path.read_text()) if visual_path.exists() else {"pass": False}
+    hold = e3r["q2_holdout"]
+    visual = e3r["visual_1408"]
     checks = {
         "synthetic_suite_pass": bool(suite.get("pass")),
         "core_tests_pass": bool(suite.get("core_tests_pass")),
@@ -44,18 +44,22 @@ def main() -> int:
         "flat_pacman_refused": not pac["player_support_splat"]["structured_gate"],
         "q2_opt_in_parity": bool(q2["free_roam_opt_in_pass"]),
         "pacman_opt_in_parity": bool(pac["free_roam_opt_in_pass"]),
-        "visual_projection_pass": bool(visual.get("pass")) and visual.get("coverage_mean", 0.0) >= 0.30,
-        "video_1407_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1407_support_splat_geometry_sweep_2s.mp4").stat().st_size > 1000,
+        "visual_projection_pass": bool(visual.get("finite_depth"))
+        and visual.get("coverage_mean", 0.0) >= 0.30
+        and visual.get("coverage_min", 0.0) >= 0.15,
+        "video_1408_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1408_support_splat_geometry_sweep_clear_2s.mp4").stat().st_size > 1000,
+        "video_1409_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1409_support_splat_probe_corrected_4s.mp4").stat().st_size > 1000,
     }
     report = {
-        "schema": "rheo-coherence-monitor/1",
+        "schema": "rheo-coherence-monitor/2",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "suite_digest": suite.get("digest"),
+        "e3r_report_digest": e3r.get("digest"),
         "checks": checks,
         "pass": all(checks.values()),
     }
     report["digest"] = digest(report)
-    out = Path("/mnt/storage/opencode/coherence/levels/e3q_monitor.json")
+    out = Path("/mnt/storage/opencode/coherence/levels/e3r_monitor.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))
