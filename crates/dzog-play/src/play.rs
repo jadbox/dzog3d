@@ -10352,17 +10352,23 @@ fn record(
             read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION).ok()
         })
         .and_then(|raw| rheo_dzog::observed_world::ObservedWorld::decode(&raw).ok());
-    let core_display_target = observed_world_for_core.as_ref().and_then(|world| {
-        rheo_dzog::holomovement_bridge::core_display_target_from_observed_world(world).ok()
-    });
-    // HM7 play wiring is gated on a bundle carrying the canonical core
-    // `holomovement` seed section: legacy/frozen bundles without that section
-    // keep byte-identical action/intervention evidence, while new observed
-    // bundles evolve the introduced-light intervention through the shared core
-    // beable contact state.
+    // Core-seed bundles use the propagated core observer projection; legacy
+    // bundles keep the direct projection and byte-identical evidence.
     let has_core_holomovement = std::fs::read(&options.bundle)
         .ok()
         .is_some_and(|bytes| read_section(&bytes, "holomovement").is_ok());
+    let core_display_target = observed_world_for_core.as_ref().and_then(|world| {
+        if has_core_holomovement {
+            rheo_dzog::holomovement_bridge::core_display_target_propagated_from_observed_world(
+                world,
+                1.0 / options.fps.max(1.0) as f64,
+                1,
+            )
+            .ok()
+        } else {
+            rheo_dzog::holomovement_bridge::core_display_target_from_observed_world(world).ok()
+        }
+    });
     let mut core_intervention_beable = if has_core_holomovement {
         observed_world_for_core.as_ref().and_then(|world| {
             rheo_dzog::holomovement_bridge::intervention_beable_from_observed_world(

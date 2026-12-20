@@ -516,6 +516,26 @@ pub fn core_display_target_from_observed_world(
     })
 }
 
+/// Propagated variant of the core display target: one shared contact
+/// propagator step evolves the observer field before projecting light,
+/// contrast and material saturation.
+pub fn core_display_target_propagated_from_observed_world(
+    world: &ObservedWorld,
+    dt: f64,
+    steps: u32,
+) -> Result<CoreDisplayTarget, String> {
+    let pre_space = pre_space_from_observed_world(world)?;
+    let observer = rheo_holomovement::pre_space_display_observer(&pre_space)?;
+    let projection = rheo_holomovement::project_observer_display_propagated(
+        &pre_space, &observer, dt, steps,
+    )?;
+    Ok(CoreDisplayTarget {
+        luma_mean: (projection.luma_mean * 255.0) as f32,
+        luma_contrast: (projection.luma_contrast * 255.0) as f32,
+        saturation: projection.saturation as f32,
+    })
+}
+
 /// Fit the HM6 temporal inverse enfolder on the observed seed's fit split and
 /// project its future region p-set distributions into display targets. These
 /// targets let inferred continuation frames consume the inverse-enfolded

@@ -5,9 +5,10 @@
 //! The observer does not own geometry or light; it only selects a conditional
 //! slice of the same undivided pre-space complex.
 
+use crate::complex::{Complex, ComplexMatrix};
 use crate::prespace::{PreSpaceComplex, RegionId, Provenance};
+use crate::propagator::ContinuousGenerator;
 use crate::seed::ObservationOperator;
-use crate::complex::Complex;
 
 pub const PROJECTION_CHANNELS: usize = 11;
 
@@ -132,6 +133,65 @@ pub fn project_observer_display(
         saturation: (saturation / weight_sum).clamp(0.0, 1.0),
         material_luma: (material_luma / weight_sum).clamp(0.0, 1.0),
     })
+}
+
+/// Propagate the observer's dual-pairing field through one shared contact
+/// Hermitian Cayley step sequence (`T^steps`), then project visibility,
+/// radiance and material channels. `steps = 0` equals direct observer
+/// projection; an intervention in the contact matrix changes the evolved
+/// visibility/radiance on the same core state.
+pub fn project_observer_display_propagated(
+    complex: &PreSpaceComplex,
+    observer: &ObservationOperator,
+    dt: f64,
+    steps: u32,
+) -> Result<ObserverDisplayProjection, String> {
+    complex.validate()?;
+    if !dt.is_finite() || dt < 0.0 {
+        return Err("observer propagation dt must be finite and non-negative".into());
+    }
+    if steps == 0 {
+        return project_observer_display(complex, observer);
+    }
+    let ids = complex.region_ids();
+    let n = ids.len();
+    let mut rows = vec![vec![Complex::ZERO; n]; n];
+    for (row, from) in ids.iter().enumerate() {
+        for (col, to) in ids.iter().enumerate() {
+            let forward = complex.contact.get(*from, *to);
+            let reverse = complex.contact.get(*to, *from);
+            rows[row][col] = (forward + reverse.conj()).scale(0.5);
+        }
+    }
+    let matrix = ComplexMatrix::from_rows(&rows)?;
+    let generator = ContinuousGenerator::new(matrix)?;
+    let propagator = generator.cayley_propagator(dt)?;
+    let mut field = vec![Complex::ZERO; n];
+    for (region, coefficient) in &observer.region_weights {
+        if let Some(index) = ids.iter().position(|candidate| candidate == region) {
+            field[index] += *coefficient;
+        }
+    }
+    for _ in 0..steps {
+        field = propagator.unfold(&field)?;
+    }
+    let mut weights = Vec::new();
+    for (region, value) in ids.iter().zip(field) {
+        if value.norm() > 1.0e-15 {
+            weights.push((*region, value));
+        }
+    }
+    if weights.is_empty() {
+        return Err("propagated observer has zero visibility mass".into());
+    }
+    let evolved = ObservationOperator::new(
+        observer.id,
+        observer.frame_index,
+        weights,
+        observer.mask_fraction,
+        observer.provenance,
+    )?;
+    project_observer_display(complex, &evolved)
 }
 
 /// Build the canonical all-region observer from the pre-space weight channel.
@@ -303,4 +363,29 @@ mod tests {
         unknown.region_weights = vec![(RegionId(99), Complex::ONE)];
         assert!(project_observer_display(&complex, &unknown).is_err());
     }
+    #[test]
+    fn observer_projection_propagates_under_contact_unitary_and_intervention() {
+        let complex = complex();
+        let observer = pre_space_display_observer(&complex).unwrap();
+        let direct = project_observer_display(&complex, &observer).unwrap();
+        let zero = project_observer_display_propagated(&complex, &observer, 0.2, 0).unwrap();
+        assert_eq!(direct, zero);
+        let one = project_observer_display_propagated(&complex, &observer, 0.2, 1).unwrap();
+        let two = project_observer_display_propagated(&complex, &observer, 0.2, 2).unwrap();
+        assert!(one.regions.iter().all(|row| row.visibility.is_finite()));
+        assert_ne!(one.luma_mean, direct.luma_mean);
+        assert_ne!(two.luma_mean, one.luma_mean);
+        let mut edited = complex;
+        edited
+            .contact
+            .set(RegionId(0), RegionId(1), Complex::new(2.0, 0.5))
+            .unwrap();
+        edited
+            .contact
+            .set(RegionId(1), RegionId(0), Complex::new(2.0, -0.5))
+            .unwrap();
+        let after_edit = project_observer_display_propagated(&edited, &observer, 0.2, 1).unwrap();
+        assert_ne!(after_edit.regions, one.regions);
+    }
+
 }
