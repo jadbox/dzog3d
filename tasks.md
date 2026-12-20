@@ -544,6 +544,22 @@ not renderer polish, threshold tuning or showreel promotion.
   **8/8** digest `46c81ff3bbb5`. Report `1b19bac165aa`; monitor `c1ed265a48ea`
   fails only Q2 MAE ratio. Real seeds lack translational lattice, so next
   **E4c** wires `biome_theme_sequence`/per-theme support tiles around the player.
+- **Phase E4c (completed probe, real generated biome stream):** bridge
+  `support_splat_chart_from_forms` samples support splats from unfolded
+  `FormSpec` patches with observed/inferred form counts; new `rheo-dzog`
+  example streams real Q2 `ImplicateSeed` windows (`StreamWindow`, periodic
+  tiling, 48 m period, 8 m steps) along observed player start path. Biome
+  continuation: 10 regions, distinct 10, contact breaks 0. Four advances:
+  forms 107/93/102/93, observed forms 14/0/0/0, inferred forms 93/93/102/93;
+  support field matches generating forms on all truth hits (RMSE ≤ `1.5e-7`,
+  max error ≤ `3.2e-7`, 0 missed, 0 deep false hits), 4 boundary-overhang
+  hits within splat radius, seam overlap 1515/1523/1507 cells with 0 mismatch
+  and offset error ≤`7.6e-6 m`; probe pass true. Without periodic tiling far
+  Q2 windows went empty (`154/92/16/0` forms at 4 m steps); recorded as
+  continuation limitation. Report `7361b8fb8d08`; monitor `c4d2b2ac908b`
+  fails only Q2 MAE ratio; bridge 5/5. Production remains default-off; next
+  **E4d** edge-aware splat clipping and real player render integration with
+  L2/L3 + parity.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   eight synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
@@ -614,14 +630,14 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E4b — biome theme streaming + lattice audit (completed foundation).**
-   Tightened inference rejects spurious Q2 lattice; real Q2/Pac now `None`.
-   Opt-in player diagnostic streams through inferred lattice when present and
-   keeps parity 9/9. `support_splat_biome_sandbox` streams three contact-linked
-   themes over a shared lattice around remote players (coverage `1.0`, RMSE
-   `0.0`, wrong-theme control `300/360`). Monitor `c1ed265a48ea` fails only Q2
-   MAE ratio. Next **E4c**: connect real `biome_theme_sequence`/per-theme
-   support tiles around player with L2/L3 + parity; keep production off.
+1. **E4c — real generated biome support stream probe (completed).**
+   `support_splat_chart_from_forms` + Q2 `ImplicateSeed`/`StreamWindow`
+   periodic stream produce inferred-only far windows with exact form-matching
+   support fields, zero misses/false hits, zero seam mismatch, biome contact
+   breaks 0; 4 boundary-overhang hits recorded within splat radius. Report
+   `7361b8fb8d08`; monitor `c4d2b2ac908b` fails only Q2 MAE ratio; bridge 5/5.
+   Next **E4d**: edge-aware splat clipping + real player render/L2/L3 + parity;
+   keep production off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

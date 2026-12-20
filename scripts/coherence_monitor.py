@@ -25,7 +25,7 @@ def main() -> int:
         cwd=ROOT, capture_output=True, text=True, timeout=600,
     )
     suite = json.loads(suite_proc.stdout) if suite_proc.returncode == 0 else {"pass": False}
-    e4 = json.loads(Path("/mnt/storage/opencode/e4_rebuild/e4b_report.json").read_text())
+    e4 = json.loads(Path("/mnt/storage/opencode/e4c_rebuild/e4c_report.json").read_text())
     q2 = e4["worlds"]["q2_clean3"]
     pac = e4["worlds"]["pacman_30"]
     angles = q2["player_support_splat"]["angle_coverage"]
@@ -35,6 +35,19 @@ def main() -> int:
     visual = e4["visual_1408"]
     structural = e4["structural_sandbox"]
     biome = e4["biome_sandbox"]
+    generated = e4["generated_biome"]
+    generated_rows = generated["rows"]
+    generated_ok = (
+        bool(e4.get("generated_biome_pass"))
+        and bool(generated.get("pass"))
+        and generated_rows[0].get("observed_forms", 0) > 0
+        and generated_rows[-1].get("observed_forms", 1) == 0
+        and all(row.get("inferred_forms", 0) > 0 for row in generated_rows[1:])
+        and all(row.get("missed_hits", 1) == 0 and row.get("false_hits", 1) == 0 for row in generated_rows)
+        and all(row.get("seam_mismatch_cells", 1) == 0 for row in generated_rows[1:])
+        and generated.get("biome_contact_breaks", 1) == 0
+        and generated.get("biome_sequence_distinct", 0) > 1
+    )
     biome_ok = (
         bool(biome.get("pass"))
         and biome.get("coverage", 0.0) >= 0.95
@@ -57,6 +70,7 @@ def main() -> int:
         "core_tests_pass": bool(suite.get("core_tests_pass")),
         "splat_infinite_sandbox_pass": structural_ok,
         "splat_biome_sandbox_pass": biome_ok,
+        "generated_biome_probe_pass": generated_ok,
         "q2_player_center_coverage>=0.60": q2["player_support_splat"]["coverage"] >= 0.60,
         "q2_player_min_angle_coverage>=0.30": min_angle >= 0.30,
         "q2_holdout_coverage>=0.65": hold["coverage"] >= 0.65,
@@ -74,15 +88,15 @@ def main() -> int:
         "video_1411_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1411_support_splat_dedup_probe_4s.mp4").stat().st_size > 1000,
     }
     report = {
-        "schema": "rheo-coherence-monitor/6",
+        "schema": "rheo-coherence-monitor/7",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "suite_digest": suite.get("digest"),
-        "e4b_report_digest": e4.get("digest"),
+        "e4c_report_digest": e4.get("digest"),
         "checks": checks,
         "pass": all(checks.values()),
     }
     report["digest"] = digest(report)
-    out = Path("/mnt/storage/opencode/coherence/levels/e4b_monitor.json")
+    out = Path("/mnt/storage/opencode/coherence/levels/e4c_monitor.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

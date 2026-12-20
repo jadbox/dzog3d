@@ -647,7 +647,18 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `300/360`. Suite 8/8 digest `46c81ff3bbb5`; report `1b19bac165aa`; monitor
   `c1ed265a48ea` fails only Q2 MAE ratio. Real seeds lack translational
   lattice, so next E4c wires `biome_theme_sequence` and per-theme support tiles
-  around the player. Visual
+  around the player. **Phase E4c** samples support splats from real unfolded
+  generated biome forms (`support_splat_chart_from_forms`) and streams four
+  periodic Q2 `StreamWindow` advances along the observed player start path:
+  biome continuation has 10 distinct contact-followed regions (0 breaks);
+  observed forms `14/0/0/0`, inferred forms `93/93/102/93`; support field
+  matches generating forms on all truth hits (RMSE ≤ `1.5e-7`, max ≤ `3.2e-7`),
+  zero misses/deep false hits, 4 boundary-overhang hits within splat radius,
+  seam overlap 1507–1523 cells with 0 mismatch. Without periodic tiling far
+  windows collapsed (`154/92/16/0` forms at 4 m steps), a real continuation
+  limitation. Report `7361b8fb8d08`; monitor `c4d2b2ac908b` fails only Q2 MAE
+  ratio; bridge 5/5. Next E4d clips edge overhang and integrates generated
+  support fields into player rendering with L2/L3 + parity. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
@@ -676,7 +687,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 111/111; bridge 4/4).
+  rejection (core suite 111/111; bridge 5/5).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

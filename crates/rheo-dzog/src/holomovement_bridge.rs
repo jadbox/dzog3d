@@ -847,6 +847,111 @@ fn deduplicate_support_points(
     (out_points, out_normals)
 }
 
+/// Support-splat field sampled from generated biome forms for one brick or
+/// player region. Form provenance is counted; runtime-derived points are
+/// labelled by the caller according to generated vs observed forms.
+#[derive(Clone, Debug)]
+pub struct GeneratedSupportSplat {
+    pub chart: SupportSplatChart,
+    pub sampled_forms: usize,
+    pub observed_forms: usize,
+    pub inferred_forms: usize,
+}
+
+pub fn support_splat_chart_from_forms(
+    forms: &[crate::unfoldment::FormSpec],
+    spacing: f32,
+) -> Result<Option<GeneratedSupportSplat>, String> {
+    if !spacing.is_finite() || spacing <= 0.0 {
+        return Err("support splat form spacing must be positive and finite".into());
+    }
+    let spacing_f = f64::from(spacing);
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let mut normals: Vec<[f64; 3]> = Vec::new();
+    let mut sampled_forms = 0usize;
+    let mut observed_forms = 0usize;
+    let mut inferred_forms = 0usize;
+    for form in forms {
+        let raw = form.normal;
+        let len = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+        if !len.is_finite() || len <= 1.0e-9 {
+            continue;
+        }
+        let normal = [
+            f64::from(raw[0]) / f64::from(len),
+            f64::from(raw[1]) / f64::from(len),
+            f64::from(raw[2]) / f64::from(len),
+        ];
+        let extent_u = f64::from(form.half_extent[0]);
+        let extent_v = f64::from(form.half_extent[1]);
+        if !extent_u.is_finite()
+            || !extent_v.is_finite()
+            || extent_u < 0.0
+            || extent_v < 0.0
+        {
+            continue;
+        }
+        let steps_u = ((2.0 * extent_u / spacing_f).ceil() as usize).max(1);
+        let steps_v = ((2.0 * extent_v / spacing_f).ceil() as usize).max(1);
+        if points.len() + ((steps_u + 1) * (steps_v + 1)) > 200_000 {
+            return Err("support splat form sampling budget exceeded".into());
+        }
+        for iu in 0..=steps_u {
+            let u = extent_u * (2.0 * iu as f64 / steps_u as f64 - 1.0);
+            for iv in 0..=steps_v {
+                let v = extent_v * (2.0 * iv as f64 / steps_v as f64 - 1.0);
+                let point = [
+                    f64::from(form.center[0])
+                        + u * f64::from(form.tangent_u[0])
+                        + v * f64::from(form.tangent_v[0]),
+                    f64::from(form.center[1])
+                        + u * f64::from(form.tangent_u[1])
+                        + v * f64::from(form.tangent_v[1]),
+                    f64::from(form.center[2])
+                        + u * f64::from(form.tangent_u[2])
+                        + v * f64::from(form.tangent_v[2]),
+                ];
+                if !point.iter().all(|value| value.is_finite()) {
+                    continue;
+                }
+                points.push(point);
+                normals.push(normal);
+            }
+        }
+        sampled_forms += 1;
+        match form.provenance {
+            Origin::Observed => observed_forms += 1,
+            Origin::Inferred => inferred_forms += 1,
+            _ => {}
+        }
+    }
+    if points.len() < 16 {
+        return Ok(None);
+    }
+    let (points, normals) =
+        deduplicate_support_points(&points, &normals, spacing_f * 0.25);
+    if points.len() < 16 {
+        return Ok(None);
+    }
+    let Some(splat_radius) = support_splat_local_radius(&points) else {
+        return Ok(None);
+    };
+    let chart = SupportSplatChart {
+        rank: 3,
+        fit_views: sampled_forms.max(1),
+        splat_radius,
+        points,
+        normals,
+    };
+    chart.validate()?;
+    Ok(Some(GeneratedSupportSplat {
+        chart,
+        sampled_forms,
+        observed_forms,
+        inferred_forms,
+    }))
+}
+
 /// Extract deterministic fit-only oriented support-splat charts (32×18
 /// samples, grid-normal orientation, duplicate-view merge at 0.25 single-view
 /// spacing, splat radius = median unique 4th-nearest spacing).
@@ -1422,6 +1527,45 @@ mod tests {
             .generated
             .iter()
             .all(|generated| generated.provenance == Provenance::Inferred));
+    }
+
+    #[test]
+    fn support_splat_chart_from_forms_samples_planes_and_counts_provenance() {
+        let forms = vec![
+            crate::unfoldment::FormSpec {
+                center: [0.0, 0.0, 2.0],
+                normal: [0.0, 0.0, 1.0],
+                tangent_u: [1.0, 0.0, 0.0],
+                tangent_v: [0.0, 1.0, 0.0],
+                half_extent: [0.4, 0.4],
+                material: 0,
+                provenance: Origin::Observed,
+                regions: 1,
+            },
+            crate::unfoldment::FormSpec {
+                center: [0.0, 0.0, 4.0],
+                normal: [0.0, 0.0, 1.0],
+                tangent_u: [1.0, 0.0, 0.0],
+                tangent_v: [0.0, 1.0, 0.0],
+                half_extent: [0.4, 0.4],
+                material: 0,
+                provenance: Origin::Inferred,
+                regions: 1,
+            },
+        ];
+        let generated = support_splat_chart_from_forms(&forms, 0.2)
+            .unwrap()
+            .expect("sampled chart");
+        assert_eq!(generated.sampled_forms, 2);
+        assert_eq!(generated.observed_forms, 1);
+        assert_eq!(generated.inferred_forms, 1);
+        assert!(generated.chart.points.len() >= 32);
+        let field = SupportSplatField::from_chart(&generated.chart).unwrap();
+        let (depth, _) = field
+            .raycast_hit([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
+            .expect("front plane");
+        assert!((depth - 2.0).abs() < 1.0e-9);
+        assert!(support_splat_chart_from_forms(&forms, 0.0).is_err());
     }
 
     #[test]
