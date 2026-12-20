@@ -46,6 +46,19 @@ pub struct CoreAerialHazeClosure {
     pub openness: f32,
 }
 
+/// Core material/luminaire closure derived from the pre-space p-set channels.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoreMaterialClosure {
+    pub lamp_white_mix: f32,
+    pub lamp_radiance: f32,
+    pub trim_level: f32,
+    pub trim_neutral_tint: f32,
+    pub material_luma: f32,
+    pub material_chroma: f32,
+    pub emission_mean: f32,
+    pub emission_peak: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CoreRenderProjection {
     pub schema: String,
@@ -59,6 +72,10 @@ pub struct CoreRenderProjection {
     pub openness: f64,
     pub aperture: f64,
     pub region_scale: f64,
+    pub macro_material_luma: f64,
+    pub macro_material_chroma: f64,
+    pub macro_emission_mean: f64,
+    pub macro_emission_peak: f64,
     pub regions: Vec<ProjectedRegionSample>,
     pub observed_regions: usize,
     pub inferred_regions: usize,
@@ -73,6 +90,10 @@ pub struct CoreRenderProjection {
     pub classical_limit_openness: f64,
     pub classical_limit_aperture: f64,
     pub classical_limit_region_scale: f64,
+    pub classical_limit_macro_material_luma: f64,
+    pub classical_limit_macro_material_chroma: f64,
+    pub classical_limit_macro_emission_mean: f64,
+    pub classical_limit_macro_emission_peak: f64,
 }
 
 impl CoreRenderProjection {
@@ -91,7 +112,11 @@ impl CoreRenderProjection {
             + (core.material_luma - classical.material_luma).abs()
             + (core.openness - classical.openness).abs()
             + (core.aperture - classical.aperture).abs()
-            + (core.region_scale - classical.region_scale).abs();
+            + (core.region_scale - classical.region_scale).abs()
+            + (core.macro_material_luma - classical.macro_material_luma).abs()
+            + (core.macro_material_chroma - classical.macro_material_chroma).abs()
+            + (core.macro_emission_mean - classical.macro_emission_mean).abs()
+            + (core.macro_emission_peak - classical.macro_emission_peak).abs();
         let mut residual_regions = 0.0f64;
         let mut regions = Vec::with_capacity(core.regions.len());
         for row in &core.regions {
@@ -122,7 +147,7 @@ impl CoreRenderProjection {
         }
         let region_count = regions.len().max(1) as f64;
         let classical_limit_residual =
-            (residual_channels + residual_regions / region_count) / 8.0;
+            (residual_channels + residual_regions / region_count) / 12.0;
         let observed_regions = regions.iter().filter(|row| row.observed).count();
         Ok(Self {
             schema: "rheo-holomovement-render-projection/1".into(),
@@ -136,6 +161,10 @@ impl CoreRenderProjection {
             openness: core.openness,
             aperture: core.aperture,
             region_scale: core.region_scale,
+            macro_material_luma: core.macro_material_luma,
+            macro_material_chroma: core.macro_material_chroma,
+            macro_emission_mean: core.macro_emission_mean,
+            macro_emission_peak: core.macro_emission_peak,
             regions,
             observed_regions,
             inferred_regions: complex.regions.len().saturating_sub(observed_regions),
@@ -148,6 +177,10 @@ impl CoreRenderProjection {
             classical_limit_openness: classical.openness,
             classical_limit_aperture: classical.aperture,
             classical_limit_region_scale: classical.region_scale,
+            classical_limit_macro_material_luma: classical.macro_material_luma,
+            classical_limit_macro_material_chroma: classical.macro_material_chroma,
+            classical_limit_macro_emission_mean: classical.macro_emission_mean,
+            classical_limit_macro_emission_peak: classical.macro_emission_peak,
         })
     }
 
@@ -156,6 +189,26 @@ impl CoreRenderProjection {
             ambient_scale: (0.85 + 0.30 * self.luma_mean).clamp(0.85, 1.25),
             direct_scale: (0.70 + 1.20 * self.luma_contrast).clamp(0.70, 1.30),
             material_scale: (0.5 + self.material_luma).clamp(0.5, 1.5),
+        }
+    }
+
+    /// Core material/luminaire closure from the observed global material and
+    /// feature p-set channels (11..14).
+    pub fn material_closure(&self) -> CoreMaterialClosure {
+        let material_luma = self.macro_material_luma.clamp(0.0, 1.0) as f32;
+        let material_chroma = self.macro_material_chroma.clamp(0.0, 1.0) as f32;
+        let emission_mean = self.macro_emission_mean.clamp(0.0, 1.0) as f32;
+        let emission_peak = self.macro_emission_peak.clamp(0.0, 1.0) as f32;
+        CoreMaterialClosure {
+            lamp_white_mix: (0.10 + 0.08 * emission_mean.clamp(0.0, 1.0)).clamp(0.06, 0.25),
+            lamp_radiance: (0.78 + 0.14 * emission_peak.clamp(0.0, 1.0)).clamp(0.78, 1.05),
+            trim_level: (0.80 + 0.48 * material_luma.clamp(0.0, 1.0)).clamp(0.80, 1.10),
+            trim_neutral_tint: (0.55 - 0.35 * material_chroma.clamp(0.0, 1.0))
+                .clamp(0.20, 0.55),
+            material_luma,
+            material_chroma,
+            emission_mean,
+            emission_peak,
         }
     }
 
@@ -184,6 +237,10 @@ impl CoreRenderProjection {
             && self.openness.is_finite()
             && self.aperture.is_finite()
             && self.region_scale.is_finite()
+            && self.macro_material_luma.is_finite()
+            && self.macro_material_chroma.is_finite()
+            && self.macro_emission_mean.is_finite()
+            && self.macro_emission_peak.is_finite()
             && self.classical_limit_residual.is_finite()
             && self.regions.iter().all(|row| {
                 row.visibility.is_finite()
@@ -281,5 +338,9 @@ mod tests {
         assert!(haze.extinction.is_finite() && haze.extinction > 0.0);
         assert!(haze.gain.is_finite() && haze.gain > 0.0);
         assert!((0.005..=0.5).contains(&haze.openness));
+        let material = step.material_closure();
+        assert!(material.lamp_white_mix.is_finite());
+        assert!(material.trim_level.is_finite());
+        assert!(material.material_luma.is_finite());
     }
 }

@@ -223,7 +223,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)
-  over the shared 11-channel p-set complex rather than a bridge-local sum, and
+  over the shared 15-channel p-set complex rather than a bridge-local sum, and
   `dzog-gen observe` packs canonical `HSEED4` binary seeds and `dzog-play`
   decodes both `HSEED4` and legacy JSON; `holomovement_atlas.rs`
   packs/uploads the core seed region/p-set/contact lanes as GPU storage
@@ -252,8 +252,15 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   residual `0.000007`, digest `7694136499b8`). The renderer's aerial in-scatter
   transport now derives from the core pre-space p-set openness/aperture/scale
   channels (`AerialHazeClosure::from_core_projection`), with all four canonical
-  free-roam reports byte-identical. Truth closure archives the passing audit
-  (14 checks, movement `c157ee7fe35b`; only G3 observed counterfactuals false). After
+  free-roam reports byte-identical. The material/surface-form closure now also
+  derives from core p-set channels 11..14 (observed global material
+  luma/chroma and feature emission mean/peak; `CoreRenderProjection::material_closure`,
+  `CoreMaterialClosure`), with exact closure parity across all six canonical
+  worlds and byte-identical canonical free-roam reports; six-world renderer
+  gate digest `e5c353612ae1` (residual `0.000005`) and inverse gate digest
+  `b1c0e79131f9` (aggregate `0.04273`). Truth closure archives the passing
+  audit (14 checks, movement `5afde3caec40`; only G3 observed counterfactuals
+  false). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median

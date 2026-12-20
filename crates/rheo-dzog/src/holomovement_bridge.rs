@@ -14,18 +14,19 @@ use rheo_holomovement::{
     SharedBeableState,
 };
 pub use rheo_holomovement::{
-    Complex, ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration, CoreRenderProjection,
-    CoreSurfaceTransport,
+    Complex, ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure,
+    CoreRenderProjection, CoreSurfaceTransport,
     HolomovementSeed as CoreSeed, InverseEvaluation, ObservationOperator, OrderHierarchy, PSet,
     PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
     pre_space_display_observer,
 };
 
+use crate::implicate::ImplicateSeed;
 use crate::observed_world::ObservedWorld;
 use crate::provenance::Origin;
 use crate::implicate::SeedBiomeMethods as _;
 
-pub const OBSERVED_CHANNELS: usize = 11;
+pub const OBSERVED_CHANNELS: usize = 15;
 
 fn provenance(origin: Origin) -> Provenance {
     match origin {
@@ -74,6 +75,139 @@ fn region_material_saturation(world: &ObservedWorld, region: &crate::observed_wo
     }
 }
 
+/// Global material luma/chroma measured exactly as the seed material closure
+/// does, carried as p-set observation channels 11/12.
+fn observed_material_macro(world: &ObservedWorld) -> (f64, f64) {
+    let weight_sum: f64 = world
+        .materials
+        .iter()
+        .map(|material| f64::from(material.weight.max(1.0e-6)))
+        .sum();
+    let mut luma = 0.0f64;
+    let mut chroma = 0.0f64;
+    if weight_sum > 0.0 {
+        for material in &world.materials {
+            let weight = f64::from(material.weight.max(1.0e-6));
+            let l = 0.2126 * f64::from(material.albedo[0])
+                + 0.7152 * f64::from(material.albedo[1])
+                + 0.0722 * f64::from(material.albedo[2]);
+            let max = material.albedo[0].max(material.albedo[1]).max(material.albedo[2]);
+            let min = material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+            luma += l * weight;
+            chroma += f64::from(max - min) * weight;
+        }
+    } else if !world.materials.is_empty() {
+        let n = world.materials.len() as f64;
+        for material in &world.materials {
+            let l = 0.2126 * f64::from(material.albedo[0])
+                + 0.7152 * f64::from(material.albedo[1])
+                + 0.0722 * f64::from(material.albedo[2]);
+            let max = material.albedo[0].max(material.albedo[1]).max(material.albedo[2]);
+            let min = material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+            luma += l;
+            chroma += f64::from(max - min);
+        }
+        luma /= n;
+        chroma /= n;
+    }
+    let inv = if weight_sum > 0.0 {
+        1.0 / weight_sum
+    } else if !world.materials.is_empty() {
+        1.0 / world.materials.len() as f64
+    } else {
+        1.0
+    };
+    ((luma * inv).clamp(0.0, 1.0), (chroma * inv).clamp(0.0, 1.0))
+}
+
+fn observed_feature_macro(world: &ObservedWorld) -> (f64, f64) {
+    let total: f64 = world
+        .features
+        .iter()
+        .map(|feature| f64::from(feature.weight.max(0.0)))
+        .sum();
+    let mean = if total > 0.0 {
+        world
+            .features
+            .iter()
+            .map(|feature| {
+                f64::from(feature.emission.max(0.0)) * f64::from(feature.weight.max(0.0))
+            })
+            .sum::<f64>()
+            / total
+    } else {
+        0.0
+    };
+    let peak = world
+        .features
+        .iter()
+        .map(|feature| f64::from(feature.emission.max(0.0)))
+        .fold(0.0f64, f64::max);
+    (mean.clamp(0.0, 1.0), peak.clamp(0.0, 1.0))
+}
+
+fn seed_material_macro(seed: &ImplicateSeed) -> (f32, f32) {
+    let weight_sum: f64 = seed
+        .materials
+        .iter()
+        .map(|material| f64::from(material.weight.max(1.0e-6)))
+        .sum();
+    let mut luma = 0.0f64;
+    let mut chroma = 0.0f64;
+    if weight_sum > 0.0 {
+        for material in &seed.materials {
+            let weight = f64::from(material.weight.max(1.0e-6));
+            let l = 0.2126 * f64::from(material.albedo[0])
+                + 0.7152 * f64::from(material.albedo[1])
+                + 0.0722 * f64::from(material.albedo[2]);
+            let max = material.albedo[0].max(material.albedo[1]).max(material.albedo[2]);
+            let min = material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+            luma += l * weight;
+            chroma += f64::from(max - min) * weight;
+        }
+    } else if !seed.materials.is_empty() {
+        let n = seed.materials.len() as f64;
+        for material in &seed.materials {
+            let l = 0.2126 * f64::from(material.albedo[0])
+                + 0.7152 * f64::from(material.albedo[1])
+                + 0.0722 * f64::from(material.albedo[2]);
+            let max = material.albedo[0].max(material.albedo[1]).max(material.albedo[2]);
+            let min = material.albedo[0].min(material.albedo[1]).min(material.albedo[2]);
+            luma += l;
+            chroma += f64::from(max - min);
+        }
+        luma /= n;
+        chroma /= n;
+    }
+    let inv = if weight_sum > 0.0 {
+        1.0 / weight_sum
+    } else if !seed.materials.is_empty() {
+        1.0 / seed.materials.len() as f64
+    } else {
+        1.0
+    };
+    ((luma * inv) as f32, (chroma * inv) as f32)
+}
+
+fn seed_feature_macro(seed: &ImplicateSeed) -> (f32, f32) {
+    let total: f32 = seed.features.iter().map(|feature| feature.weight.max(0.0)).sum();
+    let mean = if total > 0.0 {
+        seed.features
+            .iter()
+            .map(|feature| feature.emission.max(0.0) * feature.weight.max(0.0))
+            .sum::<f32>()
+            / total
+    } else {
+        0.0
+    };
+    let peak = seed
+        .features
+        .iter()
+        .map(|feature| feature.emission.max(0.0))
+        .fold(0.0f32, f32::max);
+    (mean, peak)
+}
+
 /// Convert one `ObservedWorld` into a validated pre-space complex. The region
 /// IDs are preserved; no Cartesian coordinate is stored in the core record.
 pub fn pre_space_from_observed_world(world: &ObservedWorld) -> Result<PreSpaceComplex, String> {
@@ -110,6 +244,8 @@ pub fn pre_space_from_observed_world(world: &ObservedWorld) -> Result<PreSpaceCo
 
     let mut regions = Vec::with_capacity(region_count);
     let mut p_sets = PSet::new(OBSERVED_CHANNELS)?;
+    let (macro_luma, macro_chroma) = observed_material_macro(world);
+    let (macro_emission_mean, macro_emission_peak) = observed_feature_macro(world);
     for region in &world.regions {
         let id = RegionId(region.id as u64);
         let origin = region
@@ -188,6 +324,10 @@ pub fn pre_space_from_observed_world(world: &ObservedWorld) -> Result<PreSpaceCo
                 Complex::new(region.max_feature_emission as f64, 0.0),
                 Complex::new(wall_material, 0.0),
                 Complex::new(region_material_saturation(world, region), 0.0),
+                Complex::new(macro_luma, 0.0),
+                Complex::new(macro_chroma, 0.0),
+                Complex::new(macro_emission_mean, 0.0),
+                Complex::new(macro_emission_peak, 0.0),
             ],
         )?;
     }
@@ -301,6 +441,8 @@ pub fn pre_space_from_biome(
     let mut regions = Vec::with_capacity(region_count);
     let mut p_sets = PSet::new(OBSERVED_CHANNELS)?;
     let mut orders = Vec::with_capacity(region_count);
+    let (macro_luma, macro_chroma) = seed_material_macro(seed);
+    let (macro_emission_mean, macro_emission_peak) = seed_feature_macro(seed);
     for region in &biome.regions {
         let id = RegionId(region.id as u64);
         let detail = region.detail.as_ref();
@@ -344,6 +486,10 @@ pub fn pre_space_from_biome(
                 Complex::new(emission, 0.0),
                 Complex::new(material_luma, 0.0),
                 Complex::new(material_sat, 0.0),
+                Complex::new(macro_luma as f64, 0.0),
+                Complex::new(macro_chroma as f64, 0.0),
+                Complex::new(macro_emission_mean as f64, 0.0),
+                Complex::new(macro_emission_peak as f64, 0.0),
             ],
         )?;
         orders.push(OrderHierarchy::from_samples(
@@ -536,6 +682,23 @@ pub fn core_display_target_propagated_from_observed_world(
         luma_contrast: (projection.luma_contrast * 255.0) as f32,
         saturation: projection.saturation as f32,
     })
+}
+
+/// Core material/luminaire closure from the seed's p-set pre-space complex.
+/// Values are projected from p-set channels 11..14 through the same observer
+/// law as every other display/material projection.
+pub fn core_material_closure_from_seed(
+    seed: &ImplicateSeed,
+) -> Result<CoreMaterialClosure, String> {
+    let biome = seed
+        .biome
+        .as_ref()
+        .filter(|biome| !biome.regions.is_empty())
+        .ok_or("seed has no biome regions for core material closure".to_string())?;
+    let pre_space = pre_space_from_biome(seed, biome)?;
+    let observer = rheo_holomovement::pre_space_display_observer(&pre_space)?;
+    let projection = CoreRenderProjection::project(&pre_space, &observer, 0.0, 0)?;
+    Ok(projection.material_closure())
 }
 
 /// Core HM5 pre-space visibility/radiance/material projection for one

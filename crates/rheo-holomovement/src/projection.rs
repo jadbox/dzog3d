@@ -47,6 +47,14 @@ pub struct ObserverDisplayProjection {
     pub aperture: f64,
     /// Visibility-weighted cube-root region measure (gauge scale).
     pub region_scale: f64,
+    /// Observed global material luma p-set channel (11).
+    pub macro_material_luma: f64,
+    /// Observed global material chroma p-set channel (12).
+    pub macro_material_chroma: f64,
+    /// Observed global feature emission mean p-set channel (13).
+    pub macro_emission_mean: f64,
+    /// Observed global feature emission peak p-set channel (14).
+    pub macro_emission_peak: f64,
 }
 
 /// Project one observer's conditional visibility/radiance/material slice from
@@ -69,6 +77,13 @@ pub fn project_observer_display(
     let mut openness = 0.0f64;
     let mut aperture = 0.0f64;
     let mut region_scale = 0.0f64;
+    let mut emission_mean = 0.0f64;
+    let mut emission_peak = 0.0f64;
+    let mut macro_material_luma = 0.0f64;
+    let mut macro_material_chroma = 0.0f64;
+    let mut macro_emission_mean = 0.0f64;
+    let mut macro_emission_peak = 0.0f64;
+    let mut has_macro = true;
     let mut raw = Vec::with_capacity(observer.region_weights.len());
     for (region, coefficient) in &observer.region_weights {
         if !coefficient.is_finite() {
@@ -90,9 +105,20 @@ pub fn project_observer_display(
         contrast += weight * values[4].re.max(0.0);
         saturation += weight * values[10].re.clamp(0.0, 1.0);
         material_luma += weight * values[9].re.clamp(0.0, 1.0);
+        let emission = values[8].re.clamp(0.0, 1.0);
+        emission_mean += weight * emission;
+        emission_peak = emission_peak.max(emission);
         openness += weight * values[5].re.clamp(0.0, 1.0);
         aperture += weight * values[7].re.clamp(0.0, 1.0);
         region_scale += weight * values[2].re.max(1.0e-12).cbrt();
+        if values.len() >= 15 {
+            macro_material_luma += weight * values[11].re.clamp(0.0, 1.0);
+            macro_material_chroma += weight * values[12].re.clamp(0.0, 1.0);
+            macro_emission_mean += weight * values[13].re.clamp(0.0, 1.0);
+            macro_emission_peak = macro_emission_peak.max(values[14].re.clamp(0.0, 1.0));
+        } else {
+            has_macro = false;
+        }
         raw.push((*region, weight));
     }
     if weight_sum <= 1.0e-15 {
@@ -147,6 +173,26 @@ pub fn project_observer_display(
         openness: (openness / weight_sum).clamp(0.0, 1.0),
         aperture: (aperture / weight_sum).clamp(0.0, 1.0),
         region_scale: (region_scale / weight_sum).max(0.0),
+        macro_material_luma: if has_macro {
+            (macro_material_luma / weight_sum).clamp(0.0, 1.0)
+        } else {
+            (material_luma / weight_sum).clamp(0.0, 1.0)
+        },
+        macro_material_chroma: if has_macro {
+            (macro_material_chroma / weight_sum).clamp(0.0, 1.0)
+        } else {
+            ((saturation / weight_sum).clamp(0.0, 1.0)) * 0.35
+        },
+        macro_emission_mean: if has_macro {
+            (macro_emission_mean / weight_sum).clamp(0.0, 1.0)
+        } else {
+            (emission_mean / weight_sum).clamp(0.0, 1.0)
+        },
+        macro_emission_peak: if has_macro {
+            macro_emission_peak.clamp(0.0, 1.0)
+        } else {
+            emission_peak.clamp(0.0, 1.0)
+        },
     })
 }
 

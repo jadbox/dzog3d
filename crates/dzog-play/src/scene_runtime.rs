@@ -1854,6 +1854,7 @@ impl SceneRuntime {
             Some(seed),
             self.field_texture.as_ref(),
             &self.config.config.appearance,
+            None,
         )?;
         Ok((forms, carriers, metrics))
     }

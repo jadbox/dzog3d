@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "d36a0c5c320210c8618e83d41d19557aa87c33b70edb22729c6985c2a15fc28b",
+      "sha256": "9cd5ea875608158836d205d5efb28ee8d0d0634fe325b1a2c3ba993a3cd8b0be",
       "status": "open",
-      "movement_digest": "c157ee7fe35b9264495c717142d8607187f765211a100a0a947e2098e77d345b"
+      "movement_digest": "5afde3caec4099dc1703bad8d498cea6d03299e48573e80c05dbf5af3a8fdd81"
     },
     "artifacts": {
       "baseline": {
@@ -2375,15 +2375,15 @@
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
-        "sha256": "56213688c1fb06ed20187a8eaae47d191b5b77644723752e81da0ab1fc504fa4"
+        "sha256": "1925ed0ae9dfef2d7e02520ce37252d668aa1d4f175778d9e32699358079cbb7"
       },
       "holomovement_renderer": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
-        "sha256": "fc3780e1c17435cf30e24eb15caa01c9e22f685877bb86ac194fd4fae32ccb4d"
+        "sha256": "647f03a765258269013d7e47b14c0d11020f64371ea54e8bce098ed5f711ab80"
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "9f32c5680ab7498caaa4b726321a781e076406c65647decd0d8b6f15b78a47d9"
+        "sha256": "9765ca2bd4524a5af5b7c72ce8b9161fba9f3fb451ac0aec61657dfb1256b0b7"
       }
     },
     "checks": [
@@ -2451,7 +2451,7 @@
       {
         "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",
         "ok": true,
-        "detail": "aggregate_improvement=0.058262651722078375 digest=bfccd142ac30"
+        "detail": "aggregate_improvement=0.04272594459619083 digest=b1c0e79131f9"
       },
       {
         "label": "holomovement audit passes with zero legacy witnesses and no missing core laws",
@@ -2461,7 +2461,7 @@
       {
         "label": "holomovement core pre-space visibility/radiance/material projection passes with recorded classical-limit residual",
         "ok": true,
-        "detail": "residual=7.360534352427557e-06 digest=7694136499b8"
+        "detail": "residual=4.907022901622398e-06 digest=e5c353612ae1"
       }
     ],
     "updated": "2026-12-20"

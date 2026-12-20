@@ -1715,6 +1715,7 @@ impl WindowState {
                                         Some(&seed),
                                         self.field_texture.as_ref(),
                                         &self.resolved_config.config.appearance,
+                                        None,
                                     )?;
                                 let mut records = self.carrier_records.clone();
                                 let next_exact = crate::carriers::replace_exact_architecture_records(

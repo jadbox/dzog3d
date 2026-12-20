@@ -216,6 +216,29 @@ pub struct MaterialClosure {
 }
 
 impl MaterialClosure {
+    /// Derive the luminaire/trim reflectance closure directly from a core
+    /// material closure record.
+    pub fn from_core_material(closure: &rheo_holomovement::CoreMaterialClosure) -> Self {
+        Self {
+            lamp_white_mix: closure.lamp_white_mix,
+            lamp_radiance: closure.lamp_radiance,
+            trim_level: closure.trim_level,
+            trim_neutral_tint: closure.trim_neutral_tint,
+            material_luma: closure.material_luma,
+            material_chroma: closure.material_chroma,
+            emission_mean: closure.emission_mean,
+            emission_peak: closure.emission_peak,
+        }
+    }
+
+    /// Derive the luminaire/trim reflectance closure from a core observer
+    /// projection's global material/feature p-set channels.
+    pub fn from_core_projection(
+        projection: &rheo_holomovement::CoreRenderProjection,
+    ) -> Self {
+        Self::from_core_material(&projection.material_closure())
+    }
+
     pub fn from_seed(seed: &ImplicateSeed) -> Self {
         let weight_sum: f64 = seed
             .materials

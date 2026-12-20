@@ -359,6 +359,18 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `0.000007`, digest `7694136499b8`; truth movement `c157ee7fe35b` (14 checks,
   only G3 false). Full deletion of the classical-limit oracle and remaining
   geometry/visibility/radiance/material replacement remain open for HM8.
+  *Core pre-space material/surface-form closure (2026-12-20):* p-set channels
+  11..14 now carry observed global material luma/chroma and feature emission
+  mean/peak in both biome and observed-world pre-space records;
+  `CoreRenderProjection::material_closure` derives the luminaire/trim closure
+  and `play` routes architecture surface-form compilation and the material
+  uniform through `CoreMaterialClosure` built from the seed's core pre-space
+  projection. Core-vs-seed closure parity is exact across all six canonical
+  worlds. Canonical free-roam reports stay byte-identical on all four domains
+  and packed HSEED4 Q2 passes 9/9 (`.7840`); renderer gate passes residual
+  `0.000005`, digest `e5c353612ae1`; six-world inverse gate passes expanded
+  p-set panel aggregate `.04273`, digest `b1c0e79131f9`; truth movement
+  `5afde3caec40` (14 checks, only G3 false).
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

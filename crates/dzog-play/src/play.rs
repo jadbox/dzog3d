@@ -9179,6 +9179,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
     seed: Option<&ImplicateSeed>,
     field: Option<&FieldTextureUpload>,
     appearance_config: &rheo_dzog::tuning::AppearanceConfig,
+    core_material: Option<&rheo_dzog::transport_moment::MaterialClosure>,
 ) -> Result<
     (
         Vec<rheo_dzog::surface_form::SurfaceForm>,
@@ -9190,9 +9191,12 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
         ArchitectureSurfaceInput, SURFACE_ATLAS_NONE, SurfaceFormCarrierTriangle,
     };
     let (triangles, tiles) = architecture_triangles_to_observed_with_fields(tris, seed, field)?;
-    let closure = seed
-        .map(|seed| {
-            rheo_dzog::transport_moment::MaterialClosure::from_seed(seed).to_uniform()
+    let closure = core_material
+        .map(|closure| closure.to_uniform())
+        .or_else(|| {
+            seed.map(|seed| {
+                rheo_dzog::transport_moment::MaterialClosure::from_seed(seed).to_uniform()
+            })
         })
         .unwrap_or([0.12, 0.88, 1.0, 0.38]);
     let mut forms = Vec::with_capacity(tris.len());
@@ -10582,6 +10586,13 @@ fn record(
     let core_lighting_calibration = core_render_projection
         .as_ref()
         .map(|projection| projection.lighting_calibration());
+    let core_material_closure = runtime_seed.as_ref().and_then(|seed| {
+        rheo_dzog::holomovement_bridge::core_material_closure_from_seed(seed)
+            .ok()
+            .map(|closure| {
+                rheo_dzog::transport_moment::MaterialClosure::from_core_material(&closure)
+            })
+    });
 
     let mut core_intervention_beable = if has_core_holomovement {
         observed_world_for_core.as_ref().and_then(|world| {
@@ -10959,6 +10970,7 @@ fn record(
             Some(&seed),
             field_texture_upload.as_ref(),
             &appearance_runtime,
+            core_material_closure.as_ref(),
         )?;
         profile("architecture carriers", phase);
         eprintln!(
@@ -11086,10 +11098,12 @@ fn record(
             })
         })
         .unwrap_or([1.8, 0.070, 0.62, 0.42]);
-    let architecture_material = stream_state
-        .as_ref()
-        .map(|state| {
-            rheo_dzog::transport_moment::MaterialClosure::from_seed(&state.seed).to_uniform()
+    let architecture_material = core_material_closure
+        .map(|closure| closure.to_uniform())
+        .or_else(|| {
+            stream_state.as_ref().map(|state| {
+                rheo_dzog::transport_moment::MaterialClosure::from_seed(&state.seed).to_uniform()
+            })
         })
         .unwrap_or([0.12, 0.88, 1.0, 0.38]);
     let mut architecture_uploaded = false;
@@ -13033,6 +13047,7 @@ fn record(
                                 Some(&stream.seed),
                                 field_texture_upload.as_ref(),
                                 &appearance_runtime,
+                                core_material_closure.as_ref(),
                             )?;
                         let next_exact =
                             crate::carriers::replace_exact_architecture_records(
@@ -16670,6 +16685,7 @@ mod overlay_tests {
             Some(&seed),
             Some(&field),
             &Default::default(),
+            None,
         )
         .expect("forms");
         assert_eq!(forms.len(), 2);

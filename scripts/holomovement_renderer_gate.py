@@ -60,6 +60,10 @@ def validate_row(row: dict) -> tuple[bool, str]:
         "openness",
         "aperture",
         "region_scale",
+        "macro_material_luma",
+        "macro_material_chroma",
+        "macro_emission_mean",
+        "macro_emission_peak",
         "classical_limit_residual",
         "classical_limit_visibility_mass",
         "classical_limit_luma_mean",
@@ -69,6 +73,10 @@ def validate_row(row: dict) -> tuple[bool, str]:
         "classical_limit_openness",
         "classical_limit_aperture",
         "classical_limit_region_scale",
+        "classical_limit_macro_material_luma",
+        "classical_limit_macro_material_chroma",
+        "classical_limit_macro_emission_mean",
+        "classical_limit_macro_emission_peak",
     ):
         if not finite(row.get(key)):
             return False, f"non-finite {key}"
@@ -79,6 +87,10 @@ def validate_row(row: dict) -> tuple[bool, str]:
         "material_luma",
         "openness",
         "aperture",
+        "macro_material_luma",
+        "macro_material_chroma",
+        "macro_emission_mean",
+        "macro_emission_peak",
     ):
         if not 0.0 <= float(row[key]) <= 1.0:
             return False, f"{key} outside [0,1]"
@@ -113,6 +125,10 @@ def aggregate(rows: dict) -> dict:
             "openness": row.get("openness"),
             "aperture": row.get("aperture"),
             "region_scale": row.get("region_scale"),
+            "macro_material_luma": row.get("macro_material_luma"),
+            "macro_material_chroma": row.get("macro_material_chroma"),
+            "macro_emission_mean": row.get("macro_emission_mean"),
+            "macro_emission_peak": row.get("macro_emission_peak"),
             "classical_limit_residual": row.get("classical_limit_residual"),
         }
         worlds[label] = rows_out
@@ -150,6 +166,10 @@ def self_test() -> int:
         "openness": 0.2,
         "aperture": 0.15,
         "region_scale": 1.0,
+        "macro_material_luma": 0.5,
+        "macro_material_chroma": 0.2,
+        "macro_emission_mean": 0.05,
+        "macro_emission_peak": 0.3,
         "classical_limit_residual": 0.01,
         "classical_limit_visibility_mass": 1.0,
         "classical_limit_luma_mean": 0.4,
@@ -159,6 +179,10 @@ def self_test() -> int:
         "classical_limit_openness": 0.2,
         "classical_limit_aperture": 0.15,
         "classical_limit_region_scale": 1.0,
+        "classical_limit_macro_material_luma": 0.5,
+        "classical_limit_macro_material_chroma": 0.2,
+        "classical_limit_macro_emission_mean": 0.05,
+        "classical_limit_macro_emission_peak": 0.3,
     }
     report = aggregate({"a": (good, "x")})
     bad = dict(good)
