@@ -9,6 +9,7 @@
 pub mod active;
 pub mod algebra;
 pub mod beable;
+pub mod cell;
 pub mod channel;
 pub mod clifford;
 pub mod clock;
@@ -22,6 +23,7 @@ pub mod order;
 pub mod prespace;
 pub mod projective;
 pub mod projection;
+pub mod provenance;
 pub mod propagator;
 pub mod seed;
 pub mod two_qubit;
