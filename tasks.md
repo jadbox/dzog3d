@@ -409,9 +409,22 @@ not renderer polish, threshold tuning or showreel promotion.
   temporal metrics. Report `/mnt/storage/opencode/e3h_rebuild/e3m_player_report.json`
   digest `d18ebd71a2d3`. Low spawn-view coverage exposes the next geometry
   projection coverage work; no default behavior change.
+- **Phase E3n (completed, multi-angle audit + frame diagnosis):** corrected
+  player ray basis (`up = forward × right`) and extended support projection
+  sandbox with yaw sweep `[-0.6, 0, 0.6]`: all 36 expected horizons refused,
+  63/63 surface hits, RMSE `0.0` (digest `b4b6c9761c2e`). Critical audit of
+  E3m's low Q2 coverage (`.064`): the packed chart is in native evidence
+  coordinates (point bbox `[-102,110] × [-15,45] × [-3,124]`, camera centers
+  `[-0.5,4.8]`), while the player camera is in the unfolded scene frame
+  (observed-start pose `[0.046,1.6,0.132]`, yaw `1.58`). The low coverage is a
+  **coordinate-frame mismatch**, not a support-field failure; support charts
+  must be transformed into bundle/scene gauge before player consumption. Flat
+  gate still refuses Pac-Man; default-off remains unchanged. Next **E3o**:
+  align support-splat chart frame to bundle frame, then re-measure multi-angle
+  coverage/parity in player.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `8e66bcf17b09`. Use this as the quick coherence check
+  all pass, suite digest `6c53b263d935`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -479,12 +492,11 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3m — opt-in player support path (completed).** Gated `SupportSplatField`
-   loads from bundle HSEED4 under `RHEO_SUPPORT_SPLAT=1`, refuses flat Pac-Man,
-   reports Q2 coverage `.064`, and keeps 9/9 free-roam parity. Next **E3n**:
-   improve renderer-facing support projection coverage/density (obs-start Q2
-   coverage low), then gate any visual support projection change against
-   canonical parity/L2/L3.
+1. **E3n — multi-angle audit (completed).** Yaw sweep passes (`b4b6c9761c2e`);
+   player ray basis fixed; E3m low Q2 coverage diagnosed as evidence vs
+   unfolded-scene coordinate-frame mismatch. Next **E3o**: transform
+   support-splat charts into bundle scene gauge (fit-only), re-run player
+   multi-angle coverage and canonical 9/9 parity before any visual use.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

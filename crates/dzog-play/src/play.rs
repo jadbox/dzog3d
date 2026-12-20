@@ -16149,9 +16149,9 @@ fn record(
                             let right_len = (right[0] * right[0] + right[2] * right[2]).sqrt().max(1.0e-6);
                             let right = [right[0] / right_len, 0.0, right[2] / right_len];
                             let up = [
-                                right[1] * forward[2] - right[2] * forward[1],
-                                right[2] * forward[0] - right[0] * forward[2],
-                                right[0] * forward[1] - right[1] * forward[0],
+                                forward[1] * right[2] - forward[2] * right[1],
+                                forward[2] * right[0] - forward[0] * right[2],
+                                forward[0] * right[1] - forward[1] * right[0],
                             ];
                             let tan_half = (f64::from(camera.fov_deg).to_radians() * 0.5).tan();
                             let aspect = options.width as f64 / options.height.max(1) as f64;

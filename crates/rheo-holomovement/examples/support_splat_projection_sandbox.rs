@@ -39,7 +39,7 @@ fn main() -> Result<(), String> {
     }
     for iz in 0..31 {
         for iy in 0..41 {
-            points.push([6.0, -2.0 + iy as f64 * 0.1, iz as f64 * 0.1]);
+            points.push([6.0, 5.0 + iy as f64 * 0.1, iz as f64 * 0.1]);
             normals.push([1.0, 0.0, 0.0]);
         }
     }
@@ -177,13 +177,6 @@ fn main() -> Result<(), String> {
         && sweep_candidate_rmse < sweep_shuffled_rmse
         && sweep_correct_horizons == sweep_expected_horizons
         && sweep_edge_iou + 1.0e-9 >= sweep_base_edge_iou;
-    let pass = sweep_pass && hits == directions.len() - expected_horizons
-        && correct_horizons == expected_horizons
-        && candidate_mae < 1.0e-6
-        && candidate_mae < persistence_mae
-        && candidate_mae < shuffled_mae
-        && center_depth.map_or(false, |d| (d - 1.5).abs() < 1e-6)
-        && outer_depth.map_or(false, |d| (d - 3.0).abs() < 1e-6);
     let flat_chart = SupportSplatChart {
         rank: 3,
         fit_views: 1,
@@ -195,6 +188,53 @@ fn main() -> Result<(), String> {
         .map_err(|e| format!("{e:?}"))?
         .is_none();
     let room_spread = field.normal_spread();
+    // Multi-angle yaw sweep around the same support field.
+    let mut angle_cand_sq = 0.0;
+    let mut angle_hits = 0usize;
+    let mut angle_expected_horizons = 0usize;
+    let mut angle_correct_horizons = 0usize;
+    let mut angle_max_rmse = 0.0f64;
+    for yaw in [-0.6f64, 0.0, 0.6] {
+        let (sy, cy) = yaw.sin_cos();
+        let rotated: Vec<[f64; 3]> = directions
+            .iter()
+            .map(|d| [cy * d[0] + sy * d[2], d[1], -sy * d[0] + cy * d[2]])
+            .collect();
+        let predicted = field.project_depth(origin, &rotated);
+        let truth: Vec<Option<f64>> = rotated.iter().map(|d| expected_depth(origin, *d)).collect();
+        let mut local_hits = 0usize;
+        let mut local_sq = 0.0;
+        for i in 0..rotated.len() {
+            match truth[i] {
+                Some(t) => {
+                    if let Some(p) = predicted[i] {
+                        local_hits += 1;
+                        local_sq += (p - t) * (p - t);
+                    }
+                }
+                None => {
+                    angle_expected_horizons += 1;
+                    if predicted[i].is_none() {
+                        angle_correct_horizons += 1;
+                    }
+                }
+            }
+        }
+        angle_hits += local_hits;
+        angle_cand_sq += local_sq;
+        angle_max_rmse = angle_max_rmse.max((local_sq / local_hits.max(1) as f64).sqrt());
+    }
+    let angle_rmse = (angle_cand_sq / angle_hits.max(1) as f64).sqrt();
+    let angle_pass = angle_max_rmse < 1.0e-6
+        && angle_correct_horizons == angle_expected_horizons
+        && angle_hits > 0;
+    let pass = sweep_pass && angle_pass && hits == directions.len() - expected_horizons
+        && correct_horizons == expected_horizons
+        && candidate_mae < 1.0e-6
+        && candidate_mae < persistence_mae
+        && candidate_mae < shuffled_mae
+        && center_depth.map_or(false, |d| (d - 1.5).abs() < 1e-6)
+        && outer_depth.map_or(false, |d| (d - 3.0).abs() < 1e-6);
     let output = serde_json::json!({
         "schema": "rheo-support-splat-projection-sandbox/1",
         "rays": rays,
@@ -220,6 +260,15 @@ fn main() -> Result<(), String> {
         },
         "room_normal_spread": room_spread,
         "flat_support_refused": flat_refused,
+        "angle_sweep": {
+            "yaws": [-0.6, 0.0, 0.6],
+            "hits": angle_hits,
+            "expected_horizons": angle_expected_horizons,
+            "correct_horizons": angle_correct_horizons,
+            "rmse": angle_rmse,
+            "max_frame_rmse": angle_max_rmse,
+            "pass": angle_pass,
+        },
         "pass": pass && flat_refused,
     });
     println!("{}", serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?);

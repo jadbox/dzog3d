@@ -574,7 +574,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   field into an opt-in player path (`RHEO_SUPPORT_SPLAT=1`): Q2 accepted
   (coverage `.064` at observed-start camera, 576 rays), Pac-Man flat refused,
   both keep 9/9 free-roam parity with default-off manifests unchanged (report
-  digest `d18ebd71a2d3`). Visual milestones for review:
+  digest `d18ebd71a2d3`). **Phase E3n** yaw-sweep projection passes (`[-0.6,0,
+  0.6]`: 36/36 horizons refused, 63 hits, RMSE `0`, digest `b4b6c9761c2e`) and
+  diagnoses the player's low Q2 coverage as an evidence-coordinate vs
+  unfolded-scene-frame mismatch requiring chart-frame alignment before visual
+  consumption; suite digest `6c53b263d935`. Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`, and
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention
