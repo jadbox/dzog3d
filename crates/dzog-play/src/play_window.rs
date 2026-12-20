@@ -2891,7 +2891,7 @@ impl WindowState {
             Some(style) if !style.billboards.is_empty() => {
                 let presentation =
                     crate::presentation::PresentationFrame::compose(&self.processes);
-                presentation.compose_presented_billboards(style, &self.runtime_layers, taken)
+                presentation.compose_billboards(style, &self.runtime_layers, taken)
             }
             _ => Ok(Vec::new()),
         };

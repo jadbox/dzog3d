@@ -63,8 +63,9 @@ pub struct RuntimeLayerInputs<'a> {
 
 /// Observer-attached screen layer: the observer's own face/overlay quad.
 /// Its normalized screen rect is carried in the support transform
-/// (screen-pixel centre translation, half-extent scale).
-pub fn overlay_process(
+/// (screen-pixel centre translation, half-extent scale). Internal to the
+/// process-timeline presentation normal form.
+fn overlay_record(
     id: u32,
     overlay: &PlayOverlay,
     width: u32,
@@ -192,7 +193,7 @@ pub fn ingest_runtime_layers(
     }
     if let Some(overlay) = inputs.overlay {
         let id = next_id;
-        timeline.ingest(overlay_process(
+        timeline.ingest(overlay_record(
             id,
             overlay,
             inputs.width,
@@ -644,22 +645,9 @@ impl PresentationFrame {
 
     /// World geometry billboards composed from the world process records'
     /// support transforms/alpha; observer/free records never enter this list.
-    /// The crop RGBA stays unpremultiplied; alpha rides the sprite payload.
+    /// Each record carries explicit alpha, composition, provenance and an
+    /// isolated `SurfaceForm`; crop RGBA stays unpremultiplied.
     pub fn compose_billboards(
-        &self,
-        style: &StyleData,
-        ids: &RuntimeLayerIds,
-        taken_supports: &[[f32; 3]],
-    ) -> Vec<BillboardSprite> {
-        self.composed_billboard_entries(style, ids, taken_supports)
-            .into_iter()
-            .map(|(_, sprite, _)| sprite)
-            .collect()
-    }
-
-    /// Presented world billboards carrying explicit alpha, composition,
-    /// provenance and isolated `SurfaceForm` for the shared transport.
-    pub fn compose_presented_billboards(
         &self,
         style: &StyleData,
         ids: &RuntimeLayerIds,
@@ -1016,7 +1004,7 @@ pub fn refresh_overlay_layer(
         .iter()
         .find(|process| process.id == id)
         .map_or(0, |process| process.material);
-    let record = overlay_process(id, overlay, width, height, material);
+    let record = overlay_record(id, overlay, width, height, material);
     record.validate()?;
     if let Some(slot) = timeline
         .set
@@ -1172,9 +1160,9 @@ mod tests {
         assert_eq!(moved.world_digest(), world_digest);
         // Rendered billboards are world-only; an observer record with the same
         // id/geometry is rejected by the selected scope.
-        let sprites = base.compose_billboards(&style, &ids, &[]);
-        assert_eq!(sprites.len(), 1);
-        assert_eq!(sprites[0].position, [2.0, 1.0, 3.0]);
+        let billboards = base.compose_billboards(&style, &ids, &[]).unwrap();
+        assert_eq!(billboards.len(), 1);
+        assert_eq!(billboards[0].sprite.position, [2.0, 1.0, 3.0]);
         let mut spoofed = base.clone();
         let bill_id = ids.billboards[0];
         for layer in &mut spoofed.layers {
@@ -1183,7 +1171,7 @@ mod tests {
                 layer.observer_attached = true;
             }
         }
-        assert!(spoofed.compose_billboards(&style, &ids, &[]).is_empty());
+        assert!(spoofed.compose_billboards(&style, &ids, &[]).unwrap().is_empty());
         // Overlay/HUD require the observer-attached layers.
         let (rect, alpha) = base.overlay_rect(&ids, 640, 360).unwrap();
         assert!((rect[0] - overlay().rect[0]).abs() < 1.0e-5);
@@ -1479,7 +1467,7 @@ mod tests {
             }
         }
         let presented = frame
-            .compose_presented_billboards(&style, &ids, &[])
+            .compose_billboards(&style, &ids, &[])
             .unwrap();
         assert_eq!(presented.len(), 1);
         let billboard = &presented[0];
@@ -1492,9 +1480,9 @@ mod tests {
         assert_eq!(billboard.form.appearance.face, AppearanceFace::Reflectance);
         assert!(billboard.form.observed_page_slot().is_none());
         billboard.validate().unwrap();
-        let sprites = frame.compose_billboards(&style, &ids, &[]);
-        assert_eq!(sprites.len(), 1);
-        assert_eq!(sprites[0].rgba[3], 255);
+        let presented_again = frame.compose_billboards(&style, &ids, &[]).unwrap();
+        assert_eq!(presented_again.len(), 1);
+        assert_eq!(presented_again[0].sprite.rgba[3], 255);
 
         // Observer-attached records are refused by the world billboard scope.
         let mut spoofed = frame.clone();
@@ -1510,7 +1498,7 @@ mod tests {
             }
         }
         assert!(spoofed
-            .compose_presented_billboards(&style, &ids, &[])
+            .compose_billboards(&style, &ids, &[])
             .unwrap()
             .is_empty());
         // Inferred presented billboard refuses an observed world form/page.

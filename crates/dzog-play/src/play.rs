@@ -13233,7 +13233,7 @@ fn record(
                 billboards_uploaded = true;
                 taken_supports = taken;
                 let billboards = presentation
-                    .compose_presented_billboards(&style, &runtime_layers, &taken_supports)
+                    .compose_billboards(&style, &runtime_layers, &taken_supports)
                     .map_err(|error| format!("presented billboards: {error}"))?;
                 renderer
                     .set_billboards_presented(&device, &queue, &billboards)
