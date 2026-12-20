@@ -13,7 +13,9 @@ use rheo_holomovement::{
     Complex, ContactMatrix, DualTransform, HolomovementSeed, ObservationOperator, OrderHierarchy,
     PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, BoundaryLink,
 };
-pub use rheo_holomovement::HolomovementSeed as CoreSeed;
+pub use rheo_holomovement::{
+    HolomovementSeed as CoreSeed, InverseEvaluation, TemporalEnfolder,
+};
 
 use crate::observed_world::ObservedWorld;
 use crate::provenance::Origin;

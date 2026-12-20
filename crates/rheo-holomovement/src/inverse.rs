@@ -10,7 +10,6 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-use crate::complex::Complex;
 use crate::prespace::RegionId;
 use crate::seed::HolomovementSeed;
 
@@ -254,9 +253,6 @@ impl TemporalEnfolder {
             let target = features
                 .get(&target_region)
                 .ok_or_else(|| "held-out target missing feature".to_string())?;
-            let prev = features
-                .get(&from)
-                .ok_or_else(|| "held-out source missing feature".to_string())?;
             let prediction = self.predict_next(from)?;
             baseline_errors.push(Self::l1(&self.global_mean, target));
             candidate_errors.push(Self::l1(&prediction, target));
@@ -352,14 +348,14 @@ mod tests {
         let pre_space =
             PreSpaceComplex::new(regions, pset, contact, orders).unwrap();
         let mut observations = Vec::new();
-        // Deterministic region cycle with enough held-out transitions.
-        let sequence = [0u64, 1, 0, 1, 2, 1, 0, 1, 0, 1, 2, 1, 0, 1, 0, 1, 2, 1, 0, 1];
-        for (frame, region) in sequence.iter().enumerate() {
+        // Deterministic region cycle with varied held-out targets.
+        for frame in 0..30u64 {
+            let region = frame % 3;
             observations.push(
                 ObservationOperator::new(
-                    frame as u64,
-                    frame as u64,
-                    vec![(RegionId(*region), Complex::ONE)],
+                    frame,
+                    frame,
+                    vec![(RegionId(region), Complex::ONE)],
                     1.0,
                     Provenance::Observed,
                 )
@@ -379,6 +375,6 @@ mod tests {
         assert!(evaluation.candidate_error < evaluation.shuffled_control_error);
         assert!(evaluation.pass());
         let prediction = model.predict_next(RegionId(0)).unwrap();
-        assert_eq!(prediction.len(), 4);
+        assert_eq!(prediction.len(), 2);
     }
 }
