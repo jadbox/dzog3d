@@ -96,7 +96,7 @@ fn real_main() -> Result<(), String> {
                 .appearance,
             None => rheo_dzog::tuning::AppearanceConfig::default(),
         };
-        let (world, _motif_charts) = observe_video_world(
+        let (world, _motif_charts, _support_plane_charts) = observe_video_world(
             &video,
             &work,
             width.min(320).max(64),
@@ -764,7 +764,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     {
         let stage = std::time::Instant::now();
         let scan_width = width.min(320).max(64);
-        let (world, motif_charts) = observe_video_world(
+        let (world, motif_charts, support_plane_charts) = observe_video_world(
             &video,
             &work,
             scan_width,
@@ -788,7 +788,9 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
         )?;
         let core_seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?
             .with_motif_charts(motif_charts)
-            .map_err(|error| format!("dzog-gen: fit-view motif charts: {error}"))?;
+            .map_err(|error| format!("dzog-gen: fit-view motif charts: {error}"))?
+            .with_support_plane_charts(support_plane_charts)
+            .map_err(|error| format!("dzog-gen: fit-view support-plane charts: {error}"))?;
         let holo_path = work.join("holomovement_seed.hseed4");
         std::fs::write(&holo_path, core_seed.encode_hseed4()?)
             .map_err(|e| format!("{}: {e}", holo_path.display()))?;
@@ -817,8 +819,18 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             .iter()
             .map(|chart| chart.closed_lines)
             .sum();
+        let support_planes: usize = core_seed
+            .support_plane_charts
+            .iter()
+            .map(|chart| chart.planes.len())
+            .sum();
+        let support_coverage: f64 = core_seed
+            .support_plane_charts
+            .iter()
+            .map(|chart| chart.assigned_fit_fraction)
+            .sum();
         eprintln!(
-            "dzog-gen: HSEED4 seed {} regions / {} contacts / {} channels / {} observations / {} motif chart(s) ({} bands, {} closed lines), digest {}",
+            "dzog-gen: HSEED4 seed {} regions / {} contacts / {} channels / {} observations / {} motif chart(s) ({} bands, {} closed lines) / {} support-plane chart(s) ({} planes, assigned {:.3}), digest {}",
             core_summary.regions,
             core_summary.contacts,
             core_summary.channels,
@@ -826,6 +838,9 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             core_seed.motif_charts.len(),
             motif_bands,
             motif_lines,
+            core_seed.support_plane_charts.len(),
+            support_planes,
+            support_coverage,
             &hseed_digest[..12],
         );
         eprintln!(
@@ -2633,6 +2648,7 @@ fn observe_video_world(
     (
         rheo_dzog::observed_world::ObservedWorld,
         Vec<rheo_dzog::holomovement_bridge::MotifChartExtraction>,
+        Vec<rheo_dzog::holomovement_bridge::SupportPlaneChart>,
     ),
     String,
 > {
@@ -2657,13 +2673,21 @@ fn observe_video_world(
         appearance,
     )?;
     let motif_charts = extract_fit_view_motif_charts(&views)?;
+    let support_plane_charts = rheo_dzog::holomovement_bridge::extract_fit_support_plane_chart(
+        &views,
+    )?
+    .into_iter()
+    .collect::<Vec<_>>();
     eprintln!(
-        "dzog-gen: fit-view motif charts {} chart(s), {} closed lines, {} bands",
+        "dzog-gen: fit-view motif charts {} chart(s), {} closed lines, {} bands; support-plane charts {} chart(s), {} planes, assigned {:.3}",
         motif_charts.len(),
         motif_charts.iter().map(|chart| chart.closed_lines).sum::<usize>(),
         motif_charts.iter().map(|chart| chart.bands.len()).sum::<usize>(),
+        support_plane_charts.len(),
+        support_plane_charts.iter().map(|chart| chart.planes.len()).sum::<usize>(),
+        support_plane_charts.iter().map(|chart| chart.assigned_fit_fraction).sum::<f64>(),
     );
-    Ok((world, motif_charts))
+    Ok((world, motif_charts, support_plane_charts))
 }
 
 /// One observer pass: screen-stable HUD/overlay masks computed on the same

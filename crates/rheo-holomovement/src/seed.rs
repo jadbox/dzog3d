@@ -173,6 +173,10 @@ pub struct HolomovementSeed {
     /// byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub motif_charts: Vec<MotifChartExtraction>,
+    /// Fit-only observed support-plane regions (contact support projection);
+    /// empty seeds stay byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub support_plane_charts: Vec<crate::tangent::SupportPlaneChart>,
 }
 
 impl HolomovementSeed {
@@ -190,6 +194,7 @@ impl HolomovementSeed {
             field,
             local_chart: None,
             motif_charts: Vec::new(),
+            support_plane_charts: Vec::new(),
         };
         seed.validate()?;
         Ok(seed)
@@ -213,6 +218,20 @@ impl HolomovementSeed {
             chart.validate()?;
         }
         self.motif_charts = charts;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Attach validated fit-only support-plane charts; absent charts keep seed
+    /// bytes unchanged.
+    pub fn with_support_plane_charts(
+        mut self,
+        charts: Vec<crate::tangent::SupportPlaneChart>,
+    ) -> Result<Self, String> {
+        for chart in &charts {
+            chart.validate()?;
+        }
+        self.support_plane_charts = charts;
         self.validate()?;
         Ok(self)
     }
@@ -273,6 +292,9 @@ impl HolomovementSeed {
             chart.validate()?;
         }
         for chart in &self.motif_charts {
+            chart.validate()?;
+        }
+        for chart in &self.support_plane_charts {
             chart.validate()?;
         }
         Ok(())
@@ -656,6 +678,50 @@ mod tests {
         assert_eq!(decoded.motif_charts, vec![chart]);
         let mut tampered = with_chart.clone();
         tampered.motif_charts[0].cell_modes[0] = 99;
+        assert!(tampered.validate().is_err());
+    }
+
+    #[test]
+    fn seed_carries_support_plane_charts_without_changing_legacy_bytes() {
+        use crate::tangent::{SupportPlane, SupportPlaneChart};
+
+        let complex = mini_complex();
+        let observation = ObservationOperator::new(
+            1,
+            0,
+            vec![(RegionId(0), Complex::ONE)],
+            1.0,
+            Provenance::Observed,
+        )
+        .unwrap();
+        let base = HolomovementSeed::new(complex, vec![observation], None, None).unwrap();
+        assert!(base.support_plane_charts.is_empty());
+        assert!(!base.encode_json().unwrap().contains("support_plane_charts"));
+        let chart = SupportPlaneChart {
+            rank: 3,
+            fit_views: 4,
+            tolerance: 0.01,
+            assigned_fit_fraction: 0.75,
+            planes: vec![SupportPlane {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                offset: 0.0,
+                inliers: 12,
+            }],
+        };
+        let with_chart = base
+            .clone()
+            .with_support_plane_charts(vec![chart.clone()])
+            .unwrap();
+        assert_ne!(
+            base.digest_hseed4().unwrap(),
+            with_chart.digest_hseed4().unwrap()
+        );
+        let encoded = with_chart.encode_hseed4().unwrap();
+        let decoded = HolomovementSeed::decode_hseed4(&encoded).unwrap();
+        assert_eq!(decoded.support_plane_charts, vec![chart]);
+        let mut tampered = with_chart.clone();
+        tampered.support_plane_charts[0].planes[0].normal[0] = f64::NAN;
         assert!(tampered.validate().is_err());
     }
 

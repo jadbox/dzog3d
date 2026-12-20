@@ -203,6 +203,46 @@ not renderer polish, threshold tuning or showreel promotion.
   within limit `34.727`, handoff `5.718` within `16.925`). Report
   `/mnt/storage/opencode/e4_rebuild/e4_parity_report.json` sha256
   `346fb82ff8bc`. Motif renderer remains unpromoted by default.
+- **Phase E3c (completed, integration parity):** `SupportPlaneChart` added to
+  core seed (`HolomovementSeed.support_plane_charts`, validated, legacy bytes
+  unchanged); `rheo-dzog` bridge `extract_fit_support_plane_chart` samples
+  fit-only `ObserverView` pose/depth at 32×18 and runs deterministic E3b
+  support-plane extraction (0.5× median fit spacing). `dzog-gen observe` packs
+  the chart into HSEED4. Sandbox rebuilds under
+  `/mnt/storage/opencode/e3c_rebuild/`: Pac-Man 32 planes / assigned `.951` /
+  fit views 16; Q2 32 planes / assigned `.635` / fit views 17; payload digests
+  `7439cf9c26b4` and `7cedeb1590d9`; both decode/re-encode byte-identically.
+  Free-roam parity stays 9/9 on both rebuilt bundles (Pac-Man temporal max
+  `3.836`/handoff `0.0`; Q2 `13.773`/`5.718`); motif rendering remains opt-in
+  default-off. Report `/mnt/storage/opencode/e3c_rebuild/e3c_report.json`
+  digest `0ad34e17d234`. Not yet consumed by geometry/renderer projection.
+- **Phase E2e (completed, negative for carrier promotion):**
+  `scripts/motif_local_pattern_render_probe.py` carries E2d continuous kNN
+  local-pattern into a diagnostic 320×180 planar-chart scroll (view_07, tile8,
+  48-d 4×4 RGB, inner-selected `ctx2_k1`) and scores with canonical L2/L3
+  `coherence_levels_gate` evaluation, controls persistence/row-mean/shuffled.
+  Local-pattern L2 passes (`.7483` visual; palette `.7379`, motif `.5218`,
+  organic `.9582`, landmark `.9458`) but controls also pass (persistence
+  `.7352`, row-mean `.7451`, shuffled `.7528`) and L3 fails (best_i1 `.3014`,
+  SSIM `.3014`, edge `.1881` vs floors `.45/.50/.25); persistence/row-mean
+  have equal/higher structural error (`.3088/.3129/.181`, `.3279/.3351/.1978`).
+  No structural lift over controls; local-pattern arm rejected as renderer
+  carrier. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/local_pattern_render_probe/report.json`
+  digest `534aa4f37dfa`.
+- **Synthetic unified-world sandbox (completed, toy pass):**
+  `crates/rheo-holomovement/examples/synthetic_world_sandbox.rs` +
+  `scripts/synthetic_world_sandbox.py`: one 7-region contact/order complex
+  projected as paired planar-2D and perspective-3D seeds; both pass
+  `TemporalEnfolder` held-out candidate/persistence/shuffled/order controls
+  (candidate error ~`1e-17`). Shared-present beable branch edits one contact
+  and diverges after 12 shared-clock steps (prob L1 delta `.0032`) with
+  identical present snapshot, repeat determinism, conserved mass, aligned
+  clock; clock-driven periodic level channel exact at period 6. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/synthetic_world_sandbox.json`
+  digest `91e2df1c3d0f`. This is a toy law-consistency check, not a rendered
+  2D/3D playable world; next sandbox expands it to raster projections with
+  animated asset + roaming intervention response.
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -215,35 +255,52 @@ not renderer polish, threshold tuning or showreel promotion.
   shuffle, factor-ablation and copied-patch footprint controls. Use these as
   experiment candidates, not promoted laws until fit/holdout controls pass.
 
-**Plan adjustment (adopted).** Pause broad renderer feature work. Continue
-Phase E controlled extraction/representation experiments with fit/holdout
-splits and persistence/shuffle/constant controls before changing the carrier
-again. Reject current periodic/constant motif-band closure as a standalone
-generator (E1); use the modest overlap-context result (E2) as one candidate
-arm, not a victory. Do not lower coherence thresholds or count reconstructed
-observed fit cells as generative success. Each experiment records artifact,
-digest, refusal causes and outcome in `tasks.md` (negative results kept).
+**Course change (2026-12-20, sandbox-first).** Pause broad renderer work and
+stop extending local grid predictors indefinitely. Local holdout prediction is
+no longer the bottleneck: E2d is modest and loses persistence on two configs;
+E3b is the clearest positive signal (contact-conditioned support-plane regions
+beat persistence/best-axis/shuffled controls on all worlds) but planes are still
+an explicate chart projection and have free fit parameters. Production parity
+stays frozen (canonical bundles default-off for motif rendering; truth closure
+unrefreshed until real gates pass). Run bounded sandbox experiments with
+explicit world-level falsifiers before any mainline HM6/HM7/HM8 promotion:
+- **E3c (primary):** export fit-only support-plane regions through
+  `rheo-dzog` bridge, pack into sandbox HSEED4, report plane count/coverage,
+  verify byte-identical roundtrip and canonical free-roam parity, and test
+  held-out view geometry rather than only point residual. Falsifier: parity
+  regression or no structural/held-out geometric gain.
+- **E2e (bounded):** carry the E2d continuous local-pattern arm into a
+  diagnostic planar-chart render and score L2/L3 against baseline `.7003`
+  visual / `.2055` SSIM / `.1696` edge with copy-footprint/no-page-replay
+  controls. Falsifier: no structural lift.
+- **Synthetic unified-world sandbox:** a known-rule synthetic world with
+  paired 2D/3D projections, an animated level asset and a roaming entity under
+  interventions, testing one contact/order/beable law end-to-end (synthetic
+  G3) before more real-video renderer work.
+- **G3 data blocker:** acquire real paired observed intervention records;
+  `predicted_only` cannot promote. Do not tune thresholds, do not chase
+  showreel/performance, and record every sandbox loser with artifact + digest.
 
 **Next controlled experiments (in order).**
-1. **E2e — render-level structural check.** E2d continuous local-pattern
-   synthesis beats row-mean/shuffled/reversed controls but still loses
-   persistence on two configs; carry the best local-pattern arm into a
-   diagnostic planar-chart render and measure L2/L3 (`SSIM .2055` / edge
-   `.1696` baseline) before any production wiring. Keep observed-start
-   provenance and no-page-replay rules; reject if structural gates do not
-   improve.
-2. **E3c — support-plane chart integration.** E3b beats persistence, best-axis
-   and shuffled-region controls on all real holdout configs. Export the
-   deterministic support-plane regions through `rheo-dzog` bridge and test
-   `dzog-gen` 3D chart consumption with fit-only provenance, coverage/refusal
-   reporting, HSEED4 roundtrip and canonical free-roam parity (motif rendering
-   stays opt-in). Do not promote to default renderer until L2/L3 and parity
-   gates pass.
-3. **E4 — production seed rebuild and parity (completed).** Rebuilt Pac-Man and
+1. **E3d — support-plane geometry consumption sandbox.** Consume E3c packed
+   support-plane charts in a sandbox geometry/projection path (fit-only
+   provenance, coverage/refusal reporting), test held-out depth/normal/
+   structural reconstruction and canonical free-roam parity; keep motif and
+   support-plane consumption opt-in until L2/L3 and parity pass.
+2. **Synthetic world raster expansion.** Extend the passing synthetic
+   contact/order/beable sandbox to paired 2D/3D raster projections with a
+   localized periodic level asset and a roaming excitation under a contact
+   intervention, measuring held-out visual/structural and process prediction
+   against persistence/shuffle controls.
+3. **Planar structural representation after E2e rejection.** E2d/E2e local
+   continuous pattern synthesis fails the render structural gate and controls;
+   next planar candidate must be order/contact-global rather than local kNN
+   patch interpolation, and must beat current L3 floors before wiring.
+4. **E4 — production seed rebuild and parity (completed).** Rebuilt Pac-Man and
    Q2 bundles pass HSEED4 roundtrip and free-roam 9/9 only with motif rendering
    opt-in; default-off gate preserves canonical parity. Refresh truth closure
    only after real evidence.
-4. Keep G3 explicitly blocked until observed counterfactual pairs exist; no
+5. Keep G3 explicitly blocked until observed counterfactual pairs exist; no
    `predicted_only` promotion.
 
 **Resume commands.**

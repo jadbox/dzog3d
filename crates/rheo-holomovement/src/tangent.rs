@@ -480,6 +480,54 @@ pub struct SupportPlane {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportPlaneChart {
+    pub rank: u8,
+    pub fit_views: usize,
+    pub tolerance: f64,
+    pub assigned_fit_fraction: f64,
+    pub planes: Vec<SupportPlane>,
+}
+
+impl SupportPlaneChart {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.rank != 3 {
+            return Err("support plane chart must be rank 3".into());
+        }
+        if self.fit_views == 0 {
+            return Err("support plane chart needs at least one fit view".into());
+        }
+        if !self.tolerance.is_finite() || self.tolerance <= 0.0 {
+            return Err("support plane chart tolerance must be finite and positive".into());
+        }
+        if !self.assigned_fit_fraction.is_finite()
+            || !(0.0..=1.0).contains(&self.assigned_fit_fraction)
+        {
+            return Err("support plane chart assigned fraction is invalid".into());
+        }
+        if self.planes.is_empty() {
+            return Err("support plane chart is empty".into());
+        }
+        for plane in &self.planes {
+            if plane
+                .origin
+                .iter()
+                .chain(&plane.normal)
+                .any(|value| !value.is_finite())
+                || !plane.offset.is_finite()
+                || plane.inliers < 3
+            {
+                return Err("support plane chart plane is invalid".into());
+            }
+            let length = dot(plane.normal, plane.normal).sqrt();
+            if !length.is_finite() || (length - 1.0).abs() > 1.0e-6 {
+                return Err("support plane chart normal is not unit".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupportPlaneHoldoutEvaluation {
     pub fit_points: usize,
     pub holdout_points: usize,
@@ -926,5 +974,16 @@ mod tests {
         assert!(evaluation.improved_shuffled_region, "{evaluation:?}");
         assert!(evaluate_support_plane_transfer(&fit_points, &holdout, 0.0, 4, 12, 64, 500).is_err());
         assert!(evaluate_support_plane_transfer(&fit_points, &[], 0.01, 4, 12, 64, 500).is_err());
+        let chart = SupportPlaneChart {
+            rank: 3,
+            fit_views: 1,
+            tolerance: 0.01,
+            assigned_fit_fraction: evaluation.assigned_fit_fraction,
+            planes: evaluation.planes.clone(),
+        };
+        chart.validate().unwrap();
+        let mut tampered = chart.clone();
+        tampered.planes[0].normal[0] = f64::NAN;
+        assert!(tampered.validate().is_err());
     }
 }

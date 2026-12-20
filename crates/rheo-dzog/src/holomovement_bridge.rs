@@ -21,10 +21,11 @@ pub use rheo_holomovement::{
     MotifChartExtraction, MotifHoldoutEvaluation, ObservationOperator, OrderHierarchy,
     HierarchicalOverlapHoldoutEvaluation, ObservedSpanChart as CoreObservedSpanChart,
     OverlapMotifHoldoutEvaluation, OverlapStencil, PSet, PreSpaceComplex, Provenance,
-    RegionChart, RegionId, TemporalEnfolder, attach_motif_appearance_order,
-    deterministic_kmeans, evaluate_hierarchical_overlap_holdout, evaluate_motif_chart_holdout,
-    evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout, extend_observed_chart,
-    extract_motif_charts, extract_observed_chart_fit, pre_space_display_observer,
+    RegionChart, RegionId, SupportPlane, SupportPlaneChart, TemporalEnfolder,
+    attach_motif_appearance_order, deterministic_kmeans, evaluate_hierarchical_overlap_holdout,
+    evaluate_motif_chart_holdout, evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout,
+    extend_observed_chart, extract_motif_charts, extract_observed_chart_fit,
+    extract_support_planes, pre_space_display_observer,
 };
 
 use crate::implicate::ImplicateSeed;
@@ -564,6 +565,129 @@ pub fn core_seed_with_motif_charts(
     charts: Vec<MotifChartExtraction>,
 ) -> Result<HolomovementSeed, String> {
     seed.clone().with_motif_charts(charts)
+}
+
+/// Attach validated fit-only support-plane charts to a canonical seed.
+pub fn core_seed_with_support_plane_charts(
+    seed: &HolomovementSeed,
+    charts: Vec<SupportPlaneChart>,
+) -> Result<HolomovementSeed, String> {
+    seed.clone().with_support_plane_charts(charts)
+}
+
+/// Extract deterministic fit-only support-plane regions from observer views
+/// using pose + depth world samples. Views without pose/depth refuse; only the
+/// supplied fit views enter the cloud. Tolerance is `0.5 ×` median
+/// nearest-neighbour fit spacing (the E3b primary ratio).
+pub fn extract_fit_support_plane_chart(
+    views: &[crate::observed_level::ObserverView],
+) -> Result<Option<SupportPlaneChart>, String> {
+    const GRID_W: usize = 32;
+    const GRID_H: usize = 18;
+    const MAX_PLANES: usize = 32;
+    const MIN_INLIERS: usize = 40;
+    const ITERATIONS: usize = 96;
+    const SAMPLE_CAP: usize = 4000;
+    let mut points: Vec<[f64; 3]> = Vec::new();
+    let mut fit_views = 0usize;
+    for view in views {
+        let (Some(pose), Some(depth)) = (view.pose.as_ref(), view.depth.as_ref()) else {
+            continue;
+        };
+        let width = view.frame.width;
+        let height = view.frame.height;
+        if width == 0
+            || height == 0
+            || depth.len() != width * height
+            || pose.fx.abs() <= 1.0e-9
+            || pose.fy.abs() <= 1.0e-9
+        {
+            continue;
+        }
+        fit_views += 1;
+        let rotation = pose.world_to_camera;
+        let center = pose.center;
+        for gy in 0..GRID_H {
+            let sy = (((gy as f32 + 0.5) * height as f32 / GRID_H as f32) as usize)
+                .min(height - 1);
+            for gx in 0..GRID_W {
+                let sx = (((gx as f32 + 0.5) * width as f32 / GRID_W as f32) as usize)
+                    .min(width - 1);
+                let z = f64::from(depth[sy * width + sx]);
+                if !z.is_finite() || z <= 0.05 {
+                    continue;
+                }
+                let camera_point = [
+                    (sx as f64 - f64::from(pose.cx)) / f64::from(pose.fx) * z,
+                    (sy as f64 - f64::from(pose.cy)) / f64::from(pose.fy) * z,
+                    z,
+                ];
+                let mut world = [0.0f64; 3];
+                for row in 0..3 {
+                    world[row] = f64::from(center[row])
+                        + f64::from(rotation[0][row]) * camera_point[0]
+                        + f64::from(rotation[1][row]) * camera_point[1]
+                        + f64::from(rotation[2][row]) * camera_point[2];
+                }
+                if world.iter().all(|value| value.is_finite()) {
+                    points.push(world);
+                }
+            }
+        }
+    }
+    if fit_views == 0 || points.len() < MIN_INLIERS {
+        return Ok(None);
+    }
+    let stride = (points.len() / 256).max(1);
+    let mut nearest: Vec<f64> = Vec::new();
+    for sample in points.iter().step_by(stride).take(256) {
+        let mut best = f64::INFINITY;
+        for candidate in &points {
+            let delta = [
+                sample[0] - candidate[0],
+                sample[1] - candidate[1],
+                sample[2] - candidate[2],
+            ];
+            let distance_sq = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+            if distance_sq > 1.0e-18 && distance_sq < best {
+                best = distance_sq;
+            }
+        }
+        if best.is_finite() {
+            nearest.push(best.sqrt());
+        }
+    }
+    if nearest.is_empty() {
+        return Ok(None);
+    }
+    nearest.sort_by(f64::total_cmp);
+    let spacing = nearest[nearest.len() / 2];
+    let tolerance = spacing * 0.5;
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        return Ok(None);
+    }
+    let (planes, assignments) = extract_support_planes(
+        &points,
+        tolerance,
+        MAX_PLANES,
+        MIN_INLIERS,
+        ITERATIONS,
+        SAMPLE_CAP,
+    )
+    .map_err(|error| format!("fit support plane extraction: {error:?}"))?;
+    if planes.is_empty() {
+        return Ok(None);
+    }
+    let assigned = assignments.iter().filter(|&&id| id >= 0).count();
+    let chart = SupportPlaneChart {
+        rank: 3,
+        fit_views,
+        tolerance,
+        assigned_fit_fraction: assigned as f64 / points.len() as f64,
+        planes,
+    };
+    chart.validate()?;
+    Ok(Some(chart))
 }
 
 /// Observable summary of the core seed built from one observed world; used by
