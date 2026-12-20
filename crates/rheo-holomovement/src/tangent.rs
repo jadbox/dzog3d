@@ -568,6 +568,80 @@ impl SupportSplatChart {
     }
 }
 
+/// Consumable oriented contact-splat support field (normalized normals,
+/// bounded splat radius). This is the geometry projection surface used by
+/// renderer/sandbox raycasts; it stores no zone/actor/game branch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SupportSplatField {
+    pub points: Vec<[f64; 3]>,
+    pub normals: Vec<[f64; 3]>,
+    pub splat_radius: f64,
+}
+
+impl SupportSplatField {
+    pub fn from_chart(chart: &SupportSplatChart) -> Result<Self, TangentRefusal> {
+        chart.validate().map_err(TangentRefusal::InvalidConfig)?;
+        let normals: Vec<[f64; 3]> = chart
+            .normals
+            .iter()
+            .map(|normal| normalize(*normal).ok_or(TangentRefusal::DegenerateCloud))
+            .collect::<Result<_, _>>()?;
+        Ok(Self {
+            points: chart.points.clone(),
+            normals,
+            splat_radius: chart.splat_radius,
+        })
+    }
+
+    pub fn raycast(&self, ray_origin: [f64; 3], direction: [f64; 3]) -> Option<f64> {
+        let dir_len2 = dot(direction, direction);
+        if !dir_len2.is_finite() || dir_len2 <= 1.0e-18 {
+            return None;
+        }
+        let mut best: Option<f64> = None;
+        for (point, normal) in self.points.iter().zip(&self.normals) {
+            let delta = [
+                point[0] - ray_origin[0],
+                point[1] - ray_origin[1],
+                point[2] - ray_origin[2],
+            ];
+            let t_along = dot(delta, direction) / dir_len2;
+            if t_along <= 0.05 {
+                continue;
+            }
+            let perpendicular = [
+                delta[0] - t_along * direction[0],
+                delta[1] - t_along * direction[1],
+                delta[2] - t_along * direction[2],
+            ];
+            if dot(perpendicular, perpendicular) > self.splat_radius * self.splat_radius {
+                continue;
+            }
+            let denom = dot(*normal, direction);
+            if denom.abs() <= 1.0e-9 {
+                continue;
+            }
+            let t = (dot(*normal, *point) - dot(*normal, ray_origin)) / denom;
+            if !t.is_finite() || t <= 0.05 {
+                continue;
+            }
+            let hit = [
+                ray_origin[0] + t * direction[0],
+                ray_origin[1] + t * direction[1],
+                ray_origin[2] + t * direction[2],
+            ];
+            let offset = [hit[0] - point[0], hit[1] - point[1], hit[2] - point[2]];
+            if dot(offset, offset) > self.splat_radius * self.splat_radius {
+                continue;
+            }
+            if best.is_none_or(|best_t| t < best_t) {
+                best = Some(t);
+            }
+        }
+        best
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupportSplatRaycastEvaluation {
     pub rays: usize,

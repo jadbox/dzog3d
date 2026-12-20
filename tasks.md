@@ -363,6 +363,22 @@ not renderer polish, threshold tuning or showreel promotion.
   Contact-edit branch keeps asset difference `0.0`, changes roam `.0196`, and
   improves edited error `.000045` vs baseline `.000774`. Artifact digest
   `74bf07aead10`.
+- **Phase E3i (completed, packed geometry consumption):** core
+  `SupportSplatField::from_chart` consumes validated `SupportSplatChart`
+  directly; `support_splat_chart_probe.rs` + wrapper load E3h HSEED4 charts
+  (not raw evidence) for held-out raycast metrics and 4-panel depth diagnostics
+  (observed / predicted / persistence / error). Control passes; Q2 reproduced
+  depth MAE `1.1783` vs persistence `13.148`/shuffled `15.786`, normal `.953`
+  vs `.230`, coverage `.483`; Pac-Man `.0474` vs `.0417` (flat-case caveat).
+  Diagnostic video `out/1406_support_splat_q2_pacman_geometry_4s.mp4` and
+  contact sheet `out/1406_support_splat_geometry_contact.png` (real Q2/Pac-Man
+  held-out depth maps, side-by-side observed/support-field/persistence/error).
+  Artifact digest `af776cd60528`.
+- **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
+  five synthetic controlled sandboxes + core tests and seals one digest:
+  all pass, suite digest `17dc1cb8bb29`. Use this as the quick coherence check
+  before any production integration; each sandbox remains independently
+  replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
   projected into 2D/3D geometry, appearance and process; explicate charts
   (motif tiles, planes) are measurements/projections, not primitives. Synthetic
@@ -428,11 +444,11 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3i — support-splat geometry renderer consumption sandbox.** E3h packs
-   fit-only support-splat charts into HSEED4 with 9/9 parity; next consume them
-   in a sandbox geometry/support projection path (visible horizons/refusals,
-   Q2 edge IoU, Wolf/Pac-Man flat parity, canonical free-roam parity) before
-   any production geometry wiring. Keep motif/splat consumption opt-in.
+1. **E3i — support-splat packed-chart consumption (completed).** Packed E3h
+   charts consumed via `SupportSplatField`; Q2 depth/normal recovery reproduced
+   and video `1406` recorded. Next **E3j**: consume in a sandbox projection /
+   free-roam support path with visibility/horizon refusal and flat-case parity,
+   then gate renderer integration.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

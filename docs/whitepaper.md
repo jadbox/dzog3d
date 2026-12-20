@@ -557,10 +557,16 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `.000045` vs baseline `.000774` (digest `74bf07aead10`). **Phase E3h** packs
   fit-only `SupportSplatChart` into HSEED4 (Pac-Man 7,680 points, Q2 8,160
   points) with free-roam 9/9 parity and visibility/occlusion unit controls
-  (report digest `8f0b780ff83b`). Visual milestones for review:
-  `out/1404_synthetic_paired_world_4s.mp4` and
-  `out/1405_synthetic_multi_entity_world_4s.mp4` (synthetic paired 2D/3D
-  law/intervention demos, not real-video fidelity).
+  (report digest `8f0b780ff83b`). **Phase E3i** consumes packed charts via
+  `SupportSplatField`: Q2 held-out depth MAE `1.178` vs persistence `13.148`,
+  normal `.953` vs `.230`, coverage `.483`; diagnostic depth video
+  `out/1406_support_splat_q2_pacman_geometry_4s.mp4`; unified synthetic
+  dashboard `scripts/sandbox_suite.py` passes all five controlled sandboxes +
+  core tests (digest `17dc1cb8bb29`). Visual milestones for review:
+  `out/1404_synthetic_paired_world_4s.mp4`,
+  `out/1405_synthetic_multi_entity_world_4s.mp4`, and
+  `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention
+  and real-video geometry diagnostics, not full generative renderer fidelity).
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support
