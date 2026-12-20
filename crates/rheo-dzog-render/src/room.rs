@@ -12820,94 +12820,96 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             (Some(current), Some(previous)) => std::sync::Arc::ptr_eq(current, previous),
             _ => false,
         };
-        let cached_pack_support = match (&pack_key, &self.pack_support_cache) {
-            (Some(_), Some((support, counts, aperture, sub)))
-                if pack_source_matches && self.pack_support_key == pack_key =>
-            {
-                Some((support.clone(), *counts, aperture.clone(), Some(sub.clone())))
-            }
-            _ => None,
-        };
-        let selected_support = if cached_pack_support.is_some() {
-            cached_pack_support
-        } else {
-            let selected = select_support_authority(
-                scene.options.holon_pack.as_deref(),
-                self.gi_dims,
-                scene.room_min,
-                scene.room_max,
-                frame.map(|frame| {
-                    (
-                        frame.support.as_slice(),
-                        frame.support_counts,
-                        frame.aperture.as_slice(),
-                    )
-                }),
-            )?;
-            if let (Some(key), Some(pack), Some((support, counts, aperture, Some(sub)))) =
-                (pack_key, scene.options.holon_pack.as_ref(), &selected)
-            {
-                self.pack_support_key = Some(key);
-                self.pack_support_source = Some(std::sync::Arc::clone(pack));
-                self.pack_support_cache =
-                    Some((support.clone(), *counts, aperture.clone(), sub.clone()));
-            }
-            selected
-        };
-        let (mut support_bytes, support_counts, mut support_aperture, selected_aperture_sub) =
-            if let Some(selected) = selected_support {
-                selected
+        let pack_cache_hit = pack_source_matches
+            && self.pack_support_key == pack_key
+            && self.holons.support_projected
+            && self.support_mask_hash != 0
+            && self.pack_support_cache.is_some();
+        let (mut support_bytes, support_counts, mut support_aperture, mut support_aperture_sub) =
+            if pack_cache_hit {
+                // The support relation is unchanged: reuse the projected grid
+                // without cloning the 4 MB fine aperture or re-uploading it.
+                let (support, counts, aperture, _sub) =
+                    self.pack_support_cache.as_ref().expect("cached support");
+                (support.clone(), *counts, aperture.clone(), Vec::new())
             } else {
-                let (cells, counts, aperture) = build_gi_support(SupportSpec {
-                    room_min: scene.room_min,
-                    room_max: scene.room_max,
-                    sectors: &scene.sectors,
-                    portals: &scene.portals,
-                    side_room: scene.side_room,
-                    legacy_portal: scene.portal,
-                    dims: self.gi_dims,
-                    enabled: scene.options.gi_support,
-                    aperture: scene.options.gi_aperture,
-                    apertures: &scene.options.apertures,
-                    fractional_apertures: &scene.options.fractional_apertures,
-                });
-                (cells, counts, aperture, None)
-            };
-        // An observed frame carries no aperture plane; its binary support is
-        // the whole record. Normalize once so the projection has both faces.
-        if support_aperture.len() != support_bytes.len() {
-            support_aperture = support_bytes
-                .iter()
-                .map(|value| if *value == 0 { 0.0 } else { 1.0 })
-                .collect();
-        }
-        let mut support_aperture_sub = selected_aperture_sub
-            .unwrap_or_else(|| expand_aperture_sub(&support_bytes, &support_aperture, self.gi_dims, APERTURE_SUB));
-        // The coarse support is a projection of the one complex. Keep the
-        // scene's base so an upload can reproject without rebuilding it.
-        self.base_support = support_bytes.clone();
-        self.base_aperture = support_aperture.clone();
-        self.base_aperture_sub = support_aperture_sub.clone();
-        self.base_room = (scene.room_min, scene.room_max);
-        if !self.holons.support_projected {
-            if let Some(pack) = self.holons.pack.as_ref() {
-                let mut projected_support = support_bytes.clone();
-                let mut projected_aperture = support_aperture.clone();
-                let mut projected_sub = support_aperture_sub.clone();
-                self.holon_support_cells = pack.project_support_sub(
+                let selected = select_support_authority(
+                    scene.options.holon_pack.as_deref(),
                     self.gi_dims,
                     scene.room_min,
                     scene.room_max,
-                    APERTURE_SUB,
-                    &mut projected_support,
-                    &mut projected_aperture,
-                    &mut projected_sub,
+                    frame.map(|frame| {
+                        (
+                            frame.support.as_slice(),
+                            frame.support_counts,
+                            frame.aperture.as_slice(),
+                        )
+                    }),
                 )?;
-                support_bytes = projected_support;
-                support_aperture = projected_aperture;
-                support_aperture_sub = projected_sub;
-            }
-        }
+                let (mut sb, sc, mut sa, selected_aperture_sub) = if let Some(selected) = selected {
+                    selected
+                } else {
+                    let (cells, counts, aperture) = build_gi_support(SupportSpec {
+                        room_min: scene.room_min,
+                        room_max: scene.room_max,
+                        sectors: &scene.sectors,
+                        portals: &scene.portals,
+                        side_room: scene.side_room,
+                        legacy_portal: scene.portal,
+                        dims: self.gi_dims,
+                        enabled: scene.options.gi_support,
+                        aperture: scene.options.gi_aperture,
+                        apertures: &scene.options.apertures,
+                        fractional_apertures: &scene.options.fractional_apertures,
+                    });
+                    (cells, counts, aperture, None)
+                };
+                // An observed frame carries no aperture plane; its binary support is
+                // the whole record. Normalize once so the projection has both faces.
+                if sa.len() != sb.len() {
+                    sa = sb
+                        .iter()
+                        .map(|value| if *value == 0 { 0.0 } else { 1.0 })
+                        .collect();
+                }
+                let mut sas = selected_aperture_sub.unwrap_or_else(|| {
+                    expand_aperture_sub(&sb, &sa, self.gi_dims, APERTURE_SUB)
+                });
+                // The coarse support is a projection of the one complex. Keep the
+                // scene's base so an upload can reproject without rebuilding it.
+                self.base_support = sb.clone();
+                self.base_aperture = sa.clone();
+                self.base_aperture_sub = sas.clone();
+                self.base_room = (scene.room_min, scene.room_max);
+                if !self.holons.support_projected {
+                    if let Some(pack) = self.holons.pack.as_ref() {
+                        let mut projected_support = sb.clone();
+                        let mut projected_aperture = sa.clone();
+                        let mut projected_sub = sas.clone();
+                        self.holon_support_cells = pack.project_support_sub(
+                            self.gi_dims,
+                            scene.room_min,
+                            scene.room_max,
+                            APERTURE_SUB,
+                            &mut projected_support,
+                            &mut projected_aperture,
+                            &mut projected_sub,
+                        )?;
+                        sb = projected_support;
+                        sa = projected_aperture;
+                        sas = projected_sub;
+                    }
+                }
+                if let (Some(key), Some(pack)) =
+                    (pack_key.clone(), scene.options.holon_pack.as_ref())
+                {
+                    self.pack_support_key = Some(key);
+                    self.pack_support_source = Some(std::sync::Arc::clone(pack));
+                    self.pack_support_cache =
+                        Some((sb.clone(), sc, sa.clone(), sas.clone()));
+                }
+                (sb, sc, sa, sas)
+            };
         self.gi_support_counts = support_counts;
         let portals = scene_portals(scene);
         self.portal_state = portal_aperture_fractions(
@@ -13034,12 +13036,14 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             active.resize(MAX_GI_BRICKS * 16, 0);
             queue.write_buffer(&self.gi_active, 0, &active);
         }
-        self.upload_gi_support(
-            queue,
-            &support_bytes,
-            &support_aperture,
-            &support_aperture_sub,
-        );
+        if !pack_cache_hit {
+            self.upload_gi_support(
+                queue,
+                &support_bytes,
+                &support_aperture,
+                &support_aperture_sub,
+            );
+        }
         let up_t3 = std::time::Instant::now();
         // The support texture is a static relation of the room and the portal
         // state; rebuild and upload only when that relation changes.
