@@ -533,6 +533,201 @@ impl SupportPlaneChart {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportSplatRaycastEvaluation {
+    pub rays: usize,
+    pub hits: usize,
+    pub coverage: f64,
+    pub candidate_depth_mae: f64,
+    pub persistence_depth_mae: f64,
+    pub shuffled_normal_depth_mae: f64,
+    pub normal_agreement: f64,
+    pub shuffled_normal_agreement: f64,
+    pub edge_iou: f64,
+    pub persistence_edge_iou: f64,
+    pub improved_persistence: bool,
+    pub improved_shuffled: bool,
+    pub improved_normal: bool,
+    pub improved_edges: bool,
+}
+
+/// Consume oriented contact support points (bounded tangent splats) as a
+/// support-connected surface: cast depth-parameterized rays against each
+/// support point's tangent plane, accepting only hits within `splat_radius`
+/// of the observed point and choosing the nearest positive hit. Normals are
+/// deterministically shifted by half the cloud as the shuffled-normal control.
+pub fn evaluate_support_splat_raycast(
+    fit_points: &[[f64; 3]],
+    fit_normals: &[[f64; 3]],
+    splat_radius: f64,
+    ray_origin: [f64; 3],
+    directions: &[[f64; 3]],
+    observed_depths: &[f64],
+    baseline_depths: &[f64],
+    observed_normals: &[[f64; 3]],
+    grid: [usize; 2],
+) -> Result<SupportSplatRaycastEvaluation, TangentRefusal> {
+    if !splat_radius.is_finite() || splat_radius <= 0.0 {
+        return Err(TangentRefusal::InvalidConfig(
+            "splat radius must be finite and positive".into(),
+        ));
+    }
+    if fit_points.len() != fit_normals.len() || fit_points.is_empty() {
+        return Err(TangentRefusal::InvalidConfig(
+            "splat fit points/normals mismatch or empty".into(),
+        ));
+    }
+    if grid[0] == 0 || grid[1] == 0 || grid[0] * grid[1] != directions.len() {
+        return Err(TangentRefusal::InvalidConfig("splat ray grid mismatch".into()));
+    }
+    if observed_depths.len() != directions.len()
+        || baseline_depths.len() != directions.len()
+        || observed_normals.len() != directions.len()
+    {
+        return Err(TangentRefusal::InvalidConfig("splat ray lengths mismatch".into()));
+    }
+    if fit_points
+        .iter()
+        .chain(fit_normals)
+        .chain(directions)
+        .chain(observed_normals)
+        .any(|vector| vector.iter().any(|value| !value.is_finite()))
+        || ray_origin.iter().any(|value| !value.is_finite())
+        || observed_depths
+            .iter()
+            .chain(baseline_depths)
+            .any(|value| !value.is_finite())
+    {
+        return Err(TangentRefusal::NonFiniteValue);
+    }
+    let normals_unit: Vec<Option<[f64; 3]>> = fit_normals
+        .iter()
+        .map(|normal| normalize(*normal))
+        .collect();
+    let shifted_normals: Vec<Option<[f64; 3]>> = (0..fit_points.len())
+        .map(|index| {
+            normals_unit[(index + fit_points.len() / 2) % fit_points.len()]
+        })
+        .collect();
+    let intersect = |normals: &[Option<[f64; 3]>], direction: [f64; 3]| -> Option<(usize, f64)> {
+        let dir_len2 = dot(direction, direction);
+        let mut best: Option<(usize, f64)> = None;
+        for (index, point) in fit_points.iter().enumerate() {
+            let Some(normal) = normals[index] else { continue };
+            let delta = [
+                point[0] - ray_origin[0],
+                point[1] - ray_origin[1],
+                point[2] - ray_origin[2],
+            ];
+            let t_along = dot(delta, direction) / dir_len2.max(1.0e-18);
+            if t_along <= 0.05 {
+                continue;
+            }
+            let perpendicular = [
+                delta[0] - t_along * direction[0],
+                delta[1] - t_along * direction[1],
+                delta[2] - t_along * direction[2],
+            ];
+            if dot(perpendicular, perpendicular) > splat_radius * splat_radius {
+                continue;
+            }
+            let denom = dot(normal, direction);
+            if denom.abs() <= 1.0e-9 {
+                continue;
+            }
+            let t = (dot(normal, *point) - dot(normal, ray_origin)) / denom;
+            if !t.is_finite() || t <= 0.05 {
+                continue;
+            }
+            let hit = [
+                ray_origin[0] + t * direction[0],
+                ray_origin[1] + t * direction[1],
+                ray_origin[2] + t * direction[2],
+            ];
+            let offset = [hit[0] - point[0], hit[1] - point[1], hit[2] - point[2]];
+            if dot(offset, offset) > splat_radius * splat_radius {
+                continue;
+            }
+            if best.is_none_or(|(_, best_t)| t < best_t) {
+                best = Some((index, t));
+            }
+        }
+        best
+    };
+    let mut hits = 0usize;
+    let mut candidate_sq = 0.0f64;
+    let mut persistence_sq = 0.0f64;
+    let mut shuffled_sq = 0.0f64;
+    let mut normal_sum = 0.0f64;
+    let mut shuffled_normal_sum = 0.0f64;
+    let mut candidate_map = baseline_depths.to_vec();
+    let mut shuffled_map = baseline_depths.to_vec();
+    for index in 0..directions.len() {
+        let observed = observed_depths[index];
+        if !observed.is_finite() || observed <= 0.05 {
+            continue;
+        }
+        if let Some((plane_index, depth)) = intersect(&shifted_normals, directions[index]) {
+            shuffled_map[index] = depth;
+            let diff = depth - observed;
+            shuffled_sq += diff * diff;
+            if let Some(normal) = shifted_normals[plane_index] {
+                let obs = observed_normals[index];
+                let obs_len = dot(obs, obs).sqrt();
+                if obs_len > 1.0e-9 {
+                    shuffled_normal_sum += dot(normal, [obs[0] / obs_len, obs[1] / obs_len, obs[2] / obs_len]).abs();
+                }
+            }
+        } else {
+            let diff = baseline_depths[index] - observed;
+            shuffled_sq += diff * diff;
+        }
+        if let Some((plane_index, depth)) = intersect(&normals_unit, directions[index]) {
+            hits += 1;
+            candidate_map[index] = depth;
+            let diff = depth - observed;
+            candidate_sq += diff * diff;
+            let base_diff = baseline_depths[index] - observed;
+            persistence_sq += base_diff * base_diff;
+            if let Some(normal) = normals_unit[plane_index] {
+                let obs = observed_normals[index];
+                let obs_len = dot(obs, obs).sqrt();
+                if obs_len > 1.0e-9 {
+                    normal_sum += dot(normal, [obs[0] / obs_len, obs[1] / obs_len, obs[2] / obs_len]).abs();
+                }
+            }
+        }
+    }
+    if hits == 0 {
+        return Err(TangentRefusal::EmptyHoldout);
+    }
+    let count = hits as f64;
+    let candidate_depth_mae = (candidate_sq / count).sqrt();
+    let persistence_depth_mae = (persistence_sq / count).sqrt();
+    let shuffled_normal_depth_mae = (shuffled_sq / directions.len().max(1) as f64).sqrt();
+    let normal_agreement = normal_sum / count;
+    let shuffled_normal_agreement = shuffled_normal_sum / directions.len().max(1) as f64;
+    let edge_iou = depth_edge_iou(&candidate_map, observed_depths, grid);
+    let persistence_edge_iou = depth_edge_iou(baseline_depths, observed_depths, grid);
+    let _ = shuffled_map;
+    Ok(SupportSplatRaycastEvaluation {
+        rays: directions.len(),
+        hits,
+        coverage: hits as f64 / directions.len() as f64,
+        candidate_depth_mae,
+        persistence_depth_mae,
+        shuffled_normal_depth_mae,
+        normal_agreement,
+        shuffled_normal_agreement,
+        edge_iou,
+        persistence_edge_iou,
+        improved_persistence: candidate_depth_mae + 1.0e-9 < persistence_depth_mae,
+        improved_shuffled: candidate_depth_mae + 1.0e-9 < shuffled_normal_depth_mae,
+        improved_normal: normal_agreement > shuffled_normal_agreement + 1.0e-6,
+        improved_edges: edge_iou > persistence_edge_iou + 1.0e-6,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupportPlaneRaycastEvaluation {
     pub rays: usize,
     pub hits: usize,
@@ -1281,5 +1476,44 @@ mod tests {
         assert!(evaluation.improved_persistence, "{evaluation:?}");
         assert!(evaluation.improved_shuffled, "{evaluation:?}");
         assert!(evaluation.improved_normal, "{evaluation:?}");
+    }
+
+    #[test]
+    fn support_splat_raycast_recovers_bounded_tangent_support() {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        for y in -2i32..=2 {
+            for x in -2i32..=2 {
+                points.push([x as f64 * 0.2, y as f64 * 0.2, 2.0]);
+                normals.push([0.0, 0.0, 1.0]);
+            }
+        }
+        for y in -3i32..=3 {
+            for z in -3i32..=3 {
+                points.push([5.0, y as f64 * 0.2, 2.0 + z as f64 * 0.2]);
+                normals.push([1.0, 0.0, 0.0]);
+            }
+        }
+        let evaluation = evaluate_support_splat_raycast(
+            &points,
+            &normals,
+            0.25,
+            [0.0, 0.0, 0.0],
+            &[[0.0, 0.0, 1.0]; 4],
+            &[2.0; 4],
+            &[3.0; 4],
+            &[[0.0, 0.0, 1.0]; 4],
+            [2, 2],
+        )
+        .unwrap();
+        assert!(evaluation.candidate_depth_mae < 1.0e-9, "{evaluation:?}");
+        assert!(evaluation.improved_persistence, "{evaluation:?}");
+        assert!(evaluation.improved_shuffled, "{evaluation:?}");
+        assert!(evaluation.improved_normal, "{evaluation:?}");
+        assert!(evaluate_support_splat_raycast(
+            &points, &normals, 0.0, [0.0; 3], &[[0.0, 0.0, 1.0]], &[2.0], &[3.0],
+            &[[0.0, 0.0, 1.0]], [1, 1]
+        )
+        .is_err());
     }
 }

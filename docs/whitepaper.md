@@ -535,7 +535,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   vs baseline `.00934` (digest `02035fc60613`). **E3e** support-radius bounds
   still fail Q2 geometry (`30.93` vs `15.78` persistence; digest
   `8b2c2df07d95`), and the planar global cosine-mode field is rejected
-  (`1f54658e9223`).
+  (`1f54658e9223`). **Phase E3f** introduces oriented contact-splat support
+  fields: nearest bounded tangent-splat raycast recovers Q2 held-out depth
+  `1.178` vs persistence `13.148`/shuffled-normal `15.786` (coverage `.483`,
+  normal `.953` vs `.230`) and Doom `0.138` vs `.463`/`.185` (coverage `.852`,
+  normal `.996`, edge `.872` vs `.794`, all 4/4 views improved); Wolf/Pac-Man
+  flat support still favor persistence (artifact digest `93a5148ca9e3`).
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support
@@ -554,8 +559,8 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   persistence/control separation, motif band extraction/refusal, tangent chart
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
-  sandboxes, HSEED4 roundtrip and seed-chart tamper rejection (core suite
-  106/106; bridge 3/3).
+  sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
+  rejection (core suite 107/107; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

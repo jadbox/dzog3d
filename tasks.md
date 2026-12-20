@@ -21,7 +21,7 @@ for this plan (especially §§3–15). **Measurement law:** source-seed coherenc
 instruments (C0–C4) and the existing nine-check free-roam gate remain mandatory
 observation constraints; passing them is necessary, not sufficient for HV2.
 
-### Resume state (2026-12-20, HEAD `3b2b67da`) — read this first after reboot
+### Resume state (2026-12-20, HEAD `16a5bf05`) — read this first after reboot
 
 **Current direction.** The local pre-space closure foundation is mathematically
 tested on exact/order-controlled charts and now reaches the renderer as a
@@ -296,6 +296,21 @@ not renderer polish, threshold tuning or showreel promotion.
   Reject global cosine modes as planar carrier; next planar law needs
   contact/order-conditioned field closure, not fixed basis extension. Artifact
   digest `1f54658e9223`.
+- **Phase E3f (completed, positive 3D support-field signal):**
+  `evaluate_support_splat_raycast` consumes oriented fit contact points with
+  bounded tangent splats (`splat_radius = median fit spacing`) and nearest-hit
+  raycasting; shuffled-normal cloud control. Probe
+  `scripts/support_splat_raycast_probe.py` control passes. Real holdouts:
+  Q2 depth MAE `1.178` vs persistence `13.148`/shuffled `15.786` at coverage
+  `.483`, normal agreement `.953` vs `.230`; Doom `0.138` vs `.463`/`.185` at
+  coverage `.852`, normal `.996` vs `.831`, edge IoU `.872` vs `.794`
+  (all 4/4 views improved on persistence/shuffled/normal/edge). Wolf/Pac-Man
+  near-planar/flat support still favor persistence (`.030` vs `.0275`;
+  `.0474` vs `.0417`) though normals improve; Q2 edge IoU slightly trails
+  persistence (`.834` vs `.882`). Support-splat field is the first geometry
+  consumption to recover 3D structure (E3e Q2 MAE `30.9 -> 1.18`); remains
+  sandbox-only pending coverage/visibility/edge closure. Artifact digest
+  `93a5148ca9e3`.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
   projected into 2D/3D geometry, appearance and process; explicate charts
   (motif tiles, planes) are measurements/projections, not primitives. Synthetic
@@ -342,13 +357,30 @@ explicit world-level falsifiers before any mainline HM6/HM7/HM8 promotion:
   `predicted_only` cannot promote. Do not tune thresholds, do not chase
   showreel/performance, and record every sandbox loser with artifact + digest.
 
+### Harmonious path assertion and next steps (2026-12-20)
+
+**Assertion.** Inspired by `../The_Undivided_universe.md`: one undivided
+pre-space contact/order field, many lawful projections. Geometry, appearance
+and process are projections of the same contact/order state — not Cartesian
+primitives. Explicate charts (motif bands, tangent/support planes, cosine
+modes) are measurements/boundary conditions; never the generative law. The
+synthetic exact and partial-observation raster sandboxes validate the
+projection/intervention protocol (paired 2D/3D, periodic asset, roaming
+excitation, contact-edit branch, fitted rate `.2146` vs true `.22`); E3b/E3c
+validate fit-only support charts and deterministic HSEED4 parity; E3d/E3e
+falsify infinite/radius planes; E2c/E2e/planar-order falsify local/fixed-basis
+appearance. Therefore: geometry must come from a connected support/visibility
+or TSDF contact field; appearance must come from global order-conditioned
+field projection (not local patch/DCT interpolation); process is contact
+transport on one shared clock; production stays default-off until L2/L3,
+free-roam parity and real paired observed counterfactuals (G3) pass.
+
 **Next controlled experiments (in order).**
-1. **E3f — support-connected/TSDF geometry closure.** Radius bounds failed
-   (E3e); build a distance/visibility support field (TSDF voxel cells or
-   region-connected planar/curved charts) from fit views, project held-out
-   views, and require depth/normal/edge gains over persistence/shuffled/axis
-   controls before any renderer wiring. Synthetic occlusion/visibility controls
-   accompany real Q2/Doom/Wolf tests.
+1. **E3f — support-connected/oriented-splat geometry closure (completed).**
+   Bounded tangent-splat support field beats Q2/Doom held-out persistence and
+   shuffled-normal controls; remains sandbox-only. Next **E3g**: add visibility
+   occlusion rejection and edge-preserving support density, test Wolf/Pac-Man
+   flat-case parity and Q2 edge IoU before geometry wiring.
 2. **Synthetic multi-entity/occlusion sandbox.** Extend partial-observation
    raster sandbox with camera visibility/occlusion, two interacting excitations
    (localized animated asset vs roaming entity under hostile/contact change),
