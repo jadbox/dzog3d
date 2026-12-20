@@ -5529,7 +5529,8 @@ fn opaque_occlusion_dir(
     // Structural shadows are their own stratum; the field above still answers
     // when the structural ray is off. The ray starts just off the surface and
     // must not run past the light.
-    if (camera.level_params.x > 0.5 && camera.options.y > 0.5) {
+    if (camera.level_params.x > 0.5 && camera.options.y > 0.5
+        && holon_params.core_params.y < 0.5) {
         let reach = distance;
         if (reach > 0.0) {
             let blocked = trace_observed_shadow(origin + dir * SHADOW_EPSILON, dir, reach);

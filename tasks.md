@@ -396,9 +396,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   under the core path instead of tracing the 8-ray architecture BVH stratum.
   All four canonical free-roam gates pass 9/9: Q2 `.8242`, Wolf `.9063`, Doom
   II `.9211`, Raptor `.8651` (average `.8792`, unchanged); packed HSEED4 Q2
-  passes 9/9 at `.8235`; truth movement `b409c64189fe` (14 checks, only G3
-  false). Remaining oracle authority: geometry raster/observed pages and the
-  low-contrast blend fallback.
+  passes 9/9 at `.8235`. *Core field visibility replaces structural shadow
+  rays (2026-12-20):* under the core p-set path (`core_params.y > 0.5`),
+  `opaque_occlusion_dir` uses the shared holon-transmission/field-visibility
+  stratum only and retires the classical `trace_observed_shadow` BVH ray for
+  direct lights; all four canonical free-roam gates pass 9/9 with continuation
+  p-set unchanged at 4 decimals (Q2 `.8242`, Wolf `.9063`, Doom II `.9211`,
+  Raptor `.8651`, average `.8792`), packed HSEED4 Q2 passes 9/9 at `.8235`,
+  and free-action deltas remain passing; truth movement `067dce0eea73`
+  (14 checks, only G3 false). Remaining oracle authority: geometry raster/
+  observed pages/gbuffer and the low-contrast blend fallback.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
@@ -552,7 +559,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   for core bundles cut inferred 1080p Q2 60-frame median to **`22.8 ms`** and
   p95 to **`30.0 ms`** (stage avg submit `5.4`, readback `14.3`, post `6.7 ms`;
   warmup spike remains); canonical gates all pass 9/9 at average `.8792`, packed
-  HSEED4 Q2 9/9, truth movement `b409c64189fe` (only G3 false). X6.7i capture
+  HSEED4 Q2 9/9, truth movement `b409c64189fe` (only G3 false). *Core field
+  occlusion replaces structural shadow rays (2026-12-20):* retiring the
+  per-light `trace_observed_shadow` BVH ray under the core path cut inferred
+  1080p Q2 60-frame median to **`22.8 ms`** and p95 to **`25.4 ms`** (stage avg
+  submit `4.7`, readback `13.4`, post `6.9 ms`); canonical gates all 9/9 at
+  average `.8792`, packed HSEED4 Q2 9/9, truth movement `067dce0eea73`
+  (only G3 false). X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing

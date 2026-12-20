@@ -276,7 +276,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   architecture BVH stratum when core region p-sets are active; canonical gates
   pass 9/9 at Q2 `.8242`, Wolf `.9063`, Doom II `.9211`, Raptor `.8651`
   (average `.8792`) and packed HSEED4 Q2 `.8235`, truth movement
-  `b409c64189fe` (14 checks, only G3 false). After
+  `b409c64189fe` (14 checks, only G3 false). Structural shadow transport now
+  follows the same gate: under core region p-sets `opaque_occlusion_dir` relies
+  on the shared field/holon visibility stratum instead of the per-light
+  classical `trace_observed_shadow` BVH ray; canonical gates remain 9/9 with
+  continuation p-set unchanged at 4 decimals and packed HSEED4 Q2 `.8235`,
+  truth movement `067dce0eea73` (14 checks, only G3 false). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
@@ -286,8 +291,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   update `rest` `8.5 -> 0.07 ms` via surface-form revision upload and cached
   active-material scan, parallel observer-face overlay apply post
   `10.4 -> 6.5 ms`, and core p-set contact-AO replacement of the classical
-  8-ray stratum; inferred 1080p Q2 60-frame median `22.8 ms`, p95 `30.0 ms`),
-  still above the `16.7 ms` p95 target, so HM8 performance/showreel promotion
+  8-ray stratum; retiring the structural shadow BVH ray under the core path
+  gives inferred 1080p Q2 60-frame median `22.8 ms`, p95 `25.4 ms`), still
+  above the `16.7 ms` p95 target, so HM8 performance/showreel promotion
   stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.
