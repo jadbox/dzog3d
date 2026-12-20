@@ -237,7 +237,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   exist and are tested; `dzog-play` gates beable intervention wiring on a
   bundle's core `holomovement` seed section while legacy bundles stay
   byte-identical, and a packed-seed Q2 bundle passes all nine free-roam checks.
-  Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
+  Truth closure now archives the passing audit (14 checks, movement
+  `21346542e16a`); a cold 1080p Q2 timing probe measured p95 `599.5 ms`, so
+  HM8 performance/showreel promotion remains open. Observed G3 counterfactuals
+  remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.
 

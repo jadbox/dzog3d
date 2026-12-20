@@ -434,7 +434,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   predicted vs observed delta correlation/magnitude, and self-tests matched
   vs opposite outcomes; canonical captures still report G3 unavailable
   (`predicted_only`) until paired observed records are supplied.
-- [ ] **HM8 — Public scale, showreel promotion, archive.** X6.7i capture
+- [~] **HM8 — Public scale, showreel promotion, archive.** *Progress
+  (2026-12-20):* truth closure archives the passing `holomovement_audit`
+  artifact alongside inverse/renderer/free-roam/coherence (movement
+  `21346542e16a`, **14 checks**; only G3 false); storage is **3.2 GB** under
+  the 10 GB budget. A cold 1080p Q2 timing probe measured p50 `164.8 ms`, p95
+  `599.5 ms` (8 frames, cold pipelines), well above the 16.7 ms target, so
+  performance optimization and deletion of the demoted classical-limit oracle
+  remain open before showreel promotion. X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
