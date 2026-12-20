@@ -101,6 +101,7 @@ fn real_main() -> Result<(), String> {
             &work,
             width.min(320).max(64),
             &appearance,
+            None,
         )?;
         std::fs::write(&out, world.encode()?).map_err(|e| format!("{}: {e}", out.display()))?;
         println!(
@@ -769,6 +770,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             &work,
             scan_width,
             &rheo_dzog::tuning::AppearanceConfig::default(),
+            Some(&out),
         )?;
         let world_path = work.join("observed_world.json");
         std::fs::write(&world_path, world.encode()?)
@@ -2646,6 +2648,7 @@ fn observe_video_world(
     work: &Path,
     scan_width: usize,
     appearance: &rheo_dzog::tuning::AppearanceConfig,
+    scene_bundle: Option<&Path>,
 ) -> Result<
     (
         rheo_dzog::observed_world::ObservedWorld,
@@ -2690,15 +2693,51 @@ fn observe_video_world(
         support_plane_charts.iter().map(|chart| chart.planes.len()).sum::<usize>(),
         support_plane_charts.iter().map(|chart| chart.assigned_fit_fraction).sum::<f64>(),
     );
-    let support_splat_charts = rheo_dzog::holomovement_bridge::extract_fit_support_splat_chart(
+    let mut support_splat_charts = rheo_dzog::holomovement_bridge::extract_fit_support_splat_chart(
         &views,
     )?
     .into_iter()
     .collect::<Vec<_>>();
+    if let Some(bundle) = scene_bundle {
+        if let Ok(bytes) = std::fs::read(bundle) {
+            if let Ok(scene_raw) = rheo_bundle::read_section(&bytes, "scene") {
+                if let Ok(scene) = serde_json::from_slice::<serde_json::Value>(&scene_raw) {
+                    if let Some(frame) = scene.get("observed").and_then(|o| o.get("frame")) {
+                        let scale = frame.get("scale").and_then(|v| v.as_f64()).unwrap_or(1.0);
+                        let origin = frame.get("origin").and_then(|v| v.as_array()).and_then(|a| {
+                            if a.len() == 3 {
+                                Some([a[0].as_f64()?, a[1].as_f64()?, a[2].as_f64()?])
+                            } else {
+                                None
+                            }
+                        });
+                        let rotation = frame.get("rotation").and_then(|v| v.as_array()).and_then(|rows| {
+                            if rows.len() != 3 { return None; }
+                            let mut out = [[0.0f64; 3]; 3];
+                            for (i, row) in rows.iter().enumerate() {
+                                let cols = row.as_array()?;
+                                if cols.len() != 3 { return None; }
+                                for j in 0..3 { out[i][j] = cols[j].as_f64()?; }
+                            }
+                            Some(out)
+                        });
+                        if let (Some(origin), Some(rotation)) = (origin, rotation) {
+                            for chart in &mut support_splat_charts {
+                                if let Ok(aligned) = chart.transformed(scale, rotation, origin) {
+                                    *chart = aligned;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
     eprintln!(
-        "dzog-gen: fit-view support-splat charts {} chart(s), {} points",
+        "dzog-gen: fit-view support-splat charts {} chart(s), {} points (scene-gauge aligned={})",
         support_splat_charts.len(),
         support_splat_charts.iter().map(|chart| chart.points.len()).sum::<usize>(),
+        scene_bundle.is_some(),
     );
     Ok((world, motif_charts, support_plane_charts, support_splat_charts))
 }
@@ -2942,6 +2981,7 @@ fn observe_video_room_set(
         work,
         scan_width,
         &rheo_dzog::tuning::AppearanceConfig::default(),
+        None,
     )?
     .0
     .project_room_set()?)

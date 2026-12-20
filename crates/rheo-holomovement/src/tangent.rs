@@ -566,6 +566,54 @@ impl SupportSplatChart {
         }
         Ok(())
     }
+    /// Apply the bundle's observed frame similarity `world = scale * (R @ p - origin)`
+    /// to support points/normals/radius (keeps the chart in scene gauge).
+    pub fn transformed(
+        &self,
+        scale: f64,
+        rotation: [[f64; 3]; 3],
+        origin: [f64; 3],
+    ) -> Result<Self, TangentRefusal> {
+        if !scale.is_finite() || scale <= 0.0
+            || rotation.iter().flatten().any(|v| !v.is_finite())
+            || origin.iter().any(|v| !v.is_finite())
+        {
+            return Err(TangentRefusal::InvalidConfig(
+                "support splat frame transform is invalid".into(),
+            ));
+        }
+        let transform_point = |p: [f64; 3]| -> [f64; 3] {
+            [
+                scale * (rotation[0][0] * p[0] + rotation[0][1] * p[1] + rotation[0][2] * p[2] - origin[0]),
+                scale * (rotation[1][0] * p[0] + rotation[1][1] * p[1] + rotation[1][2] * p[2] - origin[1]),
+                scale * (rotation[2][0] * p[0] + rotation[2][1] * p[1] + rotation[2][2] * p[2] - origin[2]),
+            ]
+        };
+        let transform_normal = |n: [f64; 3]| -> Option<[f64; 3]> {
+            let r = [
+                rotation[0][0] * n[0] + rotation[0][1] * n[1] + rotation[0][2] * n[2],
+                rotation[1][0] * n[0] + rotation[1][1] * n[1] + rotation[1][2] * n[2],
+                rotation[2][0] * n[0] + rotation[2][1] * n[1] + rotation[2][2] * n[2],
+            ];
+            normalize(r)
+        };
+        let points = self.points.iter().map(|p| transform_point(*p)).collect();
+        let normals = self
+            .normals
+            .iter()
+            .map(|n| transform_normal(*n).ok_or(TangentRefusal::DegenerateCloud))
+            .collect::<Result<Vec<_>, _>>()?;
+        let transformed = Self {
+            rank: self.rank,
+            fit_views: self.fit_views,
+            splat_radius: self.splat_radius * scale,
+            points,
+            normals,
+        };
+        transformed.validate().map_err(TangentRefusal::InvalidConfig)?;
+        Ok(transformed)
+    }
+
 }
 
 /// Consumable oriented contact-splat support field (normalized normals,
@@ -1722,4 +1770,25 @@ mod tests {
         )
         .is_err());
     }
+    #[test]
+    fn support_splat_chart_scene_transform_preserves_geometry() {
+        let chart = SupportSplatChart {
+            rank: 3,
+            fit_views: 2,
+            splat_radius: 0.2,
+            points: vec![[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            normals: vec![[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+        };
+        let rotation = [[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]];
+        let moved = chart.transformed(0.5, rotation, [0.0, 0.0, 0.0]).unwrap();
+        assert!((moved.splat_radius - 0.1).abs() < 1e-12);
+        assert!((moved.points[0][0]).abs() < 1e-12);
+        assert!((moved.points[0][1] - 0.5).abs() < 1e-12);
+        assert!((moved.points[2][2] - 0.5).abs() < 1e-12);
+        let field = SupportSplatField::from_chart(&moved).unwrap();
+        let original = SupportSplatField::from_chart(&chart).unwrap();
+        assert!((field.normal_spread() - original.normal_spread()).abs() < 1e-9);
+        assert!(chart.transformed(0.0, rotation, [0.0; 3]).is_err());
+    }
+
 }

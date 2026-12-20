@@ -578,7 +578,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   0.6]`: 36/36 horizons refused, 63 hits, RMSE `0`, digest `b4b6c9761c2e`) and
   diagnoses the player's low Q2 coverage as an evidence-coordinate vs
   unfolded-scene-frame mismatch requiring chart-frame alignment before visual
-  consumption; suite digest `6c53b263d935`. Visual milestones for review:
+  consumption; suite digest `6c53b263d935`. **Phase E3o** applies the bundle
+  observed frame similarity to packed support charts
+  (`SupportSplatChart::transformed`): Q2 observed-start player coverage rises
+  `.064 -> .486`, flat Pac-Man stays refused, opt-in free-roam remains 9/9
+  (report digest `cdf50fee0fe7`). Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`, and
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention
@@ -602,7 +606,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 107/107; bridge 3/3).
+  rejection (core suite 108/108; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local
