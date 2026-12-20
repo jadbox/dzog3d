@@ -1922,7 +1922,7 @@ attested measurement.
     standard gate suite. Cleared `env_switch` (`83 -> 0`) and
     `fixed_style_constant` (`25 -> 0`); baseline red `48` witnesses
     (`light_loop` 6, `parallel_transport` 27, `role_branch` 15), digest
-    `5c304139d34d`; remaining are G5 light loop and G6 billboard/HUD/role
+    `61feea14ff1d`; remaining are G5 light loop and G6 billboard/HUD/role
     transport deletion.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
@@ -1948,7 +1948,7 @@ attested measurement.
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
     G3/G6/G8 land. Refreshed 2026-12-19: ontology red `48` witnesses, movement
-    digest `61fd5563ceaf`, all four source-seed ledgers still I1–I5 green.
+    digest `0051697e22e8`, all four source-seed ledgers still I1–I5 green.
 
 
 ## Verification ladder (each slice)
