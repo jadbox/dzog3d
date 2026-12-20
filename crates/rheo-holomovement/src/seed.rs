@@ -15,6 +15,11 @@ use crate::prespace::{PSet, PreSpaceComplex, Provenance, RegionId};
 use crate::whole::WholeChart;
 
 pub const HOLOMOVEMENT_SEED_SCHEMA: &str = "rheo-holomovement-seed/1";
+/// Content-addressed binary seed envelope: 8-byte magic+version, little-endian
+/// payload length, canonical JSON seed payload, and SHA-256 checksum.
+pub const HSEED4_MAGIC: &[u8; 8] = b"HSEED4\x00\x01";
+const HSEED4_HEADER_BYTES: usize = 12;
+const HSEED4_CHECKSUM_BYTES: usize = 32;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObservationOperator {
@@ -186,6 +191,62 @@ impl HolomovementSeed {
         hasher.update(bytes);
         Ok(format!("{:x}", hasher.finalize()))
     }
+
+    /// Canonical `HSEED4` binary envelope with embedded SHA-256 payload
+    /// checksum. Deterministic for equal seed content; decode rejects any
+    /// truncated, re-ordered, corrupted or wrong-version record.
+    pub fn encode_hseed4(&self) -> Result<Vec<u8>, String> {
+        self.validate()?;
+        let payload = serde_json::to_vec(self).map_err(|error| error.to_string())?;
+        let length = u32::try_from(payload.len())
+            .map_err(|_| "holomovement seed exceeds HSEED4 length limit".to_string())?;
+        let checksum = Sha256::digest(&payload);
+        let mut out = Vec::with_capacity(
+            HSEED4_HEADER_BYTES + payload.len() + HSEED4_CHECKSUM_BYTES,
+        );
+        out.extend_from_slice(HSEED4_MAGIC);
+        out.extend_from_slice(&length.to_le_bytes());
+        out.extend_from_slice(&payload);
+        out.extend_from_slice(&checksum);
+        Ok(out)
+    }
+
+    pub fn decode_hseed4(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() < HSEED4_HEADER_BYTES + HSEED4_CHECKSUM_BYTES {
+            return Err("HSEED4 seed is truncated before header/checksum".into());
+        }
+        if &bytes[..HSEED4_MAGIC.len()] != HSEED4_MAGIC {
+            return Err("HSEED4 magic/version mismatch".into());
+        }
+        let length = u32::from_le_bytes(
+            bytes[8..12]
+                .try_into()
+                .map_err(|_| "HSEED4 payload length is malformed".to_string())?,
+        ) as usize;
+        let payload_end = HSEED4_HEADER_BYTES
+            .checked_add(length)
+            .ok_or_else(|| "HSEED4 payload length overflow".to_string())?;
+        if payload_end + HSEED4_CHECKSUM_BYTES != bytes.len() {
+            return Err("HSEED4 payload length does not match record length".into());
+        }
+        let payload = &bytes[HSEED4_HEADER_BYTES..payload_end];
+        let stored = &bytes[payload_end..];
+        let computed = Sha256::digest(payload);
+        if stored != computed.as_slice() {
+            return Err("HSEED4 checksum mismatch".into());
+        }
+        let seed: Self = serde_json::from_slice(payload).map_err(|error| error.to_string())?;
+        seed.validate()?;
+        Ok(seed)
+    }
+
+    /// Content address of the `HSEED4` payload (hex SHA-256), identical to
+    /// the envelope checksum and invariant to transport framing.
+    pub fn digest_hseed4(&self) -> Result<String, String> {
+        self.validate()?;
+        let payload = serde_json::to_vec(self).map_err(|error| error.to_string())?;
+        Ok(format!("{:x}", Sha256::digest(&payload)))
+    }
 }
 
 #[cfg(test)]
@@ -259,6 +320,19 @@ mod tests {
         let text = seed.encode_json().unwrap();
         let decoded = HolomovementSeed::decode_json(&text).unwrap();
         assert_eq!(seed.digest().unwrap(), decoded.digest().unwrap());
+        let encoded = seed.encode_hseed4().unwrap();
+        assert_eq!(&encoded[..8], HSEED4_MAGIC);
+        let decoded_hseed = HolomovementSeed::decode_hseed4(&encoded).unwrap();
+        assert_eq!(seed.encode_hseed4().unwrap(), decoded_hseed.encode_hseed4().unwrap());
+        assert_eq!(seed.digest_hseed4().unwrap(), decoded_hseed.digest_hseed4().unwrap());
+        let mut corrupt = encoded.clone();
+        let last_payload = corrupt.len() - HSEED4_CHECKSUM_BYTES - 1;
+        corrupt[last_payload] ^= 0x01;
+        assert!(HolomovementSeed::decode_hseed4(&corrupt).is_err());
+        let mut wrong_magic = encoded.clone();
+        wrong_magic[0] = b'X';
+        assert!(HolomovementSeed::decode_hseed4(&wrong_magic).is_err());
+        assert!(HolomovementSeed::decode_hseed4(&encoded[..encoded.len() - 1]).is_err());
         assert!(seed.project_channel(99, 0).is_err());
     }
 
@@ -284,4 +358,33 @@ mod tests {
         .unwrap();
         assert!(HolomovementSeed::new(complex, vec![obs.clone(), obs], None, None).is_err());
     }
+    #[test]
+    fn hseed4_codec_is_content_addressed_deterministic_and_rejects_corruption() {
+        let complex = mini_complex();
+        let observation = ObservationOperator::new(
+            1,
+            0,
+            vec![(RegionId(0), Complex::ONE)],
+            1.0,
+            Provenance::Observed,
+        )
+        .unwrap();
+        let seed = HolomovementSeed::new(complex, vec![observation], None, None).unwrap();
+        let first = seed.encode_hseed4().unwrap();
+        let second = seed.encode_hseed4().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(&first[..8], HSEED4_MAGIC);
+        let digest = seed.digest_hseed4().unwrap();
+        assert_eq!(digest.len(), 64);
+        let decoded = HolomovementSeed::decode_hseed4(&first).unwrap();
+        assert_eq!(decoded.digest_hseed4().unwrap(), digest);
+        let mut corrupted = first.clone();
+        corrupted[first.len() - 40] ^= 0x80;
+        assert!(HolomovementSeed::decode_hseed4(&corrupted).is_err());
+        assert!(HolomovementSeed::decode_hseed4(&first[..first.len() - 1]).is_err());
+        let mut wrong_version = first.clone();
+        wrong_version[7] = 0x02;
+        assert!(HolomovementSeed::decode_hseed4(&wrong_version).is_err());
+    }
+
 }

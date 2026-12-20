@@ -2393,7 +2393,7 @@ fn holomovement_gate_cli(args: &[String]) -> Result<(), String> {
 
 fn holomovement_cli(args: &[String]) -> Result<(), String> {
     if args.len() != 2 || args.iter().any(|arg| arg.starts_with('-')) {
-        return Err("usage: dzog-gen holomovement <world.json|bundle.lvl> <out.holomovement.json>".into());
+        return Err("usage: dzog-gen holomovement <world.json|bundle.lvl> <out.holomovement.json|out.hseed4>".into());
     }
     let bytes = std::fs::read(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
     let world_bytes = if bytes.first().is_some_and(|byte| *byte == b'{') {
@@ -2409,18 +2409,35 @@ fn holomovement_cli(args: &[String]) -> Result<(), String> {
     let world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
     let seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?;
     let summary = rheo_dzog::holomovement_bridge::core_seed_summary(&seed)?;
-    let text = seed.encode_json()?;
-    std::fs::write(&args[1], &text).map_err(|e| format!("{}: {e}", args[1]))?;
-    println!(
-        "dzog-gen holomovement: {} regions, {} contacts, {} p-set channels, {} observations, dual-transform={} digest {} -> {}",
-        summary.regions,
-        summary.contacts,
-        summary.channels,
-        summary.observations,
-        summary.dual_transform_invertible,
-        &summary.digest[..12],
-        args[1]
-    );
+    if args[1].ends_with(".hseed4") {
+        let bytes = seed.encode_hseed4()?;
+        std::fs::write(&args[1], &bytes).map_err(|e| format!("{}: {e}", args[1]))?;
+        let hseed_digest = seed.digest_hseed4()?;
+        println!(
+            "dzog-gen holomovement: {} regions, {} contacts, {} p-set channels, {} observations, dual-transform={} HSEED4 {} ({} bytes) -> {}",
+            summary.regions,
+            summary.contacts,
+            summary.channels,
+            summary.observations,
+            summary.dual_transform_invertible,
+            &hseed_digest[..12],
+            bytes.len(),
+            args[1]
+        );
+    } else {
+        let text = seed.encode_json()?;
+        std::fs::write(&args[1], &text).map_err(|e| format!("{}: {e}", args[1]))?;
+        println!(
+            "dzog-gen holomovement: {} regions, {} contacts, {} p-set channels, {} observations, dual-transform={} digest {} -> {}",
+            summary.regions,
+            summary.contacts,
+            summary.channels,
+            summary.observations,
+            summary.dual_transform_invertible,
+            &summary.digest[..12],
+            args[1]
+        );
+    }
     Ok(())
 }
 

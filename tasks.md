@@ -242,6 +242,11 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   canonical worlds: Q2 `d2eb5d1b3b5a` (10 regions/82 directed contacts/10
   channels/275 observations), Wolf `78643143ce32`, Doom II `9fb3f5c10260`,
   Raptor `9135d4d7cad6`; all dual-transform invertible.
+  *HM6 HSEED4 codec (2026-12-20):* `HolomovementSeed` now has a canonical
+  content-addressed `HSEED4` binary envelope (magic/version, payload length,
+  canonical JSON payload, embedded SHA-256 checksum) with corruption/version/
+  truncation rejection; `dzog-gen holomovement <world> <out.hseed4>` emits it
+  (Q2 `cc02f2582912` with 11 p-set channels). Core suite **60/60 tests pass**.
   *HM6 inverse panel (2026-12-20):* `rheo-holomovement/src/inverse.rs`
   `TemporalEnfolder` fits a contact/transition p-set propagator on train
   transitions (`frame % 4 != 3`, inner validation `%5 == 1`) and predicts
