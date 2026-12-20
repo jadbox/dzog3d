@@ -410,10 +410,22 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   Doom II `.08379 < .15334/.14354`, Raptor `.11075 < .18890/.22161`), panel
   digest `88a6764bc48c`. Truth ledger carries the artifact and its check
   (12 checks; only G3 observed counterfactual remains false).
-  Remaining: replace legacy `observed_level`/closure production assembly with
-  inverse enfolder fitting/holdout/controls and measure rendered pixel held-out
-  coherence (this panel is p-set/contact prediction, not a rendered-clip
-  coherence improvement).
+  *SMB3 and Pac-Man canonical seeds through core (2026-12-20):* rebuilt
+  `smb3_90` (source `48ea9b919194`, observer/world `217d4a395712`, 5 regions,
+  144/300 valid frames) from `sources/smb3_gameplay.mp4` at 90 s and
+  `pacman_30` (source `22cadc5f17c5`, observer/world `eaa79ed1105b`, 3 regions,
+  75/300 valid frames) from `sources/pacman_arcade.mp4` at 30 s through
+  observe/world/seed/unfold; core `HSEED4` seeds `6611c0183fb8` (SMB3) and
+  `ff495db71109` (Pac-Man). The held-out inverse panel now spans six canonical
+  worlds and passes: SMB3 `.12541 -> .06670`, Pac-Man `.16657 -> .00000`
+  (aggregate improvement `.03108 -> .05826`, digest `bfccd142ac30`); the
+  renderer projection gate spans six worlds (`pass`, residual `0.000008`,
+  digest `448f9e47a249`); truth movement `a83855e45ac5` (14 checks, only G3
+  false). Remaining: full I1–I5/free-roam coherence ledgers for SMB3/Pac-Man
+  and film seeds; replace legacy `observed_level`/closure production assembly
+  with inverse enfolder fitting/holdout/controls and measure rendered pixel
+  held-out coherence (this panel is p-set/contact prediction, not a
+  rendered-clip coherence improvement).
 - [~] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
   Bodies/agents/props as conditional beables/excitations/limit cycles guided by
   core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,
@@ -464,7 +476,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   over 60 frames, p95 `53.8 ms`; stage avg update `~12 ms`, readback `~18 ms`,
   post `~5 ms`). Canonical Q2 free-roam report stays byte-identical
   (`f7e9116fd52d`). p95 is still well above the `16.7 ms` target, so GPU
-  readback/update-path work remains open. X6.7i capture
+  readback/update-path work remains open. *Rayon parallel CPU and projection
+  buffer reuse (2026-12-20):* core display stats `4.2 -> 0.5 ms`,
+  observer-face composite `4 -> 1.5-2.4 ms`, GPU projection apply
+  `5 -> 3.2 ms` (in-place readback, no padded upload); inferred
+  `RHEO_HOLON_START=1` 1080p post stage avg `18.0 -> 11.4 ms`. Frames remain
+  byte-identical at 640x360 and canonical Q2 free-roam stays byte-identical
+  (`f7e9116fd52d`, 9/9 checks, pset `.7849`). Warm Q2 headless remains median
+  `~30-33 ms` (inferred `~49 ms`), still above the `16.7 ms` target. X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing

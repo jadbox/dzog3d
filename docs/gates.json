@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "0bdaac7351820907ffbde6624548cd99b5e12051881ded3ca6161c17f9b41004",
+      "sha256": "5247dd119b26c93e07fdddf27418a296901411a6e1e2739d78844a953f583fd2",
       "status": "open",
-      "movement_digest": "8b7e249c21f4e111f7791e92a7414dd137ba5773a7949d1a6151944bb55d5fd8"
+      "movement_digest": "a83855e45ac58cd69401903867dd8263446dcc149cc27365bf08c10c42b0c6ef"
     },
     "artifacts": {
       "baseline": {
@@ -2375,11 +2375,11 @@
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
-        "sha256": "61ca2c7d0fd857539004a324f35437dbc32edc963cf5166985f09f2850283fbc"
+        "sha256": "56213688c1fb06ed20187a8eaae47d191b5b77644723752e81da0ab1fc504fa4"
       },
       "holomovement_renderer": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
-        "sha256": "923026e388eddc17f42dff414dfc0a0c89fdca4697fe042f507178ca3c5c5ca9"
+        "sha256": "d5f7618a6fe7babe7140a6499ded08f997471223090ddbc29b15a7c8f3fd8282"
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
@@ -2451,7 +2451,7 @@
       {
         "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",
         "ok": true,
-        "detail": "aggregate_improvement=0.0310751739514104 digest=88a6764bc48c"
+        "detail": "aggregate_improvement=0.058262651722078375 digest=bfccd142ac30"
       },
       {
         "label": "holomovement audit passes with zero legacy witnesses and no missing core laws",
@@ -2461,7 +2461,7 @@
       {
         "label": "holomovement core pre-space visibility/radiance/material projection passes with recorded classical-limit residual",
         "ok": true,
-        "detail": "residual=6.480647557291367e-07 digest=b3058c2601b4"
+        "detail": "residual=7.9413125874915e-06 digest=448f9e47a249"
       }
     ],
     "updated": "2026-12-20"

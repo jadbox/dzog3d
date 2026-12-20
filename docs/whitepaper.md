@@ -242,12 +242,21 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   exist and are tested; `dzog-play` gates beable intervention wiring on a
   bundle's core `holomovement` seed section while legacy bundles stay
   byte-identical, and a packed-seed Q2 bundle passes all nine free-roam checks.
-  Truth closure now archives the passing audit (14 checks, movement
-  `21346542e16a`). After caching the bundle frame scale and mask-bounded
-  parallel observer-face compositing, the warm 1080p Q2 headless frame is
-  median `29.4 ms` (p95 `53.8 ms`, from `105.3/114.1 ms`); p95 remains above
-  the `16.7 ms` target, so HM8 performance/showreel promotion stays open. Observed G3 counterfactuals
-  remain open; `intervention_gate.py` now accepts
+  SMB3 and Pac-Man canonical source worlds were rebuilt through the core
+  pipeline (`smb3_90` world `217d4a395712`, HSEED4 `6611c0183fb8`;
+  `pacman_30` world `eaa79ed1105b`, HSEED4 `ff495db71109`), expanding the
+  held-out inverse panel to six canonical worlds (`pass`, aggregate
+  improvement `.03108 -> .05826`, digest `bfccd142ac30`) and the renderer
+  projection gate to six worlds (`pass`, residual `0.000008`, digest
+  `448f9e47a249`). Truth closure archives the passing audit (14 checks,
+  movement `a83855e45ac5`; only G3 observed counterfactuals false). After
+  caching bundle frame scale/support projection, mask-bounded rayon
+  observer-face compositing, parallel core display stats and in-place GPU
+  projection readback, the warm 1080p Q2 headless frame is median
+  `~30-33 ms` (inferred `~49 ms`; stage post `18.0 -> 11.4 ms`, stats
+  `4.2 -> 0.5 ms`, composite `4 -> 1.5-2.4 ms`, apply `5 -> 3.2 ms`), still
+  above the `16.7 ms` p95 target, so HM8 performance/showreel promotion
+  stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.
 

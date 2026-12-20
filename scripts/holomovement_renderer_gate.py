@@ -24,6 +24,8 @@ WORLDS = {
     "wolf30_501": "/mnt/storage/opencode/world_build/wolf30_501/observed_world.json",
     "doom2_238": "/mnt/storage/opencode/world_build/doom2_238/observed_world.json",
     "raptor_124": "/mnt/storage/opencode/world_build/raptor_124/observed_world.json",
+    "smb3_90": "/mnt/storage/opencode/world_build/smb3_90/observed_world.json",
+    "pacman_30": "/mnt/storage/opencode/world_build/pacman_30/observed_world.json",
 }
 
 
