@@ -110,11 +110,17 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   interference differs from mixture, `P²=P`, `T†T=I`, pure-state preservation,
   Clifford current/observables; seeded mutants fail. *Falsifier:* per-object
   update, probability-mixture proxy, collapse reset, identity frame default.
-  *Progress (2026-12-19):* initial `Propagator` wrapper landed with compose,
-  unitary check, `unfold` = `Tψ`, `enfold` = `T†ψ`, inner-product adjoint test
-  (3 tests); full groupoid/noncommuting/Clifford density/projection algebra
-  remains open.
-- [ ] **HM3 — Active information and quantum potential core.** Implement state-
+  *Progress (2026-12-19):* `Propagator` compose/unitary/`unfold`=`Tψ`/
+  `enfold`=`T†ψ` with inner-product adjoint; `algebra.rs` partial `GroupoidElement`
+  composition/associativity, noncommuting generator commutator, coherent
+  superposition interference vs cancellation, idempotent `ProjectionOperator` +
+  `ObserverIdempotent` and propagated `T P T†` pure-state check; `density.rs`
+  `CliffordDensityElement` `ψ_L ε ψ_R` with validated idempotent epsilon,
+  expectation/unitary propagation, and `DiracSpinor` timelike current/velocity;
+  `clock.rs` one `HolomovementClock`. Remaining for HM2: full Cl(3,0,1)
+  left/right ideal representation and continuous generator/Green integration
+  into the shared state; initial 26→32 core tests pass.
+- [~] **HM3 — Active information and quantum potential core.** Implement state-
   derived `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac
   current, form-not-amplitude scaling, node/density-phase handling,
   phase/AB-like topology, energy ledger, optional labelled stochastic osmotic/
@@ -123,6 +129,15 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   topology moves interference; stochastic relaxation to `P=|ψ|²`; spinor/
   contextual singlet tests; no-signalling. *Falsifier:* Q/guidance amplitude-
   dependent or hand-supplied; phase dropped; collapse primitive.
+  *Progress (2026-12-19):* `active.rs` `ComplexField` computes state-derived
+  `ψ*∇ψ/|ψ|²` guidance, form-only `Q=-½∇²R/R` with relative node floor,
+  osmotic `D∇ρ/ρ`; tests prove projective scale/phase invariance `<1e-10`,
+  form sensitivity, phase-gradient match, zero-density safety, diffusion
+  proportionality. `two_slit.rs` ports core reference: guided beables bunch
+  (contrast `>0.45`, > linear control by `>0.25`) while linear control stays
+  uniform; Q scale/phase invariant. Remaining: stochastic relaxation to
+  `P=|ψ|²`, AB-like phase topology, contextual singlet/no-signalling tests,
+  and replacing legacy `bohm.rs`/`pilot.rs` on product paths.
 - [ ] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock

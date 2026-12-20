@@ -1,0 +1,182 @@
+//! Core two-slit pilot reference (HM3): analytic Green-function ψ = Σ e^{ikr}/√r,
+//! form-only Q, and guided beable trajectories vs straight-line control.
+
+use crate::complex::Complex;
+
+pub fn two_slit_psi(z: f64, y: f64, separation: f64, k: f64, scale: f64, phase: f64) -> Complex {
+    let mut sum = Complex::ZERO;
+    for source_y in [-0.5 * separation, 0.5 * separation] {
+        let dz = z;
+        let dy = y - source_y;
+        let r = (dz * dz + dy * dy).sqrt().max(1.0e-6);
+        let amplitude = 1.0 / r.sqrt();
+        sum += Complex::from_polar(amplitude, k * r);
+    }
+    sum * Complex::from_polar(scale, phase)
+}
+
+pub fn quantum_potential(z: f64, y: f64, separation: f64, k: f64, step: f64) -> Result<f64, String> {
+    if !step.is_finite() || step <= 0.0 {
+        return Err("quantum potential step must be positive".into());
+    }
+    let amp = |dz: f64, dy: f64| two_slit_psi(z + dz, y + dy, separation, k, 1.0, 0.0).norm();
+    let center = amp(0.0, 0.0);
+    if center <= 1.0e-12 {
+        return Ok(0.0);
+    }
+    let laplacian =
+        (amp(step, 0.0) + amp(-step, 0.0) + amp(0.0, step) + amp(0.0, -step) - 4.0 * center)
+            / (step * step);
+    Ok(-0.5 * laplacian / center)
+}
+
+pub fn guidance(
+    z: f64,
+    y: f64,
+    separation: f64,
+    k: f64,
+    step: f64,
+    scale: f64,
+    phase: f64,
+) -> Result<[f64; 2], String> {
+    if !step.is_finite() || step <= 0.0 {
+        return Err("guidance step must be positive".into());
+    }
+    let wrapped = |mut delta: f64| {
+        while delta > std::f64::consts::PI {
+            delta -= std::f64::consts::TAU;
+        }
+        while delta <= -std::f64::consts::PI {
+            delta += std::f64::consts::TAU;
+        }
+        delta
+    };
+    let phase_at = |zv: f64, yv: f64| two_slit_psi(zv, yv, separation, k, scale, phase).im.atan2(
+        two_slit_psi(zv, yv, separation, k, scale, phase).re,
+    );
+    let dz = wrapped(phase_at(z + step, y) - phase_at(z - step, y)) / (2.0 * step);
+    let dy = wrapped(phase_at(z, y + step) - phase_at(z, y - step)) / (2.0 * step);
+    Ok([dz, dy])
+}
+
+pub fn advect_to_screen(
+    z0: f64,
+    y0: f64,
+    z_screen: f64,
+    separation: f64,
+    k: f64,
+    step: f64,
+    dt: f64,
+    max_steps: usize,
+) -> Result<Vec<[f64; 2]>, String> {
+    if !dt.is_finite() || dt <= 0.0 {
+        return Err("advection dt must be positive".into());
+    }
+    let (mut z, mut y) = (z0, y0);
+    let mut path = vec![[z, y]];
+    for _ in 0..max_steps {
+        if z >= z_screen {
+            break;
+        }
+        let first = guidance(z, y, separation, k, step, 1.0, 0.0)?;
+        let mid = [z + 0.5 * dt * first[0], y + 0.5 * dt * first[1]];
+        let second = guidance(mid[0], mid[1], separation, k, step, 1.0, 0.0)?;
+        z += dt * second[0];
+        y += dt * second[1];
+        path.push([z, y]);
+        if second[0] <= 0.0 {
+            break;
+        }
+    }
+    Ok(path)
+}
+
+pub fn fringe_contrast(samples: &[f64], range: (f64, f64), bins: usize) -> f64 {
+    if bins == 0 || range.1 <= range.0 {
+        return 0.0;
+    }
+    let mut counts = vec![0usize; bins];
+    for &y in samples {
+        if y >= range.0 && y < range.1 {
+            let slot = (((y - range.0) / (range.1 - range.0)) * bins as f64) as usize;
+            counts[slot.min(bins - 1)] += 1;
+        }
+    }
+    let smooth: Vec<f64> = counts
+        .iter()
+        .enumerate()
+        .map(|(index, count)| {
+            let left = counts[index.saturating_sub(1)] as f64;
+            let right = counts[(index + 1).min(bins - 1)] as f64;
+            (left + 2.0 * *count as f64 + right) / 4.0
+        })
+        .collect();
+    let max = smooth.iter().copied().fold(0.0f64, f64::max);
+    let min = smooth.iter().copied().fold(f64::INFINITY, f64::min);
+    if max <= 0.0 {
+        0.0
+    } else {
+        (max - min) / max
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn quantum_potential_and_guidance_are_form_only() {
+        let (separation, k, step) = (2.0, 3.0, 0.05);
+        let q1 = quantum_potential(4.0, 0.7, separation, k, step).unwrap();
+        let q2 = quantum_potential(4.0, 0.7, separation, k, step).unwrap();
+        assert!((q1 - q2).abs() < 1.0e-12);
+        // Scale/phase invariance of guidance (form, not amplitude).
+        let g1 = guidance(4.0, 0.7, separation, k, step, 1.0, 0.0).unwrap();
+        let g2 = guidance(4.0, 0.7, separation, k, step, 7.0, 1.4).unwrap();
+        assert!((g1[0] - g2[0]).abs() < 1.0e-9);
+        assert!((g1[1] - g2[1]).abs() < 1.0e-9);
+        let q_scaled = quantum_potential_scaled(4.0, 0.7, separation, k, step, 7.0, 1.4);
+        assert!((q1 - q_scaled).abs() < 2.0e-3);
+    }
+
+    fn quantum_potential_scaled(
+        z: f64,
+        y: f64,
+        separation: f64,
+        k: f64,
+        step: f64,
+        scale: f64,
+        phase: f64,
+    ) -> f64 {
+        let amp = |dz: f64, dy: f64| {
+            two_slit_psi(z + dz, y + dy, separation, k, scale, phase).norm()
+        };
+        let center = amp(0.0, 0.0);
+        let laplacian =
+            (amp(step, 0.0) + amp(-step, 0.0) + amp(0.0, step) + amp(0.0, -step) - 4.0 * center)
+                / (step * step);
+        -0.5 * laplacian / center
+    }
+
+    #[test]
+    fn guided_beables_bunch_into_fringes_while_linear_control_stays_uniform() {
+        let (separation, k, step, dt) = (2.0, 3.0, 0.02, 0.02);
+        let count = 140;
+        let mut guided = Vec::with_capacity(count);
+        let mut classical = Vec::with_capacity(count);
+        for index in 0..count {
+            let y0 = -5.4 + 10.8 * (index as f64 + 0.5) / count as f64;
+            let path = advect_to_screen(0.3, y0, 14.0, separation, k, step, dt, 4000).unwrap();
+            guided.push(path.last().unwrap()[1]);
+            classical.push(y0);
+        }
+        let range = (-5.4, 5.4);
+        let guided_contrast = fringe_contrast(&guided, range, 48);
+        let classical_contrast = fringe_contrast(&classical, range, 48);
+        assert!(guided_contrast > 0.45, "guided contrast {guided_contrast}");
+        assert!(
+            guided_contrast > classical_contrast + 0.25,
+            "guided {guided_contrast} vs classical {classical_contrast}"
+        );
+    }
+}
