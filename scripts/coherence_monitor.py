@@ -25,7 +25,7 @@ def main() -> int:
         cwd=ROOT, capture_output=True, text=True, timeout=600,
     )
     suite = json.loads(suite_proc.stdout) if suite_proc.returncode == 0 else {"pass": False}
-    e4 = json.loads(Path("/mnt/storage/opencode/e4c_rebuild/e4c_report.json").read_text())
+    e4 = json.loads(Path("/mnt/storage/opencode/e4_rebuild/e4d_report.json").read_text())
     q2 = e4["worlds"]["q2_clean3"]
     pac = e4["worlds"]["pacman_30"]
     angles = q2["player_support_splat"]["angle_coverage"]
@@ -44,6 +44,7 @@ def main() -> int:
         and generated_rows[-1].get("observed_forms", 1) == 0
         and all(row.get("inferred_forms", 0) > 0 for row in generated_rows[1:])
         and all(row.get("missed_hits", 1) == 0 and row.get("false_hits", 1) == 0 for row in generated_rows)
+        and all(row.get("boundary_overhang_hits", 1) == 0 for row in generated_rows)
         and all(row.get("seam_mismatch_cells", 1) == 0 for row in generated_rows[1:])
         and generated.get("biome_contact_breaks", 1) == 0
         and generated.get("biome_sequence_distinct", 0) > 1
@@ -88,15 +89,15 @@ def main() -> int:
         "video_1411_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1411_support_splat_dedup_probe_4s.mp4").stat().st_size > 1000,
     }
     report = {
-        "schema": "rheo-coherence-monitor/7",
+        "schema": "rheo-coherence-monitor/8",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "suite_digest": suite.get("digest"),
-        "e4c_report_digest": e4.get("digest"),
+        "e4d_report_digest": e4.get("digest"),
         "checks": checks,
         "pass": all(checks.values()),
     }
     report["digest"] = digest(report)
-    out = Path("/mnt/storage/opencode/coherence/levels/e4c_monitor.json")
+    out = Path("/mnt/storage/opencode/coherence/levels/e4d_monitor.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

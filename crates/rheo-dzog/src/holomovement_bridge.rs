@@ -21,7 +21,8 @@ pub use rheo_holomovement::{
     MotifChartExtraction, MotifHoldoutEvaluation, ObservationOperator, OrderHierarchy,
     HierarchicalOverlapHoldoutEvaluation, ObservedSpanChart as CoreObservedSpanChart,
     OverlapMotifHoldoutEvaluation, OverlapStencil, PSet, PreSpaceComplex, Provenance,
-    RegionChart, RegionId, SupportPlane, SupportPlaneChart, SupportSplatChart, SupportSplatField, TemporalEnfolder,
+    RegionChart, RegionId, SupportPlane, SupportPlaneChart, SupportSplatChart, SupportSplatClip,
+    SupportSplatField, TemporalEnfolder,
     attach_motif_appearance_order, deterministic_kmeans, evaluate_hierarchical_overlap_holdout,
     evaluate_motif_chart_holdout, evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout,
     extend_observed_chart, extract_motif_charts, extract_observed_chart_fit,
@@ -847,15 +848,60 @@ fn deduplicate_support_points(
     (out_points, out_normals)
 }
 
+fn tangent_axis(raw: [f32; 3], normal: [f32; 3]) -> [f64; 3] {
+    let mut axis = [f64::from(raw[0]), f64::from(raw[1]), f64::from(raw[2])];
+    let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if !len.is_finite() || len <= 1.0e-9 {
+        return [1.0, 0.0, 0.0];
+    }
+    for value in &mut axis {
+        *value /= len;
+    }
+    let nlen = (f64::from(normal[0]) * f64::from(normal[0])
+        + f64::from(normal[1]) * f64::from(normal[1])
+        + f64::from(normal[2]) * f64::from(normal[2]))
+        .sqrt();
+    if nlen > 1.0e-9 {
+        let unit = [
+            f64::from(normal[0]) / nlen,
+            f64::from(normal[1]) / nlen,
+            f64::from(normal[2]) / nlen,
+        ];
+        let along = axis[0] * unit[0] + axis[1] * unit[1] + axis[2] * unit[2];
+        axis[0] -= along * unit[0];
+        axis[1] -= along * unit[1];
+        axis[2] -= along * unit[2];
+        let ortho = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        if ortho > 1.0e-9 {
+            for value in &mut axis {
+                *value /= ortho;
+            }
+        }
+    }
+    axis
+}
+
 /// Support-splat field sampled from generated biome forms for one brick or
 /// player region. Form provenance is counted; runtime-derived points are
 /// labelled by the caller according to generated vs observed forms.
 #[derive(Clone, Debug)]
 pub struct GeneratedSupportSplat {
     pub chart: SupportSplatChart,
+    pub clips: Vec<SupportSplatClip>,
     pub sampled_forms: usize,
     pub observed_forms: usize,
     pub inferred_forms: usize,
+}
+
+impl GeneratedSupportSplat {
+    pub fn field(&self, min_normal_spread: f64) -> Result<Option<SupportSplatField>, String> {
+        SupportSplatField::from_chart_with_clips_if_structured(
+            &self.chart,
+            self.clips.clone(),
+            min_normal_spread,
+        )
+        .map_err(|error| format!("{error:?}"))
+    }
 }
 
 pub fn support_splat_chart_from_forms(
@@ -868,6 +914,7 @@ pub fn support_splat_chart_from_forms(
     let spacing_f = f64::from(spacing);
     let mut points: Vec<[f64; 3]> = Vec::new();
     let mut normals: Vec<[f64; 3]> = Vec::new();
+    let mut clips: Vec<SupportSplatClip> = Vec::new();
     let mut sampled_forms = 0usize;
     let mut observed_forms = 0usize;
     let mut inferred_forms = 0usize;
@@ -882,6 +929,8 @@ pub fn support_splat_chart_from_forms(
             f64::from(raw[1]) / f64::from(len),
             f64::from(raw[2]) / f64::from(len),
         ];
+        let u_axis = tangent_axis(form.tangent_u, form.normal);
+        let v_axis = tangent_axis(form.tangent_v, form.normal);
         let extent_u = f64::from(form.half_extent[0]);
         let extent_v = f64::from(form.half_extent[1]);
         if !extent_u.is_finite()
@@ -916,6 +965,14 @@ pub fn support_splat_chart_from_forms(
                 }
                 points.push(point);
                 normals.push(normal);
+                clips.push(SupportSplatClip {
+                    u_axis,
+                    v_axis,
+                    u_min: -extent_u - u,
+                    u_max: extent_u - u,
+                    v_min: -extent_v - v,
+                    v_max: extent_v - v,
+                });
             }
         }
         sampled_forms += 1;
@@ -925,11 +982,6 @@ pub fn support_splat_chart_from_forms(
             _ => {}
         }
     }
-    if points.len() < 16 {
-        return Ok(None);
-    }
-    let (points, normals) =
-        deduplicate_support_points(&points, &normals, spacing_f * 0.25);
     if points.len() < 16 {
         return Ok(None);
     }
@@ -946,6 +998,7 @@ pub fn support_splat_chart_from_forms(
     chart.validate()?;
     Ok(Some(GeneratedSupportSplat {
         chart,
+        clips,
         sampled_forms,
         observed_forms,
         inferred_forms,
@@ -1560,7 +1613,8 @@ mod tests {
         assert_eq!(generated.observed_forms, 1);
         assert_eq!(generated.inferred_forms, 1);
         assert!(generated.chart.points.len() >= 32);
-        let field = SupportSplatField::from_chart(&generated.chart).unwrap();
+        assert_eq!(generated.clips.len(), generated.chart.points.len());
+        let field = generated.field(0.0).unwrap().unwrap();
         let (depth, _) = field
             .raycast_hit([0.0, 0.0, 0.0], [0.0, 0.0, 1.0])
             .expect("front plane");

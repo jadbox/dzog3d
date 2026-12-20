@@ -1,7 +1,7 @@
 //! E4c probe: stream support splats from real unfolded generated biome windows
 //! around a moving player path and compare against the generating forms.
 
-use rheo_dzog::holomovement_bridge::{SupportSplatField, support_splat_chart_from_forms};
+use rheo_dzog::holomovement_bridge::support_splat_chart_from_forms;
 use rheo_dzog::implicate::ImplicateSeed;
 use rheo_dzog::unfoldment::{
     FormSpec, StreamWindow, UnfoldOptions, biome_continuation_report,
@@ -212,9 +212,8 @@ fn main() -> Result<(), String> {
         let generated = support_splat_chart_from_forms(&brick.forms, spacing)?;
         let field = generated
             .as_ref()
-            .map(|generated| SupportSplatField::from_chart_if_structured(&generated.chart, 0.15))
-            .transpose()
-            .map_err(|e| format!("{e:?}"))?
+            .map(|generated| generated.field(0.15))
+            .transpose()?
             .flatten();
         if base_player.is_none() {
             let mut best = f32::NEG_INFINITY;
@@ -322,6 +321,7 @@ fn main() -> Result<(), String> {
         truth > 0
             && row["missed_hits"].as_u64().unwrap_or(1) == 0
             && row["false_hits"].as_u64().unwrap_or(1) == 0
+            && row["boundary_overhang_hits"].as_u64().unwrap_or(1) == 0
             && row["rmse"].as_f64().unwrap_or(1.0) <= 1.0e-4
             && row["max_error"].as_f64().unwrap_or(1.0) <= 1.0e-3
             && row["seam_mismatch_cells"].as_u64().unwrap_or(0) == 0
@@ -346,7 +346,7 @@ fn main() -> Result<(), String> {
     println!(
         "{}",
         serde_json::to_string_pretty(&serde_json::json!({
-            "schema": "rheo-support-splat-generated-biome/1",
+            "schema": "rheo-support-splat-generated-biome/2",
             "pass": pass,
             "biome_regions": report.regions,
             "biome_sequence_distinct": report.distinct_regions,

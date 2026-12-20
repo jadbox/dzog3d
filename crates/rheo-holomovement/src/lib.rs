@@ -94,7 +94,8 @@ pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationCovariance, ObservationOperator};
 pub use tangent::{
     SupportPlane, SupportPlaneChart, SupportPlaneHoldoutEvaluation, SupportPlaneRaycastEvaluation,
-    SupportSplatBiomeHit, SupportSplatChart, SupportSplatField, SupportSplatLattice,
+    SupportSplatBiomeHit, SupportSplatChart, SupportSplatClip, SupportSplatField,
+    SupportSplatLattice,
     SupportSplatLatticeHit, SupportSplatRaycastEvaluation, TangentChart,
     TangentHoldoutEvaluation, TangentRefusal, TangentTransferEvaluation,
     evaluate_support_plane_raycast, evaluate_support_plane_transfer,

@@ -557,9 +557,18 @@ not renderer polish, threshold tuning or showreel promotion.
   and offset error ≤`7.6e-6 m`; probe pass true. Without periodic tiling far
   Q2 windows went empty (`154/92/16/0` forms at 4 m steps); recorded as
   continuation limitation. Report `7361b8fb8d08`; monitor `c4d2b2ac908b`
-  fails only Q2 MAE ratio; bridge 5/5. Production remains default-off; next
-  **E4d** edge-aware splat clipping and real player render integration with
-  L2/L3 + parity.
+  fails only Q2 MAE ratio; bridge 5/5. Production remains default-off.
+- **Phase E4d (completed probe, clipped generated support stream):**
+  `SupportSplatClip` clips each generated splat to its source form tangent
+  patch; per-form samples stay owned by their source (no cross-form dedup), so
+  clipping cannot lose adjacent-patch support. Q2 periodic stream: 2910/2680/
+  2863/2644 points, RMSE ≤ `2.5e-8`, max ≤ `6.9e-8`, misses 0, false hits 0,
+  boundary-overhang hits **0** (E4c had 4), seam mismatches 0; probe pass true
+  with overhang required zero. Synthetic clip test proves unclipped overhang
+  hit becomes a miss while interior hit remains (core 112/112, bridge 5/5).
+  Report `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio.
+  Production default-off; next **E4e** wires generated clipped streams into the
+  real player diagnostic/render path with L2/L3 + parity.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   eight synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
@@ -630,14 +639,14 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E4c — real generated biome support stream probe (completed).**
-   `support_splat_chart_from_forms` + Q2 `ImplicateSeed`/`StreamWindow`
-   periodic stream produce inferred-only far windows with exact form-matching
-   support fields, zero misses/false hits, zero seam mismatch, biome contact
-   breaks 0; 4 boundary-overhang hits recorded within splat radius. Report
-   `7361b8fb8d08`; monitor `c4d2b2ac908b` fails only Q2 MAE ratio; bridge 5/5.
-   Next **E4d**: edge-aware splat clipping + real player render/L2/L3 + parity;
-   keep production off.
+1. **E4d — clipped generated biome support stream probe (completed).**
+   `SupportSplatClip` clips generated splats to source form tangent patches;
+   source-owned samples preserve adjacent-patch support. Q2 periodic stream
+   matches generating forms on all truth hits (RMSE ≤ `2.5e-8`), zero
+   misses/false hits/overhang/seam mismatches; biome contact breaks 0. Report
+   `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio; core
+   112/112, bridge 5/5. Next **E4e**: integrate clipped generated stream into
+   real player diagnostic/render path with L2/L3 + parity; keep production off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

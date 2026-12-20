@@ -617,6 +617,29 @@ impl SupportSplatChart {
 }
 
 /// Consumable oriented contact-splat support field (normalized normals,
+/// Per-splat tangent-plane clip rectangle relative to the splat point. A
+/// clipped splat never overhangs past its source patch boundary.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportSplatClip {
+    pub u_axis: [f64; 3],
+    pub v_axis: [f64; 3],
+    pub u_min: f64,
+    pub u_max: f64,
+    pub v_min: f64,
+    pub v_max: f64,
+}
+
+impl SupportSplatClip {
+    fn contains_offset(&self, offset: [f64; 3]) -> bool {
+        let u = dot(offset, self.u_axis);
+        let v = dot(offset, self.v_axis);
+        u >= self.u_min - 1.0e-9
+            && u <= self.u_max + 1.0e-9
+            && v >= self.v_min - 1.0e-9
+            && v <= self.v_max + 1.0e-9
+    }
+}
+
 /// bounded splat radius). This is the geometry projection surface used by
 /// renderer/sandbox raycasts; it stores no zone/actor/game branch.
 #[derive(Clone, Debug, PartialEq)]
@@ -624,6 +647,7 @@ pub struct SupportSplatField {
     pub points: Vec<[f64; 3]>,
     pub normals: Vec<[f64; 3]>,
     pub splat_radius: f64,
+    pub clips: Vec<SupportSplatClip>,
 }
 
 const SUPPORT_SPLAT_CONSENSUS_MIN_HITS: usize = 3;
@@ -632,6 +656,7 @@ const SUPPORT_SPLAT_CONSENSUS_NORMAL_DOT: f64 = 0.5;
 fn support_splat_plane_hits(
     points: &[[f64; 3]],
     normal_at: &impl Fn(usize) -> Option<[f64; 3]>,
+    clips: Option<&[SupportSplatClip]>,
     splat_radius: f64,
     ray_origin: [f64; 3],
     direction: [f64; 3],
@@ -678,6 +703,11 @@ fn support_splat_plane_hits(
         if dot(offset, offset) > radius_sq {
             continue;
         }
+        if let Some(clip) = clips.and_then(|clips| clips.get(index)) {
+            if !clip.contains_offset(offset) {
+                continue;
+            }
+        }
         hits.push((index, t));
     }
     hits
@@ -690,11 +720,13 @@ fn support_splat_plane_hits(
 fn support_splat_consensus_hit(
     points: &[[f64; 3]],
     normal_at: impl Fn(usize) -> Option<[f64; 3]>,
+    clips: Option<&[SupportSplatClip]>,
     splat_radius: f64,
     ray_origin: [f64; 3],
     direction: [f64; 3],
 ) -> Option<(usize, f64)> {
-    let mut hits = support_splat_plane_hits(points, &normal_at, splat_radius, ray_origin, direction);
+    let mut hits =
+        support_splat_plane_hits(points, &normal_at, clips, splat_radius, ray_origin, direction);
     if hits.is_empty() {
         return None;
     }
@@ -871,7 +903,36 @@ impl SupportSplatField {
             points: chart.points.clone(),
             normals,
             splat_radius: chart.splat_radius,
+            clips: Vec::new(),
         })
+    }
+
+    pub fn from_chart_with_clips(
+        chart: &SupportSplatChart,
+        clips: Vec<SupportSplatClip>,
+    ) -> Result<Self, TangentRefusal> {
+        if !clips.is_empty() && clips.len() != chart.points.len() {
+            return Err(TangentRefusal::InvalidConfig(
+                "support splat clip count must match point count".into(),
+            ));
+        }
+        for clip in &clips {
+            if !clip.u_axis.iter().chain(&clip.v_axis).all(|value| value.is_finite())
+                || !clip.u_min.is_finite()
+                || !clip.u_max.is_finite()
+                || !clip.v_min.is_finite()
+                || !clip.v_max.is_finite()
+                || clip.u_min > clip.u_max
+                || clip.v_min > clip.v_max
+            {
+                return Err(TangentRefusal::InvalidConfig(
+                    "support splat clip is invalid".into(),
+                ));
+            }
+        }
+        let mut field = Self::from_chart(chart)?;
+        field.clips = clips;
+        Ok(field)
     }
 
     pub fn raycast_hit(
@@ -879,9 +940,11 @@ impl SupportSplatField {
         ray_origin: [f64; 3],
         direction: [f64; 3],
     ) -> Option<(f64, [f64; 3])> {
+        let clips = (!self.clips.is_empty()).then_some(self.clips.as_slice());
         let (index, depth) = support_splat_consensus_hit(
             &self.points,
             |index| self.normals.get(index).copied(),
+            clips,
             self.splat_radius,
             ray_origin,
             direction,
@@ -1155,12 +1218,20 @@ impl SupportSplatField {
         chart: &SupportSplatChart,
         min_normal_spread: f64,
     ) -> Result<Option<Self>, TangentRefusal> {
+        Self::from_chart_with_clips_if_structured(chart, Vec::new(), min_normal_spread)
+    }
+
+    pub fn from_chart_with_clips_if_structured(
+        chart: &SupportSplatChart,
+        clips: Vec<SupportSplatClip>,
+        min_normal_spread: f64,
+    ) -> Result<Option<Self>, TangentRefusal> {
         if !min_normal_spread.is_finite() || min_normal_spread < 0.0 {
             return Err(TangentRefusal::InvalidConfig(
                 "min_normal_spread must be finite and non-negative".into(),
             ));
         }
-        let field = Self::from_chart(chart)?;
+        let field = Self::from_chart_with_clips(chart, clips)?;
         if field.normal_spread() < min_normal_spread {
             Ok(None)
         } else {
@@ -1347,6 +1418,7 @@ pub fn evaluate_support_splat_raycast(
         if let Some((plane_index, depth)) = support_splat_consensus_hit(
             fit_points,
             |index| shifted_normals[index],
+            None,
             splat_radius,
             ray_origin,
             direction,
@@ -1368,6 +1440,7 @@ pub fn evaluate_support_splat_raycast(
         if let Some((plane_index, depth)) = support_splat_consensus_hit(
             fit_points,
             |index| normals_unit[index],
+            None,
             splat_radius,
             ray_origin,
             direction,
@@ -2286,6 +2359,49 @@ mod tests {
         let (depth, normal) = field.raycast_hit([0.0; 3], [0.0, 0.0, 1.0]).unwrap();
         assert!((depth - 2.0).abs() < 1.0e-9, "{depth}");
         assert_eq!(normal, [0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn support_splat_clips_reject_patch_overhang_and_keep_interior() {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        for y in -2i32..=2 {
+            for x in -2i32..=2 {
+                points.push([x as f64 * 0.05, y as f64 * 0.05, 2.0]);
+                normals.push([0.0, 0.0, 1.0]);
+            }
+        }
+        let chart = SupportSplatChart {
+            rank: 3,
+            fit_views: 2,
+            splat_radius: 0.2,
+            points: points.clone(),
+            normals,
+        };
+        let half = 0.1;
+        let clips: Vec<SupportSplatClip> = points
+            .iter()
+            .map(|point| SupportSplatClip {
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+                u_min: -half - point[0],
+                u_max: half - point[0],
+                v_min: -half - point[1],
+                v_max: half - point[1],
+            })
+            .collect();
+        let unclipped = SupportSplatField::from_chart(&chart).unwrap();
+        let clipped = SupportSplatField::from_chart_with_clips(&chart, clips).unwrap();
+        let interior = unclipped.raycast_hit([0.0; 3], [0.0, 0.0, 1.0]);
+        let clipped_interior = clipped.raycast_hit([0.0; 3], [0.0, 0.0, 1.0]);
+        assert!((interior.unwrap().0 - 2.0).abs() < 1.0e-9);
+        assert!((clipped_interior.unwrap().0 - 2.0).abs() < 1.0e-9);
+        assert!(unclipped
+            .raycast_hit([0.15, 0.0, 0.0], [0.0, 0.0, 1.0])
+            .is_some());
+        assert!(clipped
+            .raycast_hit([0.15, 0.0, 0.0], [0.0, 0.0, 1.0])
+            .is_none());
     }
 
     #[test]

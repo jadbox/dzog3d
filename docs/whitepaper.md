@@ -657,8 +657,16 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   seam overlap 1507–1523 cells with 0 mismatch. Without periodic tiling far
   windows collapsed (`154/92/16/0` forms at 4 m steps), a real continuation
   limitation. Report `7361b8fb8d08`; monitor `c4d2b2ac908b` fails only Q2 MAE
-  ratio; bridge 5/5. Next E4d clips edge overhang and integrates generated
-  support fields into player rendering with L2/L3 + parity. Visual
+  ratio; bridge 5/5. **Phase E4d** adds `SupportSplatClip` tangent-patch clip
+  rectangles; generated form samples stay owned by their source form (no
+  cross-form dedup), so clipping removes overhang without losing adjacent-patch
+  support. Q2 stream: points 2910/2680/2863/2644, RMSE ≤ `2.5e-8`, max ≤
+  `6.9e-8`, zero misses/false hits/overhang hits (E4c had 4)/seam mismatches;
+  probe requires overhang zero. Synthetic clip test shows unclipped overhang
+  hit removed while interior hit stays; core 112/112, bridge 5/5. Report
+  `cdc41a86d911`; monitor `efb2eb068c46` fails only Q2 MAE ratio. Next E4e
+  integrates clipped generated streams into the real player diagnostic/render
+  path with L2/L3 + parity. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
@@ -687,7 +695,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 111/111; bridge 5/5).
+  rejection (core suite 112/112; bridge 5/5).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local
