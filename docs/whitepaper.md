@@ -562,10 +562,12 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   normal `.953` vs `.230`, coverage `.483`; diagnostic depth video
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4`; unified synthetic
   dashboard `scripts/sandbox_suite.py` passes all five controlled sandboxes +
-  core tests (digest `6fd91896aade`), plus **E3j** synthetic projection
+  core tests (digest `fa96260042d4`), plus **E3j** synthetic projection
   sandbox (`project_depth`, occlusion ordering `1.5/3.0`, horizon refusal
   `4/4`, candidate RMSE `0.0` vs persistence `1.148`, digest
-  `e7fc96752a35`). Visual milestones for review:
+  `e7fc96752a35`) and **E3k** 24-frame free-roam sweep (candidate RMSE `0.0`,
+  persistence `.319`, horizon `108/108`, edge IoU `1.0` vs `.184`, digest
+  `f84f518d619c`). Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`, and
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4` (synthetic law/intervention

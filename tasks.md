@@ -382,9 +382,16 @@ not renderer polish, threshold tuning or showreel promotion.
   persistence `1.148`/shuffled-normal `.740`. Proves renderer-facing projection
   semantics before real engine consumption; flat real-video parity remains a
   caveat. Digest `e7fc96752a35`.
+- **Phase E3k (completed, synthetic free-roam sweep):**
+  `support_splat_projection_sandbox` extends E3j to 24 lateral free-roam camera
+  frames: candidate RMSE `0.0` vs previous-frame persistence `.319`/shuffled
+  `.732`, horizon refusal `108/108`, edge IoU `1.0` vs persistence `.184`.
+  Validates renderer-facing projection/visibility/refusal under camera motion;
+  still synthetic, needs real-bundle flat parity before engine consumption.
+  Digest `f84f518d619c`.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `6fd91896aade`. Use this as the quick coherence check
+  all pass, suite digest `fa96260042d4`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -452,10 +459,11 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3j — support-splat sandbox projection (completed).** `project_depth`
-   validates visibility ordering, horizon refusal and shuffled-normal control;
-   next **E3k**: attach the field to a sandbox free-roam support/geometry path
-   and measure flat-case parity + canonical bundle parity before renderer gating.
+1. **E3k — support-splat free-roam sweep (completed).** Synthetic camera-motion
+   projection passes visibility/horizon/edge controls (digest `f84f518d619c`).
+   Next **E3l**: attach `SupportSplatField` to a sandbox bundle/player support
+   path behind an opt-in switch, verify flat-case parity and canonical free-roam
+   9/9, then gate renderer consumption.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

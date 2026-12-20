@@ -4,15 +4,19 @@
 
 use rheo_holomovement::{SupportSplatChart, SupportSplatField};
 
-fn expected_depth(direction: [f64; 3]) -> Option<f64> {
+fn expected_depth(origin: [f64; 3], direction: [f64; 3]) -> Option<f64> {
     if direction[2] <= 1.0e-9 || direction[1].abs() > 1.0e-9 {
         return None;
     }
-    let dx = direction[0].abs();
-    if dx <= 0.43 {
-        Some(1.5)
-    } else if dx <= 0.72 {
-        Some(3.0)
+    let t_front = 1.5 / direction[2];
+    let x_front = origin[0] + t_front * direction[0];
+    if x_front.abs() <= 0.66 {
+        return Some(t_front);
+    }
+    let t_back = 3.0 / direction[2];
+    let x_back = origin[0] + t_back * direction[0];
+    if x_back.abs() <= 2.16 {
+        Some(t_back)
     } else {
         None
     }
@@ -54,7 +58,7 @@ fn main() -> Result<(), String> {
     let origin = [0.0, 0.0, 0.0];
     let predicted = field.project_depth(origin, &directions);
     let shuf = shuffled.project_depth(origin, &directions);
-    let truth: Vec<Option<f64>> = directions.iter().map(|d| expected_depth(*d)).collect();
+    let truth: Vec<Option<f64>> = directions.iter().map(|d| expected_depth(origin, *d)).collect();
     let mut hits = 0usize;
     let mut cand_sq = 0.0;
     let mut shuf_sq = 0.0;
@@ -89,7 +93,83 @@ fn main() -> Result<(), String> {
     let outer = directions.iter().position(|d| (d[0] - 0.5).abs() < 1e-9).unwrap_or(0);
     let center_depth = predicted[center];
     let outer_depth = predicted[outer];
-    let pass = hits == directions.len() - expected_horizons
+    // Free-roam lateral camera sweep: compare against previous-frame persistence.
+    let mut sweep_frames = 0usize;
+    let mut sweep_hits = 0usize;
+    let mut sweep_cand_sq = 0.0;
+    let mut sweep_pers_sq = 0.0;
+    let mut sweep_shuf_sq = 0.0;
+    let mut sweep_expected_horizons = 0usize;
+    let mut sweep_correct_horizons = 0usize;
+    let mut sweep_edge_inter = 0usize;
+    let mut sweep_edge_union = 0usize;
+    let mut sweep_base_edge_inter = 0usize;
+    let mut sweep_base_edge_union = 0usize;
+    for frame in 0..24usize {
+        let ox = -0.55 + frame as f64 * 0.05;
+        let origin_now = [ox, 0.0, 0.0];
+        let origin_prev = [ox - 0.05, 0.0, 0.0];
+        let predicted = field.project_depth(origin_now, &directions);
+        let shuf = shuffled.project_depth(origin_now, &directions);
+        let truth: Vec<Option<f64>> = directions.iter().map(|d| expected_depth(origin_now, *d)).collect();
+        let baseline: Vec<Option<f64>> = directions.iter().map(|d| expected_depth(origin_prev, *d)).collect();
+        sweep_frames += 1;
+        for i in 0..directions.len() {
+            match truth[i] {
+                Some(t) => {
+                    if let Some(p) = predicted[i] {
+                        sweep_hits += 1;
+                        sweep_cand_sq += (p - t) * (p - t);
+                    }
+                    if frame > 0 {
+                        let b = baseline[i].unwrap_or(3.0);
+                        sweep_pers_sq += (b - t) * (b - t);
+                    }
+                    let s = shuf[i].unwrap_or(3.0);
+                    sweep_shuf_sq += (s - t) * (s - t);
+                }
+                None => {
+                    sweep_expected_horizons += 1;
+                    if predicted[i].is_none() {
+                        sweep_correct_horizons += 1;
+                    }
+                }
+            }
+        }
+        for i in 0..directions.len() - 1 {
+            let (a, b) = (truth[i], truth[i + 1]);
+            if let (Some(da), Some(db)) = (a, b) {
+                let truth_edge = (da - db).abs() > 0.5;
+                let pred_edge = match (predicted[i], predicted[i + 1]) {
+                    (Some(pa), Some(pb)) => (pa - pb).abs() > 0.5,
+                    _ => false,
+                };
+                if truth_edge || pred_edge {
+                    sweep_edge_union += 1;
+                    if truth_edge && pred_edge { sweep_edge_inter += 1; }
+                }
+                let base_a = baseline[i].unwrap_or(3.0);
+                let base_b = baseline[i + 1].unwrap_or(3.0);
+                let base_edge = (base_a - base_b).abs() > 0.5;
+                if truth_edge || base_edge {
+                    sweep_base_edge_union += 1;
+                    if truth_edge && base_edge { sweep_base_edge_inter += 1; }
+                }
+            }
+        }
+    }
+    let sweep_candidate_rmse = (sweep_cand_sq / sweep_hits.max(1) as f64).sqrt();
+    let sweep_persistence_rmse = (sweep_pers_sq / sweep_hits.max(1) as f64).sqrt();
+    let sweep_shuffled_rmse = (sweep_shuf_sq / sweep_hits.max(1) as f64).sqrt();
+    let sweep_edge_iou = sweep_edge_inter as f64 / sweep_edge_union.max(1) as f64;
+    let sweep_base_edge_iou = sweep_base_edge_inter as f64 / sweep_base_edge_union.max(1) as f64;
+    let sweep_pass = sweep_hits > 0
+        && sweep_candidate_rmse < 1.0e-6
+        && sweep_candidate_rmse < sweep_persistence_rmse
+        && sweep_candidate_rmse < sweep_shuffled_rmse
+        && sweep_correct_horizons == sweep_expected_horizons
+        && sweep_edge_iou + 1.0e-9 >= sweep_base_edge_iou;
+    let pass = sweep_pass && hits == directions.len() - expected_horizons
         && correct_horizons == expected_horizons
         && candidate_mae < 1.0e-6
         && candidate_mae < persistence_mae
@@ -107,6 +187,18 @@ fn main() -> Result<(), String> {
         "shuffled_normal_rmse": shuffled_mae,
         "center_depth": center_depth,
         "outer_depth": outer_depth,
+        "free_roam_sweep": {
+            "frames": sweep_frames,
+            "hits": sweep_hits,
+            "expected_horizons": sweep_expected_horizons,
+            "correct_horizons": sweep_correct_horizons,
+            "candidate_rmse": sweep_candidate_rmse,
+            "persistence_rmse": sweep_persistence_rmse,
+            "shuffled_normal_rmse": sweep_shuffled_rmse,
+            "edge_iou": sweep_edge_iou,
+            "persistence_edge_iou": sweep_base_edge_iou,
+            "pass": sweep_pass,
+        },
         "pass": pass,
     });
     println!("{}", serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?);
