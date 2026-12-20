@@ -262,8 +262,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   **10 -> 9** (digest `18936bb19d11`, `chamber_closure_kit` category removed);
   `rheo-dzog unfoldment` **95 tests pass**. Residual geometric plan stamping
   still uses the observed-contact region complex rather than full inverse
-  geometry replacement. Full GPU visibility/radiance/material authority
-  remains legacy Cartesian; the pass still receives a CPU-composited frame.
+  geometry replacement. *Core GPU atlas (2026-12-20):*
+  `rheo-dzog-render/src/holomovement_atlas.rs` packs `HolomovementSeed`
+  region charts/p-sets/contacts into deterministic storage lanes and uploads
+  `CoreAtlasGpu` buffers with digest/byte-size tests; `dzog-play` uploads the
+  atlas for bundles carrying a core `holomovement` section (legacy bundles
+  unchanged). Full GPU visibility/radiance/material authority remains legacy
+  Cartesian; the pass still receives a CPU-composited frame.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

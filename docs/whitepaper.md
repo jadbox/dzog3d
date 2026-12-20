@@ -204,7 +204,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)
-  over the shared 11-channel p-set complex rather than a bridge-local sum.
+  over the shared 11-channel p-set complex rather than a bridge-local sum, and
+  `holomovement_atlas.rs` packs/uploads the core seed region/p-set/contact
+  lanes as GPU storage buffers for core-seed bundles.
   The observer projection carries per-region visibility/radiance/material/
   contact-support records, and `ObservationOperator` now accepts validated
   pose/mask/depth/appearance/channel covariance without changing legacy seed
