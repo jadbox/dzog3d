@@ -377,7 +377,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   byte-identical (Q2 report sha `b9d9eb2033e7`, `free_actions` delta
   `16.1981`); a Q2 bundle with a packed core seed section passes all nine
   free-roam checks with the shared-clock gain active (`mean_abs_delta`
-  `16.413`).
+  `16.413`). *G3 readiness (2026-12-20):* `intervention_gate.py` accepts an
+  optional `rheo-observed-counterfactuals/1` manifest with validated
+  world/light/intensity/base+intervened image pairs and provenance, scores
+  predicted vs observed delta correlation/magnitude, and self-tests matched
+  vs opposite outcomes; canonical captures still report G3 unavailable
+  (`predicted_only`) until paired observed records are supplied.
 - [ ] **HM8 — Public scale, showreel promotion, archive.** X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

@@ -52,6 +52,13 @@ WIDTH, HEIGHT = 640, 360
 MIN_MEAN_DELTA = 0.5
 MAX_CONTROL_DELTA = 0.05
 CONTROL_MARGIN = 0.5
+OBSERVED_COUNTERFACTUAL_SCHEMA = "rheo-observed-counterfactuals/1"
+DEFAULT_OBSERVED_COUNTERFACTUALS = Path(
+    "/mnt/storage/opencode/truth_closure/observed_counterfactuals.json"
+)
+OBSERVED_MIN_CORRELATION = 0.5
+OBSERVED_RATIO_MIN = 0.25
+OBSERVED_RATIO_MAX = 4.0
 
 
 def sha256_file(path: Path) -> str:
@@ -133,8 +140,94 @@ def diff_paths(left, right, prefix="") -> list[str]:
     return [] if left == right else [prefix]
 
 
+def observed_counterfactual_for(
+    manifest: dict | None,
+    label: str,
+    light: str,
+    intensity: float,
+) -> dict | None:
+    """Find and validate one paired observed counterfactual record.
+
+    External paired data is required: canonical captures do not contain it.
+    A pair must name the world, intervention light path/intensity, two image
+    files, and provenance; missing/malformed data stays unavailable rather
+    than fabricating an observed outcome.
+    """
+    if not manifest or manifest.get("schema") != OBSERVED_COUNTERFACTUAL_SCHEMA:
+        return None
+    pairs = manifest.get("pairs") or []
+    if not isinstance(pairs, list):
+        return None
+    for pair in pairs:
+        if not isinstance(pair, dict):
+            continue
+        if str(pair.get("world")) != label:
+            continue
+        if str(pair.get("kind", "spawn_light")) not in {
+            "spawn_light", "lamp", "introduced_light"
+        }:
+            continue
+        if str(pair.get("light", "")).replace(" ", "") != light.replace(" ", ""):
+            continue
+        try:
+            paired_intensity = float(pair.get("intensity"))
+        except (TypeError, ValueError):
+            continue
+        if abs(paired_intensity - intensity) > 1.0e-6:
+            continue
+        base = Path(str(pair.get("base") or ""))
+        intervened = Path(str(pair.get("intervened") or ""))
+        if not base.is_file() or not intervened.is_file():
+            continue
+        if not pair.get("provenance"):
+            continue
+        return {
+            **pair,
+            "base_path": base,
+            "intervened_path": intervened,
+        }
+    return None
+
+
+def compare_predicted_to_observed(
+    predicted: np.ndarray, observed: np.ndarray
+) -> dict:
+    if predicted.shape != observed.shape or predicted.size == 0:
+        return {
+            "ok": False,
+            "reason": f"shape mismatch predicted={predicted.shape} observed={observed.shape}",
+            "correlation": None,
+            "magnitude_ratio": None,
+        }
+    p = predicted.reshape(-1).astype(np.float64)
+    o = observed.reshape(-1).astype(np.float64)
+    p_norm = float(np.linalg.norm(p))
+    o_norm = float(np.linalg.norm(o))
+    if p_norm <= 1.0e-9 or o_norm <= 1.0e-9:
+        return {
+            "ok": False,
+            "reason": "zero predicted or observed intervention delta",
+            "correlation": 0.0,
+            "magnitude_ratio": None,
+        }
+    correlation = float(np.dot(p, o) / (p_norm * o_norm))
+    ratio = float(np.mean(np.abs(p)) / max(np.mean(np.abs(o)), 1.0e-9))
+    ok = (
+        correlation >= OBSERVED_MIN_CORRELATION
+        and OBSERVED_RATIO_MIN <= ratio <= OBSERVED_RATIO_MAX
+    )
+    return {
+        "ok": bool(ok),
+        "reason": "paired observed counterfactual scored",
+        "correlation": correlation,
+        "magnitude_ratio": ratio,
+        "required_correlation": OBSERVED_MIN_CORRELATION,
+        "required_ratio": [OBSERVED_RATIO_MIN, OBSERVED_RATIO_MAX],
+    }
+
+
 def run_world(label: str, bundle: Path, work: Path, tmp: Path, light: str,
-              intensity: float) -> dict:
+              intensity: float, observed_manifest: dict | None = None) -> dict:
     evidence_path = work / "evidence.json"
     ev = json.loads(evidence_path.read_text())
     fit, hold = split_cameras(ev)
@@ -208,6 +301,23 @@ def run_world(label: str, bundle: Path, work: Path, tmp: Path, light: str,
         "required_margin": CONTROL_MARGIN,
         "ok": control_ok and margin >= CONTROL_MARGIN,
     }
+    pair = observed_counterfactual_for(observed_manifest, label, light, intensity)
+    observed_outcome = "unavailable"
+    observed_delta = None
+    observed_comparison = None
+    predicted_vs_observed_ok = False
+    if pair is not None:
+        base_observed = load_rgb(pair["base_path"])
+        intervened_observed = load_rgb(pair["intervened_path"])
+        if base_observed.shape == unlit.shape and intervened_observed.shape == lit.shape:
+            observed_outcome = "paired_observed"
+            observed_delta = delta_stats(base_observed, intervened_observed)
+            observed_comparison = compare_predicted_to_observed(
+                lit - unlit, intervened_observed - base_observed
+            )
+            predicted_vs_observed_ok = bool(observed_comparison["ok"])
+        else:
+            observed_outcome = f"shape_mismatch:{base_observed.shape}->{intervened_observed.shape}"
     return {
         "world": label,
         "kind": "spawn_light",
@@ -239,10 +349,12 @@ def run_world(label: str, bundle: Path, work: Path, tmp: Path, light: str,
                 for tag, row in identities.items()
             },
         },
-        "observed_outcome": "unavailable",
-        "observed_delta_available": False,
-        "observed_delta": None,
-        "predicted_vs_observed_ok": False,
+        "observed_outcome": observed_outcome,
+        "observed_delta_available": observed_outcome == "paired_observed",
+        "observed_delta": observed_delta,
+        "observed_comparison": observed_comparison,
+        "observed_pair_provenance": pair.get("provenance") if pair else None,
+        "predicted_vs_observed_ok": predicted_vs_observed_ok,
         "controls": {control_row["name"]: control_row},
         "checks": [
             {"label": f"{label}: lamp intervention changes the held-out image",
@@ -263,9 +375,14 @@ def run_world(label: str, bundle: Path, work: Path, tmp: Path, light: str,
                        f"control={control_delta['mean_abs']:.4f} margin={margin:.4f} "
                        f"required={CONTROL_MARGIN:.2f}"},
             {"label": f"{label}: predicted lamp delta scored vs observed outcome",
-             "ok": False,
-             "detail": "observed counterfactual pair unavailable in canonical capture; "
-                       "predicted_delta recorded, observed_delta not fabricated"},
+             "ok": predicted_vs_observed_ok,
+             "detail": (
+                 f"observed={observed_outcome} correlation={observed_comparison.get('correlation')} "
+                 f"ratio={observed_comparison.get('magnitude_ratio')}"
+                 if observed_comparison is not None
+                 else "observed counterfactual pair unavailable in canonical capture; "
+                      "predicted_delta recorded, observed_delta not fabricated"
+             )},
         ],
     }
 
@@ -291,7 +408,16 @@ def self_test() -> int:
     if not control["ok"]:
         print("intervention self-test: synthetic matched did not clear control margin")
         return 1
-    print("intervention self-test: predicted delta detected, zero control rejected")
+    predicted = (b - a)
+    same = compare_predicted_to_observed(predicted, predicted)
+    opposite = compare_predicted_to_observed(predicted, -predicted)
+    if not same["ok"] or opposite["ok"]:
+        print("intervention self-test: observed counterfactual comparison failed")
+        return 1
+    print(
+        "intervention self-test: predicted delta detected, zero control rejected, "
+        "paired observed comparison accepts matched and rejects opposite"
+    )
     return 0
 
 
@@ -308,6 +434,11 @@ def main() -> int:
         default=str(DEFAULT_SEED_CONTROLS),
         help="JSON manifest of seed-control bundles whose lamp response must diverge from matched by CONTROL_MARGIN",
     )
+    parser.add_argument(
+        "--observed-counterfactuals",
+        default=str(DEFAULT_OBSERVED_COUNTERFACTUALS),
+        help="optional JSON manifest of paired observed counterfactual images (schema rheo-observed-counterfactuals/1)",
+    )
     parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
     if args.self_test:
@@ -322,6 +453,33 @@ def main() -> int:
     tmp.mkdir(parents=True, exist_ok=True)
     outcomes = {}
     checks = []
+    observed_path = Path(args.observed_counterfactuals)
+    observed_manifest = None
+    if observed_path.exists():
+        try:
+            observed_manifest = json.loads(observed_path.read_text())
+            if not isinstance(observed_manifest, dict) or observed_manifest.get("schema") != OBSERVED_COUNTERFACTUAL_SCHEMA:
+                checks.append({
+                    "label": "observed counterfactual manifest parses and has supported schema",
+                    "ok": False,
+                    "detail": f"path={observed_path} schema={OBSERVED_COUNTERFACTUAL_SCHEMA}",
+                })
+                observed_manifest = None
+            else:
+                checks.append({
+                    "label": "observed counterfactual manifest parses and has supported schema",
+                    "ok": True,
+                    "detail": f"path={observed_path} pairs={len(observed_manifest.get('pairs') or [])}",
+                })
+        except Exception as error:
+            checks.append({
+                "label": "observed counterfactual manifest parses and has supported schema",
+                "ok": False,
+                "detail": f"{observed_path}: {error}",
+            })
+            observed_manifest = None
+    else:
+        observed_manifest = None
     for label, cfg in worlds.items():
         bundle = Path(cfg["bundle"])
         work = Path(cfg["work"])
@@ -330,7 +488,9 @@ def main() -> int:
                            "detail": f"bundle={bundle.exists()} "
                                      f"evidence={(work / 'evidence.json').exists()}"})
             continue
-        row = run_world(label, bundle, work, tmp, args.light, args.intensity)
+        row = run_world(
+            label, bundle, work, tmp, args.light, args.intensity, observed_manifest
+        )
         outcomes[label] = row
         checks.extend(row["checks"])
     seed_controls = {}
@@ -424,9 +584,28 @@ def main() -> int:
         "detail": "canonical bundles carry no door/cloth intervention records or paired "
                   "observed counterfactual frames; evaluated arm is predicted-only",
     })
+    observed_available = bool(outcomes) and all(
+        row.get("observed_delta_available") is True for row in outcomes.values()
+    )
+    canonical_ok = bool(outcomes) and observed_available and all(
+        all(c["ok"] for c in row["checks"]) for row in outcomes.values()
+    )
+    checks.append({
+        "label": "canonical observed counterfactual outcomes available for door/cloth/lamp",
+        "ok": canonical_ok,
+        "detail": (
+            "paired observed counterfactuals scored for every world"
+            if canonical_ok
+            else "canonical bundles carry no door/cloth intervention records or paired observed counterfactual frames; evaluated arm is predicted-only"
+        ),
+    })
     report = {
         "schema": SCHEMA,
-        "verdict": "predicted_only" if outcomes else "no-inputs",
+        "verdict": (
+            "observed_validated"
+            if outcomes and observed_available and all(c["ok"] for c in checks)
+            else ("predicted_only" if outcomes else "no-inputs")
+        ),
         "pass": bool(outcomes) and all(c["ok"] for c in checks),
         "outcomes": outcomes,
         "seed_controls": seed_controls,
