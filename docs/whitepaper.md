@@ -541,6 +541,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   normal `.953` vs `.230`) and Doom `0.138` vs `.463`/`.185` (coverage `.852`,
   normal `.996`, edge `.872` vs `.794`, all 4/4 views improved); Wolf/Pac-Man
   flat support still favor persistence (artifact digest `93a5148ca9e3`).
+  **Phase E3g** dense/full-resolution-normal splats fail Q2 (`14.08` vs
+  persistence `12.40`) and saturate shuffled controls on Doom/Pac-Man (digest
+  `a0d3e53673c6`), so E3f remains the sandbox geometry baseline. Visual
+  milestone for review: `out/1404_synthetic_paired_world_4s.mp4` (synthetic
+  paired 2D/3D law/intervention demo, not real-video fidelity).
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support

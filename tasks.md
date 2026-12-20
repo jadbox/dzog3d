@@ -311,6 +311,21 @@ not renderer polish, threshold tuning or showreel promotion.
   consumption to recover 3D structure (E3e Q2 MAE `30.9 -> 1.18`); remains
   sandbox-only pending coverage/visibility/edge closure. Artifact digest
   `93a5148ca9e3`.
+- **Phase E3g (completed, negative):** dense 48×27/32×18 full-resolution
+  depth-gradient normals with measured median/splat radius degraded Q2
+  (`14.08` vs persistence `12.40`; E3f `1.18`) and shuffled-normal controls
+  saturated on Doom/Pac-Man (`candidate == shuffled` `.133/.047`) because dense
+  splats cover every ray; synthetic two-plane control passes. Keep E3f sparser
+  32×18 grid normals; visibility/occlusion needs material/region-aware splat
+  selection or TSDF, not dense cross-product splats. Artifact digest
+  `a0d3e53673c6`.
+- **Visual milestone (2026-12-20):** `out/1404_synthetic_paired_world_4s.mp4`
+  (4 s, 640×360, AV1 Main yuv420p + silent AAC 44.1 kHz) shows the controlled
+  paired 2D/3D synthetic contact world with periodic level asset, roaming
+  excitation and mid-clip contact intervention; contact sheet
+  `out/1404_synthetic_paired_world_contact.png`; reproducible via
+  `scripts/render_synthetic_world_video.py`. This is a synthetic law-consistency
+  demo, not a real-video/gameplay claim.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
   projected into 2D/3D geometry, appearance and process; explicate charts
   (motif tiles, planes) are measurements/projections, not primitives. Synthetic

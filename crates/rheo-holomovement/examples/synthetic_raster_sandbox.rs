@@ -220,6 +220,52 @@ fn write_ppm(path: &str, pixels: &[f64], width: usize, height: usize) -> Result<
     std::fs::write(path, bytes).map_err(|error| format!("{path}: {error}"))
 }
 
+
+fn scale_nearest(src: &[f64], sw: usize, sh: usize, dw: usize, dh: usize) -> Vec<f64> {
+    let mut out = vec![0.0f64; dw * dh * 3];
+    for y in 0..dh {
+        let sy = (y * sh / dh).min(sh - 1);
+        for x in 0..dw {
+            let sx = (x * sw / dw).min(sw - 1);
+            let s = (sy * sw + sx) * 3;
+            let d = (y * dw + x) * 3;
+            out[d..d + 3].copy_from_slice(&src[s..s + 3]);
+        }
+    }
+    out
+}
+
+fn write_composite_video(dir: &str, frames: usize) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|error| format!("{dir}: {error}"))?;
+    let mut state = make_state()?;
+    for frame in 0..frames {
+        if frame == frames / 2 {
+            state.intervene_contact(region_id(0), region_id(2), Complex::new(0.15, 0.0))?;
+        }
+        let phase = asset_phase(frame);
+        let left = render(&state, phase, Projection::Ortho2d);
+        let right = render(&state, phase, Projection::Perspective3d);
+        let left = scale_nearest(&left, W2, H2, 320, 360);
+        let right = scale_nearest(&right, W3, H3, 320, 360);
+        let mut composite = vec![0.0f64; 640 * 360 * 3];
+        for y in 0..360 {
+            for x in 0..320 {
+                let d = (y * 640 + x) * 3;
+                let s = (y * 320 + x) * 3;
+                composite[d..d + 3].copy_from_slice(&left[s..s + 3]);
+            }
+            for x in 0..320 {
+                let d = (y * 640 + 320 + x) * 3;
+                let s = (y * 320 + x) * 3;
+                composite[d..d + 3].copy_from_slice(&right[s..s + 3]);
+            }
+        }
+        write_ppm(&format!("{dir}/frame_{frame:04}.ppm"), &composite, 640, 360)?;
+        state.step()?;
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let _ = build_complex(false);
     let initial = make_state()?;
@@ -342,6 +388,11 @@ fn main() -> Result<(), String> {
     println!("{}", serde_json::to_string_pretty(&output).map_err(|e| e.to_string())?);
     if !pass {
         return Err("synthetic raster sandbox failed controls".into());
+    }
+    let args: Vec<String> = std::env::args().collect();
+    if let Some(index) = args.iter().position(|arg| arg == "--video-dir") {
+        let dir = args.get(index + 1).ok_or("--video-dir needs a path")?;
+        write_composite_video(dir, 96)?;
     }
     Ok(())
 }
