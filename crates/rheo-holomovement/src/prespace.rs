@@ -173,9 +173,6 @@ impl ContactMatrix {
             if !entry.weight.is_finite() {
                 return Err("contact weight is not finite".into());
             }
-            if entry.from == entry.to {
-                return Err("contact is a relation between distinct regions".into());
-            }
         }
         entries.sort_by_key(|entry| (entry.from, entry.to));
         if entries.windows(2).any(|pair| pair[0].from == pair[1].from && pair[0].to == pair[1].to) {
@@ -185,9 +182,6 @@ impl ContactMatrix {
     }
 
     pub fn set(&mut self, from: RegionId, to: RegionId, weight: Complex) -> Result<(), String> {
-        if from == to {
-            return Err("contact is a relation between distinct regions".into());
-        }
         if !weight.is_finite() {
             return Err("contact weight is not finite".into());
         }
@@ -225,7 +219,7 @@ impl ContactMatrix {
     pub fn neighbors(&self, region: RegionId) -> BTreeSet<RegionId> {
         let mut out = BTreeSet::new();
         for entry in &self.entries {
-            if entry.weight.norm() <= 1.0e-15 {
+            if entry.weight.norm() <= 1.0e-15 || entry.from == entry.to {
                 continue;
             }
             if entry.from == region {
@@ -262,7 +256,9 @@ impl ContactMatrix {
     }
 
     pub fn locally_connected(&self, max_neighbors: usize) -> bool {
-        max_neighbors > 0 && !self.entries.is_empty() && self.max_degree() <= max_neighbors
+        max_neighbors > 0
+            && self.entries.iter().any(|entry| entry.from != entry.to)
+            && self.max_degree() <= max_neighbors
     }
 
     pub fn locality_residual(&self, max_neighbors: usize) -> f64 {
@@ -318,6 +314,51 @@ impl DualTransform {
         }
         Ok(out)
     }
+
+    /// Transform the contact matrix contravariantly with the region basis:
+    /// `C' = M^{-1} C M^{-T}`. A locally connected explicate matrix becomes
+    /// dense/complex under an enfoldment transform; the inverse transform
+    /// restores the same local contact order (15.25 dual invariance).
+    pub fn apply_to_contact(
+        &self,
+        contact: &ContactMatrix,
+        ordered: &[RegionId],
+    ) -> Result<ContactMatrix, String> {
+        if self.region.rows() != ordered.len() || self.region.cols() != ordered.len() {
+            return Err("region transform dimension mismatches ordered regions".into());
+        }
+        let n = ordered.len();
+        let mut index = BTreeMap::new();
+        for (slot, region) in ordered.iter().enumerate() {
+            index.insert(*region, slot);
+        }
+        let mut dense = ComplexMatrix::zeros(n, n)?;
+        for entry in contact.entries() {
+            let Some(&from) = index.get(&entry.from) else {
+                return Err("contact entry region outside ordered set".into());
+            };
+            let Some(&to) = index.get(&entry.to) else {
+                return Err("contact entry region outside ordered set".into());
+            };
+            dense.set(from, to, entry.weight)?;
+        }
+        let inverse = self.region.inverse()?;
+        let transformed = inverse.matmul(&dense)?.matmul(&inverse.transpose())?;
+        let mut entries = Vec::new();
+        for row in 0..n {
+            for col in 0..n {
+                let weight = transformed.get(row, col);
+                if weight.norm() > 1.0e-12 {
+                    entries.push(ContactEntry {
+                        from: ordered[row],
+                        to: ordered[col],
+                        weight,
+                    });
+                }
+            }
+        }
+        ContactMatrix::from_entries(entries)
+    }
 }
 
 /// `tr(r e)` dual pairing between region coefficients `r` and p-sets `e`.
@@ -339,6 +380,18 @@ pub struct ContactChart {
     pub coordinates: Vec<[f64; 3]>,
     pub neighbor_distance_cv: f64,
     pub max_neighbors: usize,
+}
+
+/// Klein-style explicate hierarchy extracted from a locally-connected contact
+/// chart: projective embedding rank -> affine dimension -> metric Gram form.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChartGeometry {
+    pub dimension: u8,
+    pub projective_rank: u8,
+    pub affine_dimension: u8,
+    pub metric: [[f64; 3]; 3],
+    pub metric_positive_definite: bool,
+    pub neighbor_distance_cv: f64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -376,6 +429,9 @@ pub fn local_chart(
     }
     let mut weights = vec![vec![0.0f64; n]; n];
     for entry in contact.entries() {
+        if entry.from == entry.to {
+            continue;
+        }
         if let (Some(&from), Some(&to)) = (index.get(&entry.from), index.get(&entry.to)) {
             let weight = entry.weight.norm();
             weights[from][to] = weights[from][to].max(weight);
@@ -438,6 +494,9 @@ pub fn local_chart(
     }
     let mut neighbor_distances = Vec::new();
     for entry in contact.entries() {
+        if entry.from == entry.to {
+            continue;
+        }
         if let (Some(&from), Some(&to)) = (index.get(&entry.from), index.get(&entry.to)) {
             let a = coordinates[from];
             let b = coordinates[to];
@@ -465,6 +524,136 @@ pub fn local_chart(
         neighbor_distance_cv: cv,
         max_neighbors,
     })
+}
+
+/// Extract projective -> affine -> metric structure from a local contact
+/// chart. Projectivization uses homogeneous coordinates `[x,y,z,1]`; affine
+/// dimension is the rank of centered finite coordinates; the metric is the
+/// positive-definite Gram form of those centered coordinates.
+pub fn chart_geometry(
+    contact: &ContactMatrix,
+    ordered: &[RegionId],
+    max_neighbors: usize,
+) -> Result<ChartGeometry, ContactChartError> {
+    let chart = local_chart(contact, ordered, max_neighbors)?;
+    let n = chart.coordinates.len();
+    let dim = chart.dimension as usize;
+    let mut centroid = [0.0f64; 3];
+    for coordinate in &chart.coordinates {
+        for axis in 0..3 {
+            centroid[axis] += coordinate[axis] / n as f64;
+        }
+    }
+    let centered: Vec<[f64; 3]> = chart
+        .coordinates
+        .iter()
+        .map(|coordinate| {
+            [
+                coordinate[0] - centroid[0],
+                coordinate[1] - centroid[1],
+                coordinate[2] - centroid[2],
+            ]
+        })
+        .collect();
+    let mut homogeneous = vec![vec![0.0f64; dim + 1]; n];
+    for (row, coordinate) in chart.coordinates.iter().enumerate() {
+        for axis in 0..dim {
+            homogeneous[row][axis] = coordinate[axis];
+        }
+        homogeneous[row][dim] = 1.0;
+    }
+    let mut centered_matrix = vec![vec![0.0f64; dim]; n];
+    for (row, coordinate) in centered.iter().enumerate() {
+        for axis in 0..dim {
+            centered_matrix[row][axis] = coordinate[axis];
+        }
+    }
+    let projective_rank = matrix_rank(&homogeneous);
+    let affine_dimension = matrix_rank(&centered_matrix);
+    let mut metric = [[0.0f64; 3]; 3];
+    for row in 0..dim {
+        for col in 0..dim {
+            metric[row][col] = centered
+                .iter()
+                .map(|coordinate| coordinate[row] * coordinate[col])
+                .sum::<f64>()
+                / n as f64;
+        }
+    }
+    let mut positive_definite = true;
+    for size in 1..=dim {
+        let determinant = determinant_prefix(&metric, size);
+        if !determinant.is_finite() || determinant <= 1.0e-18 {
+            positive_definite = false;
+        }
+    }
+    Ok(ChartGeometry {
+        dimension: chart.dimension,
+        projective_rank: projective_rank.min(u8::MAX as usize) as u8,
+        affine_dimension: affine_dimension.min(u8::MAX as usize) as u8,
+        metric,
+        metric_positive_definite: positive_definite,
+        neighbor_distance_cv: chart.neighbor_distance_cv,
+    })
+}
+
+fn matrix_rank(rows: &[Vec<f64>]) -> usize {
+    if rows.is_empty() || rows[0].is_empty() {
+        return 0;
+    }
+    let mut a = rows.to_vec();
+    let row_count = a.len();
+    let col_count = a[0].len();
+    let mut rank = 0usize;
+    for col in 0..col_count {
+        let mut pivot = rank;
+        let mut best = a[pivot][col].abs();
+        for row in rank + 1..row_count {
+            if a[row][col].abs() > best {
+                best = a[row][col].abs();
+                pivot = row;
+            }
+        }
+        if best <= 1.0e-10 {
+            continue;
+        }
+        a.swap(rank, pivot);
+        let pivot_value = a[rank][col];
+        for value in &mut a[rank] {
+            *value /= pivot_value;
+        }
+        for row in 0..row_count {
+            if row == rank {
+                continue;
+            }
+            let factor = a[row][col];
+            if factor.abs() <= 1.0e-14 {
+                continue;
+            }
+            for index in 0..col_count {
+                let subtract = factor * a[rank][index];
+                a[row][index] -= subtract;
+            }
+        }
+        rank += 1;
+        if rank == row_count {
+            break;
+        }
+    }
+    rank
+}
+
+fn determinant_prefix(metric: &[[f64; 3]; 3], size: usize) -> f64 {
+    match size {
+        1 => metric[0][0],
+        2 => metric[0][0] * metric[1][1] - metric[0][1] * metric[1][0],
+        3 => {
+            metric[0][0] * (metric[1][1] * metric[2][2] - metric[1][2] * metric[2][1])
+                - metric[0][1] * (metric[1][0] * metric[2][2] - metric[1][2] * metric[2][0])
+                + metric[0][2] * (metric[1][0] * metric[2][1] - metric[1][1] * metric[2][0])
+        }
+        _ => 0.0,
+    }
 }
 
 /// Cyclic Jacobi eigendecomposition for a real symmetric matrix. Returns
@@ -835,6 +1024,54 @@ mod tests {
         let restored = PreSpaceComplex::decode_json(&text).unwrap();
         assert_eq!(complex, restored);
         assert_eq!(complex.digest().unwrap(), restored.digest().unwrap());
+    }
+
+    #[test]
+    fn chart_hierarchy_extracts_projective_affine_and_metric_layers() {
+        let width = 4;
+        let height = 4;
+        let regions = grid_regions(width, height);
+        let ids: Vec<RegionId> = regions.iter().map(|region| region.id).collect();
+        let contact = grid_contact(width, height);
+        let geometry = chart_geometry(&contact, &ids, 4).unwrap();
+        assert_eq!(geometry.dimension, 2);
+        assert_eq!(geometry.projective_rank, 3);
+        assert_eq!(geometry.affine_dimension, 2);
+        assert!(geometry.metric_positive_definite);
+        assert!(geometry.metric[0][0] > 0.0);
+        assert!(geometry.neighbor_distance_cv.is_finite());
+    }
+
+    #[test]
+    fn dual_region_transform_makes_local_contact_dense_and_inverse_restores_it() {
+        let width = 3;
+        let height = 3;
+        let regions = grid_regions(width, height);
+        let ids: Vec<RegionId> = regions.iter().map(|region| region.id).collect();
+        let contact = grid_contact(width, height);
+        // Generic well-conditioned mixing transform; contact becomes dense.
+        let n = ids.len();
+        let mut rows = vec![vec![Complex::ZERO; n]; n];
+        for row in 0..n {
+            for col in 0..n {
+                rows[row][col] = if row == col {
+                    Complex::new(1.8, 0.2)
+                } else {
+                    Complex::new(0.03 * ((row + col) % 3) as f64, 0.01)
+                };
+            }
+        }
+        let region = ComplexMatrix::from_rows(&rows).unwrap();
+        let alpha = ComplexMatrix::identity(1).unwrap();
+        let transform = DualTransform::new(alpha, region).unwrap();
+        let dense = transform.apply_to_contact(&contact, &ids).unwrap();
+        assert!(dense.entries().len() > contact.entries().len());
+        let restored = transform.inverse().unwrap().apply_to_contact(&dense, &ids).unwrap();
+        for entry in contact.entries() {
+            let got = restored.get(entry.from, entry.to);
+            assert!((got - entry.weight).norm() < 1.0e-9);
+        }
+        assert!(restored.locally_connected(4));
     }
 
     #[test]

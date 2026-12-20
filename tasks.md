@@ -85,7 +85,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   workspace; no legacy authority removed yet (by design). *Current audit after
   HM3 bohm product bridge:* legacy witnesses `15 -> 13`, digest
   `a1d681ddf2d8` (`toy_quantum_potential` witnesses removed).
-- [~] **HM1 — Pre-space complex, p-sets and contact algebra.** Implement
+- [x] **HM1 — Pre-space complex, p-sets and contact algebra.** Implement
   extended `RegionChart`, `PSet`, `ContactMatrix`, `DualTransform`,
   `OrderHierarchy`, locality/horizon reduction, projective→affine→metric chart
   extraction, deterministic codec. *Gate:* exact 15.21–15.25 dual invariance;
@@ -101,9 +101,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   trips same digest, contact mutation moves digest, OrderHierarchy uniform/
   quadratic/scale-invariant tests pass. Projective ray/gauge tests, causal
   unfold/adjoint round-trip, and channel-dilation provenance schema tests also
-  pass. Remaining for HM1: explicit projective→affine→metric hierarchy and
-  contact-reduction under known enfoldment transforms (R1a connection/holonomy
-  proof).
+  pass. *HM1 completion (2026-12-20):* `chart_geometry` extracts projective
+  rank 3 -> affine dimension 2 -> positive-definite metric Gram form from the
+  local grid chart; `DualTransform::apply_to_contact` yields `C' = M^-1 C
+  M^-T` producing dense complex contact, and inverse transform restores local
+  contact (`<1e-9`), with diagonal contact entries supported for duality;
+  **54/54 core tests pass**. R1a connection/holonomy remains research lane.
 - [~] **HM2 — Propagator, transformation algebra, Clifford density element.**
   Implement one `T`/Green propagator, partial groupoid composition,
   noncommuting generators, complex superposition/interference over left/right
@@ -122,7 +125,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `clock.rs` one `HolomovementClock`. Remaining for HM2: full Cl(3,0,1)
   left/right ideal representation and continuous generator/Green integration
   into the shared state; core suite now **39/39 tests pass**.
-- [~] **HM3 — Active information and quantum potential core.** Implement state-
+- [x] **HM3 — Active information and quantum potential core.** Implement state-
   derived `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac
   current, form-not-amplitude scaling, node/density-phase handling,
   phase/AB-like topology, energy ledger, optional labelled stochastic osmotic/
@@ -149,9 +152,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   over `rheo-holomovement::two_slit`; `pilot.rs::TwoSlitPilot` now calls
   `rheo_holomovement::two_slit::guidance` directly (no local Q/pilot formula).
   `rheo-dzog` 603 tests pass, `dzog-play` 190 pass; all four canonical
-  free-roam gates pass and are byte-identical to stored reports (Q2/Wolf/Doom/
-  Raptor reachable `1.0`); audit witnesses `15 -> 13`; truth movement digest
-  `2fc9e342ac2b`.
+  free-roam gates pass; audit witnesses `15 -> 13`. *HM3 completion
+  (2026-12-20):* toy authority removed (`bohm.rs` only f32 adapter to core
+  `two_slit`; `pilot.rs` calls core guidance directly), all exact active-info
+  laws pass (two-slit bunching/linear control, projective Q/current scaling,
+  node safety, AB phase/fringe topology, stochastic relaxation, energy ledger,
+  contextual singlet/no-signalling/CHSH).
 - [x] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock

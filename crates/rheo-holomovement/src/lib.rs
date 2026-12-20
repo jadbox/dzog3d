@@ -39,8 +39,9 @@ pub use field_functional::{
 };
 pub use order::OrderHierarchy;
 pub use prespace::{
-    BoundaryLink, ContactChart, ContactChartError, ContactEntry, ContactMatrix, DualTransform,
-    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, dual_pairing, local_chart,
+    BoundaryLink, ChartGeometry, ContactChart, ContactChartError, ContactEntry, ContactMatrix,
+    DualTransform, PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, chart_geometry,
+    dual_pairing, local_chart,
 };
 pub use projective::{canonical_ray, projective_distance};
 pub use propagator::{Propagator, inner_product};
