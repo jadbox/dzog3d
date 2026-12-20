@@ -943,10 +943,13 @@
         );
         let carrier = |form_row: u32, role: u32| {
             let x = if role == 8 { 0.0 } else { 3.0 };
+            // Compact fixture (area .16 m^2) vs large panel (area .5625 m^2):
+            // the lobe law is driven by measured emitter area.
+            let extent = if role == 8 { 0.8 } else { 1.5 };
             let mut triangle = ObservedTriangle {
                 p0: [x, 1.5, 0.0, 0.0],
-                p1: [x + 1.0, 1.5, 0.0, 0.0],
-                p2: [x, 2.5, 0.0, 0.0],
+                p1: [x + extent, 1.5, 0.0, 0.0],
+                p2: [x, 1.5 + extent, 0.0, 0.0],
                 normal: [0.0, 0.0, 1.0, -(4100.0 + role as f32)],
                 albedo: [0.8, 0.7, 0.5, 0.8],
                 ..ObservedTriangle::default()

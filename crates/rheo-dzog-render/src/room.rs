@@ -14925,12 +14925,15 @@ fn build_architecture_bvh(
                 let ceiling_lamp = self.architecture_ceil_y > self.architecture_floor_y + 0.2
                     && py > self.architecture_floor_y + 0.25 * height
                     && (normal_len <= 1.0e-5 || normal[1] < -0.5);
-                let is_screen = entry.role == 13;
-                if is_screen && suppress_screen_spill {
+                // Horizontal wall emitters are classified by measured emitting
+                // area, not by a semantic role: compact fixtures hold a narrow
+                // wall-lamp lobe; large panels spill like a display panel.
+                let horizontal_emitter = !ceiling_lamp && normal_len > 1.0e-5;
+                let area_t = ((entry.area - 0.20) / 0.30).clamp(0.0, 1.0);
+                let panel_weight = area_t * area_t * (3.0 - 2.0 * area_t);
+                if horizontal_emitter && suppress_screen_spill && panel_weight >= 0.5 {
                     return None;
                 }
-                let is_wall_lamp =
-                    entry.role == 8 && !ceiling_lamp && normal_len > 1.0e-5;
                 let (direction, outer_cos, inner_cos, spot_gain) = if ceiling_lamp {
                     (
                         [0.0, -1.0, 0.0],
@@ -14938,20 +14941,19 @@ fn build_architecture_bvh(
                         ARCH_CEILING_INNER_COS,
                         self.render_calibration.ceiling_spot_gain,
                     )
-                } else if is_screen && normal_len > 1.0e-5 {
+                } else if horizontal_emitter {
+                    let wall_outer = ARCH_WALL_LAMP_OUTER_COS;
+                    let screen_outer = ARCH_SCREEN_OUTER_COS;
+                    let wall_inner = ARCH_WALL_LAMP_INNER_COS;
+                    let screen_inner = ARCH_SCREEN_INNER_COS;
+                    let wall_gain = self.render_calibration.wall_lamp_gain;
+                    let screen_gain = screen_spill_override
+                        .unwrap_or(self.render_calibration.screen_spill_gain);
                     (
                         normal,
-                        ARCH_SCREEN_OUTER_COS,
-                        ARCH_SCREEN_INNER_COS,
-                        screen_spill_override
-                            .unwrap_or(self.render_calibration.screen_spill_gain),
-                    )
-                } else if is_wall_lamp {
-                    (
-                        normal,
-                        ARCH_WALL_LAMP_OUTER_COS,
-                        ARCH_WALL_LAMP_INNER_COS,
-                        self.render_calibration.wall_lamp_gain,
+                        wall_outer + (screen_outer - wall_outer) * panel_weight,
+                        wall_inner + (screen_inner - wall_inner) * panel_weight,
+                        wall_gain + (screen_gain - wall_gain) * panel_weight,
                     )
                 } else {
                     ([0.0, 0.0, 0.0], -1.0, -1.0, 1.0)

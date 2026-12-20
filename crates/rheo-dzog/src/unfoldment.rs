@@ -6720,7 +6720,7 @@ fn feature_object_quads(
         silhouette.attachment_depth.clamp(-cap, cap)
     });
     let thickness = thickness;
-    let color = if role == 8 {
+    let color = if feature_is_luminaire(feature) {
         seed_lamp_color(seed)
     } else {
         material.albedo
@@ -6977,6 +6977,7 @@ fn observed_feature_projection_plan_in_frame(
         provenance.validate()?;
         let anchor_x = feature.anchor[0].clamp(-0.5, 0.5);
         let anchor_v = feature.anchor[1].clamp(0.0, 1.0);
+        let luminaire = feature_is_luminaire(feature);
         let (center, normal, tangent_u, tangent_v, hu, hv, role) = if let Some(frame) = frame {
             let axis_u = frame.axis_u;
             let axis_v = frame.axis_v;
@@ -7002,7 +7003,7 @@ fn observed_feature_projection_plan_in_frame(
                 0 => {
                     let u = frame.u_center + anchor_x * width * 0.8;
                     let v = frame.v_anchor + room_v + (anchor_v - 0.5) * frame.pitch * 0.5;
-                    let role = if feature_is_luminaire(feature) { 8 } else { 6 };
+                    let role = if luminaire { 8 } else { 6 };
                     (
                         wp(u, v, frame.floor_y + 0.02),
                         [0.0, 1.0, 0.0],
@@ -7026,7 +7027,7 @@ fn observed_feature_projection_plan_in_frame(
                     } else {
                         axis_u
                     };
-                    let role = if feature_is_luminaire(feature) { 8 } else { 6 };
+                    let role = if luminaire { 8 } else { 6 };
                     let hu = (feature.half_extent[0].clamp(0.02, 0.45) * frame.pitch).max(0.02);
                     let hv = (feature.half_extent[1].clamp(0.02, 0.35) * height).max(0.02);
                     (wp(u, v, y), normal, axis_v, [0.0, 1.0, 0.0], hu, hv, role)
@@ -7037,7 +7038,7 @@ fn observed_feature_projection_plan_in_frame(
                         // floating decal in open sky is not projected.
                         continue;
                     }
-                    let emissive = feature_is_luminaire(feature);
+                    let emissive = luminaire;
                     let u = frame.u_center + anchor_x * width * 0.8;
                     let v = frame.v_anchor + room_v + (anchor_v - 0.5) * frame.pitch * 0.5;
                     let role = if emissive { 8 } else { 6 };
@@ -7090,12 +7091,12 @@ fn observed_feature_projection_plan_in_frame(
                     ];
                     let hu = (feature.half_extent[0].clamp(0.005, 0.45) * width).max(0.01);
                     let hv = (feature.half_extent[1].clamp(0.005, 0.45) * depth).max(0.01);
-                    let role = if feature_is_luminaire(feature) { 8 } else { 6 };
+                    let role = if luminaire { 8 } else { 6 };
                     (center, [0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0], hu, hv, role)
                 }
             }
         };
-        let color = if role == 8 {
+        let color = if luminaire {
             lamp_color
         } else {
             material.albedo
@@ -7140,12 +7141,12 @@ fn observed_feature_projection_plan_in_frame(
         // Non-emissive observed colour patches are surface detail, not
         // props: keep them small and lift each one a hair off its support
         // plane so overlapping patches/planes cannot z-fight.
-        let (hu, hv) = if role == 6 {
+        let (hu, hv) = if !luminaire {
             (hu * 0.55, hv * 0.55)
         } else {
             (hu, hv)
         };
-        let lift = if role == 6 {
+        let lift = if !luminaire {
             0.002 + 0.001 * (feature_index % 8) as f32
         } else {
             0.0
@@ -7169,7 +7170,7 @@ fn observed_feature_projection_plan_in_frame(
             normal,
         );
         let descriptor =
-            if role == 6 && material.form != crate::observed_level::MATERIAL_FORM_DOOR {
+            if !luminaire && material.form != crate::observed_level::MATERIAL_FORM_DOOR {
                 Some(ARCH_FORM_DECAL)
             } else {
                 None
@@ -7621,7 +7622,7 @@ fn closure_dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
-fn closure_emit(
+fn closure_emit_colored(
     out: &mut Vec<ArchQuad>,
     seed: &ImplicateSeed,
     mut c: [[f32; 3]; 4],
@@ -7629,6 +7630,7 @@ fn closure_emit(
     role: u32,
     material: u16,
     emission: f32,
+    color: [f32; 3],
 ) {
     c = oriented_quad(c, normal);
     let mat = seed.materials.get(material as usize);
@@ -7637,11 +7639,7 @@ fn closure_emit(
         role,
         mat.map(|m| m.form).unwrap_or(0),
         None,
-        if role == 8 {
-            seed_lamp_color(seed)
-        } else {
-            mat.map(|m| m.albedo).unwrap_or([0.45; 3])
-        },
+        color,
         mat.map(|m| m.roughness).unwrap_or(f32::NAN),
         0.0,
         emission,
@@ -7662,6 +7660,45 @@ fn closure_emit(
         spatial: None,
         provenance: surface.provenance,
     });
+}
+
+fn closure_emit(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    c: [[f32; 3]; 4],
+    normal: [f32; 3],
+    role: u32,
+    material: u16,
+    emission: f32,
+) {
+    let color = seed
+        .materials
+        .get(material as usize)
+        .map(|m| m.albedo)
+        .unwrap_or([0.45; 3]);
+    closure_emit_colored(out, seed, c, normal, role, material, emission, color);
+}
+
+/// Emissive luminaire closure uses the seed lamp closure colour; its emission
+/// and carrier shape are still the measured/generic closure fields.
+fn closure_emit_lamp(
+    out: &mut Vec<ArchQuad>,
+    seed: &ImplicateSeed,
+    c: [[f32; 3]; 4],
+    normal: [f32; 3],
+    material: u16,
+    emission: f32,
+) {
+    closure_emit_colored(
+        out,
+        seed,
+        c,
+        normal,
+        8,
+        material,
+        emission,
+        seed_lamp_color(seed),
+    );
 }
 
 fn closure_quad_hint(
@@ -11653,7 +11690,7 @@ pub fn observed_node_shell_quads(
                 weight: 1.0,
             });
         let provenance = ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
-        let spatial = closure_support_spatial(node, role, normal);
+        let spatial = closure_support_spatial(node, normal);
         let surface = arch_surface_form_spatial(
             material,
             role,
@@ -11884,12 +11921,15 @@ fn inferred_surface_closure_impl(
     )
 }
 
-fn closure_support_slot(role: u32, normal: [f32; 3]) -> usize {
-    match role {
-        1 | 9 => 0,
-        3 => 2,
-        8 if normal[1] < -0.5 => 2,
-        _ => 1,
+fn closure_support_slot(normal: [f32; 3]) -> usize {
+    // Support slot follows measured carrier orientation: up-facing floor,
+    // down-facing ceiling/lamp, vertical wall/dressing.
+    if normal[1] > 0.5 {
+        0
+    } else if normal[1] < -0.5 {
+        2
+    } else {
+        1
     }
 }
 
@@ -11898,10 +11938,9 @@ fn closure_support_slot(role: u32, normal: [f32; 3]) -> usize {
 /// and the wall otherwise, and walls/trim/portals/dressing use the wall slot.
 fn closure_support_spatial(
     node: &RegionComplexNode,
-    role: u32,
     normal: [f32; 3],
 ) -> Option<SpatialFormStats> {
-    node.support_spatial[closure_support_slot(role, normal)]
+    node.support_spatial[closure_support_slot(normal)]
 }
 
 /// Per-region measured luminance prior: source display-referred region light
@@ -11974,7 +12013,7 @@ fn tint_inferred_support_radiance(
         if quad.role == 8 || quad.emission > 0.0 {
             continue;
         }
-        let slot = closure_support_slot(quad.role, quad.normal);
+        let slot = closure_support_slot(quad.normal);
         let Some(measured) = radiance[slot] else {
             continue;
         };
@@ -12083,6 +12122,13 @@ fn inferred_surface_closure_on_plan(
                 emission: f32| {
         closure_emit(out, seed, c, normal, role, material, emission);
     };
+    let push_lamp = |out: &mut Vec<ArchQuad>,
+                     c: [[f32; 3]; 4],
+                     normal: [f32; 3],
+                     material: u16,
+                     emission: f32| {
+        closure_emit_lamp(out, seed, c, normal, material, emission);
+    };
     let mut out = Vec::new();
     let portal_builds = plan_portal_builds(plan, frame);
     let node_observed = |index: usize| {
@@ -12105,7 +12151,7 @@ fn inferred_surface_closure_on_plan(
         scale_inferred_luminance(&mut out[start..], node_luma_factor(node));
         tint_inferred_support_radiance(&mut out[start..], &node.support_radiance);
         for quad in &mut out[start..] {
-            quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
+            quad.spatial = closure_support_spatial(node, quad.normal);
         }
     }
     for edge in &plan.edges {
@@ -12647,7 +12693,7 @@ fn inferred_surface_closure_on_plan(
                 let y1 = lamp_y + lamp_half_h;
                 let lamp_u = wall_u + inward * inset;
                 let lamp_normal = closure_scale(n_u, inward);
-                push(&mut out, [wp(lamp_u, v0l, y0), wp(lamp_u, v1l, y0), wp(lamp_u, v1l, y1), wp(lamp_u, v0l, y1)], lamp_normal, 8, lamp_material, INFERRED_LUMINAIRE_EMISSION);
+                push_lamp(&mut out, [wp(lamp_u, v0l, y0), wp(lamp_u, v1l, y0), wp(lamp_u, v1l, y1), wp(lamp_u, v0l, y1)], lamp_normal, lamp_material, INFERRED_LUMINAIRE_EMISSION);
             }
             if has_ceiling {
                 let ceil_half_u = (hw * 0.12).clamp(0.22, 0.46);
@@ -12657,7 +12703,7 @@ fn inferred_surface_closure_on_plan(
                 if v_lamp >= f0 + ceil_half_v && v_lamp <= f1 - ceil_half_v {
                     let suspend = (room_h * 0.10).clamp(0.60, 1.10);
                     let lamp_quad_y = cy - suspend;
-                    push(
+                    push_lamp(
                         &mut out,
                         [
                             wp(node.u_center - ceil_half_u, v_lamp - ceil_half_v, lamp_quad_y),
@@ -12666,7 +12712,6 @@ fn inferred_surface_closure_on_plan(
                             wp(node.u_center - ceil_half_u, v_lamp + ceil_half_v, lamp_quad_y),
                         ],
                         [0.0, -1.0, 0.0],
-                        8,
                         lamp_material,
                         INFERRED_CEILING_LUMINAIRE_EMISSION,
                     );
@@ -12714,7 +12759,7 @@ fn inferred_surface_closure_on_plan(
                             let pv1 =
                                 f0 + margin_v + (row + 1) as f32 * cell_v - gap_v * 0.5;
                             if pu1 > pu0 + 0.05 && pv1 > pv0 + 0.05 {
-                                push(
+                                push_lamp(
                                     &mut out,
                                     [
                                         wp(pu0, pv0, panel_y),
@@ -12723,7 +12768,6 @@ fn inferred_surface_closure_on_plan(
                                         wp(pu0, pv1, panel_y),
                                     ],
                                     [0.0, -1.0, 0.0],
-                                    8,
                                     lamp_material,
                                     emission,
                                 );
@@ -12905,7 +12949,7 @@ fn inferred_surface_closure_on_plan(
                 quad.color = lamp_color;
             }
             if quad.spatial.is_none() {
-                quad.spatial = closure_support_spatial(node, quad.role, quad.normal);
+                quad.spatial = closure_support_spatial(node, quad.normal);
             }
         }
     }

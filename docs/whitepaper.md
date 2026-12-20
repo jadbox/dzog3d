@@ -1975,8 +1975,8 @@ are stripped with line numbers preserved) and permits direct process
 environment reads in exactly one gateway (`crates/rheo-env/src/lib.rs`); any
 other `std::env::var/var_os` is a red `env_switch` witness. The sweep is red
 until the witnesses are deleted or made unrepresentable, never masked by a
-threshold. Current red inventory is 48 witnesses (`light_loop` 6,
-`parallel_transport` 27, `role_branch` 15); `env_switch`, `fixed_style_constant`
+threshold. Current red inventory is 37 witnesses (`light_loop` 6,
+`parallel_transport` 27, `role_branch` 4); `env_switch`, `fixed_style_constant`
 and `gi_limit` are green. This foundation adds measurement only; G2–G9 close
 the gaps. The sparse
 residual acceptance law (`rheo_dzog::residual_accept::ResidualAcceptance`) is
@@ -3004,8 +3004,11 @@ a tint atlas. `LightingClosure` now owns the emitter calibration
 detail gain and the architecture contrast law (`ambient = 1 + 0.5·pool`,
 `direct = 9.2·light_gain·pool³`, where `pool = 1 − measured flatness`); the
 renderer receives them as `RenderCalibration` in `holon_params.arch7/arch8`.
-Unmeasured descriptor fallback priors are data only: measured carrier fields
-always override them.
+Horizontal architecture emitters select their lobe by measured emitting area
+(compact sconce to display panel smoothstep), closure support slots follow
+carrier orientation, and feature coloring/decal classification follow measured
+emission/support rather than role ids. Unmeasured descriptor fallback priors
+are data only: measured carrier fields always override them.
 
 **The gauge is not observability.** SfM recovers a world only up to a similarity;
 the metric scale is a separate inference. The engine's prior is the camera's

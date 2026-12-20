@@ -1896,6 +1896,15 @@ attested measurement.
     0 px; all four domains re-pass I1–I5 + nine-check free-roam gates;
     refreshed ledger digests: Q2 `257fabf54597…`, Wolf `1d87f0b930b1…`,
     Doom II `073ffe053014…`, Raptor `9c1859547060…`.
+  - Progress (2026-12-19, role transport deletion): removed role-id branches
+    from closure support-slot selection (orientation-driven), feature/luminaire
+    coloring and decal classification (measured emission/support flags),
+    architecture emitter lobe selection (measured emitting area smoothstep
+    between compact sconce and display panel), and field-tile fallback
+    (descriptor prior material-form mapping). `role_branch` witnesses
+    `15 -> 4` (remaining only the `surface_form.rs` descriptor prior table /
+    role-indexed resolution); `demo3d --fixture` 0 px; all four free-roam gates
+    pass; canonical ledgers remain I1–I5 green with unchanged digests.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1920,9 +1929,9 @@ attested measurement.
     production paths; direct env reads allowed only in `crates/rheo-env`;
     `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
     standard gate suite. Cleared `env_switch` (`83 -> 0`) and
-    `fixed_style_constant` (`25 -> 0`); baseline red `48` witnesses
-    (`light_loop` 6, `parallel_transport` 27, `role_branch` 15), digest
-    `61feea14ff1d`; remaining are G5 light loop and G6 billboard/HUD/role
+    `fixed_style_constant` (`25 -> 0`); baseline red `37` witnesses
+    (`light_loop` 6, `parallel_transport` 27, `role_branch` 4), digest
+    `f29c51a8cba3`; remaining are G5 light loop and G6 billboard/HUD/role
     transport deletion.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
@@ -1947,8 +1956,8 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `48` witnesses, movement
-    digest `0051697e22e8`, all four source-seed ledgers still I1–I5 green.
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `37` witnesses, movement
+    digest `175d6225751a`, all four source-seed ledgers still I1–I5 green.
 
 
 ## Verification ladder (each slice)

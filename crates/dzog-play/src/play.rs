@@ -8874,9 +8874,13 @@ fn architecture_material_field_tile(
         if material.albedo == t.color && material.roughness == t.roughness {
             return Some(tile);
         }
-        let descriptor = rheo_dzog::unfoldment::surface_form_descriptor(t.role, material.form);
-        let descriptor_matches = descriptor == t.form
-            || (t.role == 6 && t.form == rheo_dzog::unfoldment::ARCH_FORM_DECAL);
+        // Descriptor matching is role-free: map the carrier descriptor back
+        // to its canonical material form and compare against the measured
+        // seed material form; decal carriers accept any same-roughness form.
+        let material_form = rheo_dzog::surface_form::surface_form_prior(t.form)
+            .map_or(t.form, |prior| prior.material_form);
+        let descriptor_matches = material_form == material.form
+            || t.form == rheo_dzog::unfoldment::ARCH_FORM_DECAL;
         if fallback.is_none() && material.roughness == t.roughness && descriptor_matches {
             fallback = Some(tile);
         }
