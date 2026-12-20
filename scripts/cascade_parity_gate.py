@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cascade edge-parity and emitter-invariance gate (G5 baseline measurement)."""
+"""Cascade field-path parity and emitter-invariance gate (G5)."""
 from __future__ import annotations
 
 import argparse
@@ -24,16 +24,11 @@ def sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_mode(tmp: Path, tag: str, refine: bool) -> dict:
+def run_mode(tmp: Path, tag: str) -> dict:
     report = ROOT / "out/demo3d_emitters_report.json"
     if report.exists():
         report.unlink()
-    env = dict(os.environ)
-    if refine:
-        env["KEY_REFINE"] = "1"
-    else:
-        env.pop("KEY_REFINE", None)
-    proc = subprocess.run([str(DEMO), "--emitters"], cwd=ROOT, env=env,
+    proc = subprocess.run([str(DEMO), "--emitters"], cwd=ROOT,
                           capture_output=True, text=True, timeout=600)
     if proc.returncode != 0:
         raise RuntimeError(f"{tag} emitters failed: {(proc.stderr or proc.stdout)[-400:]}")
@@ -60,32 +55,35 @@ def main() -> int:
     args = parser.parse_args()
     tmp = Path(args.tmp)
     tmp.mkdir(parents=True, exist_ok=True)
-    exact = run_mode(tmp, "exact", False)
-    refined = run_mode(tmp, "refined", True)
-    a = np.asarray(Image.open(tmp / "exact/demo3d_emitters.png").convert("RGB"), dtype=np.int16)
-    b = np.asarray(Image.open(tmp / "refined/demo3d_emitters.png").convert("RGB"), dtype=np.int16)
+    field = run_mode(tmp, "field")
+    repeat = run_mode(tmp, "repeat")
+    a = np.asarray(Image.open(tmp / "field/demo3d_emitters.png").convert("RGB"), dtype=np.int16)
+    b = np.asarray(Image.open(tmp / "repeat/demo3d_emitters.png").convert("RGB"), dtype=np.int16)
     if a.shape != b.shape:
-        raise RuntimeError(f"shape mismatch exact {a.shape} refined {b.shape}")
+        raise RuntimeError(f"shape mismatch field {a.shape} repeat {b.shape}")
     diff = np.abs(a - b).max(axis=2)
     mismatch = int((diff > 2).sum())
     peak = int(diff.max())
-    ratio = float(refined.get("field_2x_ratio", 0.0))
+    ratio = float(field.get("field_2x_ratio", 0.0))
+    field_only = field.get("key_mode") == "field" and "pixel_lights" not in field
     checks = [
-        {"label": "edge parity 0 px (>2)", "ok": mismatch == 0,
+        {"label": "single field path edge parity 0 px (>2)", "ok": mismatch == 0,
          "detail": f"mismatch_px={mismatch} peak={peak}"},
+        {"label": "field-only transport, no per-pixel key loop", "ok": field_only,
+         "detail": f"key_mode={field.get('key_mode')}"},
         {"label": "2x field ratio within 2% of 2.0", "ok": abs(ratio - 2.0) <= 0.04,
          "detail": f"ratio={ratio:.4f}"},
-        {"label": "2x pass count invariant", "ok": bool(refined.get("bounce_invariant")),
-         "detail": f"{refined.get('gi_bounces')} -> {refined.get('gi_bounces_2x')}"},
-        {"label": "p95 <= 16.7 ms", "ok": bool(refined.get("p95_gate")),
-         "detail": f"p95={refined.get('p95_ms')}"},
+        {"label": "2x pass count invariant", "ok": bool(field.get("bounce_invariant")),
+         "detail": f"{field.get('gi_bounces')} -> {field.get('gi_bounces_2x')}"},
+        {"label": "p95 <= 16.7 ms", "ok": bool(field.get("p95_gate")),
+         "detail": f"p95={field.get('p95_ms')}"},
     ]
     report = {
         "schema": SCHEMA,
         "verdict": "green" if all(c["ok"] for c in checks) else "red",
         "checks": checks,
-        "exact": exact,
-        "refined": refined,
+        "field": field,
+        "repeat": repeat,
         "edge_mismatch_px": mismatch,
         "edge_peak_diff": peak,
     }

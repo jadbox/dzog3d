@@ -321,14 +321,16 @@
     }
 
     #[test]
-    fn exact_architecture_shadow_bvh_and_spot_rig_tokens_present() {
+    fn field_transport_replaces_per_pixel_key_and_architecture_shadow_rays() {
         let source = room_shader_source();
         assert!(source.contains("arch_bvh: vec4<u32>"));
-        assert!(source.contains("fn architecture_occlusion("));
-        assert!(source.contains("let architectural_ceiling_spot"));
+        assert!(!source.contains("fn architecture_occlusion("));
+        assert!(!source.contains("let architectural_ceiling_spot"));
+        assert!(!source.contains("let count = u32(camera.light_split.x);"));
+        assert!(!source.contains("opaque_occlusion(p, light_i.position.xyz, n, i, true)"));
         assert!(source.contains("camera.arch_bvh.x"));
         assert!(source.contains("camera.arch_bvh.y"));
-        assert!(source.contains("camera.arch_bvh.z"));
+        assert!(!source.contains("camera.arch_bvh.z != 0u"));
         assert!(source.contains("@binding(44) var<storage, read> surface_forms"));
         assert!(source.contains("fn evaluate_micro_surface("));
     }

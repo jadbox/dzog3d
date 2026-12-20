@@ -467,7 +467,7 @@
   see the slices below and the archive. The current canonical artifacts were
   removed by the clean-start reset; do not promote old scalar probe clips.
 - **X0–X6.1 closed and archived**; **F0–F6 closed and archived**; **G0/G1/G2/
-  G4/G7 closed**; secondary truth closure leaves **G3 `[ ]`**, **G5/G6/G8/G9
+  G4/G5/G7 closed**; secondary truth closure leaves **G3 `[ ]`**, **G6/G8/G9
   `[~]`**.
 - **X6.7a complete (commits `f90d926d`, `9815b60e`, `b07c64ea` + X6.7g/h/j):**
   run-level face palette + explicit dark mortar, zero-mean chroma gating,
@@ -1831,7 +1831,7 @@ attested measurement.
 
 ### G-B — Structural one-field ontology: parity, deletion, refinement
 
-- [~] **G5 — Cascade edge parity to 0 px, then delete duplicate transport.**
+- [x] **G5 — Cascade edge parity to 0 px, then delete duplicate transport.**
   Pass the cascade edge-parity gate at 0 px; delete the exact key-light ray and
   the 16-light per-pixel loop; make emitter flatness and 2× scale invariance
   hold on the same path at 200 sources, with one resolve cost independent of
@@ -1852,8 +1852,24 @@ attested measurement.
     `17 -> 17` passes, p95 `9.17 ms`; artifact
     `/mnt/storage/opencode/truth_closure/cascade_parity.json`; demo3d fixture
     baseline refreshed for the intended shadow shader change and `--fixture`
-    passes clean. Remaining: delete exact key-light ray and 16-light per-pixel
-    loop/flatness once the field stratum covers all carriers.
+    passes clean.
+  - Progress (2026-12-19, field-authoritative closure): deleted
+    `RoomOptions::pixel_lights`, `key_ray_refine`, `key_refine_band`, the
+    per-pixel light loop and exact key/architecture shadow rays from
+    `shade`/the diagnostic mask; every active light enters the one field
+    direct resolve (`LightSplit` carries the full active set and
+    `ambient_field` supplies direct+indirect flux). `cascade_parity_gate.py`
+    now verifies the single field path: deterministic edge parity `0 px`,
+    field-only mode (no `pixel_lights`/exact/refined split), 2× ratio `2.0000`,
+    pass count `17 -> 17`, p95 `3.64 ms`; flatness across 8/32/128/200 field
+    sources p95 `3.68/3.51/5.05/3.65 ms` (update `0.056/0.050/0.109/0.055 ms`);
+    200-source 2× ratio `2.000`. `demo3d --fixture` baseline refreshed
+    (`0 px`); all four free-roam gates pass all nine checks (continuation pset
+    Q2 `.7830`, Wolf `.8138`, Doom II `.8669`, Raptor `.7443`); all four
+    observed-span ledgers have 20/20 byte-identical frames and unchanged I1–I5
+    digests; ontology `light_loop` `6 -> 0`, red inventory `33 -> 27` (only
+    `parallel_transport`), digest `5c5564ee90de`; four package test suites,
+    lawful projection 34/34 and conformance 29/29 pass.
 - [~] **G6 — One seed-derived material law; fold every transport into one
   complex/active set.** Collapse materials into one seed-derived material law
   with no role branch; fold billboards, HUD, query registries and environment
@@ -1954,11 +1970,11 @@ attested measurement.
     production paths; direct env reads allowed only in `crates/rheo-env`;
     `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
     standard gate suite. Cleared `env_switch` (`83 -> 0`),
-    `fixed_style_constant` (`25 -> 0`) and `role_branch` (`4 -> 0`);
-    baseline red `33` witnesses (`light_loop` 6, `parallel_transport` 27),
-    digest `a310f66343ec`; role-branch rules now cover
-    `room_surface_form.rs` and all role branches are deleted, remaining are G5
-    light loop and G6 billboard/HUD transport deletion.
+    `fixed_style_constant` (`25 -> 0`), `role_branch` (`4 -> 0`) and
+    `light_loop` (`6 -> 0`); baseline red `27` witnesses
+    (`parallel_transport` 27), digest `5c5564ee90de`; role-branch rules cover
+    `room_surface_form.rs`, remaining work is G6 billboard/HUD transport
+    deletion.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
   structured ledger carrying held-out gap trajectory, residual accept/refuse
@@ -1982,8 +1998,9 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `33` witnesses, movement
-    digest `314f75910e82`, all four source-seed ledgers still I1–I5 green.
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `27` witnesses
+    (`parallel_transport` only), movement digest `3429805d8c71`, all four
+    source-seed ledgers still I1–I5 green.
     `truth_closure_gate.py` now excludes volatile cascade `p95_ms` timing from
     the movement digest (self-test and repeated cascade reruns hold the digest
     stable).

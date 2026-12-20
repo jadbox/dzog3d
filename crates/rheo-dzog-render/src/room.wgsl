@@ -3031,30 +3031,6 @@ fn fresnel_dielectric(cos_i: f32, n1: f32, n2: f32) -> f32 {
     return 0.5 * (rs * rs + rp * rp);
 }
 
-fn opaque_occlusion(
-    p: vec3<f32>,
-    light: vec3<f32>,
-    n: vec3<f32>,
-    light_index: u32,
-    use_field: bool,
-) -> f32 {
-    let origin = p + n * SHADOW_EPSILON;
-    let delta = light - origin;
-    let distance = length(delta);
-    if (distance <= SURFACE_EPSILON) {
-        return 1.0;
-    }
-    // A light is a source relation with a finite emitting radius. Its own
-    // emission boundary is where the ray ends, not an occluder at its centre.
-    let radius = select(
-        0.0,
-        lights[light_index].position.w,
-        light_index != 0xFFFFFFFFu,
-    );
-    let reach = max(distance - max(radius, SURFACE_EPSILON), 0.0);
-    return opaque_occlusion_dir(origin, delta / distance, reach, true, light_index, use_field);
-}
-
 // The shadow field is the section table's coarse visibility stratum. It
 // answers for the one light the active set selected; every other light keeps
 // the observed ray. 1 = visible.
@@ -3079,24 +3055,6 @@ fn field_visibility(p: vec3<f32>, light_index: u32) -> u32 {
     let index = slot * dims.x * dims.y * dims.z
         + u32(cell.x) + dims.x * (u32(cell.y) + dims.y * u32(cell.z));
     return shadow_visibility[index / 4u][index % 4u];
-}
-
-/// The coarse shadow stratum is authoritative only when every uploaded section
-/// template is a capsule primitive it actually evaluates. Observed meshes,
-/// Holon/architecture carriers and mixed scenes must fall back to the exact
-/// support ray in both exact and refined modes; otherwise missing visibility
-/// slots read as "visible" and leak shadow edges.
-fn field_visibility_authoritative() -> bool {
-    if (section_table.count == 0u || section_table.shadow_light_count == 0u) {
-        return false;
-    }
-    for (var i = 0u; i < section_table.template_count; i = i + 1u) {
-        let section = section_table.templates[i];
-        if ((section.flags & SECTION_PRIMITIVE_MASK) == 0u) {
-            return false;
-        }
-    }
-    return true;
 }
 
 /// One occupancy bit of the point support, at the lattice the host baked.
@@ -5532,32 +5490,6 @@ fn holon_gi_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
     return visibility * 0.2;
 }
 
-fn architecture_occlusion(
-    p: vec3<f32>,
-    light: vec3<f32>,
-    n: vec3<f32>,
-    light_index: u32,
-) -> f32 {
-    let origin = p + n * SHADOW_EPSILON;
-    let delta = light - origin;
-    let distance = length(delta);
-    if (distance <= SURFACE_EPSILON) {
-        return 1.0;
-    }
-    let radius = select(
-        0.0,
-        lights[light_index].position.w,
-        light_index != 0xFFFFFFFFu,
-    );
-    let reach = max(distance - max(radius, SURFACE_EPSILON), 0.0);
-    if (reach <= 0.0) {
-        return 1.0;
-    }
-    let dir = delta / distance;
-    let blocked = trace_observed_shadow(origin + dir * SHADOW_EPSILON, dir, reach);
-    return select(1.0, 0.0, blocked.valid && blocked.glass == 0u && blocked.emission <= 0.0);
-}
-
 fn opaque_occlusion_dir(
     origin: vec3<f32>,
     dir: vec3<f32>,
@@ -6124,216 +6056,15 @@ fn shade(
         let grain = (value_noise3(p * 22.0) - 0.5) * detail_fade(foot * 22.0);
         albedo = clamp(albedo * (1.0 + camera.ambient.w * grain), vec3<f32>(0.02), vec3<f32>(1.5));
     }
-    // An intervention adds the introduced lights, not a second ambient: the
-    // observed radiance already holds the ambient it was captured with.
-    var field = select(ambient_field(p, n, albedo), vec3<f32>(0.0),
-                       video_radiance && wit.control2.x > 0.5);
-    var specular = vec3<f32>(0.0);
-    var specular_field = vec3<f32>(0.0);
-    // Light that reaches the surface through the field (a transmitted lobe) is
-    // the light's contribution, not the ambient's: it accumulates here and
-    // joins the flux once, after the loop.
-    var transmitted = vec3<f32>(0.0);
-    let v = -rd;
-    let count = u32(camera.light_split.x);
-    // Two shadow rays per pixel, chosen by attenuated ndotl. Remaining
-    // lights are unshadowed and rely on the field; this is a light-importance
-    // relation, not a fixed light index.
-    var shadow0 = 0xFFFFFFFFu;
-    var shadow1 = 0xFFFFFFFFu;
-    var best0 = 0.0;
-    var best1 = 0.0;
-    if (camera.options.y > 0.5) {
-        for (var i = 0u; i < count; i = i + 1u) {
-            let li = lights[i];
-            if (li.spot_inner.y < 0.5) {
-                continue;
-            }
-            let off = li.position.xyz - p;
-            let d2 = max(dot(off, off), 0.25);
-            let ndotl = max(dot(n, normalize(off)), 0.0);
-            // Exact pruning (v3 P7): spot_factor lies in [0, 1], so a light
-            // whose unspotted weight cannot beat the current runner-up can
-            // never enter the top two — skip its spot evaluation entirely.
-            // Measured: this loop's spot_factor calls cost ~2.5 ms at 1080p.
-            let weight0 = li.color.w * ndotl / (0.6 + d2);
-            if (weight0 <= best1) {
-                continue;
-            }
-            let weight = weight0 * spot_factor(li, p);
-            if (weight > best0) {
-                best1 = best0;
-                shadow1 = shadow0;
-                best0 = weight;
-                shadow0 = i;
-            } else if (weight > best1) {
-                best1 = weight;
-                shadow1 = i;
-            }
-        }
-    }
-    // The two strongest caustic lights are a property of the active set, not of
-    // this surface: the CPU resolves them once per frame.
-
-    for (var i = 0u; i <= count; i = i + 1u) {
-        // The last member of the active set is the sun: a delta measure at
-        // infinity. It carries no falloff and its shadow is one exact ray, so
-        // it is an entry in the same transport as a lamp, not a second block.
-        if (i == count) {
-            if (camera.sky_sun.w > 0.5) {
-                let sun_dir = normalize(camera.sky_sun.xyz);
-                let ndotl = max(dot(n, sun_dir), 0.0);
-                if (ndotl > 0.0) {
-                    if (cast_shadows) {
-                        let shadow = trace(p + n * SHADOW_EPSILON, sun_dir);
-                        if (!shadow.valid) {
-                            field += albedo * camera.sky_sun_color.rgb
-                                * camera.sky_sun_color.w * ndotl;
-                            // The same lobe a lamp gets: a delta carries both
-                            // faces of its measure, diffuse and specular.
-                            if (specular_weight > 0.0) {
-                                let spec = specular_ggx(n, v, sun_dir, roughness, 0.04)
-                                    * specular_weight;
-                                specular += camera.sky_sun_color.rgb * spec
-                                    * camera.sky_sun_color.w;
-                            }
-                        }
-                    } else {
-                        field += albedo * camera.sky_sun_color.rgb
-                            * camera.sky_sun_color.w * ndotl;
-                    }
-                }
-            }
-            continue;
-        }
-        let light_i = lights[i];
-        if (portal_visible(p, light_i.position.xyz) <= 0.5) {
-            continue;
-        }
-        let offset = light_i.position.xyz - p;
-        let d2 = max(dot(offset, offset), 0.25);
-        let l = offset * inverseSqrt(d2);
-        let ndotl = max(dot(n, l), 0.0);
-        let spot = spot_factor(light_i, p);
-        // Both the direct and the fill term carry the spot relation, so a zero
-        // cone is exactly zero light: skip the shadow ray, the transmission
-        // chord and the caustic lens for it.
-        if (spot <= 0.0) {
-            continue;
-        }
-        var light_color = light_i.color.rgb;
-        if (i != shadow0) {
-            light_color *= glass_transmission(p, light_i.position.xyz);
-        }
-        let direct = light_i.color.w * ndotl / (0.6 + d2) * holon_params.arch8.x * spot;
-        let fill = light_i.color.w * 0.01 / (0.2 + d2) * spot;
-        var occlusion = 1.0;
-        // The field is computed for one section-table light, while shadow0 is
-        // the strongest light at this surface. Apply the field to both so the
-        // two choices cannot silently miss each other.
-        let architectural_light = light_i.spot_inner.w >= 4095.0;
-        let architectural_ceiling_spot = architectural_light
-            && light_i.direction_outer.w > -0.999
-            && light_i.direction_outer.y < -0.5;
-        var shadowed = i == shadow0 || i == shadow1;
-        for (var slot = 0u; slot < section_table.shadow_light_count; slot = slot + 1u) {
-            shadowed = shadowed || i == section_table.shadow_lights[slot];
-        }
-        if (cast_shadows
-            && camera.options.y > 0.5
-            && light_i.spot_inner.y > 0.5
-            && (shadowed || architectural_ceiling_spot))
-        {
-            // Exact architecture ceiling spots all traverse the arch BVH:
-            // the capsule-only coarse field cannot see walls/arches/columns,
-            // so leaving any spot on it leaks fill through every partition.
-            let field_authoritative = field_visibility_authoritative();
-            if (architectural_ceiling_spot) {
-                occlusion = architecture_occlusion(p, light_i.position.xyz, n, i);
-            } else {
-                var resolved = false;
-                if (i == shadow0) {
-                    // V2.4 boundary refinement: the field carries the interior
-                    // only when its stratum covers the scene's occluders.
-                    if (camera.light_split.z > 0.5 && field_authoritative) {
-                        let coarse = f32(field_visibility(p, i));
-                        let band = clamp(camera.light_split.w, 0.0, 0.5);
-                        // V2.4 silhouette mask: a screen-space footprint far
-                        // larger than the surface differential marks a crease
-                        // or depth step, where the coarse field is least
-                        // reliable. Cast the exact ray there even for 0/1.
-                        let footprint = length(dpdx(p)) + length(dpdy(p));
-                        let normal_edge = length(dpdx(n)) + length(dpdy(n)) > 0.02;
-                        let silhouette = footprint > 0.0005 || normal_edge;
-                        if (!silhouette && (coarse < band || coarse > 1.0 - band)) {
-                            occlusion = coarse;
-                            resolved = true;
-                        }
-                    }
-                } else if (field_authoritative) {
-                    occlusion = f32(field_visibility(p, i));
-                    resolved = true;
-                }
-                if (!resolved) {
-                    occlusion = opaque_occlusion(p, light_i.position.xyz, n, i, true);
-                }
-            }
-            occlusion = min(
-                occlusion,
-                capsule_shadow(p, n, light_i.position.xyz, i),
-            );
-        }
-        // Optical transport is evaluated for the strongest light only; other
-        // lights use the geometric occlusion. One light importance relation,
-        // not a fixed light index. Caustics are the receiver chart's radiance,
-        // not a second per-light trace.
-        var transport = vec3<f32>(occlusion);
-        if (cast_shadows && i == shadow0) {
-            transport = optical_transmittance(p, light_i.position.xyz, n) * occlusion;
-        }
-        base += light_color * (direct * occlusion + fill * occlusion);
-        if (specular_weight > 0.0) {
-            let radiance = light_i.color.w / (0.6 + d2) * holon_params.arch8.x * spot;
-            let spec = specular_ggx(n, v, l, roughness, 0.04) * specular_weight;
-            specular += light_i.color.rgb * spec * radiance * occlusion;
-            specular_field += light_i.color.rgb * spec * radiance * (transport - occlusion);
-        }
-        // Strand sheen: one anisotropic lobe on the form's own tangent. It is
-        // the weave's relation, not a cloth branch; a zero anisotropy is a
-        // no-op on every other boundary.
-        if (sheen_weight > 0.0) {
-            let h = normalize(v + l);
-            let tdh = dot(sheen_tangent, h);
-            let strand = pow(max(1.0 - tdh * tdh, 0.0), 8.0) * sheen_weight;
-            let sheen_color = mix(vec3<f32>(1.0), albedo, 0.5);
-            let radiance = light_i.color.w / (0.6 + d2) * holon_params.arch8.x * spot;
-            base += light_color * sheen_color * strand * 0.25 * radiance * occlusion;
-        }
-        transmitted += light_color * (
-            direct * (transport - occlusion) + fill * (transport - occlusion)
-        );
-    }
-    field += transmitted;
-    field += sky_flux(p, n, observed_light);
-    // A material-level self-ambient: undersides keep their colour without a
-    // light-dependent fill that would flatten the GI bounce A/B.
-    // A dielectric's specular lobe is the boundary's, not the albedo's.
+    // One field transport: direct and indirect flux arrive from the
+    // resolved field, never a per-pixel light loop or exact key ray. The
+    // observed video surface keeps its radiance as base; intervention lights
+    // join as the field term.
+    let field = ambient_field(p, n, albedo) + sky_flux(p, n, observed_light);
     if (video_radiance && wit.control2.x > 0.5) {
-        // Intervention composite: the observed radiance remains the base
-        // (this surface has no separate reflectance to re-light), and the
-        // introduced lights multiply it as the only reflectance proxy a
-        // video surface has. `field` here holds only the lights: the ambient
-        // was zeroed above, so nothing from the capture is applied twice.
-        // `base` is the light loop's irradiance and starts at the scene's
-        // self-ambient, which the radiance already contains: subtract it so
-        // only introduced light remains.
-        let introduced = max(base - camera.ambient.rgb, vec3<f32>(0.0));
-        return Shade(albedo + albedo * introduced, specular_field);
+        return Shade(albedo, albedo * field);
     }
-    return Shade(
-        albedo * base + specular,
-        albedo * field + specular_field + albedo * 0.02,
-    );
+    return Shade(albedo * base, albedo * field + albedo * 0.02);
 }
 
 fn observed_lightmap(hit: Hit) -> vec3<f32> {
@@ -7213,41 +6944,6 @@ fn resolve_shade_out(
     base_color_in: vec3<f32>,
     field_color_in: vec3<f32>,
 ) -> FsOut {
-    // Diagnostic evidence view: exact-architecture shadow mask from the
-    // strongest active ceiling key through the arch BVH. Blue background,
-    // black occluded surface, warm white lit surface.
-    if (camera.arch_bvh.z != 0u) {
-        if (!hit.valid) {
-            return FsOut(vec4<f32>(0.0, 0.0, 0.12, 1.0), vec4<u32>(0u));
-        }
-        if (hit.arch_form == 0u) {
-            return FsOut(vec4<f32>(0.0, 0.12, 0.35, 1.0), vec4<u32>(0u));
-        }
-        let count = u32(camera.light_split.x);
-        var best = 0xFFFFFFFFu;
-        var best_weight = 0.0;
-        for (var i = 0u; i < count; i = i + 1u) {
-            let li = lights[i];
-            if (li.spot_inner.w < 4095.0 || li.direction_outer.y > -0.5) {
-                continue;
-            }
-            let off = li.position.xyz - hit.p;
-            let d2 = max(dot(off, off), 0.25);
-            let ndotl = max(dot(hit.n, normalize(off)), 0.0);
-            let spot = spot_factor(li, hit.p);
-            let weight = li.color.w * ndotl / (0.6 + d2) * spot;
-            if (weight > best_weight) {
-                best_weight = weight;
-                best = i;
-            }
-        }
-        if (best == 0xFFFFFFFFu) {
-            return FsOut(vec4<f32>(0.5, 0.5, 0.5, 1.0), vec4<u32>(0u));
-        }
-        let occ = architecture_occlusion(hit.p, lights[best].position.xyz, hit.n, best);
-        let lit = select(0.03, 1.0, occ > 0.5);
-        return FsOut(vec4<f32>(lit, lit * 0.86, lit * 0.62, 1.0), vec4<u32>(0u));
-    }
     var base_color = base_color_in;
     var field_color = field_color_in;
 

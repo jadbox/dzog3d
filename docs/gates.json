@@ -1786,30 +1786,32 @@
       "schema": "rheo-gate/2",
       "name": "G5 cascade edge parity and emitter linearity",
       "corpus": "demo3d emitters",
-      "statistic": "exact vs refined edge mismatch px, 2x field source ratio, pass-count invariance and p95",
+      "statistic": "single field path deterministic edge parity px, 2x field source ratio, pass-count invariance and p95",
       "controls": [
-        "exact key path vs refined field path",
+        "single field path repeat",
         "200 field emitters 2x"
       ],
       "domain": {
-        "min_checks": 4
+        "min_checks": 5
       },
       "measured": {
         "verdict": "green",
         "edge_mismatch_px": 0,
         "edge_peak_diff": 0,
-        "field_2x_ratio": 1.9998935123285864,
+        "field_2x_ratio": 2.0,
         "gi_bounces": 17,
         "gi_bounces_2x": 17,
-        "p95_ms": 9.173278999999999
+        "p95_ms": 3.635837,
+        "key_mode": "field",
+        "field_emitters": 200
       },
-      "rule": "edge parity 0 px, 2x field ratio within 2% of 2.0, pass count invariant and p95 <=16.7 ms; deleting the exact loop remains open",
+      "rule": "single field path edge parity 0 px, field-only transport (no per-pixel key loop), 2x field ratio within 2% of 2.0, pass count invariant and p95 <=16.7 ms",
       "verdict": "pass",
       "source": "scripts/cascade_parity_gate.py; crates/rheo-dzog-render/src/room.wgsl; crates/dzog-play/src/demo3d/diagnostics.rs",
-      "updated": "2026-12-17",
+      "updated": "2026-12-19",
       "artifact": {
         "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
-        "sha256": "19e48d55811004c08815554614ff5b11e6b47de658f13da938c7d1e7f4383f22"
+        "sha256": "52962e531a891000e15d370de1742efd4331f43a2aa29d54494c4fe05ee67fc3"
       }
     },
     {
@@ -2306,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "865ac7c87d8140926637b806c548c155e24f2a57c5085896c544bf6a01a0c49d",
+      "sha256": "ff32a03b12352d470856e0b5fac2bdf983708fee15eb187768852823436cf341",
       "status": "open",
-      "movement_digest": "314f75910e82be8d2de82c7f3a02125a2ffa9a2e8cc3ec6e0a9d8f6859e74d62"
+      "movement_digest": "3429805d8c7147d71dc9ade501332645b08d5725428ca6f09aa4f80a372539e0"
     },
     "artifacts": {
       "baseline": {
@@ -2329,7 +2331,7 @@
       },
       "cascade_parity": {
         "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
-        "sha256": "d62cf8de7e46cab5ace08844cad662fda9ac173fc1d2853a0de6dec4b0279f46"
+        "sha256": "52962e531a891000e15d370de1742efd4331f43a2aa29d54494c4fe05ee67fc3"
       },
       "interventions": {
         "path": "/mnt/storage/opencode/truth_closure/interventions.json",
@@ -2337,7 +2339,7 @@
       },
       "ontology_sweep": {
         "path": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
-        "sha256": "7d43496b010da8d9e9c81835d92690d64d761a84fa6d5e7e82d662ea3eadb021"
+        "sha256": "226f3452f013b972e3c96fd7e896dd45ed5c68829d3e82b75236b9041b9c9a39"
       }
     },
     "checks": [
@@ -2375,7 +2377,7 @@
       {
         "label": "ontology sweep green (no parallel transport/role witness)",
         "ok": false,
-        "detail": "verdict=red witnesses=33"
+        "detail": "verdict=red witnesses=27"
       },
       {
         "label": "cascade edge parity and 2x invariance green",

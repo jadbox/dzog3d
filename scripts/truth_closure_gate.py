@@ -150,16 +150,15 @@ def summarize(name: str, data: dict) -> dict:
             "digest": data.get("digest"),
         }
     if name == "cascade_parity":
+        field = data.get("field", data.get("refined", {}))
         return {
             "schema": data.get("schema"),
             "verdict": data.get("verdict"),
             "edge_mismatch_px": data.get("edge_mismatch_px"),
             "edge_peak_diff": data.get("edge_peak_diff"),
             "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
-            "exact": {k: data.get("exact", {}).get(k) for k in (
-                "key_lights", "field_emitters", "gi_bounces", "field_2x_ratio")},
-            "refined": {k: data.get("refined", {}).get(k) for k in (
-                "key_lights", "field_emitters", "gi_bounces", "field_2x_ratio")},
+            "field": {k: field.get(k) for k in (
+                "key_mode", "key_lights", "field_emitters", "gi_bounces", "field_2x_ratio")},
         }
     if name == "interventions":
         seed_controls = {

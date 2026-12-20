@@ -1803,16 +1803,8 @@ pub struct RoomOptions {
     /// Fractional support apertures: bounds and the scalar transmission the
     /// direct shadows and GI both read.
     pub fractional_apertures: Vec<([f32; 3], [f32; 3], f32)>,
-    /// Per-pixel direct key lights. Sources beyond this bound remain in the
-    /// field's direct term only; the resolve is O(1) in the total set.
-    pub pixel_lights: u32,
-    /// Refine the key light's field visibility with the exact ray only in the
-    /// transition band. Off keeps the exact ray on every pixel.
-    pub key_ray_refine: bool,
     /// Store and apply the grade-1 radiance direction moment (dense path).
     pub gi_moment: bool,
-    /// Half-width of the field transition band that keeps the exact ray.
-    pub key_refine_band: f32,
     /// The product's resident Field–Region Complex pack. The scene publishes
     /// the same pack it projected its support from; the renderer keeps the
     /// tables for the plane/AO queries without enabling the direct DDA.
@@ -1885,10 +1877,7 @@ impl Default for RoomOptions {
             chart_gi_page_only: false,
             apertures: Vec::new(),
             fractional_apertures: Vec::new(),
-            pixel_lights: 16,
-            key_ray_refine: false,
             gi_moment: false,
-            key_refine_band: 0.05,
             holon_pack: None,
             terrain_dust: true,
             exposure: 0.75,
@@ -11523,13 +11512,10 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             scene.options.gi_albedo,
             scene.options.gi_threshold,
             scene.options.field_gain,
-            scene.options.key_refine_band,
             scene.options.exposure,
         ] {
             mix(u64::from(value.to_bits()));
         }
-        mix(scene.options.pixel_lights as u64);
-        mix(scene.options.key_ray_refine as u64);
         mix(scene.options.gi_moment as u64);
         mix(scene.options.gi_support as u64);
         mix(scene.options.structural_shadows as u64);
@@ -12423,12 +12409,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 .filter(|(d2, _, _)| *d2 < 45.0 * 45.0)
                 .collect();
             nearby.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let budget = scene
-                .options
-                .pixel_lights
-                .max(1)
-                .saturating_sub(active_lights.len() as u32)
-                .min(16) as usize;
+            let budget = MAX_LIGHTS.saturating_sub(active_lights.len());
             let near_n = nearby.len();
             active_lights.extend(nearby.into_iter().take(budget).map(|(_, _, light)| light));
             active_lights.truncate(MAX_LIGHTS);
@@ -16004,19 +15985,14 @@ fn build_architecture_bvh(
                 if has_medium { 1.0 } else { 0.0 },
             ],
         );
-        // The per-pixel key loop keeps the 16-light bound; the field's direct
-        // term reads every source in the one buffer.
+        // One field resolve reads every source in the one buffer; no
+        // reduced per-pixel key-light subset exists.
         write_camera_vec4(&mut bytes, CameraField::LightSplit,
             [
-                self.active_light_count
-                    .min(scene.options.pixel_lights.max(1) as usize) as f32,
                 self.active_light_count as f32,
-                if scene.options.key_ray_refine {
-                    1.0
-                } else {
-                    0.0
-                },
-                scene.options.key_refine_band.clamp(0.0, 0.5),
+                self.active_light_count as f32,
+                0.0,
+                0.0,
             ],
         );
         write_camera_vec4(&mut bytes, CameraField::MomentParams,

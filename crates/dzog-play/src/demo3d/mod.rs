@@ -1523,19 +1523,6 @@ fn run_bench() -> Result<(), String> {
     if rheo_env::var("NO_CAUSTIC").is_ok() {
         room.options.caustics = false;
     }
-    if rheo_env::var("KEY_REFINE").is_ok() {
-        room.options.key_ray_refine = true;
-    }
-    if let Ok(value) = rheo_env::var("DEMO3D_PIXEL_LIGHTS")
-        && let Ok(lights) = value.parse::<u32>()
-    {
-        room.options.pixel_lights = lights.clamp(1, 8);
-    }
-    if let Ok(value) = rheo_env::var("REFINE_BAND")
-        && let Ok(band) = value.parse::<f32>()
-    {
-        room.options.key_refine_band = band.clamp(0.0, 0.5);
-    }
     renderer.update_with_frame(&queue, &room, &frame.field)?;
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("demo3d bench output"),

@@ -5497,18 +5497,9 @@ pub fn run_emitters() -> Result<(), String> {
     if off("NO_RELIEF") {
         room.options.surface_relief = false;
     }
-    room.options.key_ray_refine = rheo_env::var("KEY_REFINE").is_ok();
-    room.options.key_refine_band = rheo_env::var("REFINE_BAND")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0.05);
-    // Exact per-pixel evidence: the parity gate compares raw pixels, not the
+    // Field-only evidence: the parity gate compares raw pixels, not the
     // presentation filter's neighbourhood.
     room.options.fxaa = false;
-    room.options.pixel_lights = rheo_env::var("PIXEL_LIGHTS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(16);
     let keys: usize = rheo_env::var("KEY_LIGHTS")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -5668,13 +5659,8 @@ pub fn run_emitters() -> Result<(), String> {
     };
 
     println!(
-        "demo3d emitters: {} key + {emitters} field, key {} {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
+        "demo3d emitters: {} key + {emitters} field, field-only {width}x{height} p95 {p95:.2} ms (update {p95_update:.2} + render {p95_render:.2}) | gi {bounces} passes, 2x {bounces_two} passes | field 2x ratio {ratio:.3} | gate p95 {} passes {}",
         authored,
-        if room.options.key_ray_refine {
-            "refined"
-        } else {
-            "exact"
-        },
         if p95 <= 16.7 { "true" } else { "false" },
         if bounces == bounces_two {
             "true"
@@ -5688,8 +5674,7 @@ pub fn run_emitters() -> Result<(), String> {
         "height": height,
         "key_lights": authored,
         "field_emitters": emitters,
-        "key_mode": if room.options.key_ray_refine { "refined" } else { "exact" },
-        "pixel_lights": room.options.pixel_lights,
+        "key_mode": "field",
         "p95_ms": p95,
         "p95_update_ms": p95_update,
         "p95_render_ms": p95_render,

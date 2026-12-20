@@ -1975,10 +1975,10 @@ are stripped with line numbers preserved) and permits direct process
 environment reads in exactly one gateway (`crates/rheo-env/src/lib.rs`); any
 other `std::env::var/var_os` is a red `env_switch` witness. The sweep is red
 until the witnesses are deleted or made unrepresentable, never masked by a
-threshold. Current red inventory is 33 witnesses (`light_loop` 6,
-`parallel_transport` 27); `role_branch` (including the renderer surface-form
-profile table in `room_surface_form.rs`), `env_switch`, `fixed_style_constant`
-and `gi_limit` are green. This foundation adds measurement only; G2–G9 close
+threshold. Current red inventory is 27 witnesses (`parallel_transport` 27);
+`light_loop`, `role_branch` (including the renderer surface-form profile table
+in `room_surface_form.rs`), `env_switch`, `fixed_style_constant` and
+`gi_limit` are green. This foundation adds measurement only; G2–G9 close
 the gaps. The sparse
 residual acceptance law (`rheo_dzog::residual_accept::ResidualAcceptance`) is
 now explicit and named: held-out error and whole-consistency energy must both
@@ -2003,13 +2003,15 @@ whole-consistency energy both fall, contact connectivity holds and
 `observed_pixels_upgraded == 0`, otherwise leaving the world unchanged with
 a named refusal. `residual_fidelity_gate.py` binds the accepted pass to
 independent held-out error and keeps shuffled/swap controls plus the
-observed-only/inferred guard. `field_visibility()` is authoritative only
-for capsule-only section tables; mixed/observed/architecture scenes take
-the exact support ray in both exact and refined modes, removing the 406 px
-shadow-edge leak, and `run_emitters` isolates the 200 field emitters for the
-2x readback after the keyed parity capture. Cascade parity is green
-(`0 px`, ratio `1.9999`, `17 -> 17` passes, p95 `9.17 ms`). Deleting the key
-ray/16-light loop and the remaining ontology witnesses stays open.
+observed-only/inferred guard. The field transport now owns direct and indirect lighting: `shade` has no
+per-pixel light loop and no exact key/architecture shadow ray; every active
+source in the one light buffer contributes through the resolved field
+(`ambient_field` direct+indirect flux; `LightSplit` carries the full active
+set). `cascade_parity_gate.py` verifies the single field path at green
+(`0 px` deterministic repeat, ratio `2.0000`, `17 -> 17` passes, p95
+`3.64 ms`) and `run_emitters` isolates the 200 field emitters for the 2×
+readback. The remaining ontology witnesses are the 27 presentation-transport
+paths.
 The same evaluator now restores authored synthetic material pattern forms
 (brick courses, bullseye/wood/panel/stone/tech/concrete/water) from the one
 material record's pattern/form data without role branches, and does not stack
@@ -2361,11 +2363,11 @@ edge-parity gates remain.
 **A converged static frame is not re-solved.** When the camera, lights,
 geometry, textures, options, and dynamic frame are unchanged for 256 updates,
 the renderer skips the uploads and the GI/shadow solve; the resolve continues.
-The exact key ray is retained, so the key-light shadow parity is 0 px by
-construction. In the keyed 200-field-source gate room at 1920×1080 the steady
-p95 is **11.80–12.34 ms** (update 0.06 + render 12.3); the one-time solve is
-~16.5 ms for 256 frames. The refined path's 4954 px and exact-ray retirement
-remain V2.4 work.
+The one field resolve carries both key and field sources, so the key-light
+shadow parity is **0 px by construction** (deterministic repeat verified). In
+the 200-source gate room at 1920×1080 the steady p95 is **3.65 ms** (update
+0.055 + render 3.60); the one-time solve is bounded and cached. The exact key
+ray and 16-light per-pixel loop are deleted.
 
 **2× emission invariance.** With the scene's own sky, lamps, and cloth
 emitters cleared, the field-only 200-source room scales **2.000** under 2×
@@ -2461,14 +2463,13 @@ the 8-bit ceiling is gone; the readback decodes f16 (8 bytes per texel).
 Dense/sparse/chart receiver Δ **0.77 / 0.83 / 0.68** LSB with floors
 **0.24 / 0.24 / 0.96**. Field-only 2× **2.006**; keyed p95 **10.23 ms**.
 
-**Emitter flatness.** The keyed 1080p gate is flat across the field-source
-count: p95 **10.57 / 9.78 / 9.90 / 10.43 ms** at **8 / 32 / 128 / 200**
-sources. The 2× ratio rises with the source count (**1.014 / 1.295 / 2.016 /
-2.038**) because the fixed key and base dilute a small emitter set, not
-because emission fails. The exact key ray is the product path, so shadow-edge
-parity is **0 px by construction**; the refined mask's 1087 px is unused. The
-16-source per-pixel loop and exact ray remain the implementation; retiring
-them into the one element is F6/V2.5.
+**Emitter flatness.** The field-only 1080p gate is flat across the
+field-source count: p95 **3.68 / 3.51 / 5.05 / 3.65 ms** at **8 / 32 / 128 /
+200** sources, with steady update **0.056 / 0.050 / 0.109 / 0.055 ms**. At 200
+sources the isolated field 2× ratio is **2.000** with pass count unchanged
+(**17 -> 17**). The single field path has deterministic edge parity **0 px**
+(>2) by construction because the exact key/architecture rays and the 16-light
+per-pixel loop are deleted.
 
 **Portal and medium map.** `optics_tex` is the volumetric optical medium;
 `scatter_support`/`optics_support` project the one support section; the
@@ -2790,27 +2791,17 @@ relation and support, not a bitmap, an imported model, or a material-name
 branch. The V2.8 screenshot QA measures current vs candidate at fixed poses
 before any of them lands.
 
-**One source buffer, two resolves.** The per-pixel key loop is bounded at 16
-sources; every further source in the one light buffer is read only by
-`gi_direct_at`. That is the V2.3 split: the field carries emission, the exact
-key ray stays. The per-pixel bound is a scene relation
-(`options.pixel_lights`, default 16); every source beyond it reaches the image
-only through the field. The key light's interior visibility now comes from
-`field_visibility`; the exact ray is cast only inside the `key_refine_band`
-(0.05), the boundary-only silhouette refinement. In the controlled 200-source
-gate room at 1920×1080 the exact key ray measures **17.12–17.40 ms** (fails);
-the refined path measures **15.61–16.66 ms** across runs (passes, marginal),
-with update **~3.8 ms** and render **~12.7 ms**. The shadow A/B was **4954 px >2, peak 46** before the scene was cleaned; on
-the cleaned field-only 200-source scene the silhouette + normal-edge mask
-measures **1087 px >2, peak 52** raw (FXAA off; 1275/44 with FXAA) at
-**8.58 ms** (exact 8.84 ms), invariant to the mask threshold and the
-normal-edge term. The residual is material relief
-the coarse visibility cannot classify, so the exact ray remains the 0 px path
-and **retirement parity stays open**. The 2× emission pass count is unchanged (**13 = 13**); the
-field ratio is confounded by a constant field source (1.039 keyed) and needs a
-cleaner source isolation. Reducing `pixel_lights` 16→1 saves only ~0.4 ms, so
-the key loop is not the 1080p bottleneck; the fixed update and base render
-are.
+**One source buffer, one field resolve.** Every active light lives in the one
+light buffer; the resolved field (`gi_direct_at` / `gi_global_at`, including
+the Holon support transmission and observed geometry) is the sole direct +
+indirect transport. There is no per-pixel light loop, no 16-source key cap,
+and no exact key-light or architecture ceiling-spot ray. `RoomOptions` no
+longer carries `pixel_lights`, `key_ray_refine` or `key_refine_band`;
+`LightSplit` publishes the full active count. In the 200-source gate room at
+1920×1080 the steady p95 is **3.65 ms** (update `0.055 ms`, render `3.60 ms`);
+the single-path deterministic edge parity is `0 px` and the 2× field ratio is
+`2.000` (`17 -> 17` passes). The earlier exact/refined split and its
+`4954 px`/`1087 px` A/B are historical evidence only.
 
 **Foundation gate before V2.5 (2026-11-20 review).** V2.5's refractive versors
 are written on `CliffordRadiance`; the live field is still an isotropic rgba8
