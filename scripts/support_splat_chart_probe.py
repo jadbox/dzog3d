@@ -23,12 +23,12 @@ import support_splat_raycast_probe as ss  # noqa: E402
 
 WORKS = {
     "q2_clean3": (
-        Path("/mnt/storage/opencode/e3r_rebuild/q2_clean3/work"),
-        Path("/mnt/storage/opencode/e3r_rebuild/q2_clean3/unfolded.lvl"),
+        Path("/mnt/storage/opencode/e3t_rebuild/q2_clean3/work"),
+        Path("/mnt/storage/opencode/e3t_rebuild/q2_clean3/unfolded.lvl"),
     ),
     "pacman_30": (
-        Path("/mnt/storage/opencode/e3r_rebuild/pacman_30/work"),
-        Path("/mnt/storage/opencode/e3r_rebuild/pacman_30/unfolded.lvl"),
+        Path("/mnt/storage/opencode/e3t_rebuild/pacman_30/work"),
+        Path("/mnt/storage/opencode/e3t_rebuild/pacman_30/unfolded.lvl"),
     ),
 }
 UNBOUNDED_DEPTH_M = 40.0

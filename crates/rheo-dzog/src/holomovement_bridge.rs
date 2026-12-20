@@ -711,8 +711,145 @@ pub fn core_seed_with_support_splat_charts(
     seed.clone().with_support_splat_charts(charts)
 }
 
+/// Median 4th-nearest local support spacing.
+fn support_splat_local_radius(points: &[[f64; 3]]) -> Option<f64> {
+    if points.len() < 4 {
+        return None;
+    }
+    let stride = (points.len() / 256).max(1);
+    let mut local_radius = Vec::new();
+    for sample in points.iter().step_by(stride).take(256) {
+        // Local support density: 4th nearest neighbour closes single-view
+        // sampling gaps instead of the duplicate-inflated 1st neighbour.
+        let mut nearest = [f64::INFINITY; 4];
+        for candidate in points {
+            let d = [
+                sample[0] - candidate[0],
+                sample[1] - candidate[1],
+                sample[2] - candidate[2],
+            ];
+            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if d2 <= 1.0e-18 {
+                continue;
+            }
+            let distance = d2.sqrt();
+            if distance < nearest[3] {
+                nearest[3] = distance;
+                nearest.sort_by(f64::total_cmp);
+            }
+        }
+        if nearest[3].is_finite() {
+            local_radius.push(nearest[3]);
+        }
+    }
+    if local_radius.is_empty() {
+        return None;
+    }
+    local_radius.sort_by(f64::total_cmp);
+    Some(local_radius[local_radius.len() / 2])
+}
+
+fn deduplicate_support_points(
+    points: &[[f64; 3]],
+    normals: &[[f64; 3]],
+    tolerance: f64,
+) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
+    if points.is_empty() || normals.len() != points.len() {
+        return (Vec::new(), Vec::new());
+    }
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        return (points.to_vec(), normals.to_vec());
+    }
+    let cell = (2.0 * tolerance).max(1.0e-9);
+    let tolerance_sq = tolerance * tolerance;
+    let mut cells: std::collections::HashMap<(i64, i64, i64), Vec<usize>> =
+        std::collections::HashMap::new();
+    let mut clusters: Vec<([f64; 3], [f64; 3], usize)> = Vec::new();
+    for (index, point) in points.iter().enumerate() {
+        let raw_normal = normals[index];
+        let normal_len =
+            (raw_normal[0] * raw_normal[0] + raw_normal[1] * raw_normal[1] + raw_normal[2] * raw_normal[2])
+                .sqrt();
+        if normal_len <= 1.0e-9 {
+            continue;
+        }
+        let normal = [
+            raw_normal[0] / normal_len,
+            raw_normal[1] / normal_len,
+            raw_normal[2] / normal_len,
+        ];
+        let key = (
+            (point[0] / cell).floor() as i64,
+            (point[1] / cell).floor() as i64,
+            (point[2] / cell).floor() as i64,
+        );
+        let mut found: Option<usize> = None;
+        let mut best = tolerance_sq;
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let Some(list) = cells.get(&(key.0 + dx, key.1 + dy, key.2 + dz)) else {
+                        continue;
+                    };
+                    for &cluster in list {
+                        let (sum_p, sum_n, count) = clusters[cluster];
+                        let denom = count as f64;
+                        let center = [sum_p[0] / denom, sum_p[1] / denom, sum_p[2] / denom];
+                        let delta = [center[0] - point[0], center[1] - point[1], center[2] - point[2]];
+                        let d2 = delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2];
+                        if d2 > best {
+                            continue;
+                        }
+                        let nlen = (sum_n[0] * sum_n[0]
+                            + sum_n[1] * sum_n[1]
+                            + sum_n[2] * sum_n[2])
+                            .sqrt();
+                        if nlen <= 1.0e-9 {
+                            continue;
+                        }
+                        let unit = [sum_n[0] / nlen, sum_n[1] / nlen, sum_n[2] / nlen];
+                        let dot = unit[0] * normal[0] + unit[1] * normal[1] + unit[2] * normal[2];
+                        if dot >= 0.5 {
+                            best = d2;
+                            found = Some(cluster);
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(cluster) = found {
+            let entry = &mut clusters[cluster];
+            entry.0[0] += point[0];
+            entry.0[1] += point[1];
+            entry.0[2] += point[2];
+            entry.1[0] += normal[0];
+            entry.1[1] += normal[1];
+            entry.1[2] += normal[2];
+            entry.2 += 1;
+        } else {
+            let cluster = clusters.len();
+            clusters.push((*point, normal, 1));
+            cells.entry(key).or_default().push(cluster);
+        }
+    }
+    let mut out_points = Vec::with_capacity(clusters.len());
+    let mut out_normals = Vec::with_capacity(clusters.len());
+    for (sum_p, sum_n, count) in clusters {
+        let denom = count as f64;
+        out_points.push([sum_p[0] / denom, sum_p[1] / denom, sum_p[2] / denom]);
+        let nlen = (sum_n[0] * sum_n[0] + sum_n[1] * sum_n[1] + sum_n[2] * sum_n[2]).sqrt();
+        if nlen > 1.0e-9 {
+            out_normals.push([sum_n[0] / nlen, sum_n[1] / nlen, sum_n[2] / nlen]);
+        } else {
+            out_normals.push([0.0, 0.0, 1.0]);
+        }
+    }
+    (out_points, out_normals)
+}
+
 /// Extract deterministic fit-only oriented support-splat charts (32×18
-/// samples, grid-normal orientation, splat radius = median nearest spacing).
+/// samples, grid-normal orientation, duplicate-view merge at 0.25 single-view
+/// spacing, splat radius = median unique 4th-nearest spacing).
 pub fn extract_fit_support_splat_chart(
     views: &[crate::observed_level::ObserverView],
 ) -> Result<Option<SupportSplatChart>, String> {
@@ -720,6 +857,7 @@ pub fn extract_fit_support_splat_chart(
     const GRID_H: usize = 18;
     let mut points = Vec::new();
     let mut normals = Vec::new();
+    let mut view_spacings = Vec::new();
     let mut fit_views = 0usize;
     for view in views {
         let (Some(pose), Some(depth)) = (view.pose.as_ref(), view.depth.as_ref()) else {
@@ -767,6 +905,8 @@ pub fn extract_fit_support_splat_chart(
             }
         }
         fit_views += 1;
+        let mut view_points = Vec::new();
+        let mut view_normals = Vec::new();
         for gy in 0..GRID_H {
             for gx in 0..GRID_W {
                 let p = grid[gy * GRID_W + gx];
@@ -794,48 +934,35 @@ pub fn extract_fit_support_splat_chart(
                 if length <= 1.0e-9 {
                     continue;
                 }
-                points.push(p);
-                normals.push([n[0] / length, n[1] / length, n[2] / length]);
+                view_points.push(p);
+                view_normals.push([n[0] / length, n[1] / length, n[2] / length]);
             }
         }
+        if let Some(spacing) = support_splat_local_radius(&view_points) {
+            view_spacings.push(spacing);
+        }
+        points.extend(view_points);
+        normals.extend(view_normals);
     }
     if fit_views == 0 || points.len() < 16 {
         return Ok(None);
     }
-    let stride = (points.len() / 256).max(1);
-    let mut local_radius = Vec::new();
-    for sample in points.iter().step_by(stride).take(256) {
-        // Local support density: 4th nearest neighbour closes single-view
-        // sampling gaps instead of the duplicate-inflated 1st neighbour.
-        let mut nearest = [f64::INFINITY; 4];
-        for candidate in &points {
-            let d = [
-                sample[0] - candidate[0],
-                sample[1] - candidate[1],
-                sample[2] - candidate[2],
-            ];
-            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-            if d2 <= 1.0e-18 {
-                continue;
-            }
-            let distance = d2.sqrt();
-            if distance < nearest[3] {
-                nearest[3] = distance;
-                nearest.sort_by(f64::total_cmp);
-            }
-        }
-        if nearest[3].is_finite() {
-            local_radius.push(nearest[3]);
-        }
-    }
-    if local_radius.is_empty() {
+    view_spacings.sort_by(f64::total_cmp);
+    let Some(single_view_spacing) = view_spacings.get(view_spacings.len() / 2).copied() else {
+        return Ok(None);
+    };
+    let (points, normals) =
+        deduplicate_support_points(&points, &normals, 0.25 * single_view_spacing);
+    if points.len() < 16 {
         return Ok(None);
     }
-    local_radius.sort_by(f64::total_cmp);
+    let Some(splat_radius) = support_splat_local_radius(&points) else {
+        return Ok(None);
+    };
     let chart = SupportSplatChart {
         rank: 3,
         fit_views,
-        splat_radius: local_radius[local_radius.len() / 2],
+        splat_radius,
         points,
         normals,
     };
@@ -1295,5 +1422,37 @@ mod tests {
             .generated
             .iter()
             .all(|generated| generated.provenance == Provenance::Inferred));
+    }
+
+    #[test]
+    fn support_splat_dedup_merges_duplicate_views_and_preserves_spacing() {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        for copy in 0..4 {
+            let jitter = copy as f64 * 0.002;
+            for y in -3i32..=3 {
+                for x in -3i32..=3 {
+                    points.push([x as f64 * 0.2 + jitter, y as f64 * 0.2, 2.0 + jitter]);
+                    normals.push([0.0, 0.0, 1.0]);
+                }
+            }
+        }
+        let single_view = support_splat_local_radius(&points[..49]).unwrap();
+        assert!((single_view - 0.2).abs() < 1.0e-9, "{single_view}");
+        let (unique, unique_normals) =
+            deduplicate_support_points(&points, &normals, 0.25 * single_view);
+        assert_eq!(unique.len(), 49);
+        assert_eq!(unique_normals.len(), 49);
+        let radius = support_splat_local_radius(&unique).unwrap();
+        assert!((radius - 0.2).abs() < 1.0e-9, "{radius}");
+        let duplicated: Vec<[f64; 3]> = unique.iter().chain(&unique).copied().collect();
+        let opposite: Vec<[f64; 3]> = unique_normals
+            .iter()
+            .copied()
+            .chain(std::iter::repeat([0.0, 0.0, -1.0]).take(unique.len()))
+            .collect();
+        let (kept, _) = deduplicate_support_points(&duplicated, &opposite, 0.05);
+        assert_eq!(kept.len(), 98);
+        assert!(extract_fit_support_splat_chart(&[]).unwrap().is_none());
     }
 }

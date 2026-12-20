@@ -498,9 +498,26 @@ not renderer polish, threshold tuning or showreel promotion.
   Probe digest `5ae3aed6baea`, report digest `bb11749cbb1c`; monitor digest
   `1b14d51502cf` fails only three frozen coverage checks (center/min-angle/
   holdout), passing MAE ratio, normal, edge, flat refusal and parity. Video
-  `out/1410_support_splat_consensus_probe_4s.mp4`. Next **E3t**: deduplicate
-  near-duplicate views and derive support radius from single-view spacing
-  before denser sampling; support-splat stays sandbox-only/opt-in.
+  `out/1410_support_splat_consensus_probe_4s.mp4`.
+- **Phase E3t (completed, dedup + single-view spacing; mixed):** per-view
+  median 4th-nearest spacing is measured before merge; `deduplicate_support_points`
+  merges near-duplicate fit views within 0.25 single-view spacing and normal
+  dot >=0.5 (running mean); final `splat_radius` is the unique post-dedup
+  4th-nearest median. Synthetic `support_splat_dedup_merges_duplicate_views_and_preserves_spacing`
+  passes; bridge **4/4**. Q2 chart 7,140→2,436 points, radius `.16794`, spread
+  `.7918`; Pac-Man 6,736→842 points, radius `.17548`, spread `.0093`. Q2
+  non-aligned holdout: coverage `.8186`, RMSE `.5474` vs persistence `.6163`
+  (shuffled `.5224`), normal `.8495`, edge `.6345`; player coverage `.8262`
+  center (worst `.6220`). Pac-Man holdout: coverage `.7352`, RMSE `.0551` vs
+  persistence `.0841`, normal `.9913`, edge `1.0`. Flat player gate refused;
+  opt-in parity 9/9 both. Probe digest `15f3c65309c5`, report digest
+  `6434ffcfee63`; monitor digest `de2818e47768` fails only Q2 MAE-ratio and
+  normal (`.8495 < .85`); coverage checks now pass. Video
+  `out/1411_support_splat_dedup_probe_4s.mp4`. Diagnosis: unique-spacing radius
+  fixes sparsity and Pac-Man, but Q2 depth-edge splats overshoot boundaries;
+  next **E3u**: decouple support coverage radius from depth-edge splat extent
+  (edge-aware visibility gating) before denser sampling. Support-splat stays
+  sandbox-only/opt-in.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `6a75ffaecfe9`. Use this as the quick coherence check
@@ -571,13 +588,13 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3s — depth-consensus + non-aligned evaluation (completed).** Three-hit
-   median consensus cuts Q2 non-aligned holdout RMSE `.5976` persistence to
-   `.1955`; normal `.9384`, edge `.6866`; coverage `.2751` and player center
-   `.0654` remain too low. E3p/E3q numbers were mirrored artifacts; E3r aligned
-   numbers were alignment-biased. Monitor fails 3 coverage checks only
-   (`1b14d51502cf`). Next **E3t**: deduplicate near-duplicate views and use
-   single-view spacing radius before denser sampling; keep production off.
+1. **E3t — dedup + single-view spacing (completed, mixed).** Dedup at 0.25
+   single-view spacing collapses charts (Q2 2,436/radius `.16794`; Pac-Man
+   842/`.17548`), raising Q2 player coverage to `.8262` and fixing Pac-Man
+   holdout (RMSE `.0551` vs `.0841`); Q2 accuracy degrades on depth-edge
+   outliers (`.5474` vs persistence `.6163`). Monitor fails only Q2 MAE-ratio
+   and normal (`de2818e47768`). Next **E3u**: edge-aware visibility gating to
+   stop support splats overshooting depth boundaries; keep production off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

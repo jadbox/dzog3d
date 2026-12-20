@@ -612,14 +612,24 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `EmptyHoldout`. Player non-aligned coverage is `.0654` center; chart is
   15–16 near-duplicate views with per-view spacing `.276`/`.177` scene, so
   deduplication and single-view radius estimation are next (`1b14d51502cf`,
-  coverage checks only fail). Visual milestones (diagnostic, not renderer
-  claims): `out/1404_synthetic_paired_world_4s.mp4`,
+  coverage checks only fail). **Phase E3t** deduplicates near-duplicate fit
+  views at 0.25 single-view spacing (normal dot >=0.5) and sets splat radius
+  from unique post-dedup 4th-nearest spacing: Q2 chart 7,140→2,436 points,
+  radius `.16794`, spread `.7918`; Pac-Man 6,736→842, radius `.17548`. Q2
+  non-aligned holdout coverage `.8186`, RMSE `.5474` vs persistence `.6163`,
+  normal `.8495`, edge `.6345`; player coverage `.8262` center. Pac-Man
+  holdout coverage `.7352`, RMSE `.0551` vs `.0841`, normal `.9913`, edge
+  `1.0`. Coverage checks now pass; monitor fails only Q2 MAE-ratio and normal
+  (`de2818e47768`); bridge 4/4. Unique-spacing splats overshoot Q2 depth edges,
+  so edge-aware visibility gating is next. Visual milestones (diagnostic, not
+  renderer claims): `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4`,
   `out/1407_support_splat_geometry_sweep_2s.mp4`,
   `out/1408_support_splat_geometry_sweep_clear_2s.mp4`,
-  `out/1409_support_splat_probe_corrected_4s.mp4`, and
-  `out/1410_support_splat_consensus_probe_4s.mp4`.
+  `out/1409_support_splat_probe_corrected_4s.mp4`,
+  `out/1410_support_splat_consensus_probe_4s.mp4`, and
+  `out/1411_support_splat_dedup_probe_4s.mp4`.
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support
@@ -639,7 +649,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 110/110; bridge 3/3).
+  rejection (core suite 110/110; bridge 4/4).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local
