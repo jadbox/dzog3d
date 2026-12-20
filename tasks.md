@@ -536,7 +536,11 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `48.4 -> 41.6 ms` and p95 `59.5 -> 48.0 ms` (still above `16.7 ms`). All four
   canonical reports remain byte-identical and inferred 640x360 frames
   byte-identical. Warm Q2 headless remains median `~30-33 ms` (inferred
-  `~42 ms`), still above the `16.7 ms` target. X6.7i capture
+  `~42 ms`), still above the `16.7 ms` target. *Parallel observer-face apply
+  (2026-12-20):* overlay rows are now written in parallel (rayon), cutting
+  inferred 1080p post avg `10.4 -> 6.5 ms` and 25-frame median `40.0 -> 35.3 ms`,
+  p95 `48.3 -> 45.2 ms`; canonical and packed reports remain byte-identical
+  (truth movement `62e80412bcdd`). X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
