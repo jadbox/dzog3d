@@ -33,6 +33,7 @@ ARTS = {
     "free_roam_wolf": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
     "free_roam_doom2": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
     "free_roam_raptor": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
+    "free_roam_pacman": "/mnt/storage/opencode/coherence/pacman_30/free_roam.json",
     "holomovement_inverse": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
     "holomovement_renderer": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
     "holomovement_audit": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
@@ -422,8 +423,8 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
     free_roam = {k: v for k, v in summaries.items() if k.startswith("free_roam_")}
     if free_roam:
         checks.append({
-            "label": "all four free-roam reports pass nine checks",
-            "ok": len(free_roam) == 4 and all(
+            "label": "all free-roam reports pass nine checks",
+            "ok": len(free_roam) >= 4 and all(
                 row.get("pass") is True
                 and isinstance(row.get("checks"), dict)
                 and len(row["checks"]) == 9

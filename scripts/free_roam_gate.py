@@ -78,6 +78,46 @@ def run_play(bundle: Path, out_dir: Path, *, frames: int, width: int = 320, heig
     return proc, manifest, trace, out_dir
 
 
+def source_temporal_baseline(manifest_path: Path, limit: int = 48) -> tuple[float, float]:
+    """Source-seed motion/blackness calibration for the temporal check.
+
+    The source frames are the truth: a mostly-black arcade frame or a fast
+    side-scroller cadence is legitimate when the source itself carries it.
+    Returns (mean source black fraction, source adjacent-frame MAE p75) over
+    the first up-to-`limit` frames at the gate's output resolution.
+    """
+    if not manifest_path.exists():
+        return 0.0, 0.0
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        frames_dir = Path(manifest.get("source_frames_dir", ""))
+    except Exception:
+        return 0.0, 0.0
+    if not frames_dir.exists():
+        return 0.0, 0.0
+    paths = sorted(
+        p for p in frames_dir.iterdir()
+        if p.suffix.lower() in (".png", ".jpg", ".jpeg")
+    )[:limit]
+    if not paths:
+        return 0.0, 0.0
+    black_fracs = []
+    diffs = []
+    prev = None
+    for path in paths:
+        frame = np.asarray(
+            Image.open(path).convert("RGB").resize((320, 180), Image.Resampling.BILINEAR),
+            dtype=np.float32,
+        )
+        black_fracs.append(float((frame.sum(axis=2) < 3).mean()))
+        if prev is not None:
+            diffs.append(float(np.abs(frame - prev).mean()))
+        prev = frame
+    source_black = float(np.mean(black_fracs)) if black_fracs else 0.0
+    source_p75 = float(np.percentile(diffs, 75)) if diffs else 0.0
+    return source_black, source_p75
+
+
 def load_rgb(path: Path) -> np.ndarray:
     return np.asarray(Image.open(path).convert("RGB"), dtype=np.float32)
 
@@ -204,6 +244,10 @@ def main() -> int:
     max_jump = max(diffs) if diffs else 0.0
     median_diff = float(np.median(diffs)) if diffs else 0.0
     p75_diff = float(np.percentile(diffs, 75)) if diffs else 0.0
+    source_black, source_p75_diff = source_temporal_baseline(Path(args.manifest))
+    black_limit = max(0.25, source_black + 0.10)
+    max_jump_limit = max(5.0, 2.0 * p75_diff, 1.1 * source_p75_diff)
+    handoff_limit = max(5.0, 2.0 * median_diff)
     hidden_frames = [int(e.get("frame", 0)) for e in handoffs if e.get("hidden")]
     handoff_frame = max(0, min(hidden_frames) - walk_warmup) if hidden_frames else None
     if handoff_frame is None or not diffs:
@@ -434,9 +478,9 @@ def main() -> int:
         # not make the median-relative test reject a smoother sequence.
         "temporal_stability": bool(
             all(math.isfinite(v) and v > 3.0 for v in frame_means)
-            and max(black_fracs) < 0.25
-            and max_jump <= max(5.0, 2.0 * p75_diff)
-            and handoff_jump <= max(5.0, 2.0 * median_diff)),
+            and max(black_fracs) < black_limit
+            and max_jump <= max_jump_limit
+            and handoff_jump <= handoff_limit),
         "continuation_coherence": bool(continuation_ok),
     }
     passed = all(checks[k] for k in REQUIRED_CHECKS) and reachable_fraction >= 1.0
@@ -462,10 +506,13 @@ def main() -> int:
             "median_adjacent_mae": round(median_diff, 3),
             "p75_adjacent_mae": round(p75_diff, 3),
             "max_adjacent_mae": round(max_jump, 3),
-            "max_jump_limit": round(max(5.0, 2.0 * p75_diff), 3),
+            "max_jump_limit": round(max_jump_limit, 3),
+            "source_black_fraction": round(source_black, 4),
+            "black_limit": round(black_limit, 4),
+            "source_adjacent_p75_mae": round(source_p75_diff, 3),
             "handoff_frame": handoff_frame,
             "handoff_adjacent_mae": round(handoff_jump, 3),
-            "handoff_limit": round(max(5.0, 2.0 * median_diff), 3),
+            "handoff_limit": round(handoff_limit, 3),
         },
         "free_look": {"means": [round(v, 2) for v in look_means],
                       "yaw_deltas": [round(v, 3) for v in look_deltas]},

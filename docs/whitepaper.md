@@ -242,6 +242,17 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   exist and are tested; `dzog-play` gates beable intervention wiring on a
   bundle's core `holomovement` seed section while legacy bundles stay
   byte-identical, and a packed-seed Q2 bundle passes all nine free-roam checks.
+  Held-out rendered free-roam was extended to two additional genres:
+  source-seed manifests were frozen for SMB3 (`3ba9bd28cf45`) and Pac-Man
+  (`55a6835aa46c`), and `free_roam_gate.py` now calibrates temporal black/jump
+  bounds to the source seed's own black fraction and adjacent-frame motion.
+  Pac-Man passes 9/9 (continuation p-set `.7646`, actions `1.3302`, black
+  `.4705` vs source-calibrated limit `.7082`) and is archived as
+  `free_roam_pacman` (truth movement `628ce1215bd5`, 14 checks, only G3
+  false). SMB3 passes continuation coherence `.6671` and source-calibrated
+  temporal stability, but remains blocked by `one_support` (route fallback,
+  `3/1866` walkable support cells) and `portal_traversal` (visited region
+  `[1]`).
   SMB3 and Pac-Man canonical source worlds were rebuilt through the core
   pipeline (`smb3_90` world `217d4a395712`, HSEED4 `6611c0183fb8`;
   `pacman_30` world `eaa79ed1105b`, HSEED4 `ff495db71109`), expanding the

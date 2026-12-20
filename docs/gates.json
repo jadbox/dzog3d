@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "0b9aefb586f1c028fa542d2d9ee6a9a6f2c66ef8caff6e450ddb6531789c4a25",
+      "sha256": "e1ae18162cf95888f33a396992e7b471a711705d27ec71cfc5746f9419e32bf0",
       "status": "open",
-      "movement_digest": "90ac1018b14797d112831c54acabb77cf6c3d849499ce570e0a27efa1545b407"
+      "movement_digest": "628ce1215bd537726357f966520e45d0b3b9b3c4b8ce1d5eb2318c45cd6493b0"
     },
     "artifacts": {
       "baseline": {
@@ -2359,19 +2359,19 @@
       },
       "free_roam_q2": {
         "path": "/mnt/storage/opencode/truth_closure/free_roam.json",
-        "sha256": "70dafa12ef04fa70b752e7f794326d3400121df8de05fa64726a9ef6fda442e5"
+        "sha256": "23c032c2736a47f5d5da9a068d8d36e72ed9298c02be423c74d41a2e0114bd14"
       },
       "free_roam_wolf": {
         "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
-        "sha256": "d67ceee75d0b6effdc1b139693a1a45f1018e346589dfa620e59adef4cfdf4e8"
+        "sha256": "d411ebcc7d2c810dc61dbc081b86e521b5dda1da8aba825cc23e9fbbd4d93f12"
       },
       "free_roam_doom2": {
         "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
-        "sha256": "4e2e8bb2cf4bd2ba87449af1f403b4f021ae1a234b240aa6c264f8a0e96bf1e0"
+        "sha256": "daa1ec403b22713bcb2fbfd09aba9921b129d079bcc99eebd56dc56fe7d9db48"
       },
       "free_roam_raptor": {
         "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
-        "sha256": "55d226e82f1b24474215271b064cc0165f114fc8a10479272aa9efd1df0ebc24"
+        "sha256": "c9a17809adf371dc95ca2c5a6f5b1788efe764a51527f07a3afd18a4f78e8154"
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
@@ -2383,7 +2383,10 @@
       },
       "holomovement_audit": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
-        "sha256": "79ba1ade44c70205d6b6dd65b0dfc6a601cde497ad353e73078bea79524cb60a"
+        "sha256": "1119e84b03c51db4f2a087305fb346fe2f1e0a9e0f269178630a769f9c77c735"
+      },
+      "free_roam_pacman": {
+        "sha256": "cdee470ac35d9b35896f5c1036a378de3402d0d8c0e934a7b5a469714d0b0623"
       }
     },
     "checks": [
@@ -2444,9 +2447,9 @@
         "detail": "coherence_doom2:073ffe053014, coherence_q2:257fabf54597, coherence_raptor:9c1859547060, coherence_wolf:1d87f0b930b1"
       },
       {
-        "label": "all four free-roam reports pass nine checks",
+        "label": "all free-roam reports pass nine checks",
         "ok": true,
-        "detail": "free_roam_doom2, free_roam_q2, free_roam_raptor, free_roam_wolf"
+        "detail": "free_roam_doom2, free_roam_pacman, free_roam_q2, free_roam_raptor, free_roam_wolf"
       },
       {
         "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",

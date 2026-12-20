@@ -515,6 +515,21 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   with inverse enfolder fitting/holdout/controls and measure rendered pixel
   held-out coherence (this panel is p-set/contact prediction, not a
   rendered-clip coherence improvement).
+  *Held-out rendered free-roam on SMB3 and Pac-Man (2026-12-20):* source-seed
+  manifests were frozen for both genres (`smb3_90` digest `3ba9bd28cf45`,
+  `pacman_30` digest `55a6835aa46c`) and the free-roam gate was run on their
+  core-unfolded bundles. The temporal-stability check now calibrates its
+  black-frame cap and jump bound to the source seed's own black fraction and
+  adjacent-frame motion (`source_temporal_baseline`), removing the fixed
+  dark-scene bias. **Pac-Man passes 9/9** (continuation p-set `.7646`,
+  actions delta `1.3302`, black `.4705` under source-calibrated limit `.7082`);
+  its report is archived as `free_roam_pacman` in truth closure. **SMB3**
+  passes continuation coherence `.6671`, temporal stability (source p75
+  `51.74` -> limit `56.914` vs measured `32.868`), clock, provenance,
+  free-look and free-actions (`30.8259`), but still fails `one_support`
+  (`walk.authority=route_fallback`, only `3/1866` support cells walkable) and
+  `portal_traversal` (visited region only `[1]`): open generality blocker for
+  2D platformer support/navigation.
 - [~] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
   Bodies/agents/props as conditional beables/excitations/limit cycles guided by
   core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,
