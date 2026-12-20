@@ -389,9 +389,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   p-sets use core region radiance. All four canonical free-roam gates pass
   9/9 with continuation p-set: Q2 `.7849 -> .8276`, Wolf `.8981 -> .9000`,
   Doom II `.9246 -> .9246`, Raptor `.8076 -> .8646` (average `.8538 -> .8792`);
-  packed HSEED4 Q2 passes 9/9 at `.8272`; truth movement updated. Remaining
-  oracle authority: geometry raster/observed pages and the low-contrast blend
-  fallback.
+  packed HSEED4 Q2 passes 9/9 at `.8272`. *Core p-set contact visibility
+  (2026-12-20):* `core_pre_space_at` now exposes the core region visibility and
+  contact support channels, and `architecture_contact_ao` derives contact
+  occlusion from the core p-set contact ratio (`contact_support / visibility`)
+  under the core path instead of tracing the 8-ray architecture BVH stratum.
+  All four canonical free-roam gates pass 9/9: Q2 `.8242`, Wolf `.9063`, Doom
+  II `.9211`, Raptor `.8651` (average `.8792`, unchanged); packed HSEED4 Q2
+  passes 9/9 at `.8235`; truth movement `b409c64189fe` (14 checks, only G3
+  false). Remaining oracle authority: geometry raster/observed pages and the
+  low-contrast blend fallback.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
@@ -540,7 +547,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   (2026-12-20):* overlay rows are now written in parallel (rayon), cutting
   inferred 1080p post avg `10.4 -> 6.5 ms` and 25-frame median `40.0 -> 35.3 ms`,
   p95 `48.3 -> 45.2 ms`; canonical and packed reports remain byte-identical
-  (truth movement `62e80412bcdd`). X6.7i capture
+  (truth movement `62e80412bcdd`). *Core contact-visibility replacement
+  (2026-12-20):* skipping the classical 8-ray architecture contact-AO stratum
+  for core bundles cut inferred 1080p Q2 60-frame median to **`22.8 ms`** and
+  p95 to **`30.0 ms`** (stage avg submit `5.4`, readback `14.3`, post `6.7 ms`;
+  warmup spike remains); canonical gates all pass 9/9 at average `.8792`, packed
+  HSEED4 Q2 9/9, truth movement `b409c64189fe` (only G3 false). X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing

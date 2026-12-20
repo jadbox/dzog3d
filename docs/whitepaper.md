@@ -269,7 +269,14 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   light contrast gate: 0 at `0.22`, full at `0.30`): canonical free-roam gates
   all pass 9/9 with continuation p-set Q2 `.7849 -> .8276`, Wolf `.8981 -> .9000`,
   Doom II `.9246 -> .9246`, Raptor `.8076 -> .8646` (average `.8538 -> .8792`);
-  packed HSEED4 Q2 passes 9/9 at `.8272`. After
+  packed HSEED4 Q2 passes 9/9 at `.8272`. The core path now also owns contact
+  visibility: `core_pre_space_at` carries region visibility and contact support
+  and `architecture_contact_ao` derives the contact occlusion from the core
+  p-set contact ratio (`contact_support / visibility`) instead of the 8-ray
+  architecture BVH stratum when core region p-sets are active; canonical gates
+  pass 9/9 at Q2 `.8242`, Wolf `.9063`, Doom II `.9211`, Raptor `.8651`
+  (average `.8792`) and packed HSEED4 Q2 `.8235`, truth movement
+  `b409c64189fe` (14 checks, only G3 false). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
@@ -277,9 +284,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   pre-face luma scan `5.6 -> 1.0 ms` with per-view observer-face overlay cache;
   stats `4.2 -> 0.5 ms`, composite `4 -> 1.5-2.4 ms`, apply `5 -> 3.2 ms`;
   update `rest` `8.5 -> 0.07 ms` via surface-form revision upload and cached
-  active-material scan, and parallel observer-face overlay apply post
-  `10.4 -> 6.5 ms`; inferred median `48.4 -> 35.3 ms`, p95 `45.2 ms`), still
-  above the `16.7 ms` p95 target, so HM8 performance/showreel promotion
+  active-material scan, parallel observer-face overlay apply post
+  `10.4 -> 6.5 ms`, and core p-set contact-AO replacement of the classical
+  8-ray stratum; inferred 1080p Q2 60-frame median `22.8 ms`, p95 `30.0 ms`),
+  still above the `16.7 ms` p95 target, so HM8 performance/showreel promotion
   stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.

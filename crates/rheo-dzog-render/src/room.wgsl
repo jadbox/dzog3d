@@ -3321,6 +3321,13 @@ fn architecture_contact_ao(p: vec3<f32>, n: vec3<f32>) -> f32 {
     if (ARCH_CONTACT_AO_ENABLED == 0u || camera.arch_bvh.w == 0u) {
         return 1.0;
     }
+    if (holon_params.core_params.y > 0.5) {
+        let core = core_pre_space_at(p);
+        if (core.x >= 0.0) {
+            let contact_ratio = clamp(core.w / max(core.y, 1.0e-4), 0.0, 1.0);
+            return clamp(1.0 - ARCH_CONTACT_AO_STRENGTH * contact_ratio, 0.0, 1.0);
+        }
+    }
     let origin = p + n * ARCH_CONTACT_AO_BIAS;
     let reference = select(
         vec3<f32>(1.0, 0.0, 0.0),
@@ -6038,7 +6045,7 @@ fn core_pre_space_at(p: vec3<f32>) -> vec4<f32> {
     let hi = holon_params.core_max[u];
     let vals = holon_params.core_vals[u];
     let local_radiance = lo.w / max(hi.w, 1.0e-4);
-    return vec4<f32>(local_radiance, vals.x, vals.y, vals.z);
+    return vec4<f32>(local_radiance, hi.w, vals.x, vals.z);
 }
 
 fn core_pre_space_center(p: vec3<f32>) -> vec3<f32> {
