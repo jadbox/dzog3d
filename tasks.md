@@ -270,8 +270,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `RegionChart`/`PSet` projection bindings and contact-weight conversion.
   `holon.rs` re-exports the core types. Audit witnesses drop **9 -> 6**
   (digest `57f271c5bf2e`, `cell_plane_table` category removed); core suite
-  **78/78 tests pass**, `rheo-dzog holon` **25 tests pass**. *Core GPU atlas
-  (2026-12-20):*
+  **78/78 tests pass**, `rheo-dzog holon` **25 tests pass**. *Core seed atom
+  migration (2026-12-20):* `SeedPlane`, `SeedHeat` and `SeedAtom` moved to
+  `rheo-holomovement::atom` with validation/heat tests and are re-exported
+  from `rheo_dzog::implicate`; audit witnesses drop **9 -> 5** (digest
+  `18bebf02853d`, only `SeedBiome` remains in `seed_scene_record`). Core
+  suite **79/79 tests pass**. *Core GPU atlas (2026-12-20):*
   `rheo-dzog-render/src/holomovement_atlas.rs` packs `HolomovementSeed`
   region charts/p-sets/contacts into deterministic storage lanes and uploads
   `CoreAtlasGpu` buffers with digest/byte-size tests; `dzog-play` uploads the
