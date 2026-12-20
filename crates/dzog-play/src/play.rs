@@ -1617,17 +1617,16 @@ fn composite_observer_face_bounded(
     if threads <= 1 {
         compose_rows(y_lo, y_hi, &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows]);
     } else {
-        let mut remaining = &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows];
-        let mut start = y_lo;
-        std::thread::scope(|scope| {
-            while start <= y_hi {
+        use rayon::prelude::*;
+        let slice = &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows];
+        slice
+            .par_chunks_mut(chunk * out_rows)
+            .enumerate()
+            .for_each(|(part, out)| {
+                let start = y_lo + part * chunk;
                 let end = (start + chunk - 1).min(y_hi);
-                let (head, tail) = remaining.split_at_mut((end - start + 1) * out_rows);
-                remaining = tail;
-                scope.spawn(move || compose_rows(start, end, head));
-                start = end + 1;
-            }
-        });
+                compose_rows(start, end, out);
+            });
     }
 }
 
@@ -9820,20 +9819,46 @@ fn measure_core_display_stats(rgba: &[u8], width: usize, height: usize) -> Optio
     if x1 <= x0 + 4 || y1 <= y0 + 4 {
         return None;
     }
-    let mut sum = 0.0f64;
-    let mut sum_sq = 0.0f64;
-    let mut count = 0u64;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let at = (y * width + x) * 4;
-            let luma = 0.2126 * rgba[at] as f64
-                + 0.7152 * rgba[at + 1] as f64
-                + 0.0722 * rgba[at + 2] as f64;
-            sum += luma;
-            sum_sq += luma * luma;
-            count += 1;
+    let rows = y1 - y0;
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(rows.max(1));
+    let chunk = rows.div_ceil(threads).max(1);
+    let scan = |y_start: usize, y_end: usize| -> (f64, f64, u64) {
+        let mut sum = 0.0f64;
+        let mut sum_sq = 0.0f64;
+        let mut count = 0u64;
+        for y in y_start..y_end {
+            let row = &rgba[y * width * 4..(y + 1) * width * 4];
+            for x in x0..x1 {
+                let at = x * 4;
+                let luma = 0.2126 * row[at] as f64
+                    + 0.7152 * row[at + 1] as f64
+                    + 0.0722 * row[at + 2] as f64;
+                sum += luma;
+                sum_sq += luma * luma;
+                count += 1;
+            }
         }
-    }
+        (sum, sum_sq, count)
+    };
+    let partials: Vec<(f64, f64, u64)> = if threads <= 1 {
+        vec![scan(y0, y1)]
+    } else {
+        use rayon::prelude::*;
+        (0..rows.div_ceil(chunk))
+            .into_par_iter()
+            .map(|part| {
+                let start = y0 + part * chunk;
+                let end = (start + chunk).min(y1);
+                scan(start, end)
+            })
+            .collect()
+    };
+    let sum: f64 = partials.iter().map(|p| p.0).sum();
+    let sum_sq: f64 = partials.iter().map(|p| p.1).sum();
+    let count: u64 = partials.iter().map(|p| p.2).sum();
     if count == 0 {
         return None;
     }
@@ -9847,7 +9872,7 @@ fn apply_core_display_projection_gpu(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     projection: &rheo_dzog_render::holomovement_projection::HolomovementProjectionGpu,
-    rgba: &[u8],
+    rgba: &mut [u8],
     width: u32,
     height: u32,
     target_luma: f32,
@@ -9856,13 +9881,13 @@ fn apply_core_display_projection_gpu(
     strength: f32,
     saturation_strength: f32,
     reset_reference: bool,
-) -> Result<Vec<u8>, String> {
+) -> Result<(), String> {
     let Some((mean, std)) = measure_core_display_stats(rgba, width as usize, height as usize)
     else {
-        return Ok(rgba.to_vec());
+        return Ok(());
     };
     let (new_mean, contrast) = core_display_level(target_luma, target_contrast, mean, std, strength);
-    projection.apply(
+    projection.apply_in_place(
         device,
         queue,
         rgba,
@@ -9872,7 +9897,8 @@ fn apply_core_display_projection_gpu(
         target_saturation,
         saturation_strength,
         reset_reference,
-    )
+    )?;
+    Ok(())
 }
 
 fn evidence_pose_sequence(
@@ -14378,11 +14404,11 @@ fn record(
                 // motion bound; the GPU pass owns the pixel transform.
                 let ramp = ((core_projection_frames as f32 + 1.0) / 6.0).clamp(0.0, 1.0);
                 let reset_reference = core_projection_frames == 0;
-                rgba = apply_core_display_projection_gpu(
+                apply_core_display_projection_gpu(
                     &device,
                     &queue,
                     projection,
-                    &rgba,
+                    &mut rgba,
                     options.width,
                     options.height,
                     target.luma_mean,

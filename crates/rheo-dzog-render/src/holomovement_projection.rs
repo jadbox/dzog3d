@@ -288,6 +288,36 @@ impl HolomovementProjectionGpu {
         saturation_strength: f32,
         reset_reference: bool,
     ) -> Result<Vec<u8>, String> {
+        let mut out = rgba.to_vec();
+        self.apply_in_place(
+            device,
+            queue,
+            &mut out,
+            mean,
+            new_mean,
+            contrast,
+            target_saturation,
+            saturation_strength,
+            reset_reference,
+        )?;
+        Ok(out)
+    }
+
+    /// Apply the GPU projection in place, reusing the frame allocation for the
+    /// readback copy. Same pixels as `apply`, one less 8 MB allocation/frame.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_in_place(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        rgba: &mut [u8],
+        mean: f32,
+        new_mean: f32,
+        contrast: f32,
+        target_saturation: f32,
+        saturation_strength: f32,
+        reset_reference: bool,
+    ) -> Result<(), String> {
         let width = self.width;
         let height = self.height;
         if rgba.len() != (width as usize) * (height as usize) * 4 {
@@ -315,32 +345,54 @@ impl HolomovementProjectionGpu {
         };
         queue.write_buffer(&self.uniform, 0, bytemuck::bytes_of(&params));
         let row_bytes = width * 4;
-        let mut upload = vec![0u8; self.padded_row as usize * height as usize];
-        for y in 0..height as usize {
-            let src = y * row_bytes as usize;
-            let dst = y * self.padded_row as usize;
-            upload[dst..dst + row_bytes as usize]
-                .copy_from_slice(&rgba[src..src + row_bytes as usize]);
+        if self.padded_row == row_bytes {
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.source,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                rgba,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row_bytes),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        } else {
+            let mut upload = vec![0u8; self.padded_row as usize * height as usize];
+            for y in 0..height as usize {
+                let src = y * row_bytes as usize;
+                let dst = y * self.padded_row as usize;
+                upload[dst..dst + row_bytes as usize]
+                    .copy_from_slice(&rgba[src..src + row_bytes as usize]);
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.source,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d::ZERO,
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &upload,
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.padded_row),
+                    rows_per_image: Some(height),
+                },
+                wgpu::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+            );
         }
-        queue.write_texture(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.source,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            &upload,
-            wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(self.padded_row),
-                rows_per_image: Some(height),
-            },
-            wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-        );
         let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: Some("dzog holomovement projection encode"),
         });
@@ -408,18 +460,21 @@ impl HolomovementProjectionGpu {
         let mapped = slice
             .get_mapped_range()
             .map_err(|error| format!("holomovement projection map range: {error}"))?;
-        let mut out = vec![0u8; rgba.len()];
-        for y in 0..height as usize {
-            let src = y * self.padded_row as usize;
-            let dst = y * row_bytes as usize;
-            out[dst..dst + row_bytes as usize]
-                .copy_from_slice(&mapped[src..src + row_bytes as usize]);
+        if self.padded_row == row_bytes {
+            rgba.copy_from_slice(&mapped[..rgba.len()]);
+        } else {
+            for y in 0..height as usize {
+                let src = y * self.padded_row as usize;
+                let dst = y * row_bytes as usize;
+                rgba[dst..dst + row_bytes as usize]
+                    .copy_from_slice(&mapped[src..src + row_bytes as usize]);
+            }
         }
         drop(mapped);
         self.readback.unmap();
         let _ = &self.luma;
         let _ = &self.luma_view;
-        Ok(out)
+        Ok(())
     }
 }
 

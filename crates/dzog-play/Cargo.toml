@@ -45,6 +45,7 @@ image.workspace = true
 winit.workspace = true
 libc = "0.2"
 gilrs = "0.11"
+rayon = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 pprof = { version = "0.15", features = ["flamegraph"] }

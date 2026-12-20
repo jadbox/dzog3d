@@ -2597,6 +2597,7 @@ dependencies = [
  "libc",
  "pollster",
  "pprof",
+ "rayon",
  "rheo-algebra 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rheo-bundle",
  "rheo-dzog",
