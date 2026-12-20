@@ -83,8 +83,18 @@ pub struct FieldPageTable {
     stream_latency: u8,
 }
 
+/// Explicit observer-derived page frame for a data anchor. The page table
+/// never silently invents an identity frame; callers supply the measured
+/// world origin.
+pub fn frame_at_origin(origin: [f32; 3]) -> Result<FieldFrame, String> {
+    if !origin.iter().all(|value| value.is_finite()) {
+        return Err("field frame origin is not finite".into());
+    }
+    FieldFrame::new(3, origin, 1.0, rheo_dzog::Pga3::identity())
+}
+
 impl FieldPageTable {
-    pub fn new(page_size: f32, budget: usize) -> Result<Self, String> {
+    pub fn new(page_size: f32, budget: usize, transform: FieldFrame) -> Result<Self, String> {
         if !page_size.is_finite() || page_size <= 0.0 {
             return Err("field page size must be positive".into());
         }
@@ -95,7 +105,7 @@ impl FieldPageTable {
             page_size,
             budget,
             generation: 0,
-            transform: FieldFrame::default(),
+            transform,
             pages: BTreeMap::new(),
             occupied: None,
             resident: Vec::new(),
@@ -508,7 +518,7 @@ mod tests {
 
     #[test]
     fn page_keys_are_frame_coordinates() {
-        let table = FieldPageTable::new(16.0, 8).unwrap();
+        let table = FieldPageTable::new(16.0, 8, FieldFrame::default()).unwrap();
         assert_eq!(table.key_at([0.0, 0.0, 0.0]), [0, 0, 0]);
         assert_eq!(table.key_at([-0.1, 0.0, 15.9]), [-1, 0, 0]);
         assert_eq!(table.key_at([16.0, 32.0, -0.1]), [1, 2, -1]);
@@ -519,7 +529,7 @@ mod tests {
 
     #[test]
     fn budget_evicts_by_priority_and_labels_stale() {
-        let mut table = FieldPageTable::new(16.0, 4).unwrap();
+        let mut table = FieldPageTable::new(16.0, 4, FieldFrame::default()).unwrap();
         let resident = table.update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
         assert_eq!(resident.len(), 4);
         table.update([64.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
@@ -534,7 +544,7 @@ mod tests {
 
     #[test]
     fn hysteresis_keeps_a_near_page() {
-        let mut table = FieldPageTable::new(16.0, 8).unwrap();
+        let mut table = FieldPageTable::new(16.0, 8, FieldFrame::default()).unwrap();
         table.update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 32.0);
         let before = table.resident().to_vec();
         table.update([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 32.0);
@@ -543,20 +553,20 @@ mod tests {
 
     #[test]
     fn lod_is_a_distance_sampling_not_a_type() {
-        let mut table = FieldPageTable::new(16.0, 12).unwrap();
+        let mut table = FieldPageTable::new(16.0, 12, FieldFrame::default()).unwrap();
         table.update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 48.0);
         assert!(table.pages().any(|page| page.lod == PageLod::Near));
     }
 
     #[test]
     fn absent_page_is_unknown_not_black() {
-        let table = FieldPageTable::new(16.0, 4).unwrap();
+        let table = FieldPageTable::new(16.0, 4, FieldFrame::default()).unwrap();
         assert_eq!(table.provenance([100, 100, 100]), PageProvenance::Unknown);
     }
 
     #[test]
     fn deferred_pages_are_unknown_until_commit() {
-        let mut table = FieldPageTable::new(16.0, 4).unwrap();
+        let mut table = FieldPageTable::new(16.0, 4, FieldFrame::default()).unwrap();
         table.begin_update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
         let pending = table.pending()[0].key;
         assert!(table.resident().is_empty());
@@ -570,7 +580,7 @@ mod tests {
 
     #[test]
     fn multi_frame_streaming_waits_for_latency() {
-        let mut table = FieldPageTable::new(16.0, 4).unwrap();
+        let mut table = FieldPageTable::new(16.0, 4, FieldFrame::default()).unwrap();
         table.set_stream_latency(3);
         table.begin_update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
         table.commit_pending();
@@ -584,7 +594,7 @@ mod tests {
 
     #[test]
     fn streaming_ages_across_begin_updates() {
-        let mut table = FieldPageTable::new(16.0, 4).unwrap();
+        let mut table = FieldPageTable::new(16.0, 4, FieldFrame::default()).unwrap();
         table.set_stream_latency(3);
         table.begin_update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
         table.commit_pending();
@@ -598,7 +608,7 @@ mod tests {
 
     #[test]
     fn deferred_eviction_marks_the_old_set_stale() {
-        let mut table = FieldPageTable::new(16.0, 4).unwrap();
+        let mut table = FieldPageTable::new(16.0, 4, FieldFrame::default()).unwrap();
         table.update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
         let old = table.resident().to_vec();
         table.begin_update([128.0, 0.0, 0.0], [0.0, 0.0, 1.0], 40.0);
@@ -610,7 +620,7 @@ mod tests {
 
     #[test]
     fn door_change_marks_only_the_touched_page() {
-        let mut table = FieldPageTable::new(16.0, 8).unwrap();
+        let mut table = FieldPageTable::new(16.0, 8, FieldFrame::default()).unwrap();
         table.update([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 32.0);
         let key = table.resident()[0];
         table.mark_stale(key);
@@ -632,7 +642,7 @@ mod frame_tests {
 
     #[test]
     fn frame_roundtrip_and_rebase_preserve_world_bounds() {
-        let mut table = FieldPageTable::new(10.0, 4).unwrap();
+        let mut table = FieldPageTable::new(10.0, 4, FieldFrame::default()).unwrap();
         let p = [25.0, -7.0, 31.0];
         let key = table.key_at(p);
         let (min, max) = table.bounds(key);
@@ -669,7 +679,7 @@ mod frame_tests {
         // The selector reads the occupied relation in frame keys; a rebase
         // that moves pages but not occupancy flips every active page to a
         // distant key and selects no roots.
-        let mut table = crate::pages::FieldPageTable::new(4.0, 8).unwrap();
+        let mut table = crate::pages::FieldPageTable::new(4.0, 8, FieldFrame::default()).unwrap();
         let keys = [[0, 0, 0], [1, 0, 0], [0, 1, 0]];
         table.set_occupied(keys);
         table.rebase_pages([4, -2, 3]);

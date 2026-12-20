@@ -517,7 +517,7 @@
     #[test]
     fn scene_key_tracks_support_aperture_and_pack_authority() {
         let scene = valid_scene();
-        let field = crate::field_scene::FieldScene::new(4.0, 24).expect("field scene");
+        let field = crate::field_scene::FieldScene::new(4.0, 24, crate::pages::FieldFrame::default()).expect("field scene");
         let frame = field.prepare(&scene, [4, 4, 4]);
         let base = RoomRenderer::scene_key(&scene, Some(&frame), true);
         let mut changed_support = frame.clone();

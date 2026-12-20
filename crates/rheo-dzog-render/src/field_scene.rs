@@ -982,9 +982,9 @@ pub struct FieldScene {
 }
 
 impl FieldScene {
-    pub fn new(page_size: f32, budget: usize) -> Result<Self, String> {
+    pub fn new(page_size: f32, budget: usize, frame: crate::pages::FieldFrame) -> Result<Self, String> {
         Ok(Self {
-            pages: FieldPageTable::new(page_size, budget)?,
+            pages: FieldPageTable::new(page_size, budget, frame)?,
             dynamic_section: None,
             dynamic_stability: SectionStability::Stable,
             dynamic_capsules: Vec::new(),
@@ -1787,7 +1787,7 @@ mod tests {
             albedo: [0.5; 3],
         };
         room.scatter = Some(scatter);
-        let field = crate::field_scene::FieldScene::new(4.0, 8).expect("field");
+        let field = crate::field_scene::FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).expect("field");
         let frame = field.prepare(&room, [8, 6, 12]);
         assert_eq!(frame.medium.expect("medium section").scatter, Some(scatter));
     }
@@ -1795,7 +1795,7 @@ mod tests {
     #[test]
     fn frame_audit_checks_the_one_active_set() {
         let room = scene();
-        let field = crate::field_scene::FieldScene::new(4.0, 8).unwrap();
+        let field = crate::field_scene::FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [8, 6, 12]);
         let mut report = RenderReport {
             width: 64,
@@ -1888,7 +1888,7 @@ mod tests {
     #[test]
     fn bricks_and_charts_are_frame_keyed() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let p = [4.0, 3.0, 2.0];
         let before = field.brick_key_at(p, [0.0; 3], [8.0, 6.0, 12.0], [16, 12, 24], [4, 4, 4]);
         let chart = &room.field_charts[0];
@@ -1906,7 +1906,7 @@ mod tests {
     #[test]
     fn page_snapshot_reads_world_points_through_the_frame() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 32.0);
         field.flush_pending();
         let before = field.page_snapshot();
@@ -1939,7 +1939,7 @@ mod tests {
                 room: 0,
             })
             .collect();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let frame = field.prepare(&room, [16, 10, 20]);
         assert!(frame.lights_active);
         assert_eq!(frame.lights.len(), 40);
@@ -1953,7 +1953,7 @@ mod tests {
     #[test]
     fn light_order_is_stable_when_the_set_fits() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         let base = room.lights[0].clone();
         let near_dim = crate::room::RoomLight {
@@ -1975,7 +1975,7 @@ mod tests {
     #[test]
     fn chart_sources_remap_through_the_active_order() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         frame.source_order = vec![1, 0];
         let mut chart = crate::room::FieldChart {
@@ -1997,7 +1997,7 @@ mod tests {
     #[test]
     fn light_pool_evicts_with_stale_label() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         let base = room.lights[0].clone();
         let lights: Vec<_> = (0..300)
@@ -2019,7 +2019,7 @@ mod tests {
             OpticalField::new([1.0, 1.0, 1.0], [7.0, 5.0, 11.0], [6, 4, 8]).expect("optics");
         optics.sigma[0] = [0.5, 0.2, 0.1];
         room.optics = Some(optics.clone());
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let frame = field.prepare(&room, [16, 10, 20]);
         let medium = frame.medium.as_ref().expect("medium section");
         assert_eq!(medium.provenance, MediumProvenance::Observed);
@@ -2053,7 +2053,7 @@ mod tests {
 
     #[test]
     fn dynamic_section_wakes_when_its_pose_changes() {
-        let mut field = FieldScene::new(8.0, 8).unwrap();
+        let mut field = FieldScene::new(8.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let still = vec![crate::room::Capsule::new(
             [0.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
@@ -2158,7 +2158,7 @@ mod tests {
     fn dynamic_section_freezes_and_wakes() {
         let capsule =
             crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.2, [1.0, 0.5, 0.2], 0.0);
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let first = field.update_dynamic(&[capsule]);
         assert_eq!(first.stability, SectionStability::Dynamic);
         assert_eq!(field.dynamic_active(), vec![0]);
@@ -2183,7 +2183,7 @@ mod tests {
     #[test]
     fn dynamic_capsules_are_one_section() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         let capsules = [crate::room::Capsule::new(
             [2.0, 1.0, 3.0],
@@ -2202,7 +2202,7 @@ mod tests {
     #[test]
     fn views_union_into_one_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         let single = field.prepare(&room, [16, 10, 20]);
@@ -2229,7 +2229,7 @@ mod tests {
     #[test]
     fn probes_are_a_projection_of_the_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         field.flush_pending();
@@ -2249,7 +2249,7 @@ mod tests {
     #[test]
     fn material_and_light_sections_stream_in_the_active_set() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [8, 6, 12]);
         // Many lights: the section keeps the frame budget and labels the rest.
         let lights: Vec<crate::room::RoomLight> = (0..300)
@@ -2378,7 +2378,7 @@ mod tests {
     #[test]
     fn per_view_residency_is_a_subset_of_the_one_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let views = ViewSet::new(vec![
             FieldView {
                 position: [4.0, 3.0, 2.0],
@@ -2423,7 +2423,7 @@ mod tests {
     #[test]
     fn one_active_set_stays_inside_its_budgets() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let views = ViewSet::new(vec![
             FieldView {
                 position: [4.0, 3.0, 2.0],
@@ -2475,7 +2475,7 @@ mod tests {
     #[test]
     fn split_screen_views_share_one_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let views = ViewSet::new(vec![
             FieldView {
                 position: [4.0, 3.0, 2.0],
@@ -2521,7 +2521,7 @@ mod tests {
     fn one_active_set_projects_the_frame() {
         let room = scene();
         assert!(room.validate().is_ok());
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 24.0);
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 24.0);
         let frame = field.prepare(&room, [16, 10, 20]);
@@ -2651,7 +2651,7 @@ mod tests {
             )]
         };
         // Slow: below the rebake band but above the freeze tolerance.
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.set_rebake_cadence(4);
         assert_eq!(field.rebake_cadence(), 4);
         let first = field.update_dynamic(&capsule(0.0));
@@ -2692,7 +2692,7 @@ mod tests {
         );
 
         // Moving: every frame is dynamic, no skips.
-        let mut fast = FieldScene::new(4.0, 8).unwrap();
+        let mut fast = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut x = 0.0f32;
         let mut section = fast.update_dynamic(&capsule(x));
         assert_eq!(section.stability, SectionStability::Dynamic);
@@ -2705,7 +2705,7 @@ mod tests {
         assert_eq!(fast.rebake_skips(), 0);
 
         // Still: zero activity freezes at its pose.
-        let mut still = FieldScene::new(4.0, 8).unwrap();
+        let mut still = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let start = still.update_dynamic(&capsule(1.0));
         for _ in 0..10 {
             let section = still.update_dynamic(&capsule(1.0));

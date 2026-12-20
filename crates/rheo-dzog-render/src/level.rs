@@ -474,7 +474,13 @@ impl FieldComplex {
                 texture.height,
             ));
         }
-        let mut scene = FieldScene::new(page_size, page_budget)?;
+        let level_center = [
+            0.5 * (level.bounds_min[0] + level.bounds_max[0]),
+            0.5 * (level.bounds_min[1] + level.bounds_max[1]),
+            0.5 * (level.bounds_min[2] + level.bounds_max[2]),
+        ];
+        let frame = crate::pages::frame_at_origin(level_center)?;
+        let mut scene = FieldScene::new(page_size, page_budget, frame)?;
         scene.set_stream_latency(3);
         let page_extent = (page_size * 0.5).max(1.0);
         let mut triangle_pages = Vec::with_capacity(level.triangles.len());

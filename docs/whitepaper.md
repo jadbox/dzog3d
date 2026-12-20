@@ -195,9 +195,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   to the CPU path (max pixel diff `0`). Observed playback and source-seed
   observed-span coherence ledgers remain unchanged/green; the local
   observed-level colour-cluster and palette quantizers now live in core
-  `rheo-holomovement::observe` (audit legacy witnesses `13 -> 11`, digest
-  `5a0d1a4c357f`). Full GPU visibility/radiance/material replacement and the
-  remaining observed-world/closure production assembly remain open.
+  `rheo-holomovement::observe` and the page frame is now an explicit
+  data-anchored `FieldFrame` rather than an identity default (audit legacy
+  witnesses `13 -> 10`, digest `225ef6e77947`). Full GPU
+  visibility/radiance/material replacement and the remaining
+  observed-world/closure production assembly remain open.
 
 ---
 

@@ -238,7 +238,11 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   canonical free-roam gates pass nine checks with portal frames byte-identical
   to the CPU path (max pixel diff `0`; fresh reports backed up under
   `/mnt/storage/opencode/truth_closure/backup_freeroam_pre_gpu_projection/`);
-  `truth_closure` movement `c91bc58b6276`. Full GPU
+  `truth_closure` movement `c91bc58b6276`. *Explicit observer page frame
+  (2026-12-20):* `FieldPageTable::new`/`FieldScene::new` now require an
+  explicit data-anchored `FieldFrame` derived from the level bounds center;
+  `pages.rs` no longer defaults an authoritative identity frame. Audit legacy
+  witnesses drop **11 -> 10** (digest `225ef6e77947`). Full GPU
   visibility/radiance/material authority remains legacy Cartesian; the pass
   still receives a CPU-composited frame.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
