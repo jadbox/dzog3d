@@ -404,8 +404,21 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   p-set unchanged at 4 decimals (Q2 `.8242`, Wolf `.9063`, Doom II `.9211`,
   Raptor `.8651`, average `.8792`), packed HSEED4 Q2 passes 9/9 at `.8235`,
   and free-action deltas remain passing; truth movement `067dce0eea73`
-  (14 checks, only G3 false). Remaining oracle authority: geometry raster/
-  observed pages/gbuffer and the low-contrast blend fallback.
+  (14 checks, only G3 false). *Texture-resident display projection
+  (2026-12-20):* the core display projection now runs directly over the
+  rendered texture before readback (GPU luma/contrast stats, saturation
+  reference init, steady single transform pass); the old separate upload/
+  readback projection pass is deleted. The unprojected central luma rides the
+  stats buffer into the frame readback so the exposure closure stays on the
+  pre-projection carrier, and the observer face composes after projection so
+  observed HUD/viewmodel pixels remain source truth. Inferred 1080p Q2
+  60-frame median dropped from `22.8` to `17.8 ms`, p95 `25.4 -> 20.8 ms`
+  (later runs `13.9-17.1 ms` median, `16.9-20.5 ms` p95; post avg
+  `6.9 -> 0.5 ms`); canonical gates all pass 9/9 with Q2 `.8242`, Wolf `.9063`,
+  Doom II `.9207`, Raptor `.8651` (average `.8791`), packed HSEED4 Q2 9/9 at
+  `.8236`; truth movement `f2e0eed1fb3f` (14 checks, only G3 false). Remaining
+  oracle authority: geometry raster/observed pages/gbuffer and the low-contrast
+  blend fallback.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
@@ -565,7 +578,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   1080p Q2 60-frame median to **`22.8 ms`** and p95 to **`25.4 ms`** (stage avg
   submit `4.7`, readback `13.4`, post `6.9 ms`); canonical gates all 9/9 at
   average `.8792`, packed HSEED4 Q2 9/9, truth movement `067dce0eea73`
-  (only G3 false). X6.7i capture
+  (only G3 false). *Texture-resident projection (2026-12-20):* folding the core
+  display projection into the rendered texture cut inferred 1080p Q2 60-frame
+  median to **`17.8 ms`** and p95 to **`20.8 ms`** (post avg `6.9 -> 0.5 ms`,
+  readback `13.4 -> 13.6 ms`); canonical gates 9/9 at average `.8791`, packed
+  HSEED4 Q2 9/9 at `.8236`, truth movement `f2e0eed1fb3f` (only G3 false).
+  X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
