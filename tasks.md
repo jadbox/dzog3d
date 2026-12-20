@@ -371,6 +371,18 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `0.000005`, digest `e5c353612ae1`; six-world inverse gate passes expanded
   p-set panel aggregate `.04273`, digest `b1c0e79131f9`; truth movement
   `5afde3caec40` (14 checks, only G3 false).
+  *Core pre-space GI radiance transport (2026-12-20):* `unfoldment::region_spatial_bounds`
+  projects the chart-quadrature region plan nodes into world AABBs; the renderer
+  `HolonParams` uniform grows to carry up to 16 core region p-sets (radiance,
+  visibility, material luma, saturation, contact support), and
+  `classical_limit_shade` uses the core region field via `core_pre_space_at`
+  instead of the classical GI volume lookup when the gated core path is enabled
+  (`core_params.y > 0.5`), normalizing core display radiance by the core
+  `gi_display_gain`. Only core-seed bundles upload regions; canonical bundles
+  fall back to the unchanged classical field. Packed HSEED4 Q2 passes 9/9 with
+  continuation p-set **`.7840 -> .8276`** and actions `11.1736`; all four
+  canonical free-roam reports remain byte-identical. Remaining oracle authority:
+  geometry raster/observed pages and the non-core fallback path.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

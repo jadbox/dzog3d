@@ -2242,6 +2242,20 @@ fn ray_sphere_entry(ro: [f32; 3], rd: [f32; 3], center: [f32; 3], radius: f32) -
     }
 }
 
+/// One core pre-space region bound + projected p-set values for the gated
+/// radiance transport path in the primary shader.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CorePreSpaceRegion {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub radiance: f32,
+    pub visibility: f32,
+    pub material_luma: f32,
+    pub saturation: f32,
+    pub contact_support: f32,
+    pub observed: bool,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RoomCamera {
     pub position: [f32; 3],
@@ -14533,6 +14547,52 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             .extend(self.architecture_sky_lights.iter().copied());
         self.architecture_lights
             .sort_by(|a, b| b.intensity.total_cmp(&a.intensity));
+    }
+
+    /// Publish up to 16 core pre-space region p-sets for the primary shader's
+    /// gated radiance transport path. An empty slice disables the path.
+    pub fn set_core_pre_space_regions(
+        &mut self,
+        queue: &wgpu::Queue,
+        regions: &[CorePreSpaceRegion],
+    ) {
+        let mut bytes = [0u8; 784];
+        let count = regions.len().min(16);
+        bytes[0..4].copy_from_slice(&(count as f32).to_le_bytes());
+        bytes[4..8].copy_from_slice(&(if count > 0 { 1.0f32 } else { 0.0f32 }).to_le_bytes());
+        for (index, region) in regions.iter().take(16).enumerate() {
+            let min_base = 16 + index * 16;
+            write_vec4(
+                &mut bytes[min_base..min_base + 16],
+                [
+                    region.min[0],
+                    region.min[1],
+                    region.min[2],
+                    region.radiance,
+                ],
+            );
+            let max_base = 16 + 256 + index * 16;
+            write_vec4(
+                &mut bytes[max_base..max_base + 16],
+                [
+                    region.max[0],
+                    region.max[1],
+                    region.max[2],
+                    region.visibility,
+                ],
+            );
+            let vals_base = 16 + 512 + index * 16;
+            write_vec4(
+                &mut bytes[vals_base..vals_base + 16],
+                [
+                    region.material_luma,
+                    region.saturation,
+                    region.contact_support,
+                    if region.observed { 1.0 } else { 0.0 },
+                ],
+            );
+        }
+        queue.write_buffer(&self.holons.params, 176, &bytes);
     }
 
     pub fn set_architecture_material(&mut self, material: [f32; 4]) {

@@ -9579,6 +9579,45 @@ fn resolve_floor(
 /// Build the pure region-complex plan for a derived seed frame. Deterministic:
 /// region order, contact order, layout and floor assignment are functions of
 /// the biome contact graph and measured region invariants only.
+/// World-space spatial bounds of each observed region plan node. Used by the
+/// HM5 gated core pre-space radiance path to locate a hit point's region on
+/// the same chart quadrature geometry the carrier renders.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RegionSpatialBound {
+    pub region: u16,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
+pub fn region_spatial_bounds(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+    origin: [f32; 3],
+    high: [f32; 3],
+) -> Vec<RegionSpatialBound> {
+    if seed.atoms.is_empty() {
+        return Vec::new();
+    }
+    let frame = derive_seed_frame(seed, options, origin, high);
+    let Some(plan) = region_complex_plan_for_frame(seed, &frame) else {
+        return Vec::new();
+    };
+    let mut out = Vec::with_capacity(plan.nodes.len());
+    for node in &plan.nodes {
+        if node.region > u16::MAX as usize {
+            continue;
+        }
+        let a = closure_wp(&frame, node.u0, node.v0, node.floor_y);
+        let b = closure_wp(&frame, node.u1, node.v1, node.ceil_y);
+        out.push(RegionSpatialBound {
+            region: node.region as u16,
+            min: [a[0].min(b[0]), a[1].min(b[1]), a[2].min(b[2])],
+            max: [a[0].max(b[0]), a[1].max(b[1]), a[2].max(b[2])],
+        });
+    }
+    out
+}
+
 pub fn region_complex_plan_for_frame(
     seed: &ImplicateSeed,
     frame: &SeedFrame,

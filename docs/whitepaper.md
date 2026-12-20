@@ -260,7 +260,13 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   gate digest `e5c353612ae1` (residual `0.000005`) and inverse gate digest
   `b1c0e79131f9` (aggregate `0.04273`). Truth closure archives the passing
   audit (14 checks, movement `5afde3caec40`; only G3 observed counterfactuals
-  false). After
+  false).
+  The gated core pre-space GI radiance transport now projects chart region
+  AABBs and per-region p-sets into `HolonParams`; `classical_limit_shade` reads
+  `core_pre_space_at(p)` instead of the GI volume lookup for core-seed bundles,
+  normalized by the core `gi_display_gain`, leaving canonical bundles
+  byte-identical. Packed HSEED4 Q2 passes 9/9 with continuation p-set
+  `.7840 -> .8276` (actions `11.1736`). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median

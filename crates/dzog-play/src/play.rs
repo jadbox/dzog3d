@@ -11979,6 +11979,60 @@ fn record(
         local_dims,
     )?;
     renderer.set_gi_period(gi_period);
+    // Gated HM5 core pre-space radiance path: project region p-sets onto the
+    // chart quadrature bounds for bundles carrying the core seed section.
+    let upload_core_regions = |renderer: &mut rheo_dzog_render::room::RoomRenderer,
+                               seed: &ImplicateSeed,
+                               options: WindowOptions,
+                               pack_origin: [f32; 3],
+                               pack_dims: [u32; 3],
+                               pack_cell: f32| {
+        let Some(projection) = core_render_projection.as_ref() else {
+            return;
+        };
+        let origin = options.origin.unwrap_or(pack_origin);
+        let dims = options.dims;
+        let cell = options.cell.max(1.0e-4);
+        let high = [
+            origin[0] + dims[0] as f32 * cell,
+            origin[1] + dims[1] as f32 * cell,
+            origin[2] + dims[2] as f32 * cell,
+        ];
+        let _ = (pack_dims, pack_cell);
+        let bounds = rheo_dzog::unfoldment::region_spatial_bounds(seed, options, origin, high);
+        let mut regions = Vec::new();
+        for bound in bounds {
+            if let Some(row) = projection
+                .regions
+                .iter()
+                .find(|row| row.region.0 == bound.region as u64)
+            {
+                regions.push(rheo_dzog_render::room::CorePreSpaceRegion {
+                    min: bound.min,
+                    max: bound.max,
+                    radiance: row.radiance as f32,
+                    visibility: row.visibility as f32,
+                    material_luma: row.material_luma as f32,
+                    saturation: row.saturation as f32,
+                    contact_support: row.contact_support as f32,
+                    observed: row.observed,
+                });
+            }
+        }
+        renderer.set_core_pre_space_regions(&queue, &regions);
+    };
+    if has_core_holomovement
+        && let Some(stream) = stream_state.as_ref()
+    {
+        upload_core_regions(
+            &mut renderer,
+            &stream.seed,
+            stream.options,
+            stream.pack.support_origin,
+            stream.pack.dims,
+            stream.pack.support_cell,
+        );
+    }
     if let Some(lighting) = seed_lighting.as_ref() {
         renderer.set_render_calibration(
             &queue,
@@ -13031,6 +13085,16 @@ fn record(
                 ) {
                     Ok(brick) => {
                         stream.pack = Arc::new(brick.complex.pack());
+                        if has_core_holomovement {
+                            upload_core_regions(
+                                &mut renderer,
+                                &stream.seed,
+                                opts,
+                                stream.pack.support_origin,
+                                stream.pack.dims,
+                                stream.pack.support_cell,
+                            );
+                        }
                         let (arch, metrics) =
                             rheo_dzog::unfoldment::planar_architecture_triangles(
                                 &stream.seed,

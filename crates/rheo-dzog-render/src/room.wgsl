@@ -471,6 +471,11 @@ struct HolonParams {
     arch6: vec4<f32>,         // x lamp white mix, y lamp radiance, z trim level, w trim neutral mix
     arch7: vec4<f32>,         // x GI display gain, y dust gain, z relief gain, w AO blend
     arch8: vec4<f32>,         // x direct gain, y observed-detail gain, z/w reserved
+    // HM5 core pre-space region p-sets (channels from the core projection).
+    core_params: vec4<f32>,   // x region count, y enabled
+    core_min: array<vec4<f32>, 16>,   // xyz min, w radiance contribution
+    core_max: array<vec4<f32>, 16>,   // xyz max, w visibility
+    core_vals: array<vec4<f32>, 16>,  // x material luma, y saturation, z contact support, w observed
 };
 
 struct HolonHeader {
@@ -6004,6 +6009,38 @@ fn sky_flux(p: vec3<f32>, n: vec3<f32>, observed_light: bool) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
+/// Core HM5 pre-space region lookup: returns local p-set radiance, material
+/// luma, saturation and contact support, or x < 0 when the point is outside
+/// every projected region chart (classical-limit fallback).
+fn core_pre_space_at(p: vec3<f32>) -> vec4<f32> {
+    let count = min(u32(holon_params.core_params.x), 16u);
+    if (holon_params.core_params.y < 0.5 || count == 0u) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    var best = -1;
+    var best_vol = 1.0e30;
+    for (var i = 0u; i < count; i = i + 1u) {
+        let lo = holon_params.core_min[i].xyz;
+        let hi = holon_params.core_max[i].xyz;
+        if (all(p >= lo) && all(p <= hi)) {
+            let vol = max((hi.x - lo.x) * (hi.y - lo.y) * (hi.z - lo.z), 1.0e-6);
+            if (vol < best_vol) {
+                best_vol = vol;
+                best = i32(i);
+            }
+        }
+    }
+    if (best < 0) {
+        return vec4<f32>(-1.0, 0.0, 0.0, 0.0);
+    }
+    let u = u32(best);
+    let lo = holon_params.core_min[u];
+    let hi = holon_params.core_max[u];
+    let vals = holon_params.core_vals[u];
+    let local_radiance = lo.w / max(hi.w, 1.0e-4);
+    return vec4<f32>(local_radiance, vals.x, vals.y, vals.z);
+}
+
 fn classical_limit_shade(
     albedo_in: vec3<f32>,
     p: vec3<f32>,
@@ -6059,8 +6096,19 @@ fn classical_limit_shade(
     // One field transport: direct and indirect flux arrive from the
     // resolved field, never a per-pixel light loop or exact key ray. The
     // observed video surface keeps its radiance as base; intervention lights
-    // join as the field term.
-    let field = ambient_field(p, n, albedo) + sky_flux(p, n, observed_light);
+    // join as the field term. Under the gated HM5 core pre-space path the
+    // ambient radiance transport comes from the projected region p-sets.
+    var field = ambient_field(p, n, albedo) + sky_flux(p, n, observed_light);
+    if (holon_params.core_params.y > 0.5) {
+        let core = core_pre_space_at(p);
+        if (core.x >= 0.0) {
+            // Core p-set radiance is display-referred; unproject the core
+            // GI display gain to recover linear flux (same one calibration).
+            let core_gain = 1.0 / max(holon_params.arch7.x, 0.05);
+            let core_flux = core.x * core_gain * (1.0 + 0.5 * core.w);
+            field = vec3<f32>(core_flux) + sky_flux(p, n, observed_light);
+        }
+    }
     if (video_radiance && wit.control2.x > 0.5) {
         return Shade(albedo, albedo * field);
     }
