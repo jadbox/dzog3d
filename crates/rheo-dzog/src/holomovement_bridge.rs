@@ -14,9 +14,9 @@ use rheo_holomovement::{
     SharedBeableState,
 };
 pub use rheo_holomovement::{
-    Complex, ContactMatrix, CoreRenderProjection, HolomovementSeed as CoreSeed,
-    InverseEvaluation, ObservationOperator, OrderHierarchy, PSet, PreSpaceComplex, Provenance,
-    RegionChart, RegionId, TemporalEnfolder,
+    Complex, ContactMatrix, CoreLightingCalibration, CoreRenderProjection,
+    HolomovementSeed as CoreSeed, InverseEvaluation, ObservationOperator, OrderHierarchy, PSet,
+    PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
 };
 
 use crate::observed_world::ObservedWorld;

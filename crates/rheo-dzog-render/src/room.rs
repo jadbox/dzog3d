@@ -3248,6 +3248,31 @@ impl Default for RenderCalibration {
 }
 
 impl RenderCalibration {
+    /// Derive the caliberated display/transport gains directly from the core
+    /// pre-space observer projection (core-seed bundles), replacing the
+    /// legacy seed-lighting closure on that path.
+    pub fn from_core_projection(
+        projection: &rheo_dzog::holomovement_bridge::CoreRenderProjection,
+    ) -> Self {
+        let calibration = projection.lighting_calibration();
+        let defaults = Self::default();
+        let ambient = calibration.ambient_scale as f32;
+        let direct = calibration.direct_scale as f32;
+        let material = calibration.material_scale as f32;
+        Self {
+            emissive_gain: defaults.emissive_gain * ambient,
+            ceiling_spot_gain: defaults.ceiling_spot_gain * direct,
+            screen_spill_gain: defaults.screen_spill_gain * material,
+            wall_lamp_gain: defaults.wall_lamp_gain * direct,
+            observed_detail_gain: defaults.observed_detail_gain * material,
+            gi_display_gain: defaults.gi_display_gain * material,
+            dust_gain: defaults.dust_gain * ambient,
+            relief_gain: defaults.relief_gain * material,
+            ao_blend: defaults.ao_blend,
+            direct_gain: defaults.direct_gain * direct,
+        }
+    }
+
     pub fn from_lighting(lighting: &rheo_dzog::transport_moment::LightingClosure) -> Self {
         Self {
             emissive_gain: lighting.emissive_gain,

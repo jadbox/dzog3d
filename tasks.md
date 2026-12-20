@@ -317,7 +317,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   renderer's architecture fit and `RenderCalibration` for core-seed bundles.
   Packed-seed Q2 passes 9/9 free-roam checks and improves continuation p-set
   `.7843 -> .7855` (actions `16.2621`); legacy canonical Q2 report remains
-  byte-identical (`b9d9eb2033e7`). Full deletion of the classical-limit oracle
+  byte-identical (`b9d9eb2033e7`). *Core RenderCalibration path (2026-12-20):*
+  `RenderCalibration::from_core_projection` derives every renderer calibration
+  gain directly from `CoreRenderProjection`; core-seed bundles use it instead
+  of `LightingClosure::from_seed` (packed Q2 continuation p-set `.7858`,
+  actions `16.2179`, all 9/9 checks pass); canonical reports remain
+  byte-identical. Full deletion of the classical-limit oracle
   and full GPU visibility/radiance/material replacement remain open for HM8.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
