@@ -7,6 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::complex::{Complex, ComplexMatrix};
+use crate::algebra::apply_matrix;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct TruncationBound {
@@ -231,6 +232,52 @@ fn subtract_projection(vector: &[Complex], basis: &[Vec<Complex>]) -> Vec<Comple
     residual
 }
 
+/// Explicit two-way coupling hook between a lower and an upper whole level
+/// (order of implicate orders, §15.11). Both directions are retained in the
+/// record; no one-way decorative hierarchy is allowed.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TwoWayCoupling {
+    pub lower_to_upper: ComplexMatrix,
+    pub upper_to_lower: ComplexMatrix,
+}
+
+impl TwoWayCoupling {
+    pub fn new(
+        lower_dimension: usize,
+        upper_dimension: usize,
+        lower_to_upper: ComplexMatrix,
+        upper_to_lower: ComplexMatrix,
+    ) -> Result<Self, String> {
+        if lower_dimension == 0 || upper_dimension == 0 {
+            return Err("whole-level dimensions must be non-zero".into());
+        }
+        if lower_to_upper.rows() != upper_dimension
+            || lower_to_upper.cols() != lower_dimension
+            || upper_to_lower.rows() != lower_dimension
+            || upper_to_lower.cols() != upper_dimension
+        {
+            return Err("two-way coupling operator shapes disagree with levels".into());
+        }
+        Ok(Self {
+            lower_to_upper,
+            upper_to_lower,
+        })
+    }
+
+    pub fn exchange(
+        &self,
+        lower: &[Complex],
+        upper: &[Complex],
+    ) -> Result<(Vec<Complex>, Vec<Complex>), String> {
+        if lower.len() != self.lower_to_upper.cols() || upper.len() != self.upper_to_lower.cols() {
+            return Err("coupling state length mismatch".into());
+        }
+        let lower_to_upper = apply_matrix(&self.lower_to_upper, lower)?;
+        let upper_to_lower = apply_matrix(&self.upper_to_lower, upper)?;
+        Ok((lower_to_upper, upper_to_lower))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -290,6 +337,29 @@ mod tests {
         assert!((bound.residual_norm - inv).abs() < 1.0e-10);
         let (_, exact) = ghz.truncate(2, 2).unwrap();
         assert!(exact.residual_norm < 1.0e-10);
+    }
+
+    #[test]
+    fn two_way_coupling_hook_exchanges_in_both_directions() {
+        let forward = ComplexMatrix::from_rows(&[
+            vec![Complex::new(0.5, 0.0), Complex::new(0.1, 0.2)],
+        ])
+        .unwrap();
+        let backward = ComplexMatrix::from_rows(&[
+            vec![Complex::new(0.3, 0.0)],
+            vec![Complex::new(-0.2, 0.1)],
+        ])
+        .unwrap();
+        let coupling = TwoWayCoupling::new(2, 1, forward, backward.clone()).unwrap();
+        let (up, down) = coupling
+            .exchange(
+                &[Complex::new(1.0, 0.0), Complex::new(0.2, -0.1)],
+                &[Complex::new(0.8, 0.0)],
+            )
+            .unwrap();
+        assert!(up[0].norm() > 0.4);
+        assert!(down[0].norm() > 0.1 && down[1].norm() > 0.1);
+        assert!(TwoWayCoupling::new(2, 1, ComplexMatrix::identity(2).unwrap(), backward).is_err());
     }
 
     #[test]

@@ -143,7 +143,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   correlations `-a·b`, CHSH `>2.8`, isotropic marginals and local
   no-signalling `<1e-12`, conditional opposite-B context. Remaining:
   replace legacy `bohm.rs`/`pilot.rs` on product paths (HM5/HM6 integration).
-- [~] **HM4 — Whole configuration charts and super-implicate field functional.**
+- [x] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock
   sectors, classical field limit, higher-order two-way coupling hook. *Gate:*
@@ -152,7 +152,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   classical limits and two-slit/Pfleegor interference; truncation error reported;
   seeded mutants fail. *Falsifier:* independent fields/per-object timers,
   rigid intrinsic spin, amplitude-threshold proxy, silent truncation.
-  *Progress (2026-12-19):* `whole.rs` `WholeChart` joint complex state over
+  *Progress (2026-12-19, whole/gaussian/fock):* `whole.rs` `WholeChart` joint complex state over
   active configuration factors with split matrix, reduced density/purity,
   Schmidt rank, factorized detection, and explicit rank-k projection returning
   `TruncationBound { achieved_rank, residual_norm, relative_residual }`;
@@ -165,6 +165,17 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   multi-mode super-Q nonlocal coupling, Pfleegor-Mandel/interference mode
   superposition, higher-order two-way coupling hook, and Fock/non-Gaussian
   sector with certified truncation.
+  *Progress (2026-12-19, HM4 core laws complete):* `field_functional.rs` adds
+  `GaussianFieldFunctional` with symmetric PD precision matrix and exact
+  `Q=-½Σ[(Aq)_i²-A_ii]`; diagonal precision is additive/local, off-diagonal
+  precision has nonzero mode coupling/mixed derivative and rejects non-PD
+  mutants. `SingleQuantumMode` Pfleegor–Mandel superposition has total
+  occupation 1, half/half occupations, detector phase interference `1/0.5/0`.
+  `FockModeState` non-Gaussian/Fock superposition and coherent expansion with
+  certified `FieldTruncationBound` (residual and relative residual; cutoff
+  errors/zero-tail mutations rejected). `whole.rs` two-way `TwoWayCoupling`
+  exchange hook validates both directions. **49/49 core tests pass**; HM4
+  kernel is ready for HM5/HM6 integration.
 - [ ] **HM5 — Explicate projection renderer + GPU Holomovement kernel.**
   Implement sparse active pre-space `RegionChart` atlas, complex/Clifford p-set
   and mode storage, one propagator update, observer conditional-projection

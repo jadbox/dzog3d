@@ -254,46 +254,6 @@ impl ComplexField {
         Ok(circulation)
     }
 
-    fn periodic_laplacian_complex(&self, position: [usize; 3]) -> Complex {
-        let center = self.at(position);
-        let mut lap = Complex::ZERO;
-        for axis in 0..3 {
-            if self.dims[axis] <= 1 {
-                continue;
-            }
-            let step = self.spacing[axis];
-            let plus = self.at(self.periodic_position(position, axis, 1));
-            let minus = self.at(self.periodic_position(position, axis, -1));
-            lap += (plus + minus - center - center) / (step * step);
-        }
-        lap
-    }
-
-    fn periodic_laplacian_real(&self, amplitude: &[f64], position: [usize; 3]) -> f64 {
-        let center = amplitude[self.index(position)];
-        let mut lap = 0.0;
-        for axis in 0..3 {
-            if self.dims[axis] <= 1 {
-                continue;
-            }
-            let step = self.spacing[axis];
-            let plus = amplitude[self.index(self.periodic_position(position, axis, 1))];
-            let minus = amplitude[self.index(self.periodic_position(position, axis, -1))];
-            lap += (plus + minus - 2.0 * center) / (step * step);
-        }
-        lap
-    }
-
-    fn periodic_gradient(&self, position: [usize; 3], axis: usize) -> Complex {
-        if self.dims[axis] <= 1 {
-            return Complex::ZERO;
-        }
-        let step = 2.0 * self.spacing[axis];
-        let plus = self.at(self.periodic_position(position, axis, 1));
-        let minus = self.at(self.periodic_position(position, axis, -1));
-        (plus - minus) / step
-    }
-
     /// Energy ledger on a periodic cell chart (units ħ = m = 1):
     /// `H = classical kinetic + potential + quantum`, where the discrete
     /// phase-curvature split is exact (`quantum = ∫ρQ`, `classical = phase

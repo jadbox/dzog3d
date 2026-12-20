@@ -30,7 +30,10 @@ pub use channel::{ChannelDilation, ChannelKind, ChannelRecord};
 pub use clock::HolomovementClock;
 pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
-pub use field_functional::{FieldMode, ModeFieldFunctional};
+pub use field_functional::{
+    FieldMode, FieldTruncationBound, FockModeState, GaussianFieldFunctional, ModeFieldFunctional,
+    SingleQuantumMode,
+};
 pub use order::OrderHierarchy;
 pub use prespace::{
     BoundaryLink, ContactChart, ContactChartError, ContactEntry, ContactMatrix, DualTransform,
@@ -42,7 +45,7 @@ pub use two_qubit::{
     apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,
     reduced_density_b, singlet_state, spin_matrix, two_qubit_observable,
 };
-pub use whole::{TruncationBound, WholeChart};
+pub use whole::{TruncationBound, TwoWayCoupling, WholeChart};
 pub use two_slit::{
     advect_to_screen, fringe_contrast, guidance, quantum_potential, screen_intensity,
     two_slit_psi, two_slit_psi_flux,
