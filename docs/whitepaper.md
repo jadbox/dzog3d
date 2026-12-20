@@ -202,6 +202,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)
   over the shared 11-channel p-set complex rather than a bridge-local sum.
+  HM7 core `beable.rs` now carries conditional excitation currents, one shared
+  clock/Cayley step, contact interventions, capture/fission conservation and
+  shared-present counterfactual branches; product beable/intervention wiring
+  and observed G3 counterfactuals remain open.
 
 ---
 

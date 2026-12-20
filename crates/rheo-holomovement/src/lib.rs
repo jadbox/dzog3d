@@ -8,6 +8,7 @@
 
 pub mod active;
 pub mod algebra;
+pub mod beable;
 pub mod channel;
 pub mod clifford;
 pub mod clock;
@@ -31,6 +32,7 @@ pub use algebra::{
     GroupoidElement, ObserverIdempotent, ProjectionOperator, apply_matrix, commutator,
     matrix_power, superposition_apply,
 };
+pub use beable::{BeableExcitation, SharedBeableState};
 pub use channel::{ChannelDilation, ChannelKind, ChannelRecord};
 pub use clifford::{PgaDensityElement, pga_primitive_idempotent};
 pub use clock::HolomovementClock;

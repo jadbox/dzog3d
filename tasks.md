@@ -308,7 +308,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   inverse enfolder fitting/holdout/controls and measure rendered pixel held-out
   coherence (this panel is p-set/contact prediction, not a rendered-clip
   coherence improvement).
-- [ ] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
+- [~] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
   Bodies/agents/props as conditional beables/excitations/limit cycles guided by
   core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,
   impacts), capture/fission–fusion, shared-present counterfactual branches;
@@ -318,6 +318,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   observed counterfactuals); one state/active-set/clock changes; window/headless
   parity; scripted/overlay/layer mutants fail. *Falsifier:* predicted_only,
   layer hack, scripted handlers, `agent` without intervention record.
+  *Progress (2026-12-20):* core `beable.rs` lands `BeableExcitation` and
+  `SharedBeableState`: contact-current guidance `J_ab=Im(conj(ψ_a) C_ab ψ_b)`
+  and preferred-neighbor selection; one shared-clock Hermitian contact Cayley
+  step; contact interventions edit the one contact matrix; capture/fission
+  conserve probability mass; counterfactual branches reference the exact
+  shared present and diverge after edit + step. Core suite **66/66 tests
+  pass**. Product play/intervention integration, observed counterfactual
+  capture (G3), and removal of remaining per-object policy paths stay open.
 - [ ] **HM8 — Public scale, showreel promotion, archive.** X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
