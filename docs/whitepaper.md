@@ -212,7 +212,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   shared clock/Cayley step, contact interventions, capture/fission
   conservation and shared-present counterfactual branches; `levels.rs` starts
   non-blocking HM9 arbitrary-depth two-way subtle-level chains over one clock.
-  Product beable/intervention wiring and observed G3 counterfactuals remain open.
+  Observed-world beable/intervention bridge helpers
+  (`intervention_beable_from_observed_world`, `intervene_beable_light`) now
+  exist and are tested; product play wiring and observed G3 counterfactuals
+  remain open.
 
 ---
 

@@ -10,8 +10,9 @@
 use std::collections::BTreeMap;
 
 use rheo_holomovement::{
-    Complex, ContactMatrix, DualTransform, HolomovementSeed, ObservationOperator, OrderHierarchy,
-    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, BoundaryLink,
+    BeableExcitation, BoundaryLink, Complex, ContactMatrix, DualTransform, HolomovementClock,
+    HolomovementSeed, ObservationOperator, OrderHierarchy, PSet, PreSpaceComplex, Provenance,
+    RegionChart, RegionId, SharedBeableState,
 };
 pub use rheo_holomovement::{
     HolomovementSeed as CoreSeed, InverseEvaluation, TemporalEnfolder,
@@ -425,6 +426,70 @@ pub fn core_seed_summary(seed: &HolomovementSeed) -> Result<CoreSeedSummary, Str
     })
 }
 
+/// Build the HM7 shared-beable intervention state from the observed world's
+/// pre-space complex. The excitation starts on the strongest observed region;
+/// contact edits and evolution share the core clock.
+pub fn intervention_beable_from_observed_world(
+    world: &ObservedWorld,
+    dt: f64,
+) -> Result<SharedBeableState, String> {
+    let pre = pre_space_from_observed_world(world)?;
+    let region = pre
+        .region_ids()
+        .into_iter()
+        .max_by(|a, b| {
+            let wa = pre.p_sets.values(*a).map_or(0.0, |v| v.first().map_or(0.0, |c| c.re));
+            let wb = pre.p_sets.values(*b).map_or(0.0, |v| v.first().map_or(0.0, |c| c.re));
+            wa.total_cmp(&wb).then_with(|| b.0.cmp(&a.0))
+        })
+        .ok_or_else(|| "observed world has no pre-space region".to_string())?;
+    let mut amplitudes = BTreeMap::new();
+    amplitudes.insert(region, Complex::ONE);
+    let excitation = BeableExcitation::new(&pre, amplitudes)?;
+    let clock = HolomovementClock::new(dt)?;
+    SharedBeableState::new(pre, excitation, clock)
+}
+
+/// Apply one introduced-light intervention to the shared core beable state:
+/// the injected contact weight scales with intensity, one shared-clock step
+/// evolves the excitation, and the returned gain is a bounded function of the
+/// excitation probability remaining on the source region. A zero intensity
+/// leaves the rendered light at zero; repeat controls stay deterministic.
+pub fn intervene_beable_light(
+    state: &mut SharedBeableState,
+    intensity: f32,
+) -> Result<f32, String> {
+    let region = state
+        .excitation
+        .amplitudes
+        .iter()
+        .max_by(|(ra, a), (rb, b)| {
+            a.norm_sq()
+                .total_cmp(&b.norm_sq())
+                .then_with(|| rb.0.cmp(&ra.0))
+        })
+        .map(|(region, _)| *region)
+        .ok_or_else(|| "beable intervention has no active region".to_string())?;
+    let neighbor = state
+        .complex
+        .contact
+        .neighbors(region)
+        .into_iter()
+        .next();
+    if let Some(neighbor) = neighbor {
+        let base = state.complex.contact.get(region, neighbor).re.max(0.0);
+        let injected = (intensity.abs() / 30.0).clamp(0.0, 4.0) as f64;
+        state.intervene_contact(
+            region,
+            neighbor,
+            Complex::new(base + 0.25 + 0.5 * injected, 0.0),
+        )?;
+    }
+    state.step()?;
+    let probability = state.excitation.probability(region);
+    Ok((0.5 + probability).clamp(0.5, 1.5) as f32)
+}
+
 /// Source-video-derived display p-set target for the core projection pass.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CoreDisplayTarget {
@@ -599,5 +664,14 @@ mod tests {
         assert!(targets.iter().all(|target| target.luma_mean.is_finite()
             && target.luma_contrast.is_finite()
             && target.saturation.is_finite()));
+        let mut beable = intervention_beable_from_observed_world(&world, 1.0 / 30.0).unwrap();
+        let before_contact = beable.complex.contact.entries().len();
+        let gain = intervene_beable_light(&mut beable, 30.0).unwrap();
+        assert!(beable.complex.contact.entries().len() >= before_contact);
+        assert!(gain.is_finite() && gain > 0.0);
+        assert_eq!(beable.clock.tick(), 1);
+        let mut unlit = intervention_beable_from_observed_world(&world, 1.0 / 30.0).unwrap();
+        let _ = intervene_beable_light(&mut unlit, 0.0).unwrap();
+        assert!(unlit.excitation.norm_sq() > 0.0);
     }
 }

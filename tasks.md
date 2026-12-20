@@ -345,8 +345,15 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   step; contact interventions edit the one contact matrix; capture/fission
   conserve probability mass; counterfactual branches reference the exact
   shared present and diverge after edit + step. Core suite **66/66 tests
-  pass**. Product play/intervention integration, observed counterfactual
-  capture (G3), and removal of remaining per-object policy paths stay open.
+  pass**. *Observed-world bridge (2026-12-20):*
+  `holomovement_bridge::{intervention_beable_from_observed_world,
+  intervene_beable_light}` constructs the shared core beable state from an
+  observed world, injects intensity-scaled contact edits, advances one shared
+  core clock and returns a bounded excitation gain; bridge tests pass. Product
+  play wiring remains open (its prior trial changed `free_actions`/intervention
+  artifact deltas and was reverted to preserve the frozen intervention
+  evidence), observed counterfactual capture (G3), and removal of remaining
+  per-object policy paths stay open.
 - [ ] **HM8 — Public scale, showreel promotion, archive.** X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
