@@ -476,16 +476,21 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `.16–.56`, Wolf `.64–.91`; artifact digest `d7e3f804588a`), while cross-view
   nearest-chart transfer is worse than persistence/best-axis in all three 3D
   worlds (Raptor beats persistence only), so local closure is supported but
-  view-to-view chart association remains unpromoted. Research-guided next
-  candidates are overlapping WFC/model synthesis with a causal shuffled
-  fine-association control, graph trend/bandlimited/Prony modes, and
-  contact-conditioned region/TSDF chart association for 3D.
+  view-to-view chart association remains unpromoted. **Phase E2c** adds
+  inner-selected fine contexts plus a within-row shuffled-association control
+  preserving row marginals; controls pass but candidate gains are mostly
+  captured by row-prior-only and disrupted by shuffled-association/reversed-row
+  controls on tile8 (artifact digest `251539018a94`), so hierarchical
+  fine-context continuation is rejected for renderer promotion. Research-guided
+  next candidates are representation-level overlapping WFC/model synthesis or
+  graph trend/bandlimited/Prony modes with a causal shuffled-association
+  control, and contact-conditioned region/TSDF chart association for 3D.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,
   persistence/control separation, motif band extraction/refusal, tangent chart
-  fit/holdout/transfer and seed-chart tamper rejection (core suite 102/102;
-  bridge 3/3).
+  fit/holdout/transfer, context-coupled holdout and seed-chart tamper rejection
+  (core suite 103/103; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

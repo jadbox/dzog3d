@@ -103,7 +103,7 @@ fn feature_l1(a: &[f64], b: &[f64]) -> f64 {
         / a.len() as f64
 }
 
-fn nearest_mode(dictionary: &[Vec<f64>], feature: &[f64]) -> usize {
+pub(crate) fn nearest_mode(dictionary: &[Vec<f64>], feature: &[f64]) -> usize {
     dictionary
         .iter()
         .enumerate()
@@ -131,7 +131,7 @@ fn context_variants(stencil: OverlapStencil) -> Vec<&'static [(i32, i32)]> {
         .collect()
 }
 
-fn build_context_map(
+pub(crate) fn build_context_map(
     grid: &[usize],
     height: usize,
     width: usize,
@@ -163,14 +163,14 @@ fn build_context_map(
     map
 }
 
-fn best_mode(counts: &BTreeMap<usize, usize>) -> Option<usize> {
+pub(crate) fn best_mode(counts: &BTreeMap<usize, usize>) -> Option<usize> {
     counts
         .iter()
         .max_by(|(ma, ca), (mb, cb)| ca.cmp(cb).then(mb.cmp(ma)))
         .map(|(mode, _)| *mode)
 }
 
-fn predict_columns(
+pub(crate) fn predict_columns(
     grid: &mut [usize],
     height: usize,
     width: usize,
@@ -214,7 +214,7 @@ fn predict_columns(
     fallback
 }
 
-fn build_maps(
+pub(crate) fn build_maps(
     grid: &[usize],
     height: usize,
     width: usize,
@@ -231,7 +231,7 @@ fn build_maps(
         .collect()
 }
 
-fn feature_error_for_modes(
+pub(crate) fn feature_error_for_modes(
     modes: &[usize],
     dictionary: &[Vec<f64>],
     truth_features: &[Vec<f64>],

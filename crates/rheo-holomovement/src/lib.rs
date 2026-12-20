@@ -19,6 +19,7 @@ pub mod closure;
 pub mod complex;
 pub mod density;
 pub mod field_functional;
+pub mod hierarchy;
 pub mod inverse;
 pub mod levels;
 pub mod motif;
@@ -57,6 +58,9 @@ pub use closure::{
 };
 pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
+pub use hierarchy::{
+    ContextCoupledHoldoutEvaluation, FineContext, evaluate_context_coupled_holdout,
+};
 pub use inverse::{InverseEvaluation, TemporalEnfolder};
 pub use levels::{SubtleHierarchy, SubtleLevel};
 pub use motif::{

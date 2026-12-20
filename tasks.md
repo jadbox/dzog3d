@@ -132,6 +132,22 @@ not renderer polish, threshold tuning or showreel promotion.
   views needs contact-conditioned association/segmentation. Artifact
   `/mnt/storage/opencode/chart_closure_probe/tangent_chart_holdout_probe.json`
   digest `d7e3f804588a`.
+- **Phase E2c (completed, negative for promotion):** core `hierarchy.rs`
+  (`FineContext`, `evaluate_context_coupled_holdout`) selects a fine appearance
+  context on an inner fit/validation split and adds a deterministic within-row
+  shuffled-association control preserving row marginals while breaking
+  spatial/coarse-fine coupling. Probe
+  `scripts/motif_context_coupled_probe.py` + example controls pass (synthetic
+  recurrent fine structure exact). On the same 196 real fit-view grids,
+  candidate beats persistence on up to 16/16 grids per config but row-prior-only
+  beats/ties it on most configs (improved over row prior only 1–11/16 grids;
+  e.g. Pac-Man tile8/c4 `.06520` vs prior `.06529`, Raptor tile8/c4 `.05433` vs
+  prior `.05336`) and shuffled-association/reversed-row controls frequently
+  beat it on tile8 (Pac-Man tile8/c8 candidate `.06791` vs shuffled `.06027`,
+  reversed `.05982`). Inner selection mostly picks `target_coarse_left2_fine`.
+  Current hierarchical fine-context class is rejected for renderer promotion.
+  Artifact `/mnt/storage/opencode/chart_closure_probe/context_coupled_holdout_probe.json`
+  digest `251539018a94`.
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -154,14 +170,14 @@ observed fit cells as generative success. Each experiment records artifact,
 digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Next controlled experiments (in order).**
-1. **E2c — robust hierarchical/contact structure.** E2b is mixed; next run
-   narrower controlled experiments with a causal/shuffled fine-association
-   control (permute fine-mode association per row/contact while preserving
-   marginals) and inner-fit selection of fine context (not only coarse
-   stencil), plus graph trend filtering / bandlimited graph modes / Prony
-   recurrence on the same splits. Require a clear held-out structural gain over
-   E2/E2b and current L3 (`.2055` SSIM / `.1696` edge) before wiring renderer
-   again.
+1. **E2d — representation-level structure check.** E2/E2b/E2c fine-context
+   gains are mostly captured by row priors and association-shuffle controls.
+   Before more context tuning, test graph trend/bandlimited/Prony modes and
+   overlapping-pattern/model-synthesis on the same splits with a representation
+   that preserves more spatial/contact structure (e.g. higher-resolution/order-
+   aware motif features) and a causal shuffled-association control. Require a
+   clear held-out gain over row prior, shuffled association and current L3
+   (`.2055` SSIM / `.1696` edge) before wiring renderer again.
 2. **E3b — contact-conditioned 3D chart association.** E3 local closure beats
    persistence/axis, but cross-view dictionary lookup fails; segment observed
    fit support into consistent planar/curved regions (normal-agreement/TSDF)
@@ -178,7 +194,7 @@ digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Resume commands.**
 `cargo test --profile fast -p rheo-holomovement`; `python3 scripts/chart_closure_span_probe.py`;
-`python3 scripts/motif_chart_probe.py`; `python3 scripts/tangent_chart_holdout_probe.py`;
+`python3 scripts/motif_chart_probe.py`; `python3 scripts/tangent_chart_holdout_probe.py`; `python3 scripts/motif_context_coupled_probe.py`;
 `python3 scripts/coherence_levels_gate.py --world pacman_30 --frames-dir <run> --manifest <manifest> --ledger /mnt/storage/opencode/coherence/pacman_30/observed_span_full/ledger.json --out <json>`;
 `python3 scripts/free_roam_gate.py --bundle <bundle> --manifest <manifest> --out <json>`.
 Warm the GPU shader cache with `demo3d --fixture` before render tests if needed.
