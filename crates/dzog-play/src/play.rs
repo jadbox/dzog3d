@@ -10357,7 +10357,7 @@ fn record(
     let has_core_holomovement = std::fs::read(&options.bundle)
         .ok()
         .is_some_and(|bytes| read_section(&bytes, "holomovement").is_ok());
-    let core_display_target = observed_world_for_core.as_ref().and_then(|world| {
+    let mut core_display_target = observed_world_for_core.as_ref().and_then(|world| {
         if has_core_holomovement {
             rheo_dzog::holomovement_bridge::core_display_target_propagated_from_observed_world(
                 world,
@@ -11885,7 +11885,7 @@ fn record(
     // HM5 sparse active pre-space atlas: bundles carrying the core seed section
     // upload one GPU p-set/contact atlas alongside the projection pass. Legacy
     // bundles without that section keep the byte-identical render path.
-    let _core_atlas_gpu = if has_core_holomovement {
+    let core_atlas_gpu = if has_core_holomovement {
         std::fs::read(&options.bundle)
             .ok()
             .and_then(|bytes| read_section(&bytes, "holomovement").ok())
@@ -11906,6 +11906,19 @@ fn record(
     } else {
         None
     };
+    let mut core_transport_gpu_result = None;
+    if let Some(atlas) = core_atlas_gpu.as_ref() {
+        let transport = rheo_dzog_render::core_transport::CoreTransportGpu::new(&device);
+        if let Ok(result) = transport.project(&device, &queue, atlas, 0.35) {
+            core_display_target = Some(rheo_dzog::holomovement_bridge::CoreDisplayTarget {
+                luma_mean: result.luma_mean * 255.0,
+                luma_contrast: result.luma_contrast * 255.0,
+                saturation: result.saturation,
+            });
+            core_transport_gpu_result = Some(result);
+        }
+    }
+    let _ = core_transport_gpu_result;
     let mut previous: Option<Vec<u8>> = None;
     // Control protocol: one running player, many experiments. A JSON file
     // named by RHEO_CONTROL carries {pose, shot, quit}; the apply is read only

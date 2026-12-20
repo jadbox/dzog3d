@@ -30,6 +30,7 @@ pub mod provenance;
 pub mod propagator;
 pub mod seed;
 pub mod two_qubit;
+pub mod transport;
 pub mod two_slit;
 pub mod whole;
 
@@ -67,6 +68,7 @@ pub use two_qubit::{
     reduced_density_b, singlet_state, spin_matrix, two_qubit_observable,
 };
 pub use whole::{TruncationBound, TwoWayCoupling, WholeChart};
+pub use transport::{CoreSurfaceTransport, TransportRegionSample};
 pub use two_slit::{
     advect_to_screen, fringe_contrast, guidance, quantum_potential, screen_intensity,
     two_slit_psi, two_slit_psi_flux,
