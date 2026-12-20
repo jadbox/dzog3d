@@ -35,6 +35,7 @@ ARTS = {
     "free_roam_raptor": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
     "holomovement_inverse": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
     "holomovement_renderer": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
+    "holomovement_audit": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
 }
 
 
@@ -255,6 +256,15 @@ def summarize(name: str, data: dict) -> dict:
                 "same_world_digest": actions.get("same_world_digest"),
             },
         }
+    if name == "holomovement_audit":
+        return {
+            "schema": data.get("schema"),
+            "verdict": data.get("verdict"),
+            "legacy_witnesses": data.get("legacy_witnesses"),
+            "by_category": data.get("by_category"),
+            "missing_core_laws": data.get("missing_core_laws"),
+            "digest": data.get("digest"),
+        }
     if name == "holomovement_renderer":
         worlds = {}
         for label, row in (data.get("worlds") or {}).items():
@@ -433,6 +443,16 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
             and bool(h.get("worlds"))
             and all((row or {}).get("pass") is True for row in h["worlds"].values()),
             "detail": f"aggregate_improvement={h.get('aggregate_improvement')} digest={(h.get('digest') or '')[:12]}",
+        })
+    if "holomovement_audit" in summaries:
+        h = summaries["holomovement_audit"]
+        checks.append({
+            "label": "holomovement audit passes with zero legacy witnesses and no missing core laws",
+            "ok": h.get("verdict") == "pass"
+            and h.get("legacy_witnesses") == 0
+            and not (h.get("missing_core_laws") or [])
+            and bool(h.get("digest")),
+            "detail": f"witnesses={h.get('legacy_witnesses')} digest={(h.get('digest') or '')[:12]}",
         })
     if "holomovement_renderer" in summaries:
         h = summaries["holomovement_renderer"]
