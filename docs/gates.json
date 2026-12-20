@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "ac090d1832686456f0ea48d1ee49a6bc13bb99792598ecf1ee4def1bd428bf75",
+      "sha256": "2892781fd4b1c822e7a9e2f7dd3eec6b9a7140acca7d1811953322f101d90651",
       "status": "open",
-      "movement_digest": "2fc9e342ac2bd8b291e0535ba10357d61e24a8b5191b78b586398b7011735118"
+      "movement_digest": "8fb936345f812f1f97142925096015e4be94707a2c3a5ef89a316d23832a6189"
     },
     "artifacts": {
       "baseline": {
@@ -2372,6 +2372,10 @@
       "free_roam_raptor": {
         "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
         "sha256": "04513488d0dd9907ce87029e7d9d84f9df90fe82a254a30c8f6dcaa04721432e"
+      },
+      "holomovement_inverse": {
+        "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
+        "sha256": "884a61dfe2a773aeab5bc21a7ac52824840dcd045022bdc6055871de3b6ea715"
       }
     },
     "checks": [
@@ -2435,8 +2439,13 @@
         "label": "all four free-roam reports pass nine checks",
         "ok": true,
         "detail": "free_roam_doom2, free_roam_q2, free_roam_raptor, free_roam_wolf"
+      },
+      {
+        "label": "holomovement inverse held-out panel beats global closure and frame-shuffle control",
+        "ok": true,
+        "detail": "aggregate_improvement=0.030882545099675716 digest=1f12d9ab7b09"
       }
     ],
-    "updated": "2026-12-19"
+    "updated": "2026-12-20"
   }
 }

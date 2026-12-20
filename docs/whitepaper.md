@@ -171,6 +171,18 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   deliverables inside HM5–HM8 (observed span in HM6, visual identity in HM6,
   throughput in HM8), not a parallel polish queue. C0–C4 stay green as
   measurement law; no phase is checked until its gate and controls are green.
+- **Measured progress (2026-12-20).** The pure core crate now carries
+  p-set/contact algebra, projective active information, propagator/adjoint,
+  Clifford density element, whole-chart certified truncation, coupled
+  super-implicate modes, Fock truncation, canonical `HolomovementSeed`, and
+  the HM6 inverse `TemporalEnfolder`. All four canonical worlds map to valid
+  core seeds (`Q2 d2eb5d1b3b5a`, `Wolf 78643143ce32`, `Doom 9fb3f5c10260`,
+  `Raptor 9135d4d7cad6`). The new held-out p-set/contact panel passes all four
+  domains with aggregate improvement `0.03088` and controls rejected
+  (`holomovement_inverse` in the truth ledger, movement `8fb936345f81`). The
+  existing four source-seed coherence ledgers and free-roam gates remain
+  byte-identical; GPU projection replacement and rendered-pixel held-out
+  coherence improvement are still open.
 
 ---
 

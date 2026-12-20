@@ -221,9 +221,25 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   and writes `work/holomovement_seed.json`. `dzog-gen holomovement` converts
   canonical worlds: Q2 `d2eb5d1b3b5a` (10 regions/82 directed contacts/10
   channels/275 observations), Wolf `78643143ce32`, Doom II `9fb3f5c10260`,
-  Raptor `9135d4d7cad6`; all dual-transform invertible. Remaining: replace
-  legacy `observed_level`/closure production assembly with inverse enfolder
-  fitting/holdout/controls and measure held-out source-video coherence.
+  Raptor `9135d4d7cad6`; all dual-transform invertible.
+  *HM6 inverse panel (2026-12-20):* `rheo-holomovement/src/inverse.rs`
+  `TemporalEnfolder` fits a contact/transition p-set propagator on train
+  transitions (`frame % 4 != 3`, inner validation `%5 == 1`) and predicts
+  held-out transitions (`frame % 4 == 3`) from the previous observed region;
+  `dzog-gen holomovement-gate` emits per-world evaluations and
+  `scripts/holomovement_inverse_gate.py` freezes the panel artifact
+  `/mnt/storage/opencode/truth_closure/holomovement_inverse.json` (**pass**,
+  aggregate improvement `0.03088`, digest `1f12d9ab7b09`):
+  Q2 baseline `.05833` -> candidate `.04672` (control `.06858`, alpha `.25`,
+  heldout `61`); Wolf `.06294` -> `.06211` (control `.06773`, alpha `.50`, `69`);
+  Doom II `.10286` -> `.05255` (control `.09617`, alpha `0`, `69`); Raptor
+  `.13450` -> `.07372` (control `.14933`, alpha `0`, `25`); all four beat
+  baseline and frame-shuffle control. Truth ledger now carries the artifact and
+  its check (movement `8fb936345f81`, 12 checks; only G3 observed counterfactual
+  remains false). Remaining: replace legacy `observed_level`/closure
+  production assembly with inverse enfolder fitting/holdout/controls and
+  measure rendered pixel held-out coherence (this panel is p-set/contact
+  prediction, not a rendered-clip coherence improvement).
 - [ ] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
   Bodies/agents/props as conditional beables/excitations/limit cycles guided by
   core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,
