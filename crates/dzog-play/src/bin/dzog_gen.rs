@@ -124,6 +124,9 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
     if args.first().map(String::as_str) == Some("holomovement-gate") {
         return holomovement_gate_cli(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("holomovement-render") {
+        return holomovement_render_cli(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("holomovement") {
         return holomovement_cli(&args[1..]);
     }
@@ -2386,6 +2389,49 @@ fn holomovement_gate_cli(args: &[String]) -> Result<(), String> {
         evaluation.alpha,
         evaluation.heldout_transitions,
         evaluation.pass(),
+        args[1]
+    );
+    Ok(())
+}
+
+fn holomovement_render_cli(args: &[String]) -> Result<(), String> {
+    if args.len() != 2 || args.iter().any(|arg| arg.starts_with('-')) {
+        return Err(
+            "usage: dzog-gen holomovement-render <world.json|bundle.lvl> <out.json>".into(),
+        );
+    }
+    let bytes = std::fs::read(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
+    let world_bytes = if bytes.first().is_some_and(|byte| *byte == b'{') {
+        bytes
+    } else {
+        rheo_bundle::read_section(
+            &bytes,
+            rheo_dzog::observed_world::OBSERVED_WORLD_SECTION,
+        )
+        .map_err(|e| format!("{}: observed world section: {e}", args[0]))?
+        .to_vec()
+    };
+    let world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+    let projection = rheo_dzog::holomovement_bridge::core_render_projection_from_observed_world(
+        &world,
+        1.0 / 30.0,
+        1,
+    )?;
+    let value = serde_json::to_value(&projection).map_err(|e| e.to_string())?;
+    std::fs::write(
+        &args[1],
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())? + "\n",
+    )
+    .map_err(|e| format!("{}: {e}", args[1]))?;
+    println!(
+        "dzog-gen holomovement-render: {} regions ({} observed / {} inferred), visibility {:.4}, luma {:.4}, sat {:.4}, classical residual {:.6} -> {}",
+        projection.regions.len(),
+        projection.observed_regions,
+        projection.inferred_regions,
+        projection.visibility_mass,
+        projection.luma_mean,
+        projection.saturation,
+        projection.classical_limit_residual,
         args[1]
     );
     Ok(())

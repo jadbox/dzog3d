@@ -206,7 +206,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `SeedBiome` is a specialization of generic core `biome.rs` (audit `13 -> 4`,
   digest `b18db0c62c67`). The legacy renderer is demoted to
   `ClassicalLimitProjection` (`classical_limit_shade`/`fs_classical_limit_primary`);
-  audit witnesses reach **0** (`verdict=pass`, digest `7e6bf81ce6bb`).
+  audit witnesses reach **0** (`verdict=pass`, digest `7e6bf81ce6bb`). A core
+  `CoreRenderProjection` gate records per-world visibility/radiance/material
+  plus the direct classical-limit residual (`holomovement_renderer`, pass,
+  aggregate residual `0.000001`, digest `b3058c2601b4`).
   Full deletion of the classical-limit oracle, full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target

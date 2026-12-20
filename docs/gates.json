@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "037342bf15daf7efdbcff0a9866106ce07ef5589e5918f150dd85b8579519750",
+      "sha256": "3ae2b8abdf232bac21a49da3e7f15a9c9f8fb018f95497b6aa194223d2d156e5",
       "status": "open",
-      "movement_digest": "e89b1a032f214d47bc776bd13b2165daa17f5794764a7905373bc15d46771c78"
+      "movement_digest": "e426c09baa435c7aae0e1350432604ce029cdd3c84b8f8dd0f4041f00f64e955"
     },
     "artifacts": {
       "baseline": {
@@ -2376,6 +2376,10 @@
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
         "sha256": "61ca2c7d0fd857539004a324f35437dbc32edc963cf5166985f09f2850283fbc"
+      },
+      "holomovement_renderer": {
+        "path": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
+        "sha256": "923026e388eddc17f42dff414dfc0a0c89fdca4697fe042f507178ca3c5c5ca9"
       }
     },
     "checks": [
@@ -2444,6 +2448,11 @@
         "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",
         "ok": true,
         "detail": "aggregate_improvement=0.0310751739514104 digest=88a6764bc48c"
+      },
+      {
+        "label": "holomovement core pre-space visibility/radiance/material projection passes with recorded classical-limit residual",
+        "ok": true,
+        "detail": "residual=6.480647557291367e-07 digest=b3058c2601b4"
       }
     ],
     "updated": "2026-12-20"

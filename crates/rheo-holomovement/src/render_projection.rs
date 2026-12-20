@@ -1,0 +1,212 @@
+//! HM5 core pre-space visibility/radiance/material projection and explicit
+//! classical-limit comparison.
+//!
+//! The core projection is the propagated observer slice over the shared
+//! pre-space p-set complex. Its classical-limit oracle is the direct
+//! (zero-contact-step) observer projection: the Q/contact correction is the
+//! recorded residual, so classical agreement is an explicit limit rather than
+//! a second authoritative renderer.
+
+use serde::{Deserialize, Serialize};
+
+use crate::prespace::{PreSpaceComplex, Provenance, RegionId};
+use crate::projection::{project_observer_display, project_observer_display_propagated};
+use crate::seed::ObservationOperator;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProjectedRegionSample {
+    pub region: RegionId,
+    pub visibility: f64,
+    pub radiance: f64,
+    pub material_luma: f64,
+    pub saturation: f64,
+    pub contact_support: f64,
+    pub observed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoreRenderProjection {
+    pub schema: String,
+    pub observer_id: u64,
+    pub steps: u32,
+    pub visibility_mass: f64,
+    pub luma_mean: f64,
+    pub luma_contrast: f64,
+    pub saturation: f64,
+    pub material_luma: f64,
+    pub regions: Vec<ProjectedRegionSample>,
+    pub observed_regions: usize,
+    pub inferred_regions: usize,
+    /// L1 residual between the propagated core projection and its direct
+    /// classical-limit oracle over display channels and per-region fields.
+    pub classical_limit_residual: f64,
+    pub classical_limit_visibility_mass: f64,
+    pub classical_limit_luma_mean: f64,
+    pub classical_limit_luma_contrast: f64,
+    pub classical_limit_saturation: f64,
+    pub classical_limit_material_luma: f64,
+}
+
+impl CoreRenderProjection {
+    pub fn project(
+        complex: &PreSpaceComplex,
+        observer: &ObservationOperator,
+        dt: f64,
+        steps: u32,
+    ) -> Result<Self, String> {
+        complex.validate()?;
+        let classical = project_observer_display(complex, observer)?;
+        let core = project_observer_display_propagated(complex, observer, dt, steps)?;
+        let residual_channels = (core.luma_mean - classical.luma_mean).abs()
+            + (core.luma_contrast - classical.luma_contrast).abs()
+            + (core.saturation - classical.saturation).abs()
+            + (core.material_luma - classical.material_luma).abs();
+        let mut residual_regions = 0.0f64;
+        let mut regions = Vec::with_capacity(core.regions.len());
+        for row in &core.regions {
+            let class_row = classical
+                .regions
+                .iter()
+                .find(|candidate| candidate.region == row.region);
+            if let Some(class_row) = class_row {
+                residual_regions += (row.visibility - class_row.visibility).abs()
+                    + (row.radiance - class_row.radiance).abs()
+                    + (row.material_luma - class_row.material_luma).abs()
+                    + (row.saturation - class_row.saturation).abs()
+                    + (row.contact_support - class_row.contact_support).abs();
+            }
+            let detail = complex
+                .regions
+                .get(&row.region)
+                .ok_or_else(|| "render projection lost region chart".to_string())?;
+            regions.push(ProjectedRegionSample {
+                region: row.region,
+                visibility: row.visibility,
+                radiance: row.radiance,
+                material_luma: row.material_luma,
+                saturation: row.saturation,
+                contact_support: row.contact_support,
+                observed: matches!(detail.provenance, Provenance::Observed),
+            });
+        }
+        let region_count = regions.len().max(1) as f64;
+        let classical_limit_residual =
+            (residual_channels + residual_regions / region_count) / 5.0;
+        let observed_regions = regions.iter().filter(|row| row.observed).count();
+        Ok(Self {
+            schema: "rheo-holomovement-render-projection/1".into(),
+            observer_id: observer.id,
+            steps,
+            visibility_mass: core.visibility_mass,
+            luma_mean: core.luma_mean,
+            luma_contrast: core.luma_contrast,
+            saturation: core.saturation,
+            material_luma: core.material_luma,
+            regions,
+            observed_regions,
+            inferred_regions: complex.regions.len().saturating_sub(observed_regions),
+            classical_limit_residual,
+            classical_limit_visibility_mass: classical.visibility_mass,
+            classical_limit_luma_mean: classical.luma_mean,
+            classical_limit_luma_contrast: classical.luma_contrast,
+            classical_limit_saturation: classical.saturation,
+            classical_limit_material_luma: classical.material_luma,
+        })
+    }
+
+    pub fn all_finite(&self) -> bool {
+        self.visibility_mass.is_finite()
+            && self.luma_mean.is_finite()
+            && self.luma_contrast.is_finite()
+            && self.saturation.is_finite()
+            && self.material_luma.is_finite()
+            && self.classical_limit_residual.is_finite()
+            && self.regions.iter().all(|row| {
+                row.visibility.is_finite()
+                    && row.radiance.is_finite()
+                    && row.material_luma.is_finite()
+                    && row.saturation.is_finite()
+                    && row.contact_support.is_finite()
+            })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::complex::Complex;
+    use crate::order::OrderHierarchy;
+    use crate::prespace::{ContactMatrix, PSet, PreSpaceComplex, Provenance, RegionChart, RegionId};
+    use crate::projection::pre_space_display_observer;
+
+    fn complex(contact: f64) -> PreSpaceComplex {
+        let regions = vec![
+            RegionChart {
+                id: RegionId(0),
+                scale: 0,
+                rank: 2,
+                measure: 1.0,
+                boundary: Vec::new(),
+                provenance: Provenance::Observed,
+                uncertainty: 0.0,
+            },
+            RegionChart {
+                id: RegionId(1),
+                scale: 0,
+                rank: 2,
+                measure: 1.0,
+                boundary: Vec::new(),
+                provenance: Provenance::Inferred,
+                uncertainty: 0.1,
+            },
+        ];
+        let mut pset = PSet::new(11).unwrap();
+        for (region, light, saturation) in [(0, 0.2, 0.3), (1, 0.8, 0.6)] {
+            let mut values = vec![Complex::new(1.0, 0.0); 11];
+            values[0] = Complex::new(if region == 0 { 2.0 } else { 1.0 }, 0.0);
+            values[3] = Complex::new(light, 0.0);
+            values[4] = Complex::new(0.1, 0.0);
+            values[7] = Complex::new(0.2, 0.0);
+            values[9] = Complex::new(0.5, 0.0);
+            values[10] = Complex::new(saturation, 0.0);
+            pset.set(RegionId(region), values).unwrap();
+        }
+        let mut matrix = ContactMatrix::new();
+        if contact > 0.0 {
+            matrix
+                .set(RegionId(0), RegionId(1), Complex::new(contact, 0.0))
+                .unwrap();
+            matrix
+                .set(RegionId(1), RegionId(0), Complex::new(contact, 0.0))
+                .unwrap();
+        }
+        PreSpaceComplex::new(
+            regions,
+            pset,
+            matrix,
+            vec![OrderHierarchy::from_samples(&[0.0, 1.0, 2.0], 2).unwrap()],
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn render_projection_records_classical_limit_residual_and_provenance() {
+        let coupled = complex(0.6);
+        let observer = pre_space_display_observer(&coupled).unwrap();
+        let zero = CoreRenderProjection::project(&coupled, &observer, 0.1, 0).unwrap();
+        assert_eq!(zero.classical_limit_residual, 0.0);
+        assert!(zero.all_finite());
+        assert_eq!(zero.observed_regions, 1);
+        assert_eq!(zero.inferred_regions, 1);
+        let step = CoreRenderProjection::project(&coupled, &observer, 0.1, 1).unwrap();
+        assert!(step.classical_limit_residual > 0.0);
+        assert!(step.all_finite());
+        assert_eq!(step.schema, "rheo-holomovement-render-projection/1");
+        let disconnected = complex(0.0);
+        let observer = pre_space_display_observer(&disconnected).unwrap();
+        let zero = CoreRenderProjection::project(&disconnected, &observer, 0.1, 0).unwrap();
+        assert_eq!(zero.classical_limit_residual, 0.0);
+        assert!(zero.regions[0].observed);
+        assert!(!zero.regions[1].observed);
+    }
+}

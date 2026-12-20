@@ -14,9 +14,9 @@ use rheo_holomovement::{
     SharedBeableState,
 };
 pub use rheo_holomovement::{
-    Complex, ContactMatrix, HolomovementSeed as CoreSeed, InverseEvaluation,
-    ObservationOperator, OrderHierarchy, PSet, PreSpaceComplex, Provenance, RegionChart,
-    RegionId, TemporalEnfolder,
+    Complex, ContactMatrix, CoreRenderProjection, HolomovementSeed as CoreSeed,
+    InverseEvaluation, ObservationOperator, OrderHierarchy, PSet, PreSpaceComplex, Provenance,
+    RegionChart, RegionId, TemporalEnfolder,
 };
 
 use crate::observed_world::ObservedWorld;
@@ -534,6 +534,19 @@ pub fn core_display_target_propagated_from_observed_world(
         luma_contrast: (projection.luma_contrast * 255.0) as f32,
         saturation: projection.saturation as f32,
     })
+}
+
+/// Core HM5 pre-space visibility/radiance/material projection for one
+/// observed world, including the direct zero-contact-step classical-limit
+/// oracle and their recorded residual.
+pub fn core_render_projection_from_observed_world(
+    world: &ObservedWorld,
+    dt: f64,
+    steps: u32,
+) -> Result<CoreRenderProjection, String> {
+    let pre_space = pre_space_from_observed_world(world)?;
+    let observer = rheo_holomovement::pre_space_display_observer(&pre_space)?;
+    CoreRenderProjection::project(&pre_space, &observer, dt, steps)
 }
 
 /// Fit the HM6 temporal inverse enfolder on the observed seed's fit split and

@@ -34,6 +34,7 @@ ARTS = {
     "free_roam_doom2": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
     "free_roam_raptor": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
     "holomovement_inverse": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
+    "holomovement_renderer": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
 }
 
 
@@ -254,6 +255,29 @@ def summarize(name: str, data: dict) -> dict:
                 "same_world_digest": actions.get("same_world_digest"),
             },
         }
+    if name == "holomovement_renderer":
+        worlds = {}
+        for label, row in (data.get("worlds") or {}).items():
+            worlds[label] = {
+                "pass": row.get("pass"),
+                "regions": row.get("regions"),
+                "observed_regions": row.get("observed_regions"),
+                "inferred_regions": row.get("inferred_regions"),
+                "luma_mean": row.get("luma_mean"),
+                "luma_contrast": row.get("luma_contrast"),
+                "saturation": row.get("saturation"),
+                "material_luma": row.get("material_luma"),
+                "classical_limit_residual": row.get("classical_limit_residual"),
+                "world_sha256": row.get("world_sha256"),
+            }
+        return {
+            "schema": data.get("schema"),
+            "verdict": data.get("verdict"),
+            "pass": data.get("pass"),
+            "aggregate_classical_limit_residual": data.get("aggregate_classical_limit_residual"),
+            "digest": data.get("digest"),
+            "worlds": worlds,
+        }
     if name == "holomovement_inverse":
         worlds = {}
         for label, row in (data.get("worlds") or {}).items():
@@ -409,6 +433,18 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
             and bool(h.get("worlds"))
             and all((row or {}).get("pass") is True for row in h["worlds"].values()),
             "detail": f"aggregate_improvement={h.get('aggregate_improvement')} digest={(h.get('digest') or '')[:12]}",
+        })
+    if "holomovement_renderer" in summaries:
+        h = summaries["holomovement_renderer"]
+        checks.append({
+            "label": "holomovement core pre-space visibility/radiance/material projection passes with recorded classical-limit residual",
+            "ok": h.get("pass") is True
+            and h.get("verdict") == "pass"
+            and isinstance(h.get("aggregate_classical_limit_residual"), (int, float))
+            and h["aggregate_classical_limit_residual"] >= 0.0
+            and bool(h.get("worlds"))
+            and all((row or {}).get("pass") is True for row in h["worlds"].values()),
+            "detail": f"residual={h.get('aggregate_classical_limit_residual')} digest={(h.get('digest') or '')[:12]}",
         })
     return {
         "schema": SCHEMA,

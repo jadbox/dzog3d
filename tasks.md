@@ -303,8 +303,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   projection, GPU display pass and GPU atlas are the explicit pre-space path.
   Audit witnesses drop **4 -> 0** (`verdict=pass`, digest `7e6bf81ce6bb`);
   canonical free-roam reports stay byte-identical and all nine checks pass.
-  Full deletion of the classical-limit oracle and full visibility/radiance/
-  material replacement remain open for HM8.
+  *Core renderer projection gate (2026-12-20):* `render_projection.rs` adds
+  `CoreRenderProjection` (propagated core visibility/radiance/material plus
+  direct zero-contact-step classical-limit oracle and recorded residual);
+  `dzog-gen holomovement-render` and `scripts/holomovement_renderer_gate.py`
+  freeze `/mnt/storage/opencode/truth_closure/holomovement_renderer.json`
+  (**pass**, residual `0.000001`, digest `b3058c2601b4`; all four worlds retain
+  observed region provenance). Core suite **82/82 tests pass**; truth ledger
+  adds the artifact check (movement `e426c09baa43`, 13 checks; only G3 false).
+  Full deletion of the classical-limit oracle and full GPU
+  visibility/radiance/material replacement remain open for HM8.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

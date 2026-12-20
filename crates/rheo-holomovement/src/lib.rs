@@ -25,6 +25,7 @@ pub mod order;
 pub mod prespace;
 pub mod projective;
 pub mod projection;
+pub mod render_projection;
 pub mod provenance;
 pub mod propagator;
 pub mod seed;
@@ -58,6 +59,7 @@ pub use prespace::{
 };
 pub use projective::{canonical_ray, projective_distance};
 pub use projection::{ObserverDisplayProjection, PROJECTION_CHANNELS, pre_space_display_observer, project_observer_display, project_observer_display_propagated};
+pub use render_projection::{CoreRenderProjection, ProjectedRegionSample};
 pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationCovariance, ObservationOperator};
 pub use two_qubit::{
