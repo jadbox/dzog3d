@@ -296,8 +296,15 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   region charts/p-sets/contacts into deterministic storage lanes and uploads
   `CoreAtlasGpu` buffers with digest/byte-size tests; `dzog-play` uploads the
   atlas for bundles carrying a core `holomovement` section (legacy bundles
-  unchanged). Full GPU visibility/radiance/material authority remains legacy
-  Cartesian; the pass still receives a CPU-composited frame.
+  unchanged). *Classical-limit demotion (2026-12-20):* legacy
+  `RoomRenderer` is demoted to `ClassicalLimitProjection` (compatibility alias
+  retained), its primary pipeline field is renamed and WGSL entry points are
+  `classical_limit_shade`/`fs_classical_limit_primary`; the core HM5 observer
+  projection, GPU display pass and GPU atlas are the explicit pre-space path.
+  Audit witnesses drop **4 -> 0** (`verdict=pass`, digest `7e6bf81ce6bb`);
+  canonical free-roam reports stay byte-identical and all nine checks pass.
+  Full deletion of the classical-limit oracle and full visibility/radiance/
+  material replacement remain open for HM8.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

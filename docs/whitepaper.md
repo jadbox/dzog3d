@@ -204,7 +204,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `rheo-holomovement` with p-set/chart projections (audit legacy witnesses
   `13 -> 6`; `SeedAtom`/`SeedPlane`/`SeedHeat` live in core `atom.rs` and
   `SeedBiome` is a specialization of generic core `biome.rs` (audit `13 -> 4`,
-  digest `b18db0c62c67`; only `cartesian_renderer` remains). Full GPU
+  digest `b18db0c62c67`). The legacy renderer is demoted to
+  `ClassicalLimitProjection` (`classical_limit_shade`/`fs_classical_limit_primary`);
+  audit witnesses reach **0** (`verdict=pass`, digest `7e6bf81ce6bb`).
+  Full deletion of the classical-limit oracle, full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)

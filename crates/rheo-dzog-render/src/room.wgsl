@@ -6004,7 +6004,7 @@ fn sky_flux(p: vec3<f32>, n: vec3<f32>, observed_light: bool) -> vec3<f32> {
     return vec3<f32>(0.0);
 }
 
-fn shade(
+fn classical_limit_shade(
     albedo_in: vec3<f32>,
     p: vec3<f32>,
     n: vec3<f32>,
@@ -6412,7 +6412,7 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             albedo = albedo * architecture_contact_ao(hit.p, normal);
         }
         let specular_weight = clamp(1.0 - 0.65 * micro.metallic, 0.15, 1.0);
-        split = shade(
+        split = classical_limit_shade(
             albedo,
             hit.p,
             normal,
@@ -8237,7 +8237,7 @@ struct MaskOut {
 };
 
 @fragment
-fn fs_deferred_primary(@builtin(position) frag: vec4<f32>) -> FsOut {
+fn fs_classical_limit_primary(@builtin(position) frag: vec4<f32>) -> FsOut {
     let ray = primary_ray(frag);
     return shade_primary_hit(ray.origin, ray.direction, ray.hit);
 }

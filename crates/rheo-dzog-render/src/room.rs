@@ -2646,7 +2646,7 @@ fn shader_source_with(source: &str, entries: &[&str]) -> String {
 /// The resolve module: the shared declarations/helpers plus the deferred
 /// vertex and fragment.
 fn resolve_shader_source(source: &str) -> String {
-    shader_source_with(source, &["vs", "fs_deferred_primary", "fs_secondary_mask"])
+    shader_source_with(source, &["vs", "fs_classical_limit_primary", "fs_secondary_mask"])
 }
 
 fn secondary_shader_source(source: &str) -> String {
@@ -4945,7 +4945,11 @@ impl RoomScene {
     }
 }
 
-pub struct RoomRenderer {
+/// Classical-limit explicate projection oracle over the shared observed
+/// seed/contact state. The core HM5 observer projection and GPU display pass
+/// own the p-set correction; this type is the demoted classical-limit path
+/// retained for parity/oracle comparison until HM8 deletion.
+pub struct ClassicalLimitProjection {
     pipeline: Option<wgpu::RenderPipeline>,
     base_pipeline: Option<wgpu::RenderPipeline>,
     trace_pipeline: Option<wgpu::RenderPipeline>,
@@ -4953,7 +4957,7 @@ pub struct RoomRenderer {
     gbuffer_pipeline: wgpu::RenderPipeline,
     capsule_depth_pipeline: wgpu::RenderPipeline,
     sphere_depth_pipeline: wgpu::RenderPipeline,
-    deferred_pipeline: wgpu::RenderPipeline,
+    classical_limit_primary_pipeline: wgpu::RenderPipeline,
     deferred_secondary_pipeline: Option<wgpu::RenderPipeline>,
     secondary_module: Option<wgpu::ShaderModule>,
     has_secondary_materials: bool,
@@ -5351,6 +5355,9 @@ pub struct RoomRenderer {
     screen_atlas: (u32, u32),
 }
 
+/// Compatibility name for the demoted classical-limit projection oracle.
+pub type RoomRenderer = ClassicalLimitProjection;
+
 /// Still-frame 2x lattice: the four subpixel positions of a 2x supersample.
 /// A finite Halton set is not exactly centred; the lattice is, and it is the
 /// same four samples the 2x reference averages.
@@ -5579,7 +5586,7 @@ pub struct PresentationUpload<'a> {
     pub process_metadata: Option<&'a [PresentationRecord]>,
 }
 
-impl RoomRenderer {
+impl ClassicalLimitProjection {
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -7240,7 +7247,7 @@ impl RoomRenderer {
             ))
         };
 
-        let deferred_pipeline = timed_render(
+        let classical_limit_primary_pipeline = timed_render(
             &device,
             &wgpu::RenderPipelineDescriptor {
                 label: Some("dzog room deferred pipeline"),
@@ -7262,7 +7269,7 @@ impl RoomRenderer {
                 multisample: wgpu::MultisampleState::default(),
                 fragment: Some(wgpu::FragmentState {
                     module: &resolve_module,
-                    entry_point: Some("fs_deferred_primary"),
+                    entry_point: Some("fs_classical_limit_primary"),
                     compilation_options: Default::default(),
                     targets: &[
                         Some(wgpu::ColorTargetState {
@@ -9710,7 +9717,7 @@ impl RoomRenderer {
             gbuffer_pipeline,
             capsule_depth_pipeline,
             sphere_depth_pipeline,
-            deferred_pipeline,
+            classical_limit_primary_pipeline,
             deferred_secondary_pipeline: None,
             secondary_module: None,
             has_secondary_materials: false,
@@ -17648,7 +17655,7 @@ fn build_architecture_bvh(
                     let entry: &str = if full {
                         "fs_deferred"
                     } else if fast {
-                        "fs_deferred_primary"
+                        "fs_classical_limit_primary"
                     } else {
                         "fs_deferred_secondary"
                     };
@@ -17789,7 +17796,7 @@ fn build_architecture_bvh(
                         timestamp_writes: None,
                         occlusion_query_set: None,
                     });
-                    pass.set_pipeline(&self.deferred_pipeline);
+                    pass.set_pipeline(&self.classical_limit_primary_pipeline);
                     pass.set_bind_group(0, &self.bind_group, &[]);
                     pass.set_bind_group(1, &self.extra_bind, &[]);
                     pass.set_bind_group(2, bind, &[]);
