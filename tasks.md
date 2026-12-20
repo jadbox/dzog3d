@@ -380,25 +380,27 @@
   edge .9479, I1 .9754, pset .9970, all six controls rejected (grain margin
   .0531); I2 4 holdout MAE .0137, corr .9641, SSIM .8822, edge .7393, I1
   .8770, pset .9852; I3 visual .9920; I4 pass all nine checks, support
-  2221/2221 reachable (grid 25600, void ground 928), temporal 13.615/7.095,
-  action delta 38.6979 (max 138, zero 0), continuation pset .7687 / black .018
-  / luma 37.75; I5 pass; ledger digest `eb9a3b0580e47f18…`.
+  2221/2221 reachable (grid 25600, void ground 928), temporal 13.615/5.627
+  (handoff 5.627/11.255), action delta 26.3898 (max 136, zero 0),
+  continuation pset .7688 / black .018 / luma 39.65; I5 pass; ledger digest
+  `eb9a3b0580e47f18…`.
   **Wolf 3D** (`world_build/wolf30_501/unfolded.lvl`, source 501.0 s, 0.65 s
   @ 30 fps; manifest `coherence/wolf30_501/manifest.json`): I1 MAE .0077, corr
   .9562, SSIM .9625, edge .9408, I1 .9475, pset .9987, controls rejected
   (grain margin .0716); I2 4 holdout MAE .0385, corr .7808, SSIM .8127, edge
   .7041, I1 .7376, pset .9936; I3 visual .9980; I4 pass all nine, support
-  14716/14716 reachable (void 3933), temporal 16.278/8.74, action delta
-  50.6908 (max 162, zero 0), continuation pset .7811 / black .0001 / luma
-  93.43; I5 pass; ledger digest `e45d748810fec6c3…`.
+  14716/14716 reachable (void 3933), temporal 15.785/7.77 (handoff
+  9.497/15.539), action delta 48.8109 (max 162, zero 0), continuation pset
+  .7814 / black .0014 / luma 94.14; I5 pass; ledger digest
+  `e45d748810fec6c3…`.
   **Doom II** (`world_build/doom2_238/unfolded.lvl`, source 238.2 s, 0.325 s
   @ 60 fps; manifest `coherence/doom2_238/manifest.json`): I1 MAE .0036, corr
   .9745, SSIM .9579, edge .8737, I1 .9540, pset .9994, controls rejected
   (grain margin .0772); I2 4 holdout MAE .0178, corr .8726, SSIM .7893, edge
   .3685, I1 .7700, pset .9971; I3 visual .9957; I4 pass all nine, support
-  5260/5260 reachable (void 4301), temporal 9.794/5.174, action delta 17.2651
-  (max 105, zero 0), continuation pset .8609 / black .3759 / luma 52.36; I5
-  pass; ledger digest `75ad8fc56a734b64…`.
+  5260/5260 reachable (void 4301), temporal 9.794/3.799 (handoff
+  2.802/7.597), action delta 12.658 (max 71, zero 0), continuation pset .8686
+  / black .3046 / luma 55.67; I5 pass; ledger digest `75ad8fc56a734b64…`.
   **Raptor 2D** (`sources/raptor_call_of_the_shadows.mp4`, sha
   `08ae8644440a…`, 320x200 @ 30 fps; clean window start 124.0 s, 0.65 s;
   manifest `coherence/raptor_124/manifest.json`, digest `999ee3640674…`;
@@ -409,8 +411,9 @@
   motif .9787, organic .9911, landmark .9957; other-game .4956 rejected); I4
   pass all nine, support 3615/3615 reachable (grid 25600, void 2009), portal
   traversal visited regions [0,3] (extended 160-frame detour budget), temporal
-  4.055/2.97, action delta 21.8399 (max 201, zero 0), continuation pset .7445
-  / black .0026 / luma 29.36; I5 pass; ledger digest `da8a69585d17cdbb…`.
+  3.681/2.592 (handoff 2.638/5.184), action delta 19.1366 (max 201, zero 0),
+  continuation pset .7445 / black .0032 / luma 25.95; I5 pass; ledger digest
+  `da8a69585d17cdbb…`.
   Engine and instrument fixes landed: `prune_far_points` near-quartile scene
   scale for rotation-only/2D captures (`ccf710d4`); identity evidence playback
   for duplicate near-static poses; pose-relative intervention light; spawn-
@@ -421,8 +424,14 @@
   handoff afterglow (normal captures keep 4 steps); adversarial grain is
   additive across the display range so pure-black pixels cannot evade the
   control; `free_roam_gate.py` parses only walk-map rows and extends the
-  portal recording generically when a long support detour needs more frames.
-  `coherence_gate.py` explicit pose-map heldout flags precedence.
+  portal recording generically when a long support detour needs more frames,
+  and checks the handoff boundary against median motion while overall motion
+  uses the p75 baseline (so a static observer overlay cannot turn motion into
+  a false instability; the 4-step Raptor pop still fails 9.49 > 7.34).
+  Observer-attached OBSV face pixels now stay screen-fixed over inferred
+  continuation after exposure/afterglow with `RHEO_NO_OVERLAY` parity and
+  unchanged seed/world digests. `coherence_gate.py` explicit pose-map heldout
+  flags precedence.
   `/mnt/storage/opencode` pruned to ~3.0 GB. New seeds downloaded and listed
   in `sources/manifest.json`: Raptor, SMB3, Pac-Man.
 - [x] **C2 — Held-out projection, p-set conservation, and seed-driven
@@ -1469,7 +1478,7 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     composite/cross-game controls are the evidence, not per-axis floors.
     X3/X4 fixtures still reference legacy `q2_console`/window limits; rebinding
     or extending them for the new Q2 canonical remains open under X6.6.
-  - [ ] **X6.7f — Observer-attached HUD/viewmodel support (original plan
+  - [x] **X6.7f — Observer-attached HUD/viewmodel support (original plan
     Workstream 0).** Render measured viewport HUD/crosshair/status bars and
     the held weapon/pistol as camera-local observer substructures with their
     own support, motors, appearance pages and provenance, composed over the
@@ -1478,6 +1487,17 @@ capture subspaces (`Planar`, `OrthogonalExtrusion`, `Full3D` from
     source-recognition cue without violating world/observer separation;
     tests pin zero world-seed/page/GI leakage and counterfactual HUD/viewmodel
     hide/show parity.
+    *Progress (2026-12-19):* measured OBSV observer-face pixels (alpha < 128:
+    HUD/status/crosshair/held viewmodel) stay screen-fixed over both observed
+    and inferred carriers, composed after world exposure/afterglow; they never
+    enter seed geometry, pages, contacts or GI. `observer_face_overlay_enabled`
+    and `composite_observer_face` pass Rheo exact check; test
+    `observer_face_overlay_is_isolated_and_has_hide_show_parity` pins world-pixel
+    preservation, read-only source appearance and hide/show enablement. Raptor
+    inferred-frame overlay-vs-hide counterfactual delta mean 6.78 / max 229,
+    changed pixels .1195 (matching the measured observer mask), identical seed
+    and world digests. Existing observer attachments/support/motors/pages and
+    process `observer_attached` layers remain the provenance channel.
   - [x] **X6.7g — Organic surface geometry and relief (no clean angular
     lattice).** Measure mortar-gap/edge irregularity per material order
     (`texture[3]`), then synthesize organically: coherent domain warp bends

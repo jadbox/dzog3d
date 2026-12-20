@@ -124,7 +124,12 @@ frozen negative controls; no scalar override:**
    obstacles do not block the inferred continuation, while the measured
    observed floor still anchors spawn. This keeps support and visibility one
    authority: a hidden planar observation plane cannot leave an invisible wall
-   across the inferred world.
+   across the inferred world. Temporal stability checks the adjacent MAE across
+   the observed->inferred handoff boundary against `max(5, 2 * median adjacent
+   MAE)` and the overall largest adjacent MAE against `max(5, 2 * p75 adjacent
+   MAE)`: the handoff check still rejects the 4-step Raptor pop (`9.49 > 7.34`)
+   while a static observer-attached HUD/weapon overlay or smoother handoff that
+   lowers the median does not turn ordinary motion into a false failure.
    Low-chroma smooth painted/metal supports with modest
    measured block-tone variation use the smooth panel microrelief path rather
    than discrete vector motif blocks. Inferred display exposure closes on the
@@ -3467,7 +3472,16 @@ sway/bob, and static cameras. Labels and confidence are preserved; ambiguity
 is emitted as `unknown`, and observer-attached pixels never enter the world
 seed geometry or pages.
 
-**Observer record (2026-12-15).** `rheo_dzog::observer` materializes the
+**Observer face persists across carrier handoff (2026-12-19).** The measured
+observer-attached pixels from the OBSV alpha mask (HUD, status, crosshair and
+held viewmodel) stay screen-fixed over both the observed carrier and the
+inferred continuation. They are composed after world exposure and handoff
+afterglow, never written into world geometry, seed, pages, contacts or GI;
+`RHEO_NO_OVERLAY` hides the overlay for the counterfactual parity control.
+Measured on Raptor: overlay/hide frame delta mean 6.78 / max 229 with identical
+seed and world digests, changed pixels 0.1195 matching the measured observer
+mask fraction; the unit test pins world-pixel preservation, read-only source
+appearance and hide/show enablement. `rheo_dzog::observer` materializes the
 deterministic, idempotent `ObserverRecord`: ordered `ObserverFrame`s with the
 PGA camera motor, coverage, capture-derived confidence, observer/HUD mask
 summary, attention centroid and coarse optical-motion summary; consecutive

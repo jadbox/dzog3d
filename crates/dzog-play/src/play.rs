@@ -1457,6 +1457,12 @@ fn nearest_observer_view(
         .map(|(index, _)| index)
 }
 
+/// The measured observer-attached face is composed unless the exact source
+/// frame already carries it (observed blit) or the hide control is active.
+fn observer_face_overlay_enabled(observed_blitted: bool, no_overlay: Option<bool>) -> bool {
+    !observed_blitted && no_overlay != Some(true)
+}
+
 /// Composite the observer's own masked pixels (source alpha < 128) from one
 /// recorded view, opaque and screen-fixed, bilinear-resampled to the output.
 fn composite_observer_face(
@@ -13871,19 +13877,6 @@ fn record(
                 observed_blitted = true;
             }
         }
-        // Between recorded poses the world is the projected measured surface;
-        // the observer's own masked face is screen-fixed and stays the exact
-        // nearest recorded appearance, never reprojected onto the floor.
-        if !observed_blitted && !observed_hidden {
-            if let Some(index) = nearest_observer_view(observed_views, &scene.camera) {
-                composite_observer_face(
-                    &mut rgba,
-                    options.width as usize,
-                    options.height as usize,
-                    &observed_views[index],
-                );
-            }
-        }
         // Measured auto-exposure closure for inferred continuation frames:
         // keep the inferred carrier's masked central luma near the observed
         // start view target, with damped per-frame feedback so dark corridor
@@ -13948,6 +13941,23 @@ fn record(
             if handoff_afterglow_remaining == 0 {
                 handoff_observed_hold = None;
             }
+        }
+        // The observer-attached face (measured HUD/held viewmodel pixels from
+        // the OBSV alpha mask) stays screen-fixed over both observed and
+        // inferred carriers. It is composed after world exposure/afterglow,
+        // never stored in world geometry/pages/GI; RHEO_NO_OVERLAY hides it as
+        // the counterfactual control.
+        if observer_face_overlay_enabled(
+            observed_blitted,
+            config.config.legacy.no_overlay,
+        ) && let Some(index) = nearest_observer_view(observed_views, &scene.camera)
+        {
+            composite_observer_face(
+                &mut rgba,
+                options.width as usize,
+                options.height as usize,
+                &observed_views[index],
+            );
         }
         previous_handoff_hidden = observed_hidden;
         previous_handoff_transition = handoff.transition;
@@ -15794,7 +15804,48 @@ mod roll_tests {
 
 #[cfg(test)]
 mod overlay_tests {
-    use super::{composite_overlay, PlayOverlay};
+    use super::{
+        composite_observer_face, composite_overlay, observer_face_overlay_enabled, ObservedView,
+        PlayOverlay,
+    };
+
+    #[test]
+    fn observer_face_overlay_is_isolated_and_has_hide_show_parity() {
+        let view = ObservedView {
+            name: "observer".into(),
+            position: [0.0; 3],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 60.0,
+            roll: 0.0,
+            width: 2,
+            height: 2,
+            rgba: vec![
+                10, 20, 30, 255, // world pixel
+                200, 100, 50, 0, // observer-attached pixel
+                40, 50, 60, 255, // world pixel
+                70, 80, 90, 255, // world pixel
+            ],
+            depth_width: 0,
+            depth_height: 0,
+            depth: Vec::new(),
+            excitation: Vec::new(),
+            excitation_width: 0,
+            excitation_height: 0,
+        };
+        let mut shown = vec![100u8, 100, 100, 255].repeat(4);
+        let hidden = shown.clone();
+        assert!(observer_face_overlay_enabled(false, None));
+        assert!(!observer_face_overlay_enabled(true, None));
+        assert!(!observer_face_overlay_enabled(false, Some(true)));
+        composite_observer_face(&mut shown, 2, 2, &view);
+        assert_eq!(&shown[0..4], &[100, 100, 100, 255], "world pixel preserved");
+        assert_eq!(&shown[4..8], &[200, 100, 50, 255], "observer face composited");
+        assert_eq!(&shown[8..12], &[100, 100, 100, 255]);
+        assert_eq!(&shown[12..16], &[100, 100, 100, 255]);
+        assert_eq!(hidden, vec![100u8, 100, 100, 255].repeat(4));
+        assert_eq!(view.rgba[7], 0, "source observer appearance is read-only");
+    }
 
     /// An opaque overlay pixel replaces the frame; a transparent one is a no-op.
     #[test]

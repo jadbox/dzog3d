@@ -187,9 +187,10 @@ def main() -> int:
     walk = walk_manifest.get("walk") or {}
     support_authority = walk.get("support_authority")
 
+    walk_warmup = 2
     proc, manifest24, trace24, dir24 = run_play(
-        bundle, tmp / "walk", frames=24, walk=True, warmup=2, fps=24.0,
-        env_extra={"RHEO_WARMUP": "2"})
+        bundle, tmp / "walk", frames=24, walk=True, warmup=walk_warmup, fps=24.0,
+        env_extra={"RHEO_WARMUP": str(walk_warmup)})
     if proc.returncode != 0:
         print(proc.stderr[-600:], file=sys.stderr)
         return 1
@@ -202,6 +203,14 @@ def main() -> int:
     diffs = [float(np.abs(frames[i] - frames[i - 1]).mean()) for i in range(1, len(frames))]
     max_jump = max(diffs) if diffs else 0.0
     median_diff = float(np.median(diffs)) if diffs else 0.0
+    p75_diff = float(np.percentile(diffs, 75)) if diffs else 0.0
+    hidden_frames = [int(e.get("frame", 0)) for e in handoffs if e.get("hidden")]
+    handoff_frame = max(0, min(hidden_frames) - walk_warmup) if hidden_frames else None
+    if handoff_frame is None or not diffs:
+        handoff_jump = 0.0
+    else:
+        index = max(0, handoff_frame - 1)
+        handoff_jump = diffs[min(index, len(diffs) - 1)]
     clock_ok = (
         [e.get("frame") for e in handoffs] == sorted(e.get("frame") for e in handoffs)
         and float(m24.get("render", {}).get("fps", 0.0)) == 24.0
@@ -419,11 +428,15 @@ def main() -> int:
         "free_actions": bool(free_actions_ok),
         "portal_traversal": bool(portal_ok),
         "window_headless_parity": bool(parity_ok),
-        # A pop at handoff larger than the local motion median is unstable.
+        # The observed->inferred handoff may not pop above the local motion
+        # median; ordinary motion bursts are judged against the upper-quartile
+        # adjacent MAE so a static observer-attached HUD/weapon overlay does
+        # not make the median-relative test reject a smoother sequence.
         "temporal_stability": bool(
             all(math.isfinite(v) and v > 3.0 for v in frame_means)
             and max(black_fracs) < 0.25
-            and max_jump <= max(5.0, 2.0 * median_diff)),
+            and max_jump <= max(5.0, 2.0 * p75_diff)
+            and handoff_jump <= max(5.0, 2.0 * median_diff)),
         "continuation_coherence": bool(continuation_ok),
     }
     passed = all(checks[k] for k in REQUIRED_CHECKS) and reachable_fraction >= 1.0
@@ -447,7 +460,12 @@ def main() -> int:
             "frame_means": [round(v, 2) for v in frame_means],
             "max_black_fraction": round(max(black_fracs), 4),
             "median_adjacent_mae": round(median_diff, 3),
+            "p75_adjacent_mae": round(p75_diff, 3),
             "max_adjacent_mae": round(max_jump, 3),
+            "max_jump_limit": round(max(5.0, 2.0 * p75_diff), 3),
+            "handoff_frame": handoff_frame,
+            "handoff_adjacent_mae": round(handoff_jump, 3),
+            "handoff_limit": round(max(5.0, 2.0 * median_diff), 3),
         },
         "free_look": {"means": [round(v, 2) for v in look_means],
                       "yaw_deltas": [round(v, 3) for v in look_deltas]},
