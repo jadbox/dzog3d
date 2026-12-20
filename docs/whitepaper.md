@@ -197,8 +197,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   observed-span coherence ledgers remain unchanged/green; the local
   observed-level colour-cluster and palette quantizers now live in core
   `rheo-holomovement::observe` and the page frame is now an explicit
-  data-anchored `FieldFrame` rather than an identity default (audit legacy
-  witnesses `13 -> 10`, digest `225ef6e77947`). Full GPU
+  data-anchored `FieldFrame` rather than an identity default; inferred closure
+  now projects the observed biome through core pre-space/observer channels
+  (`unfold_contact_closure`, `pre_space_from_biome`), dropping the legacy
+  closure wrapper (audit legacy witnesses `13 -> 9`, digest `18936bb19d11`). Full GPU
   visibility/radiance/material replacement and the remaining
   observed-world/closure production assembly remain open. The display target
   now comes from the core observer projection (`rheo-holomovement/src/projection.rs`)

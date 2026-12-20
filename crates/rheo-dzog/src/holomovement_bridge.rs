@@ -225,6 +225,141 @@ pub fn pre_space_from_observed_world(world: &ObservedWorld) -> Result<PreSpaceCo
     PreSpaceComplex::new(regions, p_sets, contact, orders)
 }
 
+/// Convert the compact observed `SeedBiome` p-set/contact record into the core
+/// pre-space complex without round-tripping through a scene graph. Used by the
+/// inferred closure projection and inverse diagnostics.
+pub fn pre_space_from_biome(
+    seed: &crate::implicate::ImplicateSeed,
+    biome: &crate::implicate::SeedBiome,
+) -> Result<PreSpaceComplex, String> {
+    if biome.regions.is_empty() {
+        return Err("seed biome has no regions to enfold".into());
+    }
+    biome.validate(seed.materials.len(), seed.levels)?;
+    let region_count = biome.regions.len();
+    let mut boundary: BTreeMap<u16, Vec<BoundaryLink>> = BTreeMap::new();
+    let mut contact = ContactMatrix::new();
+    for row in &biome.contacts {
+        if row.a as usize >= region_count || row.b as usize >= region_count || row.a == row.b {
+            return Err("biome contact endpoint is invalid".into());
+        }
+        let measure = row.weight.max(1.0e-6) as f64;
+        let weight = Complex::new(measure, 0.0);
+        let a = RegionId(row.a as u64);
+        let b = RegionId(row.b as u64);
+        boundary.entry(row.a).or_default().push(BoundaryLink {
+            neighbor: b,
+            orientation: 1,
+            measure,
+        });
+        boundary.entry(row.b).or_default().push(BoundaryLink {
+            neighbor: a,
+            orientation: 1,
+            measure,
+        });
+        contact.set(a, b, weight)?;
+        contact.set(b, a, weight)?;
+    }
+    for region in &biome.regions {
+        for (slot, neighbor) in region.contact.iter().enumerate() {
+            if *neighbor == u16::MAX || *neighbor as usize >= region_count || *neighbor == region.id {
+                continue;
+            }
+            let weight = region
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.contact_weights.get(slot).copied())
+                .unwrap_or(0.0)
+                .max(1.0e-6) as f64;
+            let a = RegionId(region.id as u64);
+            let b = RegionId(*neighbor as u64);
+            if contact.get(a, b).norm() <= 1.0e-15 {
+                contact.set(a, b, Complex::new(weight, 0.0))?;
+                contact.set(b, a, Complex::new(weight, 0.0))?;
+            }
+            if !boundary.get(&region.id).is_some_and(|links| links.iter().any(|link| link.neighbor == b)) {
+                boundary.entry(region.id).or_default().push(BoundaryLink {
+                    neighbor: b,
+                    orientation: 1,
+                    measure: weight,
+                });
+            }
+            if !boundary.get(neighbor).is_some_and(|links| links.iter().any(|link| link.neighbor == a)) {
+                boundary.entry(*neighbor).or_default().push(BoundaryLink {
+                    neighbor: a,
+                    orientation: 1,
+                    measure: weight,
+                });
+            }
+        }
+    }
+    let mut regions = Vec::with_capacity(region_count);
+    let mut p_sets = PSet::new(OBSERVED_CHANNELS)?;
+    let mut orders = Vec::with_capacity(region_count);
+    for region in &biome.regions {
+        let id = RegionId(region.id as u64);
+        let detail = region.detail.as_ref();
+        let extent = region.extent;
+        let measure = (extent[0] as f64 * extent[1] as f64 * extent[2] as f64).max(1.0e-9);
+        let confidence = detail.map(|d| d.confidence).unwrap_or(1.0).clamp(0.0, 1.0);
+        let light = detail.map(|d| d.measured_light).unwrap_or(region.light);
+        let openness = detail.map(|d| d.openness).unwrap_or(region.aperture).clamp(0.0, 1.0);
+        let ceiling_openness = detail.map(|d| d.ceiling_openness).unwrap_or(0.0).clamp(0.0, 1.0);
+        let aperture = region.aperture.clamp(0.0, 1.0);
+        let emission = detail.map(|d| d.max_feature_emission).unwrap_or(0.0).max(0.0) as f64;
+        let material = region.materials[0] as usize;
+        let (material_luma, material_sat) = seed
+            .materials
+            .get(material)
+            .map(|m| (luma(m.albedo), saturation(m.albedo)))
+            .unwrap_or((0.0, 0.0));
+        let mut links = boundary.get(&region.id).cloned().unwrap_or_default();
+        links.sort_by_key(|link| link.neighbor);
+        links.dedup_by_key(|link| link.neighbor);
+        regions.push(RegionChart {
+            id,
+            scale: 0,
+            rank: 2,
+            measure,
+            boundary: links,
+            provenance: provenance(region.provenance),
+            uncertainty: (1.0 - confidence) as f64,
+        });
+        p_sets.set(
+            id,
+            vec![
+                Complex::new(region.weight.max(0.0) as f64, 0.0),
+                Complex::new(confidence as f64, 0.0),
+                Complex::new(measure, 0.0),
+                Complex::new(light[0] as f64, 0.0),
+                Complex::new(light[1] as f64, 0.0),
+                Complex::new(openness as f64, 0.0),
+                Complex::new(ceiling_openness as f64, 0.0),
+                Complex::new(aperture as f64, 0.0),
+                Complex::new(emission, 0.0),
+                Complex::new(material_luma, 0.0),
+                Complex::new(material_sat, 0.0),
+            ],
+        )?;
+        orders.push(OrderHierarchy::from_samples(
+            &[
+                region.weight as f64,
+                confidence as f64,
+                extent[0] as f64,
+                extent[1] as f64,
+                extent[2] as f64,
+                light[0] as f64,
+                light[1] as f64,
+                openness as f64,
+                ceiling_openness as f64,
+                aperture as f64,
+            ],
+            4,
+        )?);
+    }
+    PreSpaceComplex::new(regions, p_sets, contact, orders)
+}
+
 /// Build the canonical HV2 seed from an observed world record. Chronology
 /// frames become measurement operators; validated region p-sets are the only
 /// field channels.

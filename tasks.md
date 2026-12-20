@@ -254,8 +254,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   now carries per-region `visibility`, `radiance`, `material_luma`,
   `saturation` and observer-weighted `contact_support` (`RegionProjection`)
   with contact-edit sensitivity tests; core suite **68/68 tests pass**.
-  Full GPU visibility/radiance/material authority remains legacy Cartesian;
-  the pass still receives a CPU-composited frame.
+  *HM6 contact-closure projection (2026-12-20):* the legacy
+  `unfold_planar_continuation` wrapper is replaced by `unfold_contact_closure`;
+  it projects the observed `SeedBiome` through `pre_space_from_biome` and core
+  `project_observer_display`, using the core material gain for inferred
+  luminaire accent and refusing invalid biome closure. Audit witnesses drop
+  **10 -> 9** (digest `18936bb19d11`, `chamber_closure_kit` category removed);
+  `rheo-dzog unfoldment` **95 tests pass**. Residual geometric plan stamping
+  still uses the observed-contact region complex rather than full inverse
+  geometry replacement. Full GPU visibility/radiance/material authority
+  remains legacy Cartesian; the pass still receives a CPU-composited frame.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

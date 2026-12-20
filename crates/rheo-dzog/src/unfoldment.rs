@@ -1485,7 +1485,7 @@ pub fn unfold_brick(
         lamp_field = lamps;
         accent_rgb = accent;
     } else if options.max_breadth > 2 {
-        let (_, lamps, accent) = unfold_planar_continuation(
+        let (_, lamps, accent) = unfold_contact_closure(
             seed,
             &mut complex,
             &observed_cells,
@@ -14408,7 +14408,7 @@ fn unfold_periodic_seed(
 /// stamps continuous coplanar PGA planes (`Origin::Inferred`) across the brick
 /// so rays outside the observed envelope hit crisp walls, floor, ceiling, and
 /// walkable doorway arches rather than disconnected 0.25 m atom confetti.
-fn unfold_planar_continuation(
+fn unfold_contact_closure(
     seed: &ImplicateSeed,
     complex: &mut HolonComplex,
     _observed_cells: &BTreeSet<[i32; 3]>,
@@ -14419,6 +14419,18 @@ fn unfold_planar_continuation(
     if seed.atoms.is_empty() {
         return Ok((0, Vec::new(), [0.0; 3]));
     }
+    // HM6 contact closure: project the observed biome p-set/contact record
+    // through the core observer before stamping inferred surfaces. The core
+    // projection sets the inferred luminaire material gain; an invalid biome
+    // refuses inferred closure instead of silently inventing geometry.
+    let core_material_gain = if let Some(biome) = seed.biome.as_ref().filter(|b| !b.regions.is_empty()) {
+        let pre = crate::holomovement_bridge::pre_space_from_biome(seed, biome)?;
+        let observer = rheo_holomovement::pre_space_display_observer(&pre)?;
+        let projection = rheo_holomovement::project_observer_display(&pre, &observer)?;
+        (0.5 + projection.material_luma as f32).clamp(0.5, 1.5)
+    } else {
+        1.0
+    };
     // One seed-unfoldment plan: the exact boundary quads and the Holon complex
     // support/contact field are projections of the same plan (§3.1.4).
     let plan = architecture_plan(seed, options, origin, high, 1);
@@ -14638,9 +14650,12 @@ fn unfold_planar_continuation(
         }
         lamps.push([sum[0] / count, sum[1] / count, sum[2] / count]);
     }
-    let accent_rgb = accent_mat
+    let mut accent_rgb = accent_mat
         .and_then(|m| seed.materials.get(m as usize).map(|m| m.albedo))
         .unwrap_or([0.0; 3]);
+    for channel in &mut accent_rgb {
+        *channel = (*channel * core_material_gain).clamp(0.0, 1.0);
+    }
     Ok((inserted_count, lamps, accent_rgb))
 }
 
