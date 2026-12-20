@@ -46,6 +46,8 @@ def aggregate(world_rows: dict) -> dict:
     for label, row in sorted(world_rows.items()):
         passed = (
             row.get("candidate_error", 1e9) < row.get("baseline_global_error", 0.0)
+            and row.get("candidate_error", 1e9)
+            <= row.get("persistence_control_error", 0.0) + 1e-12
             and row.get("candidate_error", 1e9) < row.get("shuffled_control_error", 0.0)
             and row.get("improvement", -1e9) > 0.0
         )
@@ -69,22 +71,35 @@ def self_test() -> int:
             "a": {
                 "baseline_global_error": 0.10,
                 "candidate_error": 0.05,
+                "persistence_control_error": 0.07,
                 "shuffled_control_error": 0.12,
                 "improvement": 0.05,
             }
         }
     )
-    bad = aggregate(
+    bad_shuffled = aggregate(
         {
             "a": {
                 "baseline_global_error": 0.10,
                 "candidate_error": 0.05,
+                "persistence_control_error": 0.07,
                 "shuffled_control_error": 0.04,
                 "improvement": 0.05,
             }
         }
     )
-    if not good["pass"] or bad["pass"]:
+    bad_persistence = aggregate(
+        {
+            "a": {
+                "baseline_global_error": 0.10,
+                "candidate_error": 0.05,
+                "persistence_control_error": 0.04,
+                "shuffled_control_error": 0.12,
+                "improvement": 0.05,
+            }
+        }
+    )
+    if not good["pass"] or bad_shuffled["pass"] or bad_persistence["pass"]:
         print("holomovement inverse gate self-test failed")
         return 1
     print("holomovement inverse gate self-test passed")

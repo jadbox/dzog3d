@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "b74106db0633393f478bcae121ef96eda205ec3e66d4cf17a2f3e759744b8f3b",
+      "sha256": "54644ef21ce09b16c1d8c63dc7bd501ebbb12a44a52d75d6be97ff142a0bacb8",
       "status": "open",
-      "movement_digest": "a68e4d25e454161cd699588fb12144d686e20b8d08676447ed022b06b50888d0"
+      "movement_digest": "1519a7526a0bc4e40390db18eda1f0d8edd89858f07951ed0daf796995d5f475"
     },
     "artifacts": {
       "baseline": {
@@ -2359,23 +2359,23 @@
       },
       "free_roam_q2": {
         "path": "/mnt/storage/opencode/truth_closure/free_roam.json",
-        "sha256": "c7829973648384bdf39ccdf0e6e89f54b8b2a088adbb02723505e7ee1688150d"
+        "sha256": "b9d9eb2033e71f4b6979c297d8e5d9fc771afc4dc6adb5db101f466c4badd11f"
       },
       "free_roam_wolf": {
         "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
-        "sha256": "86a027bded8532aad84cdbc51ac319ca9a64b6798653f31f3e90c0408be7a89e"
+        "sha256": "d1c985eebf0b617d19626b6d1ed63f36da2b7b0165a005e9ba65375767c1faf9"
       },
       "free_roam_doom2": {
         "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
-        "sha256": "9dc395224131a0c541d9a9014e946e224148534197ecc39c590ee4f8b2d97d34"
+        "sha256": "63db993528fb9207dcc46709275cc924ecabf6b65959906e1d9f2a78da01b007"
       },
       "free_roam_raptor": {
         "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
-        "sha256": "c5bca8109cb190ecb3f5b9551d4d4cc7bd5538cebdae0bc5435bb7696e640a06"
+        "sha256": "77107f78d11a309ec3e9b72485ba57c57873a2b30984962aaa14d1da2fcca9c9"
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
-        "sha256": "884a61dfe2a773aeab5bc21a7ac52824840dcd045022bdc6055871de3b6ea715"
+        "sha256": "b84c924f619a6022b57c90101746423ae05c2f1fdc9358ba6155434feb215526"
       }
     },
     "checks": [
@@ -2441,9 +2441,9 @@
         "detail": "free_roam_doom2, free_roam_q2, free_roam_raptor, free_roam_wolf"
       },
       {
-        "label": "holomovement inverse held-out panel beats global closure and frame-shuffle control",
+        "label": "holomovement inverse held-out panel beats global closure, persistence and frame-shuffle control",
         "ok": true,
-        "detail": "aggregate_improvement=0.030882545099675716 digest=1f12d9ab7b09"
+        "detail": "aggregate_improvement=0.0310751739514104 digest=e542faddeb41"
       }
     ],
     "updated": "2026-12-20"

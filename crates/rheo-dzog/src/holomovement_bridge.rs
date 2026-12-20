@@ -20,7 +20,7 @@ pub use rheo_holomovement::{
 use crate::observed_world::ObservedWorld;
 use crate::provenance::Origin;
 
-pub const OBSERVED_CHANNELS: usize = 10;
+pub const OBSERVED_CHANNELS: usize = 11;
 
 fn provenance(origin: Origin) -> Provenance {
     match origin {
@@ -33,6 +33,40 @@ fn provenance(origin: Origin) -> Provenance {
 
 fn luma(rgb: [f32; 3]) -> f64 {
     0.2126 * rgb[0] as f64 + 0.7152 * rgb[1] as f64 + 0.0722 * rgb[2] as f64
+}
+
+/// HSV-style material saturation `(max-min)/max`, the p-set chroma channel
+/// that the display projection unfolds onto the inferred carrier.
+fn saturation(rgb: [f32; 3]) -> f64 {
+    let high = rgb[0].max(rgb[1]).max(rgb[2]) as f64;
+    let low = rgb[0].min(rgb[1]).min(rgb[2]) as f64;
+    if high <= 1.0e-6 {
+        0.0
+    } else {
+        ((high - low) / high).clamp(0.0, 1.0)
+    }
+}
+
+fn region_material_saturation(world: &ObservedWorld, region: &crate::observed_world::ObservedRegion) -> f64 {
+    let mut total = 0.0f64;
+    let mut weight = 0.0f64;
+    for index in region.materials {
+        if let Some(material) = world.materials.get(index as usize) {
+            let w = material.weight.max(0.0) as f64;
+            total += w * saturation(material.albedo);
+            weight += w;
+        }
+    }
+    if weight <= 1.0e-12 {
+        for index in region.materials {
+            if let Some(material) = world.materials.get(index as usize) {
+                return saturation(material.albedo);
+            }
+        }
+        0.0
+    } else {
+        (total / weight).clamp(0.0, 1.0)
+    }
 }
 
 /// Convert one `ObservedWorld` into a validated pre-space complex. The region
@@ -148,6 +182,7 @@ pub fn pre_space_from_observed_world(world: &ObservedWorld) -> Result<PreSpaceCo
                 Complex::new(region.aperture as f64, 0.0),
                 Complex::new(region.max_feature_emission as f64, 0.0),
                 Complex::new(wall_material, 0.0),
+                Complex::new(region_material_saturation(world, region), 0.0),
             ],
         )?;
     }
@@ -260,6 +295,7 @@ pub fn core_seed_summary(seed: &HolomovementSeed) -> Result<CoreSeedSummary, Str
 pub struct CoreDisplayTarget {
     pub luma_mean: f32,
     pub luma_contrast: f32,
+    pub saturation: f32,
 }
 
 /// Project the core pre-space p-set channels (channel 3 = measured light mean,
@@ -272,12 +308,13 @@ pub fn core_display_target_from_observed_world(
     let mut weight_sum = 0.0f64;
     let mut light = 0.0f64;
     let mut contrast = 0.0f64;
+    let mut chroma = 0.0f64;
     for region in pre_space.region_ids() {
         let values = pre_space
             .p_sets
             .values(region)
             .ok_or_else(|| "core p-set missing region for display target".to_string())?;
-        if values.len() <= 4 {
+        if values.len() < OBSERVED_CHANNELS {
             return Err("core p-set has too few channels for display target".into());
         }
         let weight = values[0].re.max(0.0);
@@ -287,6 +324,7 @@ pub fn core_display_target_from_observed_world(
         weight_sum += weight;
         light += weight * values[3].re;
         contrast += weight * values[4].re;
+        chroma += weight * values[10].re.max(0.0);
     }
     if weight_sum <= 1.0e-12 {
         return Err("core p-set display target has zero weight".into());
@@ -294,7 +332,52 @@ pub fn core_display_target_from_observed_world(
     Ok(CoreDisplayTarget {
         luma_mean: ((light / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
         luma_contrast: ((contrast / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
+        saturation: (chroma / weight_sum).clamp(0.0, 1.0) as f32,
     })
+}
+
+/// Fit the HM6 temporal inverse enfolder on the observed seed's fit split and
+/// project its future region p-set distributions into display targets. These
+/// targets let inferred continuation frames consume the inverse-enfolded
+/// field forecast instead of a static closure mean.
+pub fn continuation_display_targets_from_observed_world(
+    world: &ObservedWorld,
+    steps: usize,
+) -> Result<Vec<CoreDisplayTarget>, String> {
+    let seed = core_seed_from_observed_world(world)?;
+    let model = TemporalEnfolder::fit(&seed)?;
+    let distributions = model.continuation_distributions(&seed, steps)?;
+    let mut out = Vec::with_capacity(distributions.len());
+    for distribution in distributions {
+        let mut weight_sum = 0.0f64;
+        let mut light = 0.0f64;
+        let mut contrast = 0.0f64;
+        let mut chroma = 0.0f64;
+        for (region, mass) in distribution {
+            let values = seed
+                .pre_space
+                .p_sets
+                .values(region)
+                .ok_or_else(|| "core p-set missing continuation region".to_string())?;
+            if values.len() < OBSERVED_CHANNELS {
+                return Err("core p-set has too few channels for continuation target".into());
+            }
+            let weight = mass * values[0].re.max(0.0);
+            weight_sum += weight;
+            light += weight * values[3].re;
+            contrast += weight * values[4].re;
+            chroma += weight * values[10].re.max(0.0);
+        }
+        if weight_sum <= 1.0e-12 {
+            continue;
+        }
+        out.push(CoreDisplayTarget {
+            luma_mean: ((light / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
+            luma_contrast: ((contrast / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
+            saturation: (chroma / weight_sum).clamp(0.0, 1.0) as f32,
+        });
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -374,6 +457,8 @@ mod tests {
         let target = core_display_target_from_observed_world(&world).unwrap();
         assert!((target.luma_mean - 0.4 * 255.0).abs() < 0.05);
         assert!((target.luma_contrast - 0.2 * 255.0).abs() < 0.05);
+        let expected_sat = ((0.45 - 0.25) / 0.45) as f32;
+        assert!((target.saturation - expected_sat).abs() < 0.01);
     }
 
     #[test]
@@ -396,5 +481,10 @@ mod tests {
         assert_eq!(summary.regions, 2);
         assert_eq!(summary.contacts, 2);
         assert!(summary.dual_transform_invertible);
+        let targets = continuation_display_targets_from_observed_world(&world, 4).unwrap();
+        assert_eq!(targets.len(), 4);
+        assert!(targets.iter().all(|target| target.luma_mean.is_finite()
+            && target.luma_contrast.is_finite()
+            && target.saturation.is_finite()));
     }
 }

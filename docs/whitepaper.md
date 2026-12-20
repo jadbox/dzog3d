@@ -176,19 +176,22 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   full Cl(3,0,1) density element/observables/current and Cayley generator,
   whole-chart certified truncation, coupled
   super-implicate modes, Fock truncation, canonical `HolomovementSeed`, and
-  the HM6 inverse `TemporalEnfolder`. All four canonical worlds map to valid
-  core seeds (`Q2 d2eb5d1b3b5a`, `Wolf 78643143ce32`, `Doom 9fb3f5c10260`,
-  `Raptor 9135d4d7cad6`). The held-out p-set/contact inverse panel passes all
-  four domains with aggregate improvement `0.03088` and controls rejected
-  (`holomovement_inverse` in the truth ledger). The HM5 core display
-  projection now unfolds the observed seed's p-set weighted light mean and
-  contrast into the inferred continuation display pass; fresh canonical
-  free-roam reports pass all nine checks and improve rendered held-out
-  continuation p-set similarity: Q2 `.7830 -> .7837`, Wolf `.8138 -> .8943`,
-  Doom II `.8669 -> .9219`, Raptor `.7443 -> .7782` (average
-  `.8020 -> .8445`; truth movement `a68e4d25e454`). Observed playback and
-  source-seed observed-span coherence ledgers remain unchanged/green; GPU
-  visibility/radiance/material replacement remains open.
+  the HM6 inverse `TemporalEnfolder`. Canonical worlds map to 11-channel core
+  seeds (`Q2 cc02f2582912`, `Wolf 3d401b03da6a`, `Doom 2ac265e7decc`,
+  `Raptor 4b8f1fdbb6ac`) with content-addressed `HSEED4` envelopes. The
+  held-out p-set/contact inverse panel passes all four domains with aggregate
+  improvement `0.03108` and beats global-closure, persistence and
+  frame-shuffle controls (`holomovement_inverse` in the truth ledger, digest
+  `e542faddeb41`). The HM5 core display projection unfolds the observed
+  seed's p-set weighted light mean, contrast and material saturation into the
+  inferred continuation display pass with a stable first-frame domain
+  reference; fresh canonical free-roam reports pass all nine checks and improve
+  rendered held-out continuation p-set similarity in all four domains: Q2
+  `.7837 -> .7843`, Wolf `.8943 -> .8976`, Doom II `.9219 -> .9233`, Raptor
+  `.7782 -> .7954` (average `.8445 -> .8502`; truth movement
+  `1519a7526a0b`). Observed playback and source-seed observed-span coherence
+  ledgers remain unchanged/green; GPU visibility/radiance/material replacement
+  remains open.
 
 ---
 

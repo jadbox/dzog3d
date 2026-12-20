@@ -29,6 +29,7 @@ pub struct InverseEvaluation {
     pub alpha: f64,
     pub baseline_global_error: f64,
     pub candidate_error: f64,
+    pub persistence_control_error: f64,
     pub shuffled_control_error: f64,
     pub improvement: f64,
     pub per_channel_baseline: Vec<f64>,
@@ -39,6 +40,7 @@ pub struct InverseEvaluation {
 impl InverseEvaluation {
     pub fn pass(&self) -> bool {
         self.candidate_error < self.baseline_global_error
+            && self.candidate_error <= self.persistence_control_error + 1.0e-12
             && self.candidate_error < self.shuffled_control_error
             && self.improvement > 0.0
     }
@@ -49,6 +51,7 @@ pub struct TemporalEnfolder {
     alpha: f64,
     global_mean: Vec<f64>,
     transition_means: BTreeMap<RegionId, Vec<f64>>,
+    transition_weights: BTreeMap<RegionId, Vec<(RegionId, f64)>>,
     region_features: BTreeMap<RegionId, Vec<f64>>,
 }
 
@@ -165,8 +168,7 @@ impl TemporalEnfolder {
         };
 
         let validation_means = fit_transition_means(&inner_train)?;
-        let mut best_alpha = 0.0;
-        let mut best_error = f64::INFINITY;
+        let mut scored: Vec<(f64, f64, f64)> = Vec::new();
         for alpha in ALPHA_GRID {
             let mut errors = Vec::new();
             for (_, from, target) in &validation {
@@ -186,19 +188,62 @@ impl TemporalEnfolder {
             }
             if !errors.is_empty() {
                 let mean = errors.iter().sum::<f64>() / errors.len() as f64;
-                if mean < best_error {
-                    best_error = mean;
-                    best_alpha = alpha;
-                }
+                let variance = errors
+                    .iter()
+                    .map(|error| (error - mean) * (error - mean))
+                    .sum::<f64>()
+                    / errors.len() as f64;
+                scored.push((alpha, mean, (variance / errors.len() as f64).sqrt()));
+            }
+        }
+        // Conservative inner-validation selection: prefer lower transition
+        // weight (persistence/identity) within half a standard error of the
+        // best validation mean. This prevents small inner folds from
+        // overfitting a transition mean that is worse than persistence on
+        // held-out frames.
+        let mut best_alpha = 0.0;
+        if let Some((_, best_mean, best_se)) = scored.iter().copied().reduce(|left, right| {
+            if right.1 < left.1 { right } else { left }
+        }) {
+            let threshold = best_mean + 0.5 * best_se;
+            best_alpha = scored
+                .iter()
+                .filter(|(_, mean, _)| *mean <= threshold)
+                .map(|(alpha, _, _)| *alpha)
+                .fold(f64::INFINITY, f64::min);
+            if !best_alpha.is_finite() {
+                best_alpha = 0.0;
             }
         }
         let transition_means = fit_transition_means(&train)?;
+        let mut transition_counts: BTreeMap<RegionId, BTreeMap<RegionId, f64>> = BTreeMap::new();
+        for (_, from, to) in &train {
+            *transition_counts
+                .entry(*from)
+                .or_default()
+                .entry(*to)
+                .or_insert(0.0) += 1.0;
+        }
+        let mut transition_weights: BTreeMap<RegionId, Vec<(RegionId, f64)>> = BTreeMap::new();
+        for (from, counts) in transition_counts {
+            let total: f64 = counts.values().sum();
+            if total <= 0.0 {
+                continue;
+            }
+            let mut row: Vec<(RegionId, f64)> = counts
+                .into_iter()
+                .map(|(to, count)| (to, count / total))
+                .collect();
+            row.sort_by_key(|(to, _)| *to);
+            transition_weights.insert(from, row);
+        }
         let all_rows: Vec<&Vec<f64>> = features.values().collect();
         let global_mean = Self::mean_feature(&all_rows);
         Ok(Self {
             alpha: best_alpha,
             global_mean,
             transition_means,
+            transition_weights,
             region_features: features,
         })
     }
@@ -224,6 +269,80 @@ impl TemporalEnfolder {
             .collect())
     }
 
+    /// Propagate the learned region-transition kernel forward from the last
+    /// observed chronology frame. Each returned map is the predicted region
+    /// distribution at one future step; no held-out transition is read.
+    pub fn continuation_distributions(
+        &self,
+        seed: &HolomovementSeed,
+        steps: usize,
+    ) -> Result<Vec<BTreeMap<RegionId, f64>>, String> {
+        seed.validate()?;
+        let frames = Self::frame_regions(seed);
+        let last = frames
+            .iter()
+            .next_back()
+            .map(|(_, region)| *region)
+            .ok_or_else(|| "seed has no chronology to continue".to_string())?;
+        if steps == 0 {
+            return Ok(Vec::new());
+        }
+        let mut distribution = BTreeMap::new();
+        distribution.insert(last, 1.0);
+        let mut out = Vec::with_capacity(steps);
+        for _ in 0..steps {
+            let mut next: BTreeMap<RegionId, f64> = BTreeMap::new();
+            for (region, mass) in &distribution {
+                match self.transition_weights.get(region) {
+                    Some(row) if !row.is_empty() => {
+                        for (to, weight) in row {
+                            *next.entry(*to).or_insert(0.0) += mass * weight;
+                        }
+                    }
+                    _ => {
+                        *next.entry(*region).or_insert(0.0) += mass;
+                    }
+                }
+            }
+            let total: f64 = next.values().sum();
+            if total <= 1.0e-15 {
+                return Err("continuation transition kernel lost all mass".into());
+            }
+            for value in next.values_mut() {
+                *value /= total;
+            }
+            out.push(next.clone());
+            distribution = next;
+        }
+        Ok(out)
+    }
+
+    /// Predicted p-set feature vectors for future steps, computed as the
+    /// distribution-weighted field expectation over the transition kernel.
+    pub fn predict_continuation(
+        &self,
+        seed: &HolomovementSeed,
+        steps: usize,
+    ) -> Result<Vec<Vec<f64>>, String> {
+        let distributions = self.continuation_distributions(seed, steps)?;
+        let mut out = Vec::with_capacity(distributions.len());
+        for distribution in distributions {
+            let mut feature: Option<Vec<f64>> = None;
+            for (region, mass) in distribution {
+                let row = self
+                    .region_features
+                    .get(&region)
+                    .ok_or_else(|| "continuation region missing feature".to_string())?;
+                let acc = feature.get_or_insert_with(|| vec![0.0; row.len()]);
+                for (slot, value) in acc.iter_mut().zip(row.iter()) {
+                    *slot += mass * value;
+                }
+            }
+            out.push(feature.unwrap_or_default());
+        }
+        Ok(out)
+    }
+
     pub fn evaluate(&self, seed: &HolomovementSeed) -> Result<InverseEvaluation, String> {
         seed.validate()?;
         let features = Self::region_features(seed)?;
@@ -233,6 +352,7 @@ impl TemporalEnfolder {
         let mut validation_transitions = 0usize;
         let mut baseline_errors = Vec::new();
         let mut candidate_errors = Vec::new();
+        let mut persistence_errors = Vec::new();
         let mut control_rows: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
         let mut channel_baseline = vec![0.0; features.values().next().map_or(0, Vec::len)];
         let mut channel_candidate = vec![0.0; channel_baseline.len()];
@@ -253,9 +373,13 @@ impl TemporalEnfolder {
             let target = features
                 .get(&target_region)
                 .ok_or_else(|| "held-out target missing feature".to_string())?;
+            let previous = features
+                .get(&from)
+                .ok_or_else(|| "held-out source missing feature".to_string())?;
             let prediction = self.predict_next(from)?;
             baseline_errors.push(Self::l1(&self.global_mean, target));
             candidate_errors.push(Self::l1(&prediction, target));
+            persistence_errors.push(Self::l1(previous, target));
             control_rows.push((prediction.clone(), target.clone()));
             for (index, (p, t)) in self.global_mean.iter().zip(target).enumerate() {
                 channel_baseline[index] += (p - t).abs();
@@ -283,6 +407,7 @@ impl TemporalEnfolder {
         let mean = |values: &[f64]| values.iter().sum::<f64>() / values.len() as f64;
         let baseline_global_error = mean(&baseline_errors);
         let candidate_error = mean(&candidate_errors);
+        let persistence_control_error = mean(&persistence_errors);
         let shuffled_control_error = mean(&control_errors);
         for values in [&mut channel_baseline, &mut channel_candidate, &mut channel_control] {
             for value in values.iter_mut() {
@@ -300,6 +425,7 @@ impl TemporalEnfolder {
             alpha: self.alpha,
             baseline_global_error,
             candidate_error,
+            persistence_control_error,
             shuffled_control_error,
             improvement: baseline_global_error - candidate_error,
             per_channel_baseline: channel_baseline,
@@ -372,9 +498,22 @@ mod tests {
         let evaluation = model.evaluate(&seed).unwrap();
         assert!(evaluation.heldout_transitions >= 3);
         assert!(evaluation.candidate_error < evaluation.baseline_global_error);
+        assert!(evaluation.candidate_error <= evaluation.persistence_control_error + 1.0e-12);
         assert!(evaluation.candidate_error < evaluation.shuffled_control_error);
         assert!(evaluation.pass());
         let prediction = model.predict_next(RegionId(0)).unwrap();
         assert_eq!(prediction.len(), 2);
+        // Continuation distributions are normalized and determined solely by
+        // the train transition kernel from the last observed frame.
+        let distributions = model.continuation_distributions(&seed, 4).unwrap();
+        assert_eq!(distributions.len(), 4);
+        for distribution in &distributions {
+            let total: f64 = distribution.values().sum();
+            assert!((total - 1.0).abs() < 1.0e-12);
+            assert!(!distribution.is_empty());
+        }
+        let sequence = model.predict_continuation(&seed, 3).unwrap();
+        assert_eq!(sequence[0].len(), 2);
+        assert!(sequence.iter().flatten().all(|value| value.is_finite()));
     }
 }
