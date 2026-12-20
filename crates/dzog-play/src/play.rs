@@ -1471,6 +1471,45 @@ fn observer_face_overlay_enabled(observed_blitted: bool, no_overlay: Option<bool
     !observed_blitted && no_overlay != Some(true)
 }
 
+/// Source-space bounding box of the observer mask (alpha < 128), expanded by
+/// one sample so every output pixel with a masked bilinear footprint is kept.
+fn observer_face_mask_bounds(view: &ObservedView) -> Option<(usize, usize, usize, usize)> {
+    let (vw, vh) = (view.width, view.height);
+    if vw == 0 || vh == 0 || view.rgba.len() != vw * vh * 4 {
+        return None;
+    }
+    let src = &view.rgba;
+    let mut top = None;
+    let mut bottom = 0usize;
+    for sy in 0..vh {
+        let row = &src[sy * vw * 4..(sy + 1) * vw * 4];
+        if row.chunks_exact(4).any(|p| p[3] < 128) {
+            if top.is_none() {
+                top = Some(sy);
+            }
+            bottom = sy;
+        }
+    }
+    let top = top?;
+    let mut left = vw;
+    let mut right = 0usize;
+    for sy in top..=bottom {
+        let row = &src[sy * vw * 4..(sy + 1) * vw * 4];
+        for sx in 0..vw {
+            if row[sx * 4 + 3] < 128 {
+                left = left.min(sx);
+                right = right.max(sx);
+            }
+        }
+    }
+    Some((
+        left.saturating_sub(1),
+        (right + 1).min(vw - 1),
+        top.saturating_sub(1),
+        (bottom + 1).min(vh - 1),
+    ))
+}
+
 /// Composite the observer's own masked pixels (source alpha < 128) from one
 /// recorded view, opaque and screen-fixed, bilinear-resampled to the output.
 fn composite_observer_face(
@@ -1479,39 +1518,116 @@ fn composite_observer_face(
     height: usize,
     view: &ObservedView,
 ) {
+    let Some(bounds) = observer_face_mask_bounds(view) else {
+        return;
+    };
+    composite_observer_face_bounded(rgba, width, height, view, bounds);
+}
+
+fn composite_observer_face_bounded(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    view: &ObservedView,
+    (bx0, bx1, by0, by1): (usize, usize, usize, usize),
+) {
     if width == 0 || height == 0 || view.width == 0 || view.height == 0 {
         return;
     }
-    let sx_scale = view.width as f32 / width as f32;
-    let sy_scale = view.height as f32 / height as f32;
-    let at = |px: usize, py: usize, c: usize| -> f32 {
-        view.rgba[(py.min(view.height - 1) * view.width + px.min(view.width - 1)) * 4 + c] as f32
-    };
+    let (vw, vh) = (view.width, view.height);
+    let src = &view.rgba;
+    let sx_scale = vw as f32 / width as f32;
+    let sy_scale = vh as f32 / height as f32;
+    let mut xs = Vec::with_capacity(width);
+    for x in 0..width {
+        let fx = (x as f32 + 0.5) * sx_scale - 0.5;
+        let x0 = (fx.floor().max(0.0) as usize).min(vw - 1);
+        let x1 = (fx.floor().max(0.0) as usize + 1).min(vw - 1);
+        let tx = (fx - x0 as f32).clamp(0.0, 1.0);
+        xs.push((x0 * 4, x1 * 4, tx, 1.0 - tx));
+    }
+    let mut ys = Vec::with_capacity(height);
     for y in 0..height {
         let fy = (y as f32 + 0.5) * sy_scale - 0.5;
         let y0 = fy.floor().max(0.0) as usize;
-        let y1 = (y0 + 1).min(view.height - 1);
+        let y1 = (y0 + 1).min(vh - 1);
         let ty = (fy - y0 as f32).clamp(0.0, 1.0);
-        for x in 0..width {
-            let fx = (x as f32 + 0.5) * sx_scale - 0.5;
-            let x0 = fx.floor().max(0.0) as usize;
-            let x1 = (x0 + 1).min(view.width - 1);
-            let tx = (fx - x0 as f32).clamp(0.0, 1.0);
-            let sample = |c: usize| -> f32 {
-                let top = at(x0, y0, c) * (1.0 - tx) + at(x1, y0, c) * tx;
-                let bottom = at(x0, y1, c) * (1.0 - tx) + at(x1, y1, c) * tx;
-                top * (1.0 - ty) + bottom * ty
-            };
-            let alpha = sample(3);
-            if alpha >= 128.0 {
-                continue;
+        ys.push((y0 * vw * 4, y1 * vw * 4, ty, 1.0 - ty));
+    }
+    let x_lo = xs
+        .iter()
+        .position(|&(c0, c1, _, _)| (c0 / 4) <= bx1 && (c1 / 4) >= bx0)
+        .unwrap_or(width);
+    let x_hi = xs
+        .iter()
+        .rposition(|&(c0, c1, _, _)| (c0 / 4) <= bx1 && (c1 / 4) >= bx0)
+        .unwrap_or(0);
+    let y_lo = ys
+        .iter()
+        .position(|&(row0, row1, _, _)| (row0 / (vw * 4)) <= by1 && (row1 / (vw * 4)) >= by0)
+        .unwrap_or(height);
+    let y_hi = ys
+        .iter()
+        .rposition(|&(row0, row1, _, _)| (row0 / (vw * 4)) <= by1 && (row1 / (vw * 4)) >= by0)
+        .unwrap_or(0);
+    if x_lo > x_hi || y_lo > y_hi {
+        return;
+    }
+    let rows = y_hi + 1 - y_lo;
+    let threads = std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .min(rows.max(1));
+    let chunk = rows.div_ceil(threads).max(1);
+    let out_rows = width * 4;
+    let compose_rows = |y_start: usize, y_end: usize, out: &mut [u8]| {
+        for (offset, y) in (y_start..=y_end).enumerate() {
+            let &(row0, row1, ty, omy) = &ys[y];
+            let target_row = offset * out_rows;
+            let s0 = &src[row0..row0 + vw * 4];
+            let s1 = &src[row1..row1 + vw * 4];
+            for (x, &(c0, c1, tx, omx)) in xs.iter().enumerate().take(x_hi + 1).skip(x_lo) {
+                let (alpha, rgb) = unsafe {
+                    let top3 = (*s0.get_unchecked(c0 + 3) as f32) * omx
+                        + (*s0.get_unchecked(c1 + 3) as f32) * tx;
+                    let bottom3 = (*s1.get_unchecked(c0 + 3) as f32) * omx
+                        + (*s1.get_unchecked(c1 + 3) as f32) * tx;
+                    let alpha = top3 * omy + bottom3 * ty;
+                    let mut rgb = [0u8; 3];
+                    if alpha < 128.0 {
+                        for c in 0..3 {
+                            let top = (*s0.get_unchecked(c0 + c) as f32) * omx
+                                + (*s0.get_unchecked(c1 + c) as f32) * tx;
+                            let bottom = (*s1.get_unchecked(c0 + c) as f32) * omx
+                                + (*s1.get_unchecked(c1 + c) as f32) * tx;
+                            rgb[c] = (top * omy + bottom * ty).round().clamp(0.0, 255.0) as u8;
+                        }
+                    }
+                    (alpha, rgb)
+                };
+                if alpha >= 128.0 {
+                    continue;
+                }
+                let target = target_row + x * 4;
+                out[target..target + 3].copy_from_slice(&rgb);
+                out[target + 3] = 255;
             }
-            let target = (y * width + x) * 4;
-            for c in 0..3 {
-                rgba[target + c] = sample(c).round().clamp(0.0, 255.0) as u8;
-            }
-            rgba[target + 3] = 255;
         }
+    };
+    if threads <= 1 {
+        compose_rows(y_lo, y_hi, &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows]);
+    } else {
+        let mut remaining = &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows];
+        let mut start = y_lo;
+        std::thread::scope(|scope| {
+            while start <= y_hi {
+                let end = (start + chunk - 1).min(y_hi);
+                let (head, tail) = remaining.split_at_mut((end - start + 1) * out_rows);
+                remaining = tail;
+                scope.spawn(move || compose_rows(start, end, head));
+                start = end + 1;
+            }
+        });
     }
 }
 
@@ -12387,6 +12503,13 @@ fn record(
     let mut core_projection_frames: u32 = 0;
     let mut observed_frames = 0usize;
     let mut inferred_frames = 0usize;
+    let bundled_frame_scale = bundle_frame_scale(&options.bundle);
+    let observer_face_bounds: Vec<_> = observed_views
+        .iter()
+        .map(observer_face_mask_bounds)
+        .collect();
+    let mut stage_sums = [0.0f64; 5];
+    let mut stage_frames = 0usize;
     for frame in 0..total_frames {
         // Studio: after the warm-up pre-roll, wait for a new control command
         // instead of burning frames. The command is applied by the shared
@@ -12473,6 +12596,8 @@ fn record(
             }
         }
         let frame_start = std::time::Instant::now();
+        let mut stage_mark = frame_start;
+        let mut stage_ms = [0.0f64; 5];
         let mut scene = authored.clone();
         if !observed_field.views.is_empty() {
             // Observed radiance is display-referred; the per-frame carrier
@@ -13318,7 +13443,7 @@ fn record(
             // mesh and density). RHEO_OBSERVED_GAUGE is the A/B override.
             let gauge = field_config
                 .observed_gauge
-                .unwrap_or_else(|| bundle_frame_scale(&options.bundle).unwrap_or(1.0));
+                .unwrap_or_else(|| bundled_frame_scale.unwrap_or(1.0));
             let has_witness = !slots.is_empty();
             renderer.set_witness_slots(
                 &queue,
@@ -13333,7 +13458,13 @@ fn record(
         scene.panels.clear();
         scene.spheres.clear();
         scene.capsules.clear();
+        let now = std::time::Instant::now();
+        stage_ms[0] = (now - stage_mark).as_secs_f64() * 1000.0;
+        stage_mark = now;
         renderer.update_with_frame(&queue, &scene, &level_frame.field)?;
+        let now = std::time::Instant::now();
+        stage_ms[1] = (now - stage_mark).as_secs_f64() * 1000.0;
+        stage_mark = now;
         if !architecture_uploaded {
             renderer.set_architecture_axis(&queue, architecture_axis);
             renderer.set_architecture_metrics(
@@ -13760,6 +13891,9 @@ fn record(
         )
         .map_err(|error| format!("presentation: {error}"))?;
     let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
+    let now = std::time::Instant::now();
+    stage_ms[2] = (now - stage_mark).as_secs_f64() * 1000.0;
+    stage_mark = now;
     // One-hit provenance lens: the base field already resolved the closest
     // hit's page state. Product pixels with base/outside (3/4) are not
     // observed pages; the appearance projector must leave them to the base
@@ -13799,6 +13933,9 @@ fn record(
             options,
             ssaa,
         )?;
+        let now = std::time::Instant::now();
+        stage_ms[3] = (now - stage_mark).as_secs_f64() * 1000.0;
+        stage_mark = now;
         // The field's own surface, textured by the footage: every ray that met
         // the density crossing gets its radiance projected from the observed
         // views. This is the appearance law (surface from the field, light from
@@ -14218,12 +14355,14 @@ fn record(
             observed_blitted,
             config.config.legacy.no_overlay,
         ) && let Some(index) = nearest_observer_view(observed_views, &scene.camera)
+            && let Some(bounds) = observer_face_bounds.get(index).copied().flatten()
         {
-            composite_observer_face(
+            composite_observer_face_bounded(
                 &mut rgba,
                 options.width as usize,
                 options.height as usize,
                 &observed_views[index],
+                bounds,
             );
         }
         // HM5 core projection pass: unfold the observed seed's p-set light
@@ -14308,6 +14447,12 @@ fn record(
                 options.width,
                 options.height
             );
+            let now = std::time::Instant::now();
+            stage_ms[4] = (now - stage_mark).as_secs_f64() * 1000.0;
+            for slot in 0..5 {
+                stage_sums[slot] += stage_ms[slot];
+            }
+            stage_frames += 1;
             frame_times.push(frame_start.elapsed().as_secs_f32() * 1000.0);
         }
     }
@@ -14334,6 +14479,17 @@ fn record(
                 render_times[render_times.len() - 1]
             );
         }
+    }
+    if timing && stage_frames > 0 {
+        let avg = |slot: usize| stage_sums[slot] / stage_frames as f64;
+        println!(
+            "timing: stages avg ms pre {:.2} update {:.2} submit {:.2} readback {:.2} post {:.2}",
+            avg(0),
+            avg(1),
+            avg(2),
+            avg(3),
+            avg(4)
+        );
     }
     println!("field: gi_updates {} (settled)", renderer.gi_updates());
     if let Some(actor) = actor.as_ref() {
