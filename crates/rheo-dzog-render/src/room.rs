@@ -3368,6 +3368,8 @@ pub struct SurfaceFormTable {
     arch_slots: std::collections::HashMap<ArchitectureFormKey, u32>,
     arch_next: usize,
     pub arch_dropped: usize,
+    /// Monotone content revision; the renderer uploads only when it moves.
+    revision: u64,
 }
 
 impl Default for SurfaceFormTable {
@@ -3383,10 +3385,12 @@ impl SurfaceFormTable {
             arch_slots: std::collections::HashMap::new(),
             arch_next: SURFACE_FORM_ARCH_BASE + 1,
             arch_dropped: 0,
+            revision: 1,
         }
     }
 
     pub fn reset_arch(&mut self) {
+        self.revision = self.revision.wrapping_add(1);
         self.arch_slots.clear();
         self.arch_next = SURFACE_FORM_ARCH_BASE + 1;
         self.arch_dropped = 0;
@@ -3400,7 +3404,10 @@ impl SurfaceFormTable {
             return Err("surface form synthetic slot is out of bounds".into());
         }
         form.validate()?;
-        self.forms[slot] = form;
+        if self.forms[slot] != form {
+            self.forms[slot] = form;
+            self.revision = self.revision.wrapping_add(1);
+        }
         Ok(())
     }
 
@@ -3416,7 +3423,10 @@ impl SurfaceFormTable {
             return Err("surface form observed slot is out of bounds".into());
         }
         let gpu = compile_surface_form(form)?;
-        self.forms[slot] = gpu;
+        if self.forms[slot] != gpu {
+            self.forms[slot] = gpu;
+            self.revision = self.revision.wrapping_add(1);
+        }
         Ok(slot as u32)
     }
 
@@ -3446,6 +3456,7 @@ impl SurfaceFormTable {
         for (slot, gpu) in compiled.into_iter().enumerate() {
             self.forms[slot] = gpu;
         }
+        self.revision = self.revision.wrapping_add(1);
         Ok((0..forms.len() as u32).collect())
     }
 
@@ -3512,6 +3523,7 @@ impl SurfaceFormTable {
         let index = self.arch_next;
         self.arch_next += 1;
         self.forms[index] = form;
+        self.revision = self.revision.wrapping_add(1);
         Ok(index as u32)
     }
 
@@ -3541,6 +3553,7 @@ impl SurfaceFormTable {
         self.arch_next += 1;
         self.forms[index] = form;
         self.arch_slots.insert(key, index as u32);
+        self.revision = self.revision.wrapping_add(1);
         Ok(index as u32)
     }
 
@@ -3554,6 +3567,10 @@ impl SurfaceFormTable {
 
     pub fn bytes(&self) -> &[u8] {
         bytemuck::cast_slice(&self.forms)
+    }
+
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 }
 
@@ -5190,7 +5207,7 @@ pub struct ClassicalLimitProjection {
     synthetic_materials: wgpu::Buffer,
     surface_forms: wgpu::Buffer,
     surface_form_table: SurfaceFormTable,
-    surface_form_hash: u64,
+    surface_form_revision: u64,
     /// Bounded GPU carrier registry (binding 66): one validated row per carrier
     /// kind, uploaded whenever the table changes.
     surface_carriers: wgpu::Buffer,
@@ -5239,6 +5256,8 @@ pub struct ClassicalLimitProjection {
     materials_dropped: usize,
     material_pool: MaterialPool,
     material_pool_len: usize,
+    /// Cached active material set keyed by observed/dynamic geometry relation.
+    used_material_cache: Option<(u64, std::collections::BTreeSet<u32>)>,
     materials_resident: usize,
     materials_evicted: u64,
     dynamic_stability: SectionStability,
@@ -9911,7 +9930,7 @@ impl ClassicalLimitProjection {
             synthetic_materials,
             surface_forms,
             surface_form_table: SurfaceFormTable::new(),
-            surface_form_hash: 0,
+            surface_form_revision: 0,
             surface_carriers,
             surface_carrier_table: default_renderer_carrier_table(),
             surface_carrier_hash: 0,
@@ -9969,6 +9988,7 @@ impl ClassicalLimitProjection {
             materials_dropped: 0,
             material_pool: MaterialPool::new(256),
             material_pool_len: 0,
+            used_material_cache: None,
             materials_resident: 0,
             materials_evicted: 0,
             dynamic_stability: SectionStability::Stable,
@@ -10839,16 +10859,12 @@ impl ClassicalLimitProjection {
     }
 
     fn upload_surface_forms(&mut self, queue: &wgpu::Queue) {
-        let bytes = self.surface_form_table.bytes();
-        let mut hash = 1469598103934665603u64;
-        for &byte in bytes {
-            hash ^= u64::from(byte);
-            hash = hash.wrapping_mul(1099511628211);
+        let revision = self.surface_form_table.revision();
+        if revision == self.surface_form_revision {
+            return;
         }
-        if hash != self.surface_form_hash {
-            queue.write_buffer(&self.surface_forms, 0, bytes);
-            self.surface_form_hash = hash;
-        }
+        queue.write_buffer(&self.surface_forms, 0, self.surface_form_table.bytes());
+        self.surface_form_revision = revision;
     }
 
     fn upload_surface_carriers(&mut self, queue: &wgpu::Queue) {
@@ -14029,7 +14045,40 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 self.material_pool_len = synthetic.len();
             }
             // Used synthetic indices from the active page ranges: the pool is
-            // an active set, not "the first 256 records".
+            // an active set, not "the first 256 records". The scan depends
+            // only on the geometry/page relation; cache it per key.
+            let mut used_key = 1469598103934665603u64;
+            hash_mix(&mut used_key, observed.geometry_generation);
+            hash_mix(&mut used_key, observed.triangles.len() as u64);
+            hash_mix(&mut used_key, observed.page_tri_base.len() as u64);
+            for value in &observed.page_tri_base {
+                hash_mix(&mut used_key, u64::from(*value));
+            }
+            for value in &observed.page_tri_count {
+                hash_mix(&mut used_key, u64::from(*value));
+            }
+            if let Some(mesh) = frame.and_then(|frame| frame.dynamic_mesh.as_ref()) {
+                hash_mix(&mut used_key, mesh.generation);
+                hash_mix(&mut used_key, mesh.pieces.len() as u64);
+                hash_mix(
+                    &mut used_key,
+                    mesh.pieces
+                        .iter()
+                        .map(|piece| piece.triangles.len() as u64)
+                        .sum::<u64>(),
+                );
+            }
+            if let Some(gpu) = frame.and_then(|frame| frame.gpu_cloth.as_ref()) {
+                hash_mix(&mut used_key, gpu.generation);
+                hash_mix(&mut used_key, gpu.material_index as u64);
+                hash_mix(&mut used_key, gpu.held_indices.len() as u64);
+                hash_mix(&mut used_key, gpu.free_indices.len() as u64);
+            }
+            let used = if let Some((key, cached)) = self.used_material_cache.as_ref()
+                && *key == used_key
+            {
+                cached.clone()
+            } else {
             let mut used = std::collections::BTreeSet::new();
             let ranges: Vec<(usize, usize)> = if observed.page_tri_base.is_empty() {
                 vec![(0, observed.triangles.len())]
@@ -14076,6 +14125,9 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     used.insert(gpu.material_index as u32);
                 }
             }
+            self.used_material_cache = Some((used_key, used.clone()));
+            used
+            };
             self.material_pool.assign(&used);
             let mut material_bytes = [0u8; MATERIAL_SLOTS * MATERIAL_SLOT_BYTES];
             let mut has_secondary = false;
