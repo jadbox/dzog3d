@@ -393,10 +393,19 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   while observed provenance is untouched. Non-local contacts, missing chart
   samples, non-observed fit data, non-uniform order, excess uncertainty,
   degenerate contacts and non-positive measure refuse rather than invoking a
-  closure kit. Tests cover exact 2D/3D periodic-motif and quadratic/linear
-  continuation, continuous harmonic/polynomial field synthesis, complex
-  gauge/phase and field-dual transform equivariance, provenance, all refusal
-  cases and persistence controls (core suite 93/93). R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
+  closure kit. **Observed-span fit/holdout extraction:** `extract_observed_chart_fit`
+  removes holdout slices before closure, `evaluate_observed_chart_holdout`
+  scores inferred slices against held-out p-set/measure/contact truth plus
+  persistence and shuffled-order/transverse controls (holdout mutations leave
+  the fit and predictions identical), and `ObservedSpanChart` attaches the
+  fit-only chart plus inferred slices as an optional `HolomovementSeed` field
+  (absent seeds keep canonical bytes via `skip_serializing_if`); bridge
+  `core_seed_with_observed_chart` validates and packs it. Tests cover exact
+  2D/3D periodic-motif and quadratic/linear continuation, continuous
+  harmonic/polynomial field synthesis, complex gauge/phase and field-dual
+  transform equivariance, provenance, all refusal cases, persistence/control
+  separation and seed-chart tamper rejection (core suite 96/96; bridge 3/3).
+  R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local
   appearance/geometry closure law. Truth closure includes six coherence

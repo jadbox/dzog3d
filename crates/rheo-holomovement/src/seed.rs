@@ -9,6 +9,7 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+use crate::closure::ObservedSpanChart;
 use crate::complex::Complex;
 use crate::field_functional::ModeFieldFunctional;
 use crate::prespace::{PSet, PreSpaceComplex, Provenance, RegionId};
@@ -162,6 +163,10 @@ pub struct HolomovementSeed {
     pub whole: Option<WholeChart>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub field: Option<ModeFieldFunctional>,
+    /// Fit-only observed local chart plus its order/motif-closed inferred
+    /// slices (optional; absent seeds keep canonical bytes unchanged).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_chart: Option<ObservedSpanChart>,
 }
 
 impl HolomovementSeed {
@@ -177,9 +182,19 @@ impl HolomovementSeed {
             observations,
             whole,
             field,
+            local_chart: None,
         };
         seed.validate()?;
         Ok(seed)
+    }
+
+    /// Attach a validated fit-only observed span chart with its inferred
+    /// slices; absent charts keep seed bytes unchanged.
+    pub fn with_local_chart(mut self, chart: ObservedSpanChart) -> Result<Self, String> {
+        chart.validate()?;
+        self.local_chart = Some(chart);
+        self.validate()?;
+        Ok(self)
     }
 
     pub fn validate(&self) -> Result<(), String> {
@@ -233,6 +248,9 @@ impl HolomovementSeed {
             {
                 return Err("field sector in seed is invalid".into());
             }
+        }
+        if let Some(chart) = &self.local_chart {
+            chart.validate()?;
         }
         Ok(())
     }
@@ -462,6 +480,111 @@ mod tests {
         let mut wrong_version = first.clone();
         wrong_version[7] = 0x02;
         assert!(HolomovementSeed::decode_hseed4(&wrong_version).is_err());
+    }
+
+    #[test]
+    fn seed_carries_fit_only_local_chart_and_rejects_tampering() {
+        use crate::closure::{ChartRegionPosition, ClosureConfig, ObservedChartPatch};
+        use crate::prespace::BoundaryLink;
+
+        let mut regions = Vec::new();
+        let mut positions = Vec::new();
+        let mut p_sets = PSet::new(2).unwrap();
+        let mut contact = ContactMatrix::new();
+        for index in 0..4u64 {
+            let id = RegionId(index);
+            let mut boundary = Vec::new();
+            if index > 0 {
+                boundary.push(BoundaryLink {
+                    neighbor: RegionId(index - 1),
+                    orientation: -1,
+                    measure: 1.0,
+                });
+            }
+            if index < 3 {
+                boundary.push(BoundaryLink {
+                    neighbor: RegionId(index + 1),
+                    orientation: 1,
+                    measure: 1.0,
+                });
+            }
+            regions.push(RegionChart {
+                id,
+                scale: 0,
+                rank: 1,
+                measure: 1.0 + index as f64,
+                boundary,
+                provenance: Provenance::Observed,
+                uncertainty: 0.0,
+            });
+            positions.push(ChartRegionPosition {
+                region: id,
+                coordinate: [index as i32, 0, 0],
+            });
+            p_sets
+                .set(
+                    id,
+                    vec![
+                        Complex::new(1.0 + 2.0 * index as f64, 0.0),
+                        Complex::new(0.5, index as f64),
+                    ],
+                )
+                .unwrap();
+            if index > 0 {
+                let previous = RegionId(index - 1);
+                contact.set(previous, id, Complex::ONE).unwrap();
+                contact.set(id, previous, Complex::ONE).unwrap();
+            }
+        }
+        let patch = ObservedChartPatch::new(
+            1,
+            PreSpaceComplex::new(regions, p_sets, contact, Vec::new()).unwrap(),
+            positions,
+        )
+        .unwrap();
+        let chart = ObservedSpanChart::fit(patch, 0, 2, &ClosureConfig::default()).unwrap();
+        chart.validate().unwrap();
+        assert_eq!(chart.extension.generated.len(), 2);
+        assert!(chart
+            .extension
+            .generated
+            .iter()
+            .all(|generated| generated.provenance == Provenance::Inferred));
+
+        let complex = mini_complex();
+        let observation = ObservationOperator::new(
+            1,
+            0,
+            vec![(RegionId(0), Complex::ONE)],
+            1.0,
+            Provenance::Observed,
+        )
+        .unwrap();
+        let base = HolomovementSeed::new(complex, vec![observation], None, None).unwrap();
+        assert!(base.local_chart.is_none());
+        assert!(!base.encode_json().unwrap().contains("local_chart"));
+        let with_chart = base.clone().with_local_chart(chart.clone()).unwrap();
+        assert_eq!(with_chart.local_chart.as_ref(), Some(&chart));
+        assert_ne!(
+            base.digest_hseed4().unwrap(),
+            with_chart.digest_hseed4().unwrap()
+        );
+        let bytes = with_chart.encode_hseed4().unwrap();
+        let decoded = HolomovementSeed::decode_hseed4(&bytes).unwrap();
+        assert_eq!(decoded.local_chart.as_ref(), Some(&chart));
+        assert_eq!(
+            decoded.digest_hseed4().unwrap(),
+            with_chart.digest_hseed4().unwrap()
+        );
+        let mut tampered = with_chart.clone();
+        tampered
+            .local_chart
+            .as_mut()
+            .unwrap()
+            .extension
+            .generated[0]
+            .provenance = Provenance::Observed;
+        assert!(tampered.validate().is_err());
     }
 
     #[test]

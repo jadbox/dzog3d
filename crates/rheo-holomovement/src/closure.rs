@@ -831,6 +831,22 @@ impl ChartFieldClosure {
         }
         Ok(values)
     }
+
+    /// Number of channel closures on the periodic harmonic and recursive-order
+    /// branches.
+    pub fn mode_counts(&self) -> (usize, usize) {
+        let mut periodic = 0usize;
+        let mut order = 0usize;
+        for line in &self.lines {
+            for closure in &line.closures {
+                match closure.mode() {
+                    AxisModeKind::Periodic => periodic += 1,
+                    AxisModeKind::Order => order += 1,
+                }
+            }
+        }
+        (periodic, order)
+    }
 }
 
 /// One generated region in a 2D/3D local chart extension.
@@ -1161,6 +1177,495 @@ pub fn extend_observed_chart(
         field,
         generated,
     })
+}
+
+/// Which control mutant a holdout chart evaluation compares against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChartControlKind {
+    /// Rank-1 series: reverse the fit sweep order before closure.
+    ReversedOrder,
+    /// Rank >= 2 chart: reverse the transverse lines before closure.
+    TransverseShuffle,
+}
+
+/// Fit-only chart closure evaluated on an observed holdout slice. The fit
+/// subpatch contains only observed cells before `fit_extent` along
+/// `sweep_axis`; holdout cells are read only after prediction, for error and
+/// control comparison. No holdout value enters `extend_observed_chart`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChartHoldoutEvaluation {
+    pub sweep_axis: u8,
+    pub fit_extent: usize,
+    pub holdout_extent: usize,
+    pub fit: ObservedChartPatch,
+    pub extension: ChartClosureExtension,
+    pub control_kind: ChartControlKind,
+    pub prediction_error: f64,
+    pub persistence_error: f64,
+    pub control_error: f64,
+    pub measure_error: f64,
+    pub contact_error: f64,
+    pub periodic_modes: usize,
+    pub order_modes: usize,
+}
+
+impl ChartHoldoutEvaluation {
+    pub fn improves_persistence(&self) -> bool {
+        self.prediction_error + 1.0e-12 < self.persistence_error
+    }
+
+    pub fn improves_control(&self) -> bool {
+        self.prediction_error + 1.0e-12 < self.control_error
+    }
+
+    pub fn candidate_passes(&self) -> bool {
+        self.improves_persistence() && self.improves_control()
+    }
+}
+
+/// Extract the fit-only observed subpatch before `fit_extent` along
+/// `sweep_axis`. The holdout cells are dropped before any closure fit; the
+/// returned patch contains only `Observed` regions from the fit span.
+pub fn extract_observed_chart_fit(
+    source: &ObservedChartPatch,
+    sweep_axis: usize,
+    fit_extent: usize,
+) -> Result<ObservedChartPatch, ClosureRefusal> {
+    chart_fit_subpatch(source, sweep_axis, fit_extent)
+}
+
+fn chart_fit_subpatch(
+    source: &ObservedChartPatch,
+    sweep_axis: usize,
+    fit_extent: usize,
+) -> Result<ObservedChartPatch, ClosureRefusal> {
+    source.validate()?;
+    let rank = source.rank as usize;
+    if sweep_axis >= rank {
+        return Err(ClosureRefusal::InvalidAxis {
+            axis: sweep_axis,
+            rank: source.rank,
+        });
+    }
+    let shape = source.shape();
+    if fit_extent == 0 || fit_extent >= shape[sweep_axis] {
+        return Err(ClosureRefusal::InvalidChart(format!(
+            "fit extent {fit_extent} must be in 1..{}",
+            shape[sweep_axis]
+        )));
+    }
+    let coordinate_map = source.coordinate_map();
+    let kept_coordinates: BTreeSet<[i32; 3]> = coordinate_map
+        .keys()
+        .copied()
+        .filter(|coordinate| coordinate[sweep_axis] < fit_extent as i32)
+        .collect();
+    let kept_regions: BTreeSet<RegionId> = kept_coordinates
+        .iter()
+        .map(|coordinate| coordinate_map[coordinate])
+        .collect();
+    let channels = source.complex.p_sets.channels;
+    let mut p_sets = PSet::new(channels).map_err(|_| ClosureRefusal::NonFiniteValue)?;
+    let mut regions = Vec::with_capacity(kept_coordinates.len());
+    let mut positions = Vec::with_capacity(kept_coordinates.len());
+    for coordinate in &kept_coordinates {
+        let region = coordinate_map[coordinate];
+        let mut chart = source.complex.regions[&region].clone();
+        chart
+            .boundary
+            .retain(|link| kept_regions.contains(&link.neighbor));
+        regions.push(chart);
+        positions.push(ChartRegionPosition {
+            region,
+            coordinate: *coordinate,
+        });
+        let values = source
+            .complex
+            .p_sets
+            .values(region)
+            .ok_or(ClosureRefusal::UnknownRegion(region))?
+            .to_vec();
+        p_sets
+            .set(region, values)
+            .map_err(|_| ClosureRefusal::NonFiniteValue)?;
+    }
+    let entries: Vec<crate::prespace::ContactEntry> = source
+        .complex
+        .contact
+        .entries()
+        .iter()
+        .filter(|entry| kept_regions.contains(&entry.from) && kept_regions.contains(&entry.to))
+        .copied()
+        .collect();
+    let contact = ContactMatrix::from_entries(entries).map_err(|_| {
+        ClosureRefusal::InvalidChart("fit chart contact subset is invalid".into())
+    })?;
+    let complex = PreSpaceComplex::new(regions, p_sets, contact, source.complex.orders.clone())
+        .map_err(|_| ClosureRefusal::InvalidChart("fit chart subcomplex is invalid".into()))?;
+    ObservedChartPatch::new(source.rank, complex, positions)
+}
+
+fn permuted_chart_p_sets(
+    patch: &ObservedChartPatch,
+    sweep_axis: usize,
+) -> Result<ObservedChartPatch, ClosureRefusal> {
+    patch.validate()?;
+    let rank = patch.rank as usize;
+    if sweep_axis >= rank {
+        return Err(ClosureRefusal::InvalidAxis {
+            axis: sweep_axis,
+            rank: patch.rank,
+        });
+    }
+    let shape = patch.shape();
+    let coordinate_map = patch.coordinate_map();
+    let channels = patch.complex.p_sets.channels;
+    let mut transverse: Vec<[i32; 3]> = coordinate_map
+        .keys()
+        .map(|coordinate| {
+            let mut key = *coordinate;
+            key[sweep_axis] = 0;
+            key
+        })
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    transverse.sort();
+    let mut p_sets = PSet::new(channels).map_err(|_| ClosureRefusal::NonFiniteValue)?;
+    if rank == 1 || transverse.len() <= 1 {
+        let extent = shape[sweep_axis] as i32;
+        for (coordinate, region) in &coordinate_map {
+            let mut source_coordinate = *coordinate;
+            source_coordinate[sweep_axis] = extent - 1 - coordinate[sweep_axis];
+            let source_region = *coordinate_map.get(&source_coordinate).ok_or(
+                ClosureRefusal::MissingChartSample {
+                    coordinate: source_coordinate,
+                },
+            )?;
+            let values = patch
+                .complex
+                .p_sets
+                .values(source_region)
+                .ok_or(ClosureRefusal::UnknownRegion(source_region))?
+                .to_vec();
+            p_sets
+                .set(*region, values)
+                .map_err(|_| ClosureRefusal::NonFiniteValue)?;
+        }
+    } else {
+        let reverse = transverse
+            .iter()
+            .enumerate()
+            .map(|(index, key)| (*key, transverse[transverse.len() - 1 - index]))
+            .collect::<BTreeMap<_, _>>();
+        for coordinate in coordinate_map.keys() {
+            let mut transverse_key = *coordinate;
+            transverse_key[sweep_axis] = 0;
+            let source_transverse = reverse[&transverse_key];
+            let mut source_coordinate = source_transverse;
+            source_coordinate[sweep_axis] = coordinate[sweep_axis];
+            let region = coordinate_map[coordinate];
+            let source_region = *coordinate_map.get(&source_coordinate).ok_or(
+                ClosureRefusal::MissingChartSample {
+                    coordinate: source_coordinate,
+                },
+            )?;
+            let values = patch
+                .complex
+                .p_sets
+                .values(source_region)
+                .ok_or(ClosureRefusal::UnknownRegion(source_region))?
+                .to_vec();
+            p_sets
+                .set(region, values)
+                .map_err(|_| ClosureRefusal::NonFiniteValue)?;
+        }
+    }
+    let mut complex = patch.complex.clone();
+    complex.p_sets = p_sets;
+    ObservedChartPatch::new(patch.rank, complex, patch.positions.clone())
+}
+
+fn chart_pset_error(prediction: &[Complex], observed: &[Complex]) -> f64 {
+    if prediction.is_empty() || prediction.len() != observed.len() {
+        return f64::INFINITY;
+    }
+    prediction
+        .iter()
+        .zip(observed)
+        .map(|(a, b)| (*a - *b).norm())
+        .sum::<f64>()
+        / observed.len() as f64
+}
+
+/// Split a locally observed rectangular chart into fit and holdout spans along
+/// `sweep_axis`, close the fit span, and score the inferred holdout slices
+/// against the held-out observed cells plus persistence and shuffled-order
+/// controls. Holdout cells are never passed to `extend_observed_chart`.
+pub fn evaluate_observed_chart_holdout(
+    observed: &ObservedChartPatch,
+    sweep_axis: usize,
+    fit_extent: usize,
+    config: &ClosureConfig,
+) -> Result<ChartHoldoutEvaluation, ClosureRefusal> {
+    config.validate()?;
+    observed.validate()?;
+    let rank = observed.rank as usize;
+    if sweep_axis >= rank {
+        return Err(ClosureRefusal::InvalidAxis {
+            axis: sweep_axis,
+            rank: observed.rank,
+        });
+    }
+    let shape = observed.shape();
+    let full_extent = shape[sweep_axis];
+    if fit_extent == 0 || fit_extent >= full_extent {
+        return Err(ClosureRefusal::InvalidChart(format!(
+            "fit extent {fit_extent} must be in 1..{full_extent}"
+        )));
+    }
+    let holdout_extent = full_extent - fit_extent;
+    let fit = extract_observed_chart_fit(observed, sweep_axis, fit_extent)?;
+    let extension = extend_observed_chart(&fit, sweep_axis, holdout_extent, config)?;
+    let control_kind = if rank == 1 || fit.lines(sweep_axis)?.len() <= 1 {
+        ChartControlKind::ReversedOrder
+    } else {
+        ChartControlKind::TransverseShuffle
+    };
+    let control_fit = permuted_chart_p_sets(&fit, sweep_axis)?;
+    let control_extension =
+        extend_observed_chart(&control_fit, sweep_axis, holdout_extent, config)?;
+    let original_map = observed.coordinate_map();
+    let fit_map = fit.coordinate_map();
+    let generated_by_coordinate: BTreeMap<[i32; 3], &GeneratedChartRegion> = extension
+        .generated
+        .iter()
+        .map(|generated| (generated.coordinate, generated))
+        .collect();
+    let control_by_coordinate: BTreeMap<[i32; 3], &GeneratedChartRegion> = control_extension
+        .generated
+        .iter()
+        .map(|generated| (generated.coordinate, generated))
+        .collect();
+    let mut prediction_sum = 0.0f64;
+    let mut persistence_sum = 0.0f64;
+    let mut control_sum = 0.0f64;
+    let mut measure_sum = 0.0f64;
+    for generated in &extension.generated {
+        let coordinate = generated.coordinate;
+        let truth_region = *original_map
+            .get(&coordinate)
+            .ok_or(ClosureRefusal::MissingChartSample { coordinate })?;
+        let truth = observed
+            .complex
+            .p_sets
+            .values(truth_region)
+            .ok_or(ClosureRefusal::UnknownRegion(truth_region))?;
+        prediction_sum += chart_pset_error(&generated.p_set, truth);
+        let mut last_coordinate = coordinate;
+        last_coordinate[sweep_axis] = fit_extent as i32 - 1;
+        let last_region = *fit_map
+            .get(&last_coordinate)
+            .ok_or(ClosureRefusal::MissingChartSample {
+                coordinate: last_coordinate,
+            })?;
+        let last = fit
+            .complex
+            .p_sets
+            .values(last_region)
+            .ok_or(ClosureRefusal::UnknownRegion(last_region))?;
+        persistence_sum += chart_pset_error(last, truth);
+        let control = control_by_coordinate
+            .get(&coordinate)
+            .ok_or(ClosureRefusal::MissingChartSample { coordinate })?;
+        control_sum += chart_pset_error(&control.p_set, truth);
+        measure_sum +=
+            (generated.measure - observed.complex.regions[&truth_region].measure).abs();
+    }
+    let mut contact_sum = 0.0f64;
+    let mut contact_count = 0usize;
+    for generated in &extension.generated {
+        let coordinate = generated.coordinate;
+        let truth_region = original_map[&coordinate];
+        for axis in 0..rank {
+            for delta in [-1i32, 1i32] {
+                let mut neighbor = coordinate;
+                neighbor[axis] += delta;
+                if neighbor[axis] < 0 || neighbor[axis] >= shape[axis] as i32 {
+                    continue;
+                }
+                let truth_neighbor = original_map[&neighbor];
+                let truth_weight = (observed.complex.contact.get(truth_region, truth_neighbor)
+                    + observed.complex.contact.get(truth_neighbor, truth_region))
+                    * 0.5;
+                let neighbor_region = if neighbor[sweep_axis] < fit_extent as i32 {
+                    *fit_map
+                        .get(&neighbor)
+                        .ok_or(ClosureRefusal::MissingChartSample {
+                            coordinate: neighbor,
+                        })?
+                } else {
+                    generated_by_coordinate
+                        .get(&neighbor)
+                        .ok_or(ClosureRefusal::MissingChartSample {
+                            coordinate: neighbor,
+                        })?
+                        .region
+                };
+                let predicted_weight = (extension
+                    .complex
+                    .contact
+                    .get(generated.region, neighbor_region)
+                    + extension
+                        .complex
+                        .contact
+                        .get(neighbor_region, generated.region))
+                    * 0.5;
+                contact_sum += (predicted_weight - truth_weight).norm();
+                contact_count += 1;
+            }
+        }
+    }
+    let cells = extension.generated.len().max(1) as f64;
+    let (periodic_modes, order_modes) = extension.field.mode_counts();
+    Ok(ChartHoldoutEvaluation {
+        sweep_axis: sweep_axis as u8,
+        fit_extent,
+        holdout_extent,
+        fit,
+        extension,
+        control_kind,
+        prediction_error: prediction_sum / cells,
+        persistence_error: persistence_sum / cells,
+        control_error: control_sum / cells,
+        measure_error: measure_sum / cells,
+        contact_error: if contact_count > 0 {
+            contact_sum / contact_count as f64
+        } else {
+            0.0
+        },
+        periodic_modes,
+        order_modes,
+    })
+}
+
+/// Fit-only local chart record carried by a `HolomovementSeed`: observed fit
+/// cells plus the generative field and inferred slices produced from them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservedSpanChart {
+    pub patch: ObservedChartPatch,
+    pub sweep_axis: u8,
+    pub steps: usize,
+    pub extension: ChartClosureExtension,
+}
+
+impl ObservedSpanChart {
+    pub fn fit(
+        patch: ObservedChartPatch,
+        sweep_axis: usize,
+        steps: usize,
+        config: &ClosureConfig,
+    ) -> Result<Self, ClosureRefusal> {
+        let extension = extend_observed_chart(&patch, sweep_axis, steps, config)?;
+        let chart = Self {
+            patch,
+            sweep_axis: sweep_axis as u8,
+            steps,
+            extension,
+        };
+        chart
+            .validate()
+            .map_err(|_| ClosureRefusal::InvalidChart("observed span chart is invalid".into()))?;
+        Ok(chart)
+    }
+
+    pub fn validate(&self) -> Result<(), String> {
+        self.patch.validate().map_err(|error| error.to_string())?;
+        if self.sweep_axis as usize >= self.patch.rank as usize {
+            return Err("observed span chart sweep axis exceeds patch rank".into());
+        }
+        self.extension.complex.validate()?;
+        let channels = self.patch.complex.p_sets.channels;
+        if self.extension.field.rank != self.patch.rank
+            || self.extension.field.sweep_axis != self.sweep_axis
+            || self.extension.field.channels != channels
+        {
+            return Err("observed span chart field does not match patch".into());
+        }
+        for line in &self.extension.field.lines {
+            if line.closures.len() != channels {
+                return Err("observed span chart field channel count mismatch".into());
+            }
+        }
+        for position in &self.patch.positions {
+            let base_chart = self
+                .patch
+                .complex
+                .regions
+                .get(&position.region)
+                .ok_or("observed span chart patch region missing")?;
+            let extended_chart = self
+                .extension
+                .complex
+                .regions
+                .get(&position.region)
+                .ok_or("observed span chart extension lost a fit region")?;
+            if extended_chart.provenance != Provenance::Observed
+                || extended_chart.measure != base_chart.measure
+                || extended_chart.scale != base_chart.scale
+                || extended_chart.rank != base_chart.rank
+            {
+                return Err("observed span chart changed an observed fit region".into());
+            }
+            let base_values = self
+                .patch
+                .complex
+                .p_sets
+                .values(position.region)
+                .ok_or("observed span chart patch p-set missing")?;
+            let extended_values = self
+                .extension
+                .complex
+                .p_sets
+                .values(position.region)
+                .ok_or("observed span chart extension p-set missing")?;
+            if base_values != extended_values {
+                return Err("observed span chart changed observed fit p-set".into());
+            }
+        }
+        let lines = self
+            .patch
+            .lines(self.sweep_axis as usize)
+            .map_err(|error| error.to_string())?;
+        let expected = self.steps.saturating_mul(lines.len());
+        if self.extension.generated.len() != expected {
+            return Err("observed span chart generated slice count mismatch".into());
+        }
+        for generated in &self.extension.generated {
+            if generated.provenance != Provenance::Inferred {
+                return Err("observed span chart generated region is not inferred".into());
+            }
+            let chart = self
+                .extension
+                .complex
+                .regions
+                .get(&generated.region)
+                .ok_or("observed span chart generated region missing")?;
+            if chart.provenance != Provenance::Inferred {
+                return Err("observed span chart generated complex provenance mismatch".into());
+            }
+            let values = self
+                .extension
+                .complex
+                .p_sets
+                .values(generated.region)
+                .ok_or("observed span chart generated p-set missing")?;
+            if values != generated.p_set.as_slice() {
+                return Err("observed span chart generated p-set mismatch".into());
+            }
+        }
+        Ok(())
+    }
 }
 
 /// One generated region in a closure extension.
@@ -2114,6 +2619,104 @@ mod tests {
         assert!(matches!(
             extend_observed_chart(&shrinking_patch, 0, 1, &config),
             Err(ClosureRefusal::NonPositiveMeasure { .. })
+        ));
+    }
+
+    #[test]
+    fn chart_holdout_evaluation_isolates_fit_and_beats_controls() {
+        let rank = 2;
+        let shape = [6, 3, 1];
+        let samples = |coordinate: [i32; 3]| -> Vec<Complex> {
+            let x = coordinate[0] as f64;
+            let y = coordinate[1] as f64;
+            let palette = if coordinate[0] % 2 == 0 {
+                Complex::new(1.0 + 0.2 * y, 0.1 * y)
+            } else {
+                Complex::new(-0.3, 0.8 - 0.1 * y)
+            };
+            let spectrum = Complex::new(0.5 + 0.25 * x * x + 0.5 * x * y, -0.2 * x + y);
+            vec![palette, spectrum]
+        };
+        let measure = |coordinate: [i32; 3]| {
+            2.0 + 0.5 * coordinate[0] as f64 + 0.1 * coordinate[1] as f64
+        };
+        let observed =
+            try_chart_patch(rank, shape, None, samples, measure, |_, _| Complex::ONE).unwrap();
+        let config = ClosureConfig::for_rank(rank).unwrap();
+        let evaluation = evaluate_observed_chart_holdout(&observed, 0, 4, &config).unwrap();
+        assert_eq!(
+            extract_observed_chart_fit(&observed, 0, 4).unwrap(),
+            evaluation.fit
+        );
+        assert_eq!(evaluation.sweep_axis, 0);
+        assert_eq!(evaluation.fit_extent, 4);
+        assert_eq!(evaluation.holdout_extent, 2);
+        assert_eq!(evaluation.fit.complex.regions.len(), 4 * 3);
+        assert_eq!(evaluation.extension.generated.len(), 2 * 3);
+        assert_eq!(
+            evaluation.control_kind,
+            ChartControlKind::TransverseShuffle
+        );
+        assert!(evaluation.prediction_error < 1.0e-9);
+        assert!(evaluation.persistence_error > 0.05);
+        assert!(evaluation.control_error > 0.05);
+        assert!(evaluation.measure_error < 1.0e-9);
+        assert!(evaluation.contact_error < 1.0e-9);
+        assert!(evaluation.periodic_modes > 0);
+        assert!(evaluation.order_modes > 0);
+        assert!(evaluation.candidate_passes());
+
+        // Mutating a holdout cell must not alter the fitted span or predictions.
+        let mut mutated_complex = observed.complex.clone();
+        let holdout_region = observed
+            .positions
+            .iter()
+            .find(|position| position.coordinate == [5, 1, 0])
+            .unwrap()
+            .region;
+        let mut values = mutated_complex
+            .p_sets
+            .values(holdout_region)
+            .unwrap()
+            .to_vec();
+        values[0] += Complex::new(100.0, 0.0);
+        mutated_complex.p_sets.set(holdout_region, values).unwrap();
+        let mutated =
+            ObservedChartPatch::new(rank, mutated_complex, observed.positions.clone()).unwrap();
+        let mutated_evaluation =
+            evaluate_observed_chart_holdout(&mutated, 0, 4, &config).unwrap();
+        assert_eq!(mutated_evaluation.fit, evaluation.fit);
+        assert_eq!(
+            mutated_evaluation.extension.generated,
+            evaluation.extension.generated
+        );
+        assert!(mutated_evaluation.prediction_error > evaluation.prediction_error);
+    }
+
+    #[test]
+    fn rank_one_holdout_uses_reversed_order_control_and_checks_split_bounds() {
+        let rank = 1;
+        let shape = [6, 1, 1];
+        let samples = |coordinate: [i32; 3]| {
+            vec![Complex::new(1.0 + 2.0 * coordinate[0] as f64, 0.0)]
+        };
+        let measure = |coordinate: [i32; 3]| 1.0 + coordinate[0] as f64;
+        let observed =
+            try_chart_patch(rank, shape, None, samples, measure, |_, _| Complex::ONE).unwrap();
+        let config = ClosureConfig::for_rank(rank).unwrap();
+        let evaluation = evaluate_observed_chart_holdout(&observed, 0, 4, &config).unwrap();
+        assert_eq!(evaluation.control_kind, ChartControlKind::ReversedOrder);
+        assert!(evaluation.prediction_error < 1.0e-9);
+        assert!(evaluation.persistence_error > 1.0);
+        assert!(evaluation.control_error > evaluation.prediction_error);
+        assert!(evaluation.candidate_passes());
+        assert!(matches!(
+            evaluate_observed_chart_holdout(&observed, 0, 0, &config),
+            Err(ClosureRefusal::InvalidChart(_))
+        ));
+        assert!(matches!(
+            evaluate_observed_chart_holdout(&observed, 0, 6, &config),
+            Err(ClosureRefusal::InvalidChart(_))
         ));
     }
 }

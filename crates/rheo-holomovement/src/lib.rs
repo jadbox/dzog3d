@@ -46,9 +46,11 @@ pub use channel::{ChannelDilation, ChannelKind, ChannelRecord};
 pub use clifford::{PgaDensityElement, pga_primitive_idempotent};
 pub use clock::HolomovementClock;
 pub use closure::{
-    AxisClosure, AxisModeKind, ChartClosureExtension, ChartFieldClosure, ChartFieldLine, ChartLine,
-    ChartRegionPosition, ClosureConfig, ClosureExtension, ClosureRefusal, GeneratedChartRegion,
-    GeneratedRegion, ObservedChartPatch, SeriesClosure, extend_contact_line, extend_observed_chart,
+    AxisClosure, AxisModeKind, ChartClosureExtension, ChartControlKind, ChartFieldClosure,
+    ChartFieldLine, ChartHoldoutEvaluation, ChartLine, ChartRegionPosition, ClosureConfig,
+    ClosureExtension, ClosureRefusal, GeneratedChartRegion, GeneratedRegion, ObservedChartPatch,
+    ObservedSpanChart, SeriesClosure, evaluate_observed_chart_holdout, extend_contact_line,
+    extend_observed_chart, extract_observed_chart_fit,
 };
 pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};

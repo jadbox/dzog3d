@@ -10,14 +10,16 @@
 use std::collections::BTreeMap;
 
 use rheo_holomovement::{
-    BeableExcitation, BoundaryLink, DualTransform, HolomovementClock, HolomovementSeed,
-    SharedBeableState,
+    BeableExcitation, BoundaryLink, ClosureConfig, DualTransform, HolomovementClock,
+    HolomovementSeed, ObservedChartPatch, ObservedSpanChart, SharedBeableState,
 };
 pub use rheo_holomovement::{
-    Complex, ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure,
-    CoreRenderProjection, CoreSurfaceTransport,
-    HolomovementSeed as CoreSeed, InverseEvaluation, ObservationOperator, OrderHierarchy, PSet,
-    PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
+    ChartClosureExtension, ChartControlKind, ChartHoldoutEvaluation, ClosureRefusal, Complex,
+    ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure,
+    CoreRenderProjection, CoreSurfaceTransport, HolomovementSeed as CoreSeed,
+    InverseEvaluation, ObservationOperator, OrderHierarchy, ObservedSpanChart as CoreObservedSpanChart,
+    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
+    evaluate_observed_chart_holdout, extend_observed_chart, extract_observed_chart_fit,
     pre_space_display_observer,
 };
 
@@ -537,6 +539,21 @@ pub fn core_seed_from_observed_world(world: &ObservedWorld) -> Result<Holomoveme
     HolomovementSeed::new(pre_space, observations, None, None)
 }
 
+/// Attach a fit-only observed local chart (and its order/motif-closed inferred
+/// slices) to a canonical seed. The chart is validated before the seed is
+/// returned; seeds without a chart keep canonical bytes unchanged.
+pub fn core_seed_with_observed_chart(
+    seed: &HolomovementSeed,
+    patch: ObservedChartPatch,
+    sweep_axis: usize,
+    steps: usize,
+    config: &ClosureConfig,
+) -> Result<HolomovementSeed, String> {
+    let chart = ObservedSpanChart::fit(patch, sweep_axis, steps, config)
+        .map_err(|error| error.to_string())?;
+    seed.clone().with_local_chart(chart)
+}
+
 /// Observable summary of the core seed built from one observed world; used by
 /// generator CLI diagnostics and HM6 evidence without changing legacy records.
 #[derive(Clone, Debug, PartialEq)]
@@ -778,6 +795,7 @@ mod tests {
     };
     use crate::implicate::MAX_SEED_MATERIALS;
     use crate::provenance::Origin;
+    use rheo_holomovement::ChartRegionPosition;
 
     fn mini_world() -> ObservedWorld {
         let material = ObservedMaterial {
@@ -884,5 +902,85 @@ mod tests {
         let mut unlit = intervention_beable_from_observed_world(&world, 1.0 / 30.0).unwrap();
         let _ = intervene_beable_light(&mut unlit, 0.0).unwrap();
         assert!(unlit.excitation.norm_sq() > 0.0);
+    }
+
+    #[test]
+    fn core_seed_carries_observed_chart_closure() {
+        let world = mini_world();
+        let seed = core_seed_from_observed_world(&world).unwrap();
+        assert!(seed.local_chart.is_none());
+        let mut regions = Vec::new();
+        let mut positions = Vec::new();
+        let mut p_sets = PSet::new(2).unwrap();
+        let mut contact = ContactMatrix::new();
+        for index in 0..4u64 {
+            let id = RegionId(index);
+            let mut boundary = Vec::new();
+            if index > 0 {
+                boundary.push(BoundaryLink {
+                    neighbor: RegionId(index - 1),
+                    orientation: -1,
+                    measure: 1.0,
+                });
+            }
+            if index < 3 {
+                boundary.push(BoundaryLink {
+                    neighbor: RegionId(index + 1),
+                    orientation: 1,
+                    measure: 1.0,
+                });
+            }
+            regions.push(RegionChart {
+                id,
+                scale: 0,
+                rank: 1,
+                measure: 1.0 + index as f64,
+                boundary,
+                provenance: Provenance::Observed,
+                uncertainty: 0.0,
+            });
+            positions.push(ChartRegionPosition {
+                region: id,
+                coordinate: [index as i32, 0, 0],
+            });
+            p_sets
+                .set(
+                    id,
+                    vec![
+                        Complex::new(1.0 + 2.0 * index as f64, 0.0),
+                        Complex::new(0.5, index as f64),
+                    ],
+                )
+                .unwrap();
+            if index > 0 {
+                let previous = RegionId(index - 1);
+                contact.set(previous, id, Complex::ONE).unwrap();
+                contact.set(id, previous, Complex::ONE).unwrap();
+            }
+        }
+        let patch = ObservedChartPatch::new(
+            1,
+            PreSpaceComplex::new(regions, p_sets, contact, Vec::new()).unwrap(),
+            positions,
+        )
+        .unwrap();
+        let with_chart = core_seed_with_observed_chart(
+            &seed,
+            patch,
+            0,
+            2,
+            &ClosureConfig::default(),
+        )
+        .unwrap();
+        let chart = with_chart.local_chart.as_ref().unwrap();
+        assert_eq!(chart.extension.generated.len(), 2);
+        assert!(chart
+            .extension
+            .generated
+            .iter()
+            .all(|generated| generated.provenance == Provenance::Inferred));
+        let encoded = with_chart.encode_hseed4().unwrap();
+        let decoded = HolomovementSeed::decode_hseed4(&encoded).unwrap();
+        assert_eq!(decoded.local_chart.as_ref(), Some(chart));
     }
 }

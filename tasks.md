@@ -771,15 +771,24 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   Tests prove exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial synthesis, complex gauge/phase and field-dual
   transform equivariance, provenance, horizon/refusal cases and
-  persistence-control separation; core suite **93/93 tests pass**. R1
+  persistence-control separation; core suite **93/93 tests pass**.
+  **Observed-span fit/holdout extraction and seed wiring:** added
+  `extract_observed_chart_fit` (drops holdout cells before closure),
+  `evaluate_observed_chart_holdout` (scores inferred slices against held-out
+  p-set/measure/contact truth with persistence and shuffled-order/transverse
+  controls; mutating holdout cells leaves fit and predictions identical), and
+  optional `ObservedSpanChart` in `HolomovementSeed` (legacy seeds unchanged
+  via `skip_serializing_if`; tampered provenance rejected). Bridge
+  `core_seed_with_observed_chart` validates and packs chart closure into a
+  seed. Core suite **96/96**; bridge **3/3** pass. Production `dzog-gen` fit-view
+  extraction and renderer consumption of `ChartClosureExtension` remain open;
+  no production visual claim until multi-level coherence passes. R1
   assessment: the spike's `positive_gap 1.17e-15` is exact cubic symmetry
   degeneracy, not a doubler zero mode (lowest |eigen| `.4005` is the mass
   gap); Clifford-Dirac can later supply one propagator/connection/holonomy,
-  but it is not the missing appearance/geometry generator. Next: wire the
-  observed-span fit/holdout extraction into `ObservedChartPatch` and seed
-  generation, then drive renderer chart geometry/appearance from
-  `ChartClosureExtension`; no production visual claim until multi-level
-  coherence passes.
+  but it is not the missing appearance/geometry generator. Next: extract
+  local observed-span charts from real fit views into the seed and drive
+  renderer chart geometry/appearance from `ChartClosureExtension`.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

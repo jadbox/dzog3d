@@ -122,8 +122,8 @@ pub use fit::{
     measure_fit_cost, synthetic_event, synthetic_phase_samples,
 };
 pub use holomovement_bridge::{
-    CoreSeedSummary, OBSERVED_CHANNELS, core_seed_from_observed_world, core_seed_summary,
-    pre_space_from_observed_world,
+    CoreSeedSummary, OBSERVED_CHANNELS, core_seed_from_observed_world,
+    core_seed_summary, core_seed_with_observed_chart, pre_space_from_observed_world,
 };
 pub use gi::{
     ColoredLight, GiAabb, Patch, PointLight, Probe, ProbeSolution, ProbeVolume, RadianceSample,
