@@ -10384,6 +10384,7 @@ fn record(
     let core_lighting_calibration = core_render_projection
         .as_ref()
         .map(|projection| projection.lighting_calibration());
+
     let mut core_intervention_beable = if has_core_holomovement {
         observed_world_for_core.as_ref().and_then(|world| {
             rheo_dzog::holomovement_bridge::intervention_beable_from_observed_world(
@@ -10435,9 +10436,13 @@ fn record(
         let applied = apply_appearance_overlay(field, &options.bundle, path)?;
         eprintln!("appearance overlay: {applied} material p-sets from {}", path.display());
     }
-    let seed_lighting = runtime_seed
-        .as_ref()
-        .map(rheo_dzog::transport_moment::LightingClosure::from_seed);
+    let seed_lighting = if let Some(projection) = core_render_projection.as_ref() {
+        Some(rheo_dzog::transport_moment::LightingClosure::from_core_projection(projection))
+    } else {
+        runtime_seed
+            .as_ref()
+            .map(rheo_dzog::transport_moment::LightingClosure::from_seed)
+    };
     let mut measured_flatness = 0.0f32;
     let mut contrast_flatness: Option<f32> = None;
     if let Some((ratio, flatness)) = runtime_seed

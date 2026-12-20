@@ -324,6 +324,51 @@ pub struct LightingClosure {
 }
 
 impl LightingClosure {
+    /// Derive the complete renderer lighting closure from the core pre-space
+    /// observer projection (core-seed bundles): material luma/chroma and
+    /// contrast replace the legacy seed-material closure on that path.
+    pub fn from_core_projection(
+        projection: &rheo_holomovement::CoreRenderProjection,
+    ) -> Self {
+        let luma = (projection.material_luma as f32).clamp(0.0, 1.0);
+        let chroma = (projection.saturation as f32).clamp(0.0, 1.0);
+        let peak = (projection.luma_mean as f32).clamp(0.0, 1.0);
+        let fill = (0.03 + 0.06 * luma).clamp(0.025, 0.09);
+        let ambient = [fill, fill, fill];
+        let light_gain = (0.35 + 0.20 * luma + 0.35 * peak).clamp(0.35, 1.10);
+        let bounce_gain = (0.75 + 0.55 * luma).clamp(0.70, 1.20);
+        let sky_gain = (0.85 + 0.35 * luma).clamp(0.80, 1.20);
+        let emissive_gain = (6.0 + 12.0 * peak + 12.0 * luma).clamp(8.0, 14.0);
+        let ceiling_spot_gain = (1.5 + 3.4 * peak + 2.5 * (1.0 - luma)).clamp(2.5, 7.0);
+        let screen_spill_gain = (0.6 + 5.2 * chroma).clamp(0.6, 2.4);
+        let wall_lamp_gain = (0.25 + 1.6 * chroma).clamp(0.2, 1.0);
+        let observed_detail_gain = (0.65 + 0.6 * luma).clamp(0.65, 0.85);
+        let gi_display_gain = (0.08 + 0.10 * bounce_gain).clamp(0.08, 0.20);
+        let dust_gain = (0.20 + 0.8 * chroma).clamp(0.2, 0.5);
+        let relief_gain = (0.35 + 0.8 * chroma).clamp(0.35, 0.65);
+        let ao_blend = (0.55 + 0.8 * luma).clamp(0.65, 0.85);
+        let direct_gain = (0.85 + 0.6 * luma).clamp(0.85, 1.05);
+        Self {
+            ambient,
+            light_gain,
+            bounce_gain,
+            sky_gain,
+            material_luma: luma,
+            material_chroma: chroma,
+            emission_peak: peak,
+            emissive_gain,
+            ceiling_spot_gain,
+            screen_spill_gain,
+            wall_lamp_gain,
+            observed_detail_gain,
+            gi_display_gain,
+            dust_gain,
+            relief_gain,
+            ao_blend,
+            direct_gain,
+        }
+    }
+
     pub fn from_seed(seed: &ImplicateSeed) -> Self {
         let material = MaterialClosure::from_seed(seed);
         let luma = material.material_luma.clamp(0.0, 1.0);
