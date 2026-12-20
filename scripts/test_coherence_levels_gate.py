@@ -30,6 +30,8 @@ class CoherenceLevelsGateTest(unittest.TestCase):
             "generic closure fails continuation identity",
             "generic closure fails continuation structure",
             "missing observed-span ledger stays pending and blocks pass",
+            "observed-page replay fails novel continuation",
+            "missing observed-share manifest blocks free-roam pass",
         ):
             self.assertIn(required, labels)
 

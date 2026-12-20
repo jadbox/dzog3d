@@ -261,6 +261,7 @@ def evaluate(
     bundle: str,
     ledger_path: Path,
     trace_path: Path | None = None,
+    manifest: dict | None = None,
     max_continuation_samples: int = 16,
 ) -> dict:
     if len(frames) < 2:
@@ -377,6 +378,28 @@ def evaluate(
     }
 
     l1 = evaluate_observed_span(ledger_path)
+    observed_share = (manifest or {}).get("observed_share") if isinstance(manifest, dict) else None
+    if isinstance(observed_share, dict):
+        observed_count = int(observed_share.get("observed_frames") or 0)
+        inferred_count = int(observed_share.get("inferred_frames") or 0)
+        total = observed_count + inferred_count
+        inferred_share = (inferred_count / total) if total > 0 else 0.0
+        novelty = {
+            "status": "measured",
+            "available": True,
+            "pass": bool(inferred_count > 0 and inferred_share >= 0.5),
+            "observed_frames": observed_count,
+            "inferred_frames": inferred_count,
+            "inferred_frame_share": round(inferred_share, 4),
+            "rule": "inferred continuation must be the majority of frames (>=0.5); observed-page replay is not free-roam continuation",
+        }
+    else:
+        novelty = {
+            "status": "pending_missing_manifest",
+            "available": False,
+            "pass": False,
+            "rule": "manifest observed_share is required to certify inferred continuation vs observed-page replay",
+        }
     trace_info = None
     if trace_path is not None and trace_path.exists():
         events = [
@@ -392,11 +415,13 @@ def evaluate(
             "observed_frames": (hidden[0].get("frame") if hidden else len(frames)),
         }
 
-    complete = bool(l1["available"])
-    passed = bool(complete and l0_pass and l2_pass and l3_pass)
+    complete = bool(l1["available"] and novelty["available"])
+    passed = bool(complete and l0_pass and l2_pass and l3_pass and novelty["pass"])
     pending = []
     if not l1["available"]:
         pending.append("observed_span")
+    if not novelty["available"]:
+        pending.append("novel_continuation_manifest")
     report = {
         "schema": SCHEMA,
         "label": None,
@@ -411,6 +436,7 @@ def evaluate(
             "observed_span": l1,
             "continuation_identity": l2,
             "continuation_structure": l3,
+            "novel_continuation": novelty,
         },
         "complete": complete,
         "pending": pending,
@@ -445,11 +471,19 @@ def self_test() -> dict:
     synthetic[..., 1] = (50 + (yy * 140 // 360)).astype(np.uint8)
     synthetic[..., 2] = (((xx // 40 + yy // 30) % 2) * 150 + 40).astype(np.uint8)
     source = [sf.crop_resize_image(Image.fromarray(synthetic))]
+    synthetic_manifest = {
+        "observed_share": {
+            "observed_frames": 0,
+            "inferred_frames": 2,
+            "observed_frame_share": 0.0,
+        }
+    }
     exact = evaluate(
         "smb3_90", [source[0], source[0]], source,
         frame_meta={"synthetic": "exact"},
         bundle="synthetic",
         ledger_path=Path("/nonexistent"),
+        manifest=synthetic_manifest,
     )
     checks.append({"label": "exact source start passes L0", "ok": exact["levels"]["observed_start"]["pass"]})
     checks.append({"label": "exact source continuation passes L2/L3", "ok": exact["levels"]["continuation_identity"]["pass"] and exact["levels"]["continuation_structure"]["pass"]})
@@ -460,6 +494,7 @@ def self_test() -> dict:
         frame_meta={"synthetic": "generic"},
         bundle="synthetic",
         ledger_path=Path("/nonexistent"),
+        manifest=synthetic_manifest,
     )
     checks.append({
         "label": "generic closure fails continuation identity",
@@ -474,10 +509,33 @@ def self_test() -> dict:
         frame_meta={"synthetic": "missing_ledger"},
         bundle="synthetic",
         ledger_path=Path("/nonexistent"),
+        manifest=synthetic_manifest,
     )
     checks.append({
         "label": "missing observed-span ledger stays pending and blocks pass",
         "ok": (not missing["pass"]) and "observed_span" in missing["pending"],
+    })
+    replay = evaluate(
+        "smb3_90", [source[0], source[0]], source,
+        frame_meta={"synthetic": "observed_replay"},
+        bundle="synthetic",
+        ledger_path=Path("/nonexistent"),
+        manifest={"observed_share": {"observed_frames": 2, "inferred_frames": 0,
+                                    "observed_frame_share": 1.0}},
+    )
+    checks.append({
+        "label": "observed-page replay fails novel continuation",
+        "ok": (not replay["levels"]["novel_continuation"]["pass"]) and not replay["pass"],
+    })
+    no_manifest = evaluate(
+        "smb3_90", [source[0], source[0]], source,
+        frame_meta={"synthetic": "missing_manifest"},
+        bundle="synthetic",
+        ledger_path=Path("/nonexistent"),
+    )
+    checks.append({
+        "label": "missing observed-share manifest blocks free-roam pass",
+        "ok": (not no_manifest["pass"]) and "novel_continuation_manifest" in no_manifest["pending"],
     })
     return {"selftest": "pass" if all(c["ok"] for c in checks) else "fail", "checks": checks}
 
@@ -491,6 +549,7 @@ def main() -> int:
     parser.add_argument("--bundle", type=Path)
     parser.add_argument("--ledger", type=Path)
     parser.add_argument("--trace", type=Path)
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--label")
     parser.add_argument("--out", type=Path)
     parser.add_argument("--max-continuation-samples", type=int, default=16)
@@ -516,6 +575,18 @@ def main() -> int:
         meta["kind"] = "frames_dir"
         meta["path"] = str(args.frames_dir.resolve())
     ledger_path = args.ledger if args.ledger else Path(world["covered_ledger"])
+    manifest_path = args.manifest
+    if manifest_path is None and args.frames_dir is not None:
+        sibling = args.frames_dir.parent / f"{args.frames_dir.name}.manifest.json"
+        if sibling.exists():
+            manifest_path = sibling
+    manifest = None
+    if manifest_path is not None and manifest_path.exists():
+        try:
+            manifest = json.loads(manifest_path.read_text())
+            meta["manifest"] = str(manifest_path.resolve())
+        except Exception:
+            manifest = None
     report = evaluate(
         args.world,
         frames,
@@ -524,6 +595,7 @@ def main() -> int:
         bundle=world["bundle"],
         ledger_path=ledger_path,
         trace_path=args.trace,
+        manifest=manifest,
         max_continuation_samples=args.max_continuation_samples,
     )
     report["label"] = args.label or (
@@ -558,6 +630,7 @@ def main() -> int:
             "axes": levels["continuation_structure"]["axes"],
             "visual_retention": levels["continuation_structure"]["visual_retention"],
         },
+        "novel_continuation": levels["novel_continuation"],
         "out": str(args.out) if args.out else None,
         "digest": report["digest"],
     }, indent=2))

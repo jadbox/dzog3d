@@ -375,10 +375,28 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   multi-level L0–L3 passes Wolf (`.971/.727` visual/best-I1), Raptor
   (`.940/.730`), Pac-Man (`.966/.884`), SMB3 (`.927/.762`), with Q2
   (`.629/.291`) and Doom II (`.607/.367`) still failing 3D continuation.
-  Four 4 s clips `out/1400`–`1403` pass full L0–L3; truth closure adds six
-  coherence ledgers and six multi-level reports (15 checks, movement
-  `d3f9b4db7b1c`; only G3 and 3D multi-level continuation remain false).
-  After
+  Four 4 s clips `out/1400`–`1403` initially passed L0–L3, but direct review
+  found them static/slightly panned observed-chart playback, not generative
+  free-roam. The gate now requires manifest `observed_share.inferred_frame_share
+  >= 0.5` (`novel_continuation`) and rejects missing manifests: the four
+  planar reports have inferred share `0.0` and fail; Q2/Doom pass novelty
+  but fail L2/L3; all six multi-level reports fail. The clips are demoted to
+  observed-chart probes. **Local pre-space closure foundation:** new core
+  module `crates/rheo-holomovement/src/closure.rs` implements order-conditioned
+  contact-line closure — scale-invariant recursive finite differences choose
+  the lowest uniform order, Newton backward-difference prediction evaluates
+  discrete/continuous chart offsets, leave-one-out uncertainty is bounded, and
+  inferred region/measure/contact values extend a local contact line while
+  observed provenance is untouched; non-local contact, non-uniform order or
+  excess uncertainty refuses rather than invoking a closure kit. Tests cover
+  exact linear/quadratic forecasts, complex gauge/phase equivariance, dual
+  p-set equivariance, provenance, horizon refusal and persistence controls
+  (core suite 88/88). R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
+  a doubler zero mode; a Clifford–Dirac operator can later supply one
+  propagator/connection/holonomy, but it cannot replace this local
+  appearance/geometry closure law. Truth closure includes six coherence
+  ledgers and six multi-level reports (15 checks, movement `372d80046f15`;
+  G3 and multi-level continuation remain false). After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median

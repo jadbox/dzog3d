@@ -743,8 +743,33 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `out/1402_wolf30_planar_chart_4s.mp4` (`.935/.713`), and
   `out/1403_raptor124_planar_chart_4s.mp4` (`.867/.713`), all passing full
   L0–L3. Truth closure now includes six coherence ledgers (all pass) and six
-  multi-level reports (4 pass / 2 fail), **15 checks**, movement
-  `d3f9b4db7b1c`; G3 and 3D multi-level continuation remain false.
+  multi-level reports, **15 checks**. *Observed-page replay correction
+  (2026-12-20):* direct human review found 1402/1403/1400 are static or
+  slightly zoomed/panned images; the planar carriage is an observed-chart
+  projection, not generative free-roam. `coherence_levels_gate.py` now
+  requires a manifest `observed_share.inferred_frame_share >= 0.5`
+  (`novel_continuation`) and rejects missing manifests; the four planar
+  reports have inferred share `0.0` and fail, while Q2/Doom pass novelty
+  (`.5625/.9375`) but fail L2/L3; all six multi-level reports fail again and
+  1400–1403 are demoted to observed-chart playback probes. Truth movement
+  `372d80046f15`; G3 and multi-level continuation remain false.
+  *Local pre-space closure foundation (2026-12-20):* new core module
+  `crates/rheo-holomovement/src/closure.rs`: scale-invariant recursive finite
+  differences select the lowest uniform order, Newton backward-difference
+  forecast evaluates integer and continuous chart offsets, leave-one-out
+  uncertainty is bounded, and inferred region/measure/contact values extend a
+  locally connected contact line while observed provenance stays untouched;
+  non-local contact, non-uniform order or excess uncertainty refuses instead
+  of a kit. Tests prove exact linear/quadratic forecasts, complex gauge/phase
+  equivariance, dual p-set transform equivariance, provenance/horizon/refusal
+  and persistence-control separation; core suite **88/88 tests pass**. R1
+  assessment: the spike's `positive_gap 1.17e-15` is exact cubic symmetry
+  degeneracy, not a doubler zero mode (lowest |eigen| `.4005` is the mass
+  gap); Clifford-Dirac can later supply one propagator/connection/holonomy,
+  but it is not the missing appearance/geometry generator. Next math: lift
+  order closure to 2D/3D local charts and generative appearance field modes
+  (palette/spectrum/motif/plane patch) fitted only from local observed-span
+  views.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
@@ -781,13 +806,17 @@ seeded mutants, and cost/benefit measurement before entering an HM phase.
   (`dim 256`, ~7 nnz/row) gives Hermitian error `0.0`, Cayley step unitary
   error `1.06e-14`, p-set dual pairing error `2.76e-16`, and flux holonomy
   `0.0` (zero flux) vs `0.23` (flux `0.23`). **Finding:** viable as a unifying
-  sparse operator, but the naive central-difference graph Dirac has a
-  degenerate low positive gap (`1.17e-15`) — species doubling/degeneracy must
-  be resolved (Wilson/staggered/Clifford connection choice) before it can
-  replace the simpler HM1 pre-space complex; sparse-memory estimate for
-  `64³` cells at complex64/7 nnz is ~`88 MB` before hierarchy. *Disposition:*
-  carry a time-boxed `R1a` proof against HM1/HM2 exact laws and budget, not yet
-  a foundation.
+  sparse operator. Correction (2026-12-20): the `1.17e-15` positive-gap value
+  is exact cubic-symmetry eigenvalue degeneracy, not a doubler zero mode (the
+  lowest `|eigenvalue|` is `.4005`, the mass gap); Wilson/staggered terms are
+  only needed to lift true fermion doublers in a massless spectrum.
+  Clifford–Dirac remains a useful candidate propagator/connection/holonomy
+  detector, but the missing generative step is order-conditioned appearance
+  and geometry closure (now prototyped for contact lines in `closure.rs`),
+  not a new Dirac operator. Sparse-memory estimate for `64³` cells at
+  complex64/7 nnz is ~`88 MB` before hierarchy. *Disposition:* carry a
+  time-boxed `R1a` proof against HM1/HM2 exact laws and budget, not yet a
+  foundation.
 - [~] **R2 — Projective/gauge-invariant active information (carry early into
   HM2/HM3 interfaces).** Store the state as a ray/density element modulo overall
   positive scale and phase; derive `Q`, guidance, current and order only from
