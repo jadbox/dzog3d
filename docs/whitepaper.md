@@ -400,8 +400,27 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   the fit and predictions identical), and `ObservedSpanChart` attaches the
   fit-only chart plus inferred slices as an optional `HolomovementSeed` field
   (absent seeds keep canonical bytes via `skip_serializing_if`); bridge
-  `core_seed_with_observed_chart` validates and packs it. Tests cover exact
-  2D/3D periodic-motif and quadratic/linear continuation, continuous
+  `core_seed_with_observed_chart` validates and packs it. **Measured hardening
+  (2026-12-20):** real observed-span probes showed the initial periodic rule
+  could fit a motif with fewer than two complete repeats and could mistake a
+  large constant offset for repeatability, and order forecasts were not
+  gated on beating persistence. `AxisClosure` now requires `2 * period <= n`,
+  centers residual/amplitude for scale/translation invariance, and validates
+  every order/periodic forecast against a rolling one-step persistence control
+  with `ClosureConfig.persistence_margin` (`PersistenceControlWins` refusal);
+  `SeriesClosure` uses centered amplitude uncertainty on the same control.
+  `scripts/chart_closure_span_probe.py` runs the compiled core
+  `examples/closure_probe.rs` on the six canonical observed spans: positive
+  linear/periodic controls close and beat persistence, shuffled periodicity
+  refuses, while raw spatial-row fields close only `30/540` SMB3 and
+  `105/540` Wolf32 rows (zero elsewhere, zero periodic wins) and temporal
+  15-channel view features close `0-1/19` per world; no closed real group
+  improves on persistence. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/span_probe.json` digest
+  `d521caa21ae9`. Raw screen/time p-sets are therefore measured as **not** a
+  lawful local-order chart; extraction must target observed contact/order
+  modes (motifs/contact chart), not raw rows. Tests cover exact 2D/3D
+  periodic-motif and quadratic/linear continuation, continuous
   harmonic/polynomial field synthesis, complex gauge/phase and field-dual
   transform equivariance, provenance, all refusal cases, persistence/control
   separation and seed-chart tamper rejection (core suite 96/96; bridge 3/3).

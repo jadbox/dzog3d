@@ -36,6 +36,9 @@ pub struct ClosureConfig {
     pub max_uncertainty: f64,
     /// Maximum relative period residual for a repeated motif on an axis.
     pub period_tolerance: f64,
+    /// Required relative one-step validation gain over persistence on the fit
+    /// span before an order or periodic forecast may be claimed.
+    pub persistence_margin: f64,
     /// Local contact degree bound; above it the complex is at a horizon.
     pub max_neighbors: usize,
 }
@@ -47,6 +50,7 @@ impl Default for ClosureConfig {
             min_similarity: 0.95,
             max_uncertainty: 0.10,
             period_tolerance: 0.02,
+            persistence_margin: 0.05,
             max_neighbors: 2,
         }
     }
@@ -74,12 +78,31 @@ impl ClosureConfig {
                 "closure period_tolerance must be in [0, 1]".into(),
             ));
         }
+        if !self.persistence_margin.is_finite() || !(0.0..=1.0).contains(&self.persistence_margin)
+        {
+            return Err(ClosureRefusal::InvalidConfig(
+                "closure persistence_margin must be in [0, 1]".into(),
+            ));
+        }
         if self.max_neighbors == 0 {
             return Err(ClosureRefusal::InvalidConfig(
                 "closure max_neighbors must be positive".into(),
             ));
         }
         Ok(())
+    }
+
+    /// A closure forecast is admissible only when its rolling one-step fit
+    /// error improves on the persistence control by `persistence_margin`.
+    pub fn persistence_improves(&self, candidate: f64, persistence: f64) -> bool {
+        if !candidate.is_finite() || !persistence.is_finite() {
+            return false;
+        }
+        let scale = candidate.max(persistence);
+        if scale <= 1.0e-12 {
+            return true;
+        }
+        candidate <= persistence * (1.0 - self.persistence_margin) + 1.0e-12 * scale
     }
 
     /// Local contact degree bound for a rank-`d` rectangular chart: `2d`.
@@ -124,6 +147,12 @@ pub enum ClosureRefusal {
         channel: usize,
         uncertainty: f64,
         limit: f64,
+    },
+    PersistenceControlWins {
+        channel: usize,
+        candidate: f64,
+        persistence: f64,
+        margin: f64,
     },
     NonPositiveMeasure {
         region: RegionId,
@@ -291,11 +320,16 @@ impl SeriesClosure {
         let prefix = &samples[..samples.len() - 1];
         let prediction = Self::forecast_with_order(prefix, order, 1.0)?;
         let actual = samples[samples.len() - 1];
-        let scale = actual
-            .norm()
-            .max(prefix[prefix.len() - 1].norm())
-            .max(1.0e-9);
-        let uncertainty = (prediction - actual).norm() / scale;
+        let mean = samples
+            .iter()
+            .fold(Complex::ZERO, |acc, value| acc + *value)
+            / samples.len() as f64;
+        let amplitude = samples
+            .iter()
+            .map(|value| (*value - mean).norm())
+            .fold(0.0f64, f64::max)
+            .max(1.0e-15);
+        let uncertainty = (prediction - actual).norm() / amplitude;
         if !uncertainty.is_finite() {
             return Err(ClosureRefusal::NonFiniteValue);
         }
@@ -304,6 +338,34 @@ impl SeriesClosure {
                 channel: 0,
                 uncertainty,
                 limit: config.max_uncertainty,
+            });
+        }
+        let validation_start = order + 1;
+        let mut candidate_error = 0.0f64;
+        let mut persistence_error = 0.0f64;
+        let mut validation_count = 0usize;
+        for index in validation_start..samples.len() {
+            let history = &samples[..index];
+            let candidate = Self::forecast_with_order(history, order, 1.0)?;
+            candidate_error += (candidate - samples[index]).norm();
+            persistence_error += (history[history.len() - 1] - samples[index]).norm();
+            validation_count += 1;
+        }
+        if validation_count == 0 {
+            return Err(ClosureRefusal::OrderNotUniform {
+                channel: 0,
+                best_similarity,
+                required: config.min_similarity,
+            });
+        }
+        let candidate_error = candidate_error / validation_count as f64;
+        let persistence_error = persistence_error / validation_count as f64;
+        if !config.persistence_improves(candidate_error, persistence_error) {
+            return Err(ClosureRefusal::PersistenceControlWins {
+                channel: 0,
+                candidate: candidate_error,
+                persistence: persistence_error,
+                margin: config.persistence_margin,
             });
         }
         let backward_differences: Vec<Complex> = (0..=order)
@@ -366,6 +428,39 @@ pub enum AxisClosure {
 }
 
 impl AxisClosure {
+    fn coefficients(base: &[Complex]) -> Vec<Complex> {
+        let period = base.len();
+        let tau = std::f64::consts::TAU;
+        let mut coefficients = Vec::with_capacity(period);
+        for mode in 0..period {
+            let mut sum = Complex::ZERO;
+            for (index, value) in base.iter().enumerate() {
+                let angle = -tau * (mode * index) as f64 / period as f64;
+                sum += *value * Complex::from_polar(1.0, angle);
+            }
+            coefficients.push(sum / period as f64);
+        }
+        coefficients
+    }
+
+    fn forecast_coefficients(
+        coefficients: &[Complex],
+        period: usize,
+        h: f64,
+    ) -> Result<Complex, ClosureRefusal> {
+        let tau = std::f64::consts::TAU;
+        let position = (period as f64 - 1.0) + h;
+        let mut sum = Complex::ZERO;
+        for (mode, coefficient) in coefficients.iter().enumerate() {
+            let angle = tau * (mode as f64) * position / period as f64;
+            sum += *coefficient * Complex::from_polar(1.0, angle);
+        }
+        if !sum.is_finite() {
+            return Err(ClosureRefusal::NonFiniteValue);
+        }
+        Ok(sum)
+    }
+
     pub fn fit(samples: &[Complex], config: &ClosureConfig) -> Result<Self, ClosureRefusal> {
         config.validate()?;
         if samples.is_empty() {
@@ -375,16 +470,25 @@ impl AxisClosure {
             return Err(ClosureRefusal::NonFiniteValue);
         }
         let n = samples.len();
-        let scale = samples
+        let mean = samples
+            .iter()
+            .fold(Complex::ZERO, |acc, value| acc + *value)
+            / n as f64;
+        let amplitude = samples
+            .iter()
+            .map(|value| (*value - mean).norm())
+            .fold(0.0f64, f64::max);
+        let absolute_scale = samples
             .iter()
             .fold(0.0f64, |acc, value| acc.max(value.norm()))
             .max(1.0e-15);
-        let varying = samples
-            .windows(2)
-            .any(|pair| (pair[1] - pair[0]).norm() > 1.0e-12 * scale);
+        let varying = amplitude > 1.0e-12 * absolute_scale;
+        let period_scale = amplitude.max(1.0e-15);
         let mut periodic_error = None;
+        // A repeat needs at least two complete observations of the period
+        // (`2 * period <= n`); shorter evidence is not a periodic order.
         if config.period_tolerance > 0.0 && n >= 4 && varying {
-            for period in 2..=(n - 2) {
+            for period in 2..=(n / 2) {
                 let mut squared = 0.0f64;
                 let mut count = 0usize;
                 for index in period..n {
@@ -392,13 +496,13 @@ impl AxisClosure {
                     squared += delta.norm_sq();
                     count += 1;
                 }
-                let residual = (squared / count.max(1) as f64).sqrt() / scale;
+                let residual = (squared / count.max(1) as f64).sqrt() / period_scale;
                 if residual > config.period_tolerance {
                     continue;
                 }
                 // Leave-one-out forecast bound at the last observed sample:
                 // the prefix's final period predicts the held-out last sample.
-                let holdout = (samples[n - 1] - samples[n - 1 - period]).norm() / scale;
+                let holdout = (samples[n - 1] - samples[n - 1 - period]).norm() / period_scale;
                 let uncertainty = residual.max(holdout);
                 if uncertainty > config.max_uncertainty {
                     periodic_error = Some(ClosureRefusal::UncertaintyExceeded {
@@ -408,17 +512,33 @@ impl AxisClosure {
                     });
                     continue;
                 }
-                let base = &samples[n - period..];
-                let mut coefficients = Vec::with_capacity(period);
-                let tau = std::f64::consts::TAU;
-                for mode in 0..period {
-                    let mut sum = Complex::ZERO;
-                    for (index, value) in base.iter().enumerate() {
-                        let angle = -tau * (mode * index) as f64 / period as f64;
-                        sum += *value * Complex::from_polar(1.0, angle);
-                    }
-                    coefficients.push(sum / period as f64);
+                let mut candidate_error = 0.0f64;
+                let mut persistence_error = 0.0f64;
+                let mut validation_count = 0usize;
+                for index in period..n {
+                    let base = &samples[index - period..index];
+                    let prediction = Self::forecast_coefficients(
+                        &Self::coefficients(base),
+                        period,
+                        1.0,
+                    )?;
+                    let actual = samples[index];
+                    candidate_error += (prediction - actual).norm();
+                    persistence_error += (samples[index - 1] - actual).norm();
+                    validation_count += 1;
                 }
+                let candidate_error = candidate_error / validation_count.max(1) as f64;
+                let persistence_error = persistence_error / validation_count.max(1) as f64;
+                if !config.persistence_improves(candidate_error, persistence_error) {
+                    periodic_error = Some(ClosureRefusal::PersistenceControlWins {
+                        channel: 0,
+                        candidate: candidate_error,
+                        persistence: persistence_error,
+                        margin: config.persistence_margin,
+                    });
+                    continue;
+                }
+                let coefficients = Self::coefficients(&samples[n - period..]);
                 return Ok(Self::Periodic {
                     period,
                     coefficients,
@@ -448,19 +568,7 @@ impl AxisClosure {
                 period,
                 coefficients,
                 ..
-            } => {
-                let tau = std::f64::consts::TAU;
-                let position = (*period as f64 - 1.0) + h;
-                let mut sum = Complex::ZERO;
-                for (mode, coefficient) in coefficients.iter().enumerate() {
-                    let angle = tau * (mode as f64) * position / (*period as f64);
-                    sum += *coefficient * Complex::from_polar(1.0, angle);
-                }
-                if !sum.is_finite() {
-                    return Err(ClosureRefusal::NonFiniteValue);
-                }
-                Ok(sum)
-            }
+            } => Self::forecast_coefficients(coefficients, *period, h),
         }
     }
 
@@ -887,6 +995,17 @@ fn with_channel(error: ClosureRefusal, channel: usize) -> ClosureRefusal {
             channel,
             uncertainty,
             limit,
+        },
+        ClosureRefusal::PersistenceControlWins {
+            candidate,
+            persistence,
+            margin,
+            ..
+        } => ClosureRefusal::PersistenceControlWins {
+            channel,
+            candidate,
+            persistence,
+            margin,
         },
         other => other,
     }
@@ -2204,18 +2323,41 @@ mod tests {
     #[test]
     fn axis_closure_forecasts_periodic_motif_and_refuses_unmodelled_phase_drift() {
         let config = ClosureConfig::default();
-        let samples: Vec<Complex> = (0..6)
+        let samples: Vec<Complex> = (0..8)
             .map(|index| Complex::from_polar(1.0, std::f64::consts::FRAC_PI_2 * index as f64))
             .collect();
         let closure = AxisClosure::fit(&samples, &config).unwrap();
         assert_eq!(closure.mode(), AxisModeKind::Periodic);
         assert_eq!(closure.order(), 4);
         assert!(closure.uncertainty() < 1.0e-12);
-        assert!((closure.forecast_steps(1).unwrap() - Complex::new(-1.0, 0.0)).norm() < 1.0e-12);
-        assert!((closure.forecast_steps(2).unwrap() - Complex::new(0.0, -1.0)).norm() < 1.0e-12);
+        assert!((closure.forecast_steps(1).unwrap() - Complex::ONE).norm() < 1.0e-12);
+        assert!((closure.forecast_steps(2).unwrap() - Complex::new(0.0, 1.0)).norm() < 1.0e-12);
         let half = closure.forecast_at(0.5).unwrap();
-        let expected_half = Complex::from_polar(1.0, 0.75 * std::f64::consts::PI);
+        let expected_half = Complex::from_polar(1.0, -0.25 * std::f64::consts::PI);
         assert!((half - expected_half).norm() < 1.0e-12);
+        // One-and-a-half periods is not enough evidence for a periodic order.
+        if let Ok(short) = AxisClosure::fit(&samples[..6], &config) {
+            assert_ne!(short.mode(), AxisModeKind::Periodic);
+        }
+        // A large constant offset must not hide non-periodic variation.
+        let offset = Complex::new(1.0e6, -1.0e6);
+        let offset_samples: Vec<Complex> = [0.0, 0.2, 0.05, 0.4, 0.1, 0.3, 0.0, 0.25]
+            .iter()
+            .map(|value| offset + Complex::new(*value, 0.0))
+            .collect();
+        if let Ok(offset_closure) = AxisClosure::fit(&offset_samples, &config) {
+            assert_ne!(offset_closure.mode(), AxisModeKind::Periodic);
+        }
+        assert!(config.persistence_improves(0.0, 1.0));
+        assert!(!config.persistence_improves(1.0, 1.0));
+        assert!(config.persistence_improves(0.0, 0.0));
+        assert!(!config.persistence_improves(0.97, 1.0));
+        let strict = ClosureConfig {
+            persistence_margin: 0.5,
+            ..ClosureConfig::default()
+        };
+        assert!(strict.persistence_improves(0.4, 1.0));
+        assert!(!strict.persistence_improves(0.6, 1.0));
 
         let constant = AxisClosure::fit(&vec![Complex::new(2.0, -1.0); 4], &config).unwrap();
         assert_eq!(constant.mode(), AxisModeKind::Order);

@@ -780,7 +780,24 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   optional `ObservedSpanChart` in `HolomovementSeed` (legacy seeds unchanged
   via `skip_serializing_if`; tampered provenance rejected). Bridge
   `core_seed_with_observed_chart` validates and packs chart closure into a
-  seed. Core suite **96/96**; bridge **3/3** pass. Production `dzog-gen` fit-view
+  seed. Core suite **96/96**; bridge **3/3** pass. **Measured closure hardening
+  (2026-12-20):** observed-span probes exposed two law defects: periodic fits
+  accepted fewer than two complete repeats, and large DC offsets could mask
+  non-periodic variation; forecasts were also not checked against persistence.
+  `AxisClosure` now requires `2 * period <= n`, uses centered waveform
+  amplitude for residual/uncertainty, and validates rolling one-step error
+  against persistence (`ClosureConfig.persistence_margin` default `.05`,
+  `PersistenceControlWins` refusal); `SeriesClosure` uses centered amplitude
+  uncertainty and the same control. New `scripts/chart_closure_span_probe.py`
+  + core `examples/closure_probe.rs` run the compiled law on six canonical
+  observed spans: positive linear/periodic controls close and beat persistence,
+  shuffled periodicity refuses; real raw spatial rows close `30/540` (SMB3)
+  and `105/540` (Wolf32), zero elsewhere, with **zero periodic wins**; temporal
+  15-channel view features close `0-1/19` per world; no closed real group
+  beats persistence. Artifact `/mnt/storage/opencode/chart_closure_probe/span_probe.json`
+  digest `d521caa21ae9`. Conclusion: raw screen/time p-sets are not a lawful
+  observed local-order chart; the next extraction must operate on observed
+  contact/order modes (motif/contact charts). Production `dzog-gen` fit-view
   extraction and renderer consumption of `ChartClosureExtension` remain open;
   no production visual claim until multi-level coherence passes. R1
   assessment: the spike's `positive_gap 1.17e-15` is exact cubic symmetry
