@@ -54,7 +54,7 @@ def grids(evidence, camera, depth):
             z = float(depth[sy, sx])
             if not np.isfinite(z) or z <= 0.05:
                 continue
-            pc = np.array([(sx - cx) / fx * z, (sy - cy) / fy * z, z])
+            pc = np.array([(sx - cx) / fx * z, (cy - sy) / fy * z, z])
             pts[gy, gx] = center + rotation.T @ pc
             dep[gy, gx] = z
     return pts, dep
@@ -107,13 +107,13 @@ def view_rays(evidence, camera, grid, depth_shape):
         for gx in range(GRID_W):
             sx = min(w - 1, int((gx + 0.5) * w / GRID_W))
             z = float(grid[gy, gx])
-            d = np.array([(sx - cx) / fx, (sy - cy) / fy, 1.0])
+            d = np.array([(sx - cx) / fx, (cy - sy) / fy, 1.0])
             directions.append((rotation.T @ d).tolist())
             if not np.isfinite(z) or z <= 0.05:
                 observed.append(0.0)
                 continue
             observed.append(z)
-            pc = np.array([(sx - cx) / fx * z, (sy - cy) / fy * z, z])
+            pc = np.array([(sx - cx) / fx * z, (cy - sy) / fy * z, z])
             world_grid[gy, gx] = center + rotation.T @ pc
     for gy in range(GRID_H):
         for gx in range(GRID_W):

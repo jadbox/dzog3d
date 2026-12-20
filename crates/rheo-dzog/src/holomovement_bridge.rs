@@ -746,7 +746,7 @@ pub fn extract_fit_support_splat_chart(
                 }
                 let pc = [
                     (sx as f64 - f64::from(pose.cx)) / f64::from(pose.fx) * z,
-                    (sy as f64 - f64::from(pose.cy)) / f64::from(pose.fy) * z,
+                    (f64::from(pose.cy) - sy as f64) / f64::from(pose.fy) * z,
                     z,
                 ];
                 let mut world = [0.0f64; 3];
