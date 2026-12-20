@@ -20,7 +20,7 @@ use crate::field_scene::{
 use crate::holon_upload::HolonTable;
 use crate::pages::PageLod;
 use crate::presentation_transport::{
-    composition_index, ProcessMetadataGpuTable, ProcessPresentationRecord, ScreenLayer,
+    composition_index, ProcessMetadataGpu, ProcessPresentationRecord, ScreenLayer,
     PresentedBillboard, MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_ROW_BYTES,
     PROCESS_METADATA_SLOTS,
 };
@@ -5164,7 +5164,7 @@ pub struct RoomRenderer {
     /// Bounded dynamic process metadata table (binding 67) for capsules,
     /// spheres and panels; absent rows leave the legacy path untouched.
     process_metadata: wgpu::Buffer,
-    process_metadata_table: ProcessMetadataGpuTable,
+    process_metadata_rows: Vec<ProcessMetadataGpu>,
     process_metadata_hash: u64,
     observed_texture_hash: u64,
     observed_texture_count: usize,
@@ -9866,7 +9866,7 @@ impl RoomRenderer {
             surface_carrier_table: default_renderer_carrier_table(),
             surface_carrier_hash: 0,
             process_metadata,
-            process_metadata_table: ProcessMetadataGpuTable::new(),
+            process_metadata_rows: crate::presentation_transport::default_process_metadata_rows(),
             process_metadata_hash: 0,
             observed_texture_hash: 0,
             billboards: Vec::new(),
@@ -10815,14 +10815,14 @@ impl RoomRenderer {
     }
 
     fn upload_process_metadata(&mut self, queue: &wgpu::Queue) {
-        let bytes = self.process_metadata_table.bytes();
+        let bytes = crate::presentation_transport::process_metadata_bytes(&self.process_metadata_rows);
         let mut hash = 1469598103934665603u64;
         for &byte in bytes {
             hash ^= u64::from(byte);
             hash = hash.wrapping_mul(1099511628211);
         }
         if hash != self.process_metadata_hash {
-            upload_process_metadata_table(queue, &self.process_metadata, &self.process_metadata_table)
+            upload_process_metadata_table(queue, &self.process_metadata, &self.process_metadata_rows)
                 .expect("validated process metadata upload");
             self.process_metadata_hash = hash;
         }
@@ -10833,9 +10833,9 @@ impl RoomRenderer {
         &self.surface_carrier_table
     }
 
-    /// The bounded process metadata table currently uploaded by this renderer.
-    pub fn process_metadata_table(&self) -> &ProcessMetadataGpuTable {
-        &self.process_metadata_table
+    /// The bounded process metadata rows currently uploaded by this renderer.
+    pub fn process_metadata_table(&self) -> &[ProcessMetadataGpu] {
+        &self.process_metadata_rows
     }
 
     /// Replace the GPU carrier registry atomically and upload it.
@@ -10931,16 +10931,17 @@ impl RoomRenderer {
         queue: &wgpu::Queue,
         records: &[ProcessPresentationRecord],
     ) -> Result<(), String> {
-        let table = ProcessMetadataGpuTable::from_records(records)?;
-        table.validate()?;
-        self.process_metadata_table = table;
+        let rows = crate::presentation_transport::process_metadata_rows(records)?;
+        crate::presentation_transport::validate_process_metadata_rows(&rows)?;
+        self.process_metadata_rows = rows;
         self.upload_process_metadata(queue);
         Ok(())
     }
 
     /// Clear the process metadata table (legacy capsule/sphere/panel path).
     pub fn clear_process_metadata(&mut self, queue: &wgpu::Queue) {
-        self.process_metadata_table = ProcessMetadataGpuTable::new();
+        self.process_metadata_rows =
+            crate::presentation_transport::default_process_metadata_rows();
         self.upload_process_metadata(queue);
     }
 
@@ -15294,37 +15295,6 @@ fn build_architecture_bvh(
         }
         samples.sort_by(f64::total_cmp);
         Ok(samples[((samples.len() - 1) as f64 * 0.95).round() as usize])
-    }
-
-    /// Compatibility wrapper for callers supplying only `BillboardSprite`s.
-    /// Each sprite enters the shared presented-billboard transport as an
-    /// inferred world record with an isolated reflectance form (no observed
-    /// page); callers with provenance should use [`Self::set_billboards_presented`].
-    pub fn set_billboards(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        sprites: &[BillboardSprite],
-    ) {
-        let mut presented = Vec::with_capacity(sprites.len());
-        for (index, sprite) in sprites.iter().enumerate() {
-            match PresentedBillboard::legacy(sprite.clone()) {
-                Ok(billboard) => presented.push(billboard),
-                Err(error) => {
-                    eprintln!("billboards: sprite {index} refused: {error}");
-                    self.billboards.clear();
-                    self.billboard_bind = None;
-                    self.billboard_vertex_count = 0;
-                    return;
-                }
-            }
-        }
-        if let Err(error) = self.set_billboards_presented(device, queue, &presented) {
-            eprintln!("billboards refused: {error}");
-            self.billboards.clear();
-            self.billboard_bind = None;
-            self.billboard_vertex_count = 0;
-        }
     }
 
     /// Place world presented billboards at their supports through the shared

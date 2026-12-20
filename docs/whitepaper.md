@@ -1975,10 +1975,13 @@ are stripped with line numbers preserved) and permits direct process
 environment reads in exactly one gateway (`crates/rheo-env/src/lib.rs`); any
 other `std::env::var/var_os` is a red `env_switch` witness. The sweep is red
 until the witnesses are deleted or made unrepresentable, never masked by a
-threshold. Current red inventory is 27 witnesses (`parallel_transport` 27);
+threshold. Current red inventory is 23 witnesses (`parallel_transport` 23);
 `light_loop`, `role_branch` (including the renderer surface-form profile table
 in `room_surface_form.rs`), `env_switch`, `fixed_style_constant` and
-`gi_limit` are green. This foundation adds measurement only; G2–G9 close
+`gi_limit` are green. Carrier selection now lives directly on
+`RoomSurfaceDispatch`/`SurfaceHit::select` (no separate query registry), the
+legacy billboard wrapper is removed, and process metadata compiles into the
+bounded row table without a separate wrapper type. This foundation adds measurement only; G2–G9 close
 the gaps. The sparse
 residual acceptance law (`rheo_dzog::residual_accept::ResidualAcceptance`) is
 now explicit and named: held-out error and whole-consistency energy must both

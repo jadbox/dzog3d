@@ -4273,7 +4273,11 @@ pub fn run_forest() -> Result<(), String> {
                 rgba: glow.clone(),
             });
         }
-        renderer.set_billboards(&device, &queue, &sprites);
+        let presented: Vec<rheo_dzog_render::PresentedBillboard> = sprites
+            .into_iter()
+            .map(rheo_dzog_render::PresentedBillboard::legacy)
+            .collect::<Result<_, String>>()?;
+        renderer.set_billboards_presented(&device, &queue, &presented)?;
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         let rgba = render_image(&device, &queue, &mut renderer, &room, width, height_px)?;
         frame_times.push(frame_start.elapsed().as_secs_f64() * 1000.0);

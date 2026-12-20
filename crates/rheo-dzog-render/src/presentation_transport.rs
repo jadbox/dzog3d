@@ -691,100 +691,83 @@ impl ProcessMetadataGpu {
     }
 }
 
-/// Fixed bounded dynamic process metadata table uploaded to `room.wgsl`
-/// binding 67. Slot order is capsule indices, sphere indices, then panel
-/// indices.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProcessMetadataGpuTable {
-    rows: Vec<ProcessMetadataGpu>,
+/// Build the fixed bounded dynamic process metadata rows uploaded to
+/// `room.wgsl` binding 67. Slot order is capsule indices, sphere indices, then
+/// panel indices.
+pub fn default_process_metadata_rows() -> Vec<ProcessMetadataGpu> {
+    let mut rows = Vec::with_capacity(PROCESS_METADATA_SLOTS);
+    for kind in [
+        ProcessPrimitiveKind::Capsule,
+        ProcessPrimitiveKind::Sphere,
+        ProcessPrimitiveKind::Panel,
+    ] {
+        for index in 0..kind.capacity() {
+            rows.push(ProcessMetadataGpu::disabled(kind, index));
+        }
+    }
+    debug_assert_eq!(rows.len(), PROCESS_METADATA_SLOTS);
+    rows
 }
 
-impl Default for ProcessMetadataGpuTable {
-    fn default() -> Self {
-        Self::new()
+pub fn process_metadata_rows(
+    records: &[ProcessPresentationRecord],
+) -> Result<Vec<ProcessMetadataGpu>, String> {
+    let mut rows = default_process_metadata_rows();
+    for (index, record) in records.iter().enumerate() {
+        let row = ProcessMetadataGpu::from_record(record)
+            .map_err(|error| format!("process metadata record {index}: {error}"))?;
+        let slot = record.slot() as usize;
+        if slot >= PROCESS_METADATA_SLOTS {
+            return Err(format!("process metadata record {index}: slot out of bounds"));
+        }
+        if rows[slot].present() {
+            return Err(format!(
+                "process metadata record {index}: duplicate slot {slot} for {:?} {}",
+                record.kind, record.index
+            ));
+        }
+        rows[slot] = row;
     }
+    validate_process_metadata_rows(&rows)?;
+    Ok(rows)
 }
 
-impl ProcessMetadataGpuTable {
-    pub fn new() -> Self {
-        let mut rows = Vec::with_capacity(PROCESS_METADATA_SLOTS);
-        for kind in [
-            ProcessPrimitiveKind::Capsule,
-            ProcessPrimitiveKind::Sphere,
-            ProcessPrimitiveKind::Panel,
-        ] {
-            for index in 0..kind.capacity() {
-                rows.push(ProcessMetadataGpu::disabled(kind, index));
-            }
+pub fn validate_process_metadata_rows(rows: &[ProcessMetadataGpu]) -> Result<(), String> {
+    if rows.len() != PROCESS_METADATA_SLOTS {
+        return Err("process metadata table length mismatch".into());
+    }
+    for (slot, row) in rows.iter().enumerate() {
+        let Some(kind) = row.kind() else {
+            return Err(format!("process metadata slot {slot} kind is invalid"));
+        };
+        let expected_index = slot as u32 - kind.base_slot();
+        if slot < kind.base_slot() as usize
+            || expected_index >= kind.capacity()
+            || row.index() != expected_index
+        {
+            return Err(format!(
+                "process metadata slot {slot} does not match its primitive index"
+            ));
         }
-        debug_assert_eq!(rows.len(), PROCESS_METADATA_SLOTS);
-        Self { rows }
-    }
-
-    pub fn rows(&self) -> &[ProcessMetadataGpu] {
-        &self.rows
-    }
-
-    pub fn row(&self, slot: usize) -> Option<&ProcessMetadataGpu> {
-        self.rows.get(slot)
-    }
-
-    pub fn from_records(records: &[ProcessPresentationRecord]) -> Result<Self, String> {
-        let mut table = Self::new();
-        for (index, record) in records.iter().enumerate() {
-            let row = ProcessMetadataGpu::from_record(record)
-                .map_err(|error| format!("process metadata record {index}: {error}"))?;
-            let slot = record.slot() as usize;
-            if slot >= PROCESS_METADATA_SLOTS {
-                return Err(format!("process metadata record {index}: slot out of bounds"));
-            }
-            if table.rows[slot].present() {
-                return Err(format!(
-                    "process metadata record {index}: duplicate slot {slot} for {:?} {}",
-                    record.kind, record.index
-                ));
-            }
-            table.rows[slot] = row;
+        if row.present() {
+            row.validate()
+                .map_err(|error| format!("process metadata slot {slot}: {error}"))?;
+        } else if row.identity[3] != 0 {
+            return Err(format!("process metadata slot {slot} has stale flags"));
         }
-        table.validate()?;
-        Ok(table)
     }
+    Ok(())
+}
 
-    pub fn validate(&self) -> Result<(), String> {
-        if self.rows.len() != PROCESS_METADATA_SLOTS {
-            return Err("process metadata table length mismatch".into());
-        }
-        for (slot, row) in self.rows.iter().enumerate() {
-            let Some(kind) = row.kind() else {
-                return Err(format!("process metadata slot {slot} kind is invalid"));
-            };
-            let expected_index = slot as u32 - kind.base_slot();
-            if slot < kind.base_slot() as usize
-                || expected_index >= kind.capacity()
-                || row.index() != expected_index
-            {
-                return Err(format!(
-                    "process metadata slot {slot} does not match its primitive index"
-                ));
-            }
-            if row.present() {
-                row.validate()
-                    .map_err(|error| format!("process metadata slot {slot}: {error}"))?;
-            } else if row.identity[3] != 0 {
-                return Err(format!("process metadata slot {slot} has stale flags"));
-            }
-        }
-        Ok(())
-    }
+pub fn process_metadata_bytes(rows: &[ProcessMetadataGpu]) -> &[u8] {
+    bytemuck::cast_slice(rows)
+}
 
-    pub fn bytes(&self) -> &[u8] {
-        bytemuck::cast_slice(&self.rows)
-    }
-
-    pub fn upload_bytes(&self) -> Result<Vec<u8>, String> {
-        self.validate()?;
-        Ok(self.bytes().to_vec())
-    }
+pub fn process_metadata_upload_bytes(
+    rows: &[ProcessMetadataGpu],
+) -> Result<Vec<u8>, String> {
+    validate_process_metadata_rows(rows)?;
+    Ok(process_metadata_bytes(rows).to_vec())
 }
 
 /// Result of the CPU reference presentation composite. `observer_layer_bit`
@@ -1172,21 +1155,21 @@ mod tests {
         .expect("panel metadata");
         assert_eq!(panel.slot(), (MAX_CAPSULES + MAX_SPHERES + 5) as u32);
 
-        let table =
-            ProcessMetadataGpuTable::from_records(&[capsule.clone(), observer, panel]).unwrap();
-        table.validate().unwrap();
+        let rows =
+            process_metadata_rows(&[capsule.clone(), observer, panel]).unwrap();
+        validate_process_metadata_rows(&rows).unwrap();
         assert_eq!(
-            table.bytes().len(),
+            process_metadata_bytes(&rows).len(),
             PROCESS_METADATA_SLOTS * PROCESS_METADATA_ROW_BYTES
         );
-        let row = table.row(3).unwrap();
+        let row = &rows[3];
         assert!(row.present());
         assert_eq!(row.process_id(), 7);
         assert_eq!(row.composition(), Some(CompositionRelation::Blend));
         assert_eq!(row.alpha(), 0.5);
         assert_eq!(row.provenance(), Some(inferred));
         assert!(!row.writes_world_evidence());
-        let observer_row = table.row(MAX_CAPSULES + 2).unwrap();
+        let observer_row = &rows[MAX_CAPSULES + 2];
         assert!(observer_row.observer_attached());
         assert!(!observer_row.writes_world_evidence());
         assert_eq!(observer_row.field_tile(), SURFACE_ATLAS_NONE);
@@ -1221,10 +1204,10 @@ mod tests {
         let observed_row = ProcessMetadataGpu::from_record(&observed).unwrap();
         assert!(observed_row.writes_world_evidence());
         assert_eq!(observed_row.field_tile(), 7);
-        let table =
-            ProcessMetadataGpuTable::from_records(&[observed.clone()]).unwrap();
-        table.validate().unwrap();
-        assert_eq!(table.row(4).unwrap().field_tile(), 7);
+        let rows =
+            process_metadata_rows(&[observed.clone()]).unwrap();
+        validate_process_metadata_rows(&rows).unwrap();
+        assert_eq!(rows[4].field_tile(), 7);
         // Duplicate slot and out-of-bounds indices are refused atomically.
         let duplicate = ProcessPresentationRecord::new(
             8,
@@ -1238,7 +1221,7 @@ mod tests {
             isolated_form(inferred),
         )
         .unwrap();
-        assert!(ProcessMetadataGpuTable::from_records(&[capsule.clone(), duplicate]).is_err());
+        assert!(process_metadata_rows(&[capsule.clone(), duplicate]).is_err());
         let bad_index = ProcessPresentationRecord::new(
             1,
             ProcessPrimitiveKind::Sphere,

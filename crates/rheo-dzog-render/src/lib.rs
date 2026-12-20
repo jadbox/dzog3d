@@ -49,7 +49,8 @@ pub use presentation_transport::{
     MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_NONE,
     PROCESS_METADATA_ROW_BYTES, PROCESS_METADATA_SLOTS, PROCESS_PRIMITIVE_CAPSULE,
     PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE, PresentedBillboard,
-    ProcessMetadataGpu, ProcessMetadataGpuTable, ProcessPresentationRecord,
+    ProcessMetadataGpu, ProcessPresentationRecord, process_metadata_bytes,
+    process_metadata_rows, process_metadata_upload_bytes, validate_process_metadata_rows,
     ProcessPrimitiveKind, ScreenComposite, ScreenLayer, composite_screen_layers,
     composition_code, composition_from_code, presentation_form_placeholder,
 };
@@ -65,8 +66,7 @@ pub use shade3d::{
 pub use surface_query::{
     SURFACE_CARRIER_GPU_ROW_BYTES, SURFACE_CARRIER_KIND_COUNT, SURFACE_QUERY_SCHEMA, SupportDigest,
     SupportKey, SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable, SurfaceCarrierRecord,
-    SurfaceHit, SurfaceQuery, SurfaceQueryRegistry, SurfaceRay, carrier_form_placeholder,
-    join_provenance, select_surface_hit,
+    SurfaceHit, SurfaceQuery, SurfaceRay, carrier_form_placeholder, join_provenance,
 };
 
 /// Plugin identity carried by the renderer adapter.

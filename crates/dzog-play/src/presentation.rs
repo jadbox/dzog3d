@@ -1536,7 +1536,6 @@ mod tests {
 
     #[test]
     fn process_metadata_keeps_observer_rows_isolated_and_world_rows_provenanced() {
-        use rheo_dzog_render::presentation_transport::ProcessMetadataGpuTable;
         use rheo_dzog_render::room::{
             MAX_CAPSULES, MAX_SPHERES, SURFACE_ATLAS_NONE,
         };
@@ -1575,8 +1574,8 @@ mod tests {
         assert_eq!(entries[1].process_id, Some(actor_id));
         assert_eq!(entries[2].process_id, None);
         let records = process_metadata_records(&tl, &entries, 1, 2).unwrap();
-        let table = ProcessMetadataGpuTable::from_records(&records).unwrap();
-        let held_row = table.row(0).unwrap();
+        let rows = rheo_dzog_render::presentation_transport::process_metadata_rows(&records).unwrap();
+        let held_row = &rows[0];
         assert!(held_row.present());
         assert_eq!(held_row.process_id(), held_id);
         assert!(held_row.observer_attached());
@@ -1587,21 +1586,21 @@ mod tests {
             ProducerRelation::ObserverHeld
         );
         assert_eq!(held_row.composition(), Some(CompositionRelation::Blend));
-        let actor_row = table.row(1).unwrap();
+        let actor_row = &rows[1];
         assert!(!actor_row.observer_attached());
         assert!(!actor_row.writes_world_evidence());
         assert_eq!(actor_row.field_tile(), SURFACE_ATLAS_NONE);
         assert_eq!(actor_row.provenance().unwrap().origin, Origin::Inferred);
         assert_eq!(actor_row.composition(), Some(CompositionRelation::Opaque));
-        let unbound_row = table.row(2).unwrap();
+        let unbound_row = &rows[2];
         assert_eq!(unbound_row.process_id(), 0x8000_0002);
         assert!(!unbound_row.observer_attached());
         assert_eq!(unbound_row.field_tile(), SURFACE_ATLAS_NONE);
-        let sphere_row = table.row(MAX_CAPSULES).unwrap();
+        let sphere_row = &rows[MAX_CAPSULES];
         assert!(sphere_row.present());
         assert!(!sphere_row.observer_attached());
         assert_eq!(sphere_row.field_tile(), SURFACE_ATLAS_NONE);
-        let panel_row = table.row(MAX_CAPSULES + MAX_SPHERES).unwrap();
+        let panel_row = &rows[MAX_CAPSULES + MAX_SPHERES];
         assert!(panel_row.present());
         assert!(!panel_row.observer_attached());
         assert_eq!(panel_row.field_tile(), SURFACE_ATLAS_NONE);

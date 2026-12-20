@@ -868,7 +868,7 @@ pub fn select_room_surface_carrier(
     candidates: &[crate::surface_query::SurfaceHit],
     ray: crate::surface_query::SurfaceRay,
 ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
-    crate::surface_query::select_surface_hit(candidates, ray)
+    crate::surface_query::SurfaceHit::select(candidates, ray)
 }
 
 /// Unified room carrier dispatch. Visibility, shadow, GI and walk-facing
@@ -877,7 +877,7 @@ pub fn select_room_surface_carrier(
 /// and implicit-shell carrier records. No purpose or carrier-role branch.
 #[derive(Clone, Debug, Default)]
 pub struct RoomSurfaceDispatch {
-    registry: crate::surface_query::SurfaceQueryRegistry,
+    entries: Vec<SurfaceCarrierRecord>,
 }
 
 impl RoomSurfaceDispatch {
@@ -885,20 +885,55 @@ impl RoomSurfaceDispatch {
         Self::default()
     }
 
+    fn validate_record(record: &SurfaceCarrierRecord) -> Result<(), String> {
+        SurfaceCarrierRecord::new(
+            record.carrier,
+            record.primitive,
+            record.material,
+            record.form,
+            record.carrier_provenance,
+            record.confidence,
+            record.point,
+            record.normal,
+            record.t,
+        )?;
+        if let Some(tile) = record.field_tile {
+            if tile != crate::room::SURFACE_ATLAS_NONE {
+                if tile as usize >= crate::room::FIELD_ATLAS_SLOTS {
+                    return Err(format!("surface carrier field tile {tile} is out of bounds"));
+                }
+                let joined = crate::surface_query::join_provenance(
+                    record.carrier_provenance,
+                    record.form.provenance,
+                )?;
+                if !joined.origin.writes_evidence()
+                    || !record.form.provenance.origin.writes_evidence()
+                {
+                    return Err(format!(
+                        "surface carrier {} cannot claim observed field tile {tile} on inferred provenance",
+                        record.carrier.label()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub fn register(&mut self, record: SurfaceCarrierRecord) -> Result<(), String> {
-        self.registry.register(record)
+        Self::validate_record(&record)?;
+        self.entries.push(record);
+        Ok(())
     }
 
     /// Register a batch atomically: every record is validated through the
     /// `SurfaceCarrierRecord` law before the dispatch mutates, so a rejected
     /// record cannot leave a partial carrier set.
     pub fn register_atomic(&mut self, records: &[SurfaceCarrierRecord]) -> Result<(), String> {
-        let mut next = self.registry.clone();
         for (index, record) in records.iter().enumerate() {
-            next.register(record.clone())
+            Self::validate_record(record)
                 .map_err(|error| format!("surface carrier batch {index}: {error}"))?;
         }
-        self.registry = next;
+        self.entries.extend_from_slice(records);
         Ok(())
     }
 
@@ -916,7 +951,12 @@ impl RoomSurfaceDispatch {
     /// uploads a fresh scene: every record is validated before the previous
     /// carrier set is swapped out.
     pub fn replace_atomic(&mut self, records: &[SurfaceCarrierRecord]) -> Result<(), String> {
-        self.registry.replace(records)
+        for (index, record) in records.iter().enumerate() {
+            Self::validate_record(record)
+                .map_err(|error| format!("surface carrier record {index}: {error}"))?;
+        }
+        self.entries = records.to_vec();
+        Ok(())
     }
 
     pub fn replace_renderer_carriers(
@@ -927,7 +967,7 @@ impl RoomSurfaceDispatch {
     }
 
     pub fn clear(&mut self) {
-        self.registry.clear();
+        self.entries.clear();
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1083,19 +1123,24 @@ impl RoomSurfaceDispatch {
     }
 
     pub fn entries(&self) -> &[SurfaceCarrierRecord] {
-        self.registry.entries()
+        &self.entries
     }
 
     /// Project the registered carrier set onto the bounded GPU carrier table.
     pub fn gpu_table(&self) -> Result<SurfaceCarrierGpuTable, String> {
-        self.registry.gpu_table()
+        SurfaceCarrierGpuTable::from_records(&self.entries)
     }
 
     pub fn select(
         &self,
         ray: crate::surface_query::SurfaceRay,
     ) -> Result<Option<crate::surface_query::SurfaceHit>, String> {
-        self.registry.select(ray)
+        ray.validate()?;
+        let mut hits = Vec::with_capacity(self.entries.len());
+        for entry in &self.entries {
+            hits.push(entry.to_hit(ray.direction)?);
+        }
+        crate::surface_query::SurfaceHit::select(&hits, ray)
     }
 
     pub fn select_visibility(
@@ -1206,9 +1251,9 @@ pub fn upload_surface_carrier_table(
 pub fn upload_process_metadata_table(
     queue: &wgpu::Queue,
     buffer: &wgpu::Buffer,
-    table: &ProcessMetadataGpuTable,
+    rows: &[ProcessMetadataGpu],
 ) -> Result<(), String> {
-    let bytes = table.upload_bytes()?;
+    let bytes = crate::presentation_transport::process_metadata_upload_bytes(rows)?;
     queue.write_buffer(buffer, 0, &bytes);
     Ok(())
 }

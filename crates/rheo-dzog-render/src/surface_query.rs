@@ -631,144 +631,59 @@ impl SurfaceCarrierRecord {
     }
 }
 
-/// One deterministic carrier registry implementing [`SurfaceQuery`]. Entries
-/// are validated at registration; selection is always
-/// [`select_surface_hit`]'s explicit precedence law.
-#[derive(Clone, Debug, Default)]
-pub struct SurfaceQueryRegistry {
-    entries: Vec<SurfaceCarrierRecord>,
-}
-
-impl SurfaceQueryRegistry {
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    pub fn register(&mut self, record: SurfaceCarrierRecord) -> Result<(), String> {
-        // Re-run the same law even if the caller built the struct directly.
-        SurfaceCarrierRecord::new(
-            record.carrier,
-            record.primitive,
-            record.material,
-            record.form,
-            record.carrier_provenance,
-            record.confidence,
-            record.point,
-            record.normal,
-            record.t,
-        )?;
-        if let Some(tile) = record.field_tile {
-            if tile != crate::room::SURFACE_ATLAS_NONE {
-                if tile as usize >= crate::room::FIELD_ATLAS_SLOTS {
-                    return Err(format!("surface carrier field tile {tile} is out of bounds"));
-                }
-                let joined = join_provenance(record.carrier_provenance, record.form.provenance)?;
-                if !joined.origin.writes_evidence()
-                    || !record.form.provenance.origin.writes_evidence()
-                {
-                    return Err(format!(
-                        "surface carrier {} cannot claim observed field tile {tile} on inferred provenance",
-                        record.carrier.label()
-                    ));
-                }
-            }
-        }
-        self.entries.push(record);
-        Ok(())
-    }
-
-    pub fn entries(&self) -> &[SurfaceCarrierRecord] {
-        &self.entries
-    }
-
-    /// Replace the complete carrier set atomically. Every record is validated
-    /// through the join law before the previous set is swapped out.
-    pub fn replace(&mut self, records: &[SurfaceCarrierRecord]) -> Result<(), String> {
-        let mut next = Self::new();
-        for (index, record) in records.iter().enumerate() {
-            next.register(record.clone())
-                .map_err(|error| format!("surface carrier record {index}: {error}"))?;
-        }
-        *self = next;
-        Ok(())
-    }
-
-    pub fn clear(&mut self) {
-        self.entries.clear();
-    }
-
-    /// Project the registry onto the bounded GPU carrier table.
-    pub fn gpu_table(&self) -> Result<SurfaceCarrierGpuTable, String> {
-        SurfaceCarrierGpuTable::from_registry(self)
-    }
-
-    pub fn select(&self, ray: SurfaceRay) -> Result<Option<SurfaceHit>, String> {
+impl SurfaceHit {
+    /// One hit selection law on the carrier record: all candidates are
+    /// validated; hits beyond `ray.tmax` or with mismatched parity are not
+    /// eligible. Order is deterministic and independent of candidate order.
+    pub fn select(
+        candidates: &[SurfaceHit],
+        ray: SurfaceRay,
+    ) -> Result<Option<SurfaceHit>, String> {
         ray.validate()?;
-        let mut hits = Vec::with_capacity(self.entries.len());
-        for entry in &self.entries {
-            hits.push(entry.to_hit(ray.direction)?);
-        }
-        select_surface_hit(&hits, ray)
-    }
-}
-
-impl SurfaceQuery for SurfaceQueryRegistry {
-    fn query(&self, ray: SurfaceRay) -> Option<SurfaceHit> {
-        self.select(ray).ok().flatten()
-    }
-}
-
-/// Choose one hit under the explicit carrier precedence law. All candidates
-/// are validated; hits beyond `ray.tmax` or with mismatched parity are not
-/// eligible. Order is deterministic and independent of candidate order.
-pub fn select_surface_hit(
-    candidates: &[SurfaceHit],
-    ray: SurfaceRay,
-) -> Result<Option<SurfaceHit>, String> {
-    ray.validate()?;
-    let mut best: Option<SurfaceHit> = None;
-    for hit in candidates {
-        hit.validate()?;
-        if hit.t > ray.tmax + 1.0e-6 {
-            continue;
-        }
-        let expected_parity = parity_for_ray(hit.normal, ray.direction);
-        if hit.parity != expected_parity {
-            return Err(format!(
-                "surface query: hit parity {} does not match ray parity {}",
-                hit.parity, expected_parity
-            ));
-        }
-        let replace = match &best {
-            None => true,
-            Some(current) => {
-                if hit.carrier.rank() != current.carrier.rank() {
-                    hit.carrier.rank() < current.carrier.rank()
-                } else if (hit.t - current.t).abs() > 1.0e-6 {
-                    hit.t < current.t
-                } else if hit.support_digest != current.support_digest {
-                    hit.support_digest < current.support_digest
-                } else {
-                    hit.parity < current.parity
-                }
+        let mut best: Option<SurfaceHit> = None;
+        for hit in candidates {
+            hit.validate()?;
+            if hit.t > ray.tmax + 1.0e-6 {
+                continue;
             }
-        };
-        if replace {
-            best = Some(*hit);
+            let expected_parity = parity_for_ray(hit.normal, ray.direction);
+            if hit.parity != expected_parity {
+                return Err(format!(
+                    "surface query: hit parity {} does not match ray parity {}",
+                    hit.parity, expected_parity
+                ));
+            }
+            let replace = match &best {
+                None => true,
+                Some(current) => {
+                    if hit.carrier.rank() != current.carrier.rank() {
+                        hit.carrier.rank() < current.carrier.rank()
+                    } else if (hit.t - current.t).abs() > 1.0e-6 {
+                        hit.t < current.t
+                    } else if hit.support_digest != current.support_digest {
+                        hit.support_digest < current.support_digest
+                    } else {
+                        hit.parity < current.parity
+                    }
+                }
+            };
+            if replace {
+                best = Some(*hit);
+            }
         }
+        Ok(best)
     }
-    Ok(best)
 }
 
 impl SurfaceQuery for [SurfaceHit] {
     fn query(&self, ray: SurfaceRay) -> Option<SurfaceHit> {
-        select_surface_hit(self, ray).ok().flatten()
+        SurfaceHit::select(self, ray).ok().flatten()
     }
 }
 
 impl SurfaceQuery for Vec<SurfaceHit> {
     fn query(&self, ray: SurfaceRay) -> Option<SurfaceHit> {
-        select_surface_hit(self, ray).ok().flatten()
+        SurfaceHit::select(self, ray).ok().flatten()
     }
 }
 
@@ -1300,10 +1215,6 @@ impl SurfaceCarrierGpuTable {
         Ok(table)
     }
 
-    pub fn from_registry(registry: &SurfaceQueryRegistry) -> Result<Self, String> {
-        Self::from_records(registry.entries())
-    }
-
     /// Project hit records onto the table; `enabled` selects which carrier
     /// kinds participate. Used by CPU mirrors and tests to prove hit parity /
     /// digest / provenance metadata propagation.
@@ -1547,16 +1458,16 @@ mod tests {
             .collect();
         let mut remaining = hits.clone();
         for &(expected, _) in &order {
-            let selected = select_surface_hit(&remaining, ray).unwrap().expect("winner");
+            let selected = SurfaceHit::select(&remaining, ray).unwrap().expect("winner");
             assert_eq!(selected.carrier, expected, "precedence order");
             remaining.retain(|candidate| candidate.carrier != expected);
         }
-        assert!(select_surface_hit(&[], ray).unwrap().is_none());
+        assert!(SurfaceHit::select(&[], ray).unwrap().is_none());
         // Reversed candidate order yields the same winner.
         let mut reversed = hits.clone();
         reversed.reverse();
         assert_eq!(
-            select_surface_hit(&reversed, ray).unwrap().unwrap().carrier,
+            SurfaceHit::select(&reversed, ray).unwrap().unwrap().carrier,
             SurfaceCarrier::ObservedWitnessDepth
         );
         // Within one carrier class the nearest hit wins.
@@ -1577,11 +1488,11 @@ mod tests {
             ray.direction,
         );
         assert_eq!(
-            select_surface_hit(&[forward, near], ray).unwrap().unwrap().t,
+            SurfaceHit::select(&[forward, near], ray).unwrap().unwrap().t,
             2.0
         );
         assert_eq!(
-            select_surface_hit(&[near, forward], ray).unwrap().unwrap().t,
+            SurfaceHit::select(&[near, forward], ray).unwrap().unwrap().t,
             2.0
         );
     }
@@ -1704,7 +1615,7 @@ mod tests {
         assert!(tampered.validate().is_err());
         let mut bad_parity = front;
         bad_parity.parity = 1;
-        assert!(select_surface_hit(&[bad_parity], ray).is_err());
+        assert!(SurfaceHit::select(&[bad_parity], ray).is_err());
         // Determinism: same inputs produce the same digest and parity.
         let again = hit(
             SurfaceCarrier::ObservedMeshLeaf,
@@ -1722,7 +1633,7 @@ mod tests {
         struct One(SurfaceHit);
         impl SurfaceQuery for One {
             fn query(&self, ray: SurfaceRay) -> Option<SurfaceHit> {
-                select_surface_hit(&[self.0], ray).ok().flatten()
+                SurfaceHit::select(&[self.0], ray).ok().flatten()
             }
         }
         let ray = ray();
@@ -1740,7 +1651,7 @@ mod tests {
         assert_eq!(slice.query(ray).unwrap(), observed);
         // Hit beyond tmax does not participate.
         let close_ray = SurfaceRay { tmax: 1.0, ..ray };
-        assert!(select_surface_hit(&[observed], close_ray).unwrap().is_none());
+        assert!(SurfaceHit::select(&[observed], close_ray).unwrap().is_none());
         // Eligibility uses provenance, not a carrier/role branch.
         assert!(carrier_is_eligible(
             SurfaceCarrier::ObservedMeshLeaf,
@@ -1828,11 +1739,11 @@ mod tests {
         assert_eq!(hit.confidence, 0.63);
         assert_eq!(hit.material, 4);
         assert_eq!(hit.form, observed_form());
-        let mut registry = SurfaceQueryRegistry::new();
-        registry.register(record).expect("register");
-        let selected = registry.select(ray()).unwrap().expect("selected");
+        let selected = SurfaceHit::select(&[record.to_hit(ray().direction).expect("hit")], ray())
+            .unwrap()
+            .expect("selected");
         assert_eq!(selected, hit);
-        assert_eq!(registry.query(ray()).unwrap(), hit);
+        assert_eq!([hit].query(ray()).unwrap(), hit);
     }
 
     fn kind_record(carrier: SurfaceCarrier, material: u32, confidence: f32) -> SurfaceCarrierRecord {

@@ -1,7 +1,7 @@
     use super::*;
     use crate::presentation_transport::{
         composition_code, ProcessMetadataGpu, ProcessPresentationRecord,
-        ProcessPrimitiveKind, ProcessMetadataGpuTable as ProcessTable, PROCESS_METADATA_ROW_BYTES,
+        ProcessPrimitiveKind, PROCESS_METADATA_ROW_BYTES,
         PROCESS_METADATA_SLOTS,
     };
     use crate::surface_query::{
@@ -202,7 +202,7 @@
             isolated_form(inferred),
         )
         .unwrap();
-        let process_table = ProcessTable::from_records(&[process]).unwrap();
+        let process_rows = crate::presentation_transport::process_metadata_rows(&[process]).unwrap();
 
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
@@ -265,13 +265,13 @@
         upload(&carrier_bytes, &|queue, buffer| {
             upload_surface_carrier_table(queue, buffer, &table)
         });
-        let process_bytes = process_table.upload_bytes().unwrap();
+        let process_bytes = crate::presentation_transport::process_metadata_upload_bytes(&process_rows).unwrap();
         assert_eq!(
             process_bytes.len(),
             PROCESS_METADATA_SLOTS * PROCESS_METADATA_ROW_BYTES
         );
         upload(&process_bytes, &|queue, buffer| {
-            upload_process_metadata_table(queue, buffer, &process_table)
+            upload_process_metadata_table(queue, buffer, &process_rows)
         });
         assert_eq!(std::mem::size_of::<ProcessMetadataGpu>(), PROCESS_METADATA_ROW_BYTES);
         assert_eq!(composition_code(CompositionRelation::Additive), 3);
@@ -370,10 +370,10 @@
         }
         // Metadata table rows are 48 bytes and slot usage matches the Rust
         // capsulation of capsules, spheres and panels.
-        let metadata_table = ProcessTable::new();
-        metadata_table.validate().unwrap();
+        let metadata_rows = crate::presentation_transport::default_process_metadata_rows();
+        crate::presentation_transport::validate_process_metadata_rows(&metadata_rows).unwrap();
         assert_eq!(
-            metadata_table.rows().len(),
+            metadata_rows.len(),
             MAX_CAPSULES + MAX_SPHERES + MAX_PANELS
         );
     }
