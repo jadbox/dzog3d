@@ -1,0 +1,348 @@
+//! Bridge from the versioned observed world record into the HV2 core pre-space
+//! complex and `HolomovementSeed` (HM6 generator projection path).
+//!
+//! This is a lossless measurement transfer, not a second world record: every
+//! region extent/weight/light/aperture/material value becomes a core p-set
+//! channel; contacts become `C_ij`; chronology frames become observer
+//! projection operators; the existing observed-world record remains the
+//! source-measurement contract.
+
+use std::collections::BTreeMap;
+
+use rheo_holomovement::{
+    Complex, ContactMatrix, DualTransform, HolomovementSeed, ObservationOperator, OrderHierarchy,
+    PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, BoundaryLink,
+};
+pub use rheo_holomovement::HolomovementSeed as CoreSeed;
+
+use crate::observed_world::ObservedWorld;
+use crate::provenance::Origin;
+
+pub const OBSERVED_CHANNELS: usize = 10;
+
+fn provenance(origin: Origin) -> Provenance {
+    match origin {
+        Origin::Observed | Origin::Mirrored | Origin::Relit => Provenance::Observed,
+        Origin::Inferred | Origin::Hybrid | Origin::NewInstance => Provenance::Inferred,
+        Origin::Hypothesized | Origin::Imported => Provenance::Hypothesized,
+        Origin::Unsupported | Origin::Unknown => Provenance::Unknown,
+    }
+}
+
+fn luma(rgb: [f32; 3]) -> f64 {
+    0.2126 * rgb[0] as f64 + 0.7152 * rgb[1] as f64 + 0.0722 * rgb[2] as f64
+}
+
+/// Convert one `ObservedWorld` into a validated pre-space complex. The region
+/// IDs are preserved; no Cartesian coordinate is stored in the core record.
+pub fn pre_space_from_observed_world(world: &ObservedWorld) -> Result<PreSpaceComplex, String> {
+    world.validate()?;
+    let region_count = world.regions.len();
+    if region_count == 0 {
+        return Err("observed world has no regions to enfold".into());
+    }
+
+    // Boundary incidences come from the measured contact graph.
+    let mut boundary: BTreeMap<u16, Vec<BoundaryLink>> = BTreeMap::new();
+    let mut contact = ContactMatrix::new();
+    for contact_row in &world.contacts {
+        if contact_row.a == contact_row.b || contact_row.a as usize >= region_count || contact_row.b as usize >= region_count {
+            return Err("observed contact endpoint is invalid".into());
+        }
+        let measure = contact_row.weight.max(1.0e-6) as f64;
+        let weight = Complex::new(contact_row.weight.max(1.0e-6) as f64, 0.0);
+        let a = RegionId(contact_row.a as u64);
+        let b = RegionId(contact_row.b as u64);
+        boundary.entry(contact_row.a).or_default().push(BoundaryLink {
+            neighbor: b,
+            orientation: 1,
+            measure,
+        });
+        boundary.entry(contact_row.b).or_default().push(BoundaryLink {
+            neighbor: a,
+            orientation: 1,
+            measure,
+        });
+        contact.set(a, b, weight)?;
+        contact.set(b, a, weight)?;
+    }
+
+    let mut regions = Vec::with_capacity(region_count);
+    let mut p_sets = PSet::new(OBSERVED_CHANNELS)?;
+    for region in &world.regions {
+        let id = RegionId(region.id as u64);
+        let origin = region
+            .support
+            .as_ref()
+            .map(|support| support.provenance.origin)
+            .unwrap_or(world.provenance);
+        let measure = (region.extent[0] as f64 * region.extent[1] as f64 * region.extent[2] as f64)
+            .max(1.0e-9);
+        let rank = match region.support.as_ref().map(|support| support.support_space) {
+            Some(crate::observed_world::SupportSpace::Planar) | None => 2,
+            Some(_) => 3,
+        };
+        let mut links = boundary.get(&region.id).cloned().unwrap_or_default();
+        // Region-local contact slots can carry relations absent from the global
+        // contact list on legacy records; include positive weights once.
+        for (slot, neighbor) in region.contact.iter().enumerate() {
+            if *neighbor == u16::MAX || *neighbor == region.id || *neighbor as usize >= region_count {
+                continue;
+            }
+            let link_weight = region.contact_weights.get(slot).copied().unwrap_or(0.0);
+            if link_weight <= 0.0 {
+                continue;
+            }
+            let neighbor_id = RegionId(*neighbor as u64);
+            if !links.iter().any(|link| link.neighbor == neighbor_id) {
+                links.push(BoundaryLink {
+                    neighbor: neighbor_id,
+                    orientation: 1,
+                    measure: link_weight as f64,
+                });
+            }
+            let weight = Complex::new(link_weight as f64, 0.0);
+            if contact.get(id, neighbor_id).norm() == 0.0 {
+                contact.set(id, neighbor_id, weight)?;
+                contact.set(neighbor_id, id, weight)?;
+            }
+            if let Some(other) = world.regions.get(*neighbor as usize) {
+                if let Some(other_links) = boundary.get_mut(&other.id) {
+                    if !other_links.iter().any(|link| link.neighbor == id) {
+                        other_links.push(BoundaryLink {
+                            neighbor: id,
+                            orientation: 1,
+                            measure: link_weight as f64,
+                        });
+                    }
+                }
+            }
+        }
+        regions.push(RegionChart {
+            id,
+            scale: 0,
+            rank,
+            measure,
+            boundary: links,
+            provenance: provenance(origin),
+            uncertainty: (1.0 - region.confidence).clamp(0.0, 1.0) as f64,
+        });
+        let wall_material = world
+            .materials
+            .get(region.materials[0] as usize)
+            .map(|material| luma(material.albedo))
+            .unwrap_or(0.0);
+        let volume = measure;
+        p_sets.set(
+            id,
+            vec![
+                Complex::new(region.weight as f64, 0.0),
+                Complex::new(region.confidence as f64, 0.0),
+                Complex::new(volume, 0.0),
+                Complex::new(region.light[0] as f64, 0.0),
+                Complex::new(region.light[1] as f64, 0.0),
+                Complex::new(region.openness as f64, 0.0),
+                Complex::new(region.ceiling_openness as f64, 0.0),
+                Complex::new(region.aperture as f64, 0.0),
+                Complex::new(region.max_feature_emission as f64, 0.0),
+                Complex::new(wall_material, 0.0),
+            ],
+        )?;
+    }
+    // Ensure contacts discovered from region-local slots get boundary links on
+    // both ends; rebuild region boundary lists from the final contact matrix if
+    // needed.
+    let mut orders = Vec::with_capacity(region_count);
+    for region in &world.regions {
+        let samples = [
+            region.weight as f64,
+            region.confidence as f64,
+            region.extent[0] as f64,
+            region.extent[1] as f64,
+            region.extent[2] as f64,
+            region.light[0] as f64,
+            region.light[1] as f64,
+            region.openness as f64,
+            region.ceiling_openness as f64,
+            region.aperture as f64,
+        ];
+        orders.push(OrderHierarchy::from_samples(&samples, 4)?);
+    }
+    // Add symmetric boundary links for contacts added through region-local
+    // slots (regions were already built; update their links before construction).
+    for region in &mut regions {
+        for neighbor in contact.neighbors(region.id) {
+            if neighbor == region.id {
+                continue;
+            }
+            if !region.boundary.iter().any(|link| link.neighbor == neighbor) {
+                let measure = contact.get(region.id, neighbor).norm().max(1.0e-6);
+                region.boundary.push(BoundaryLink {
+                    neighbor,
+                    orientation: 1,
+                    measure,
+                });
+            }
+        }
+    }
+    PreSpaceComplex::new(regions, p_sets, contact, orders)
+}
+
+/// Build the canonical HV2 seed from an observed world record. Chronology
+/// frames become measurement operators; validated region p-sets are the only
+/// field channels.
+pub fn core_seed_from_observed_world(world: &ObservedWorld) -> Result<HolomovementSeed, String> {
+    world.validate()?;
+    let pre_space = pre_space_from_observed_world(world)?;
+    let mut observations = Vec::new();
+    for (frame, slot) in world.chronology.iter().enumerate() {
+        if *slot == u16::MAX {
+            continue;
+        }
+        let region = RegionId(*slot as u64);
+        if !pre_space.regions.contains_key(&region) {
+            return Err("chronology frame references a missing observed region".into());
+        }
+        observations.push(ObservationOperator::new(
+            frame as u64,
+            frame as u64,
+            vec![(region, Complex::ONE)],
+            1.0,
+            Provenance::Observed,
+        )?);
+    }
+    HolomovementSeed::new(pre_space, observations, None, None)
+}
+
+/// Observable summary of the core seed built from one observed world; used by
+/// generator CLI diagnostics and HM6 evidence without changing legacy records.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CoreSeedSummary {
+    pub regions: usize,
+    pub contacts: usize,
+    pub channels: usize,
+    pub observations: usize,
+    pub digest: String,
+    pub dual_transform_invertible: bool,
+}
+
+pub fn core_seed_summary(seed: &HolomovementSeed) -> Result<CoreSeedSummary, String> {
+    let regions = seed.pre_space.regions.len();
+    let contacts = seed.pre_space.contact.entries().len();
+    let channels = seed.pre_space.p_sets.channels;
+    let ids: Vec<RegionId> = seed.pre_space.region_ids();
+    let mut alpha = vec![vec![Complex::ZERO; channels]; channels];
+    for (row, values) in alpha.iter_mut().enumerate() {
+        values[row] = Complex::ONE;
+    }
+    let alpha = rheo_holomovement::ComplexMatrix::from_rows(&alpha)?;
+    let mut region = vec![vec![Complex::ZERO; regions]; regions];
+    for (index, row) in region.iter_mut().enumerate() {
+        row[index] = Complex::ONE;
+    }
+    let region = rheo_holomovement::ComplexMatrix::from_rows(&region)?;
+    let transform = DualTransform::new(alpha, region)?;
+    let dual_transform_invertible = transform.inverse().is_ok() && ids.len() == regions;
+    Ok(CoreSeedSummary {
+        regions,
+        contacts,
+        channels,
+        observations: seed.observations.len(),
+        digest: seed.digest()?,
+        dual_transform_invertible,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::observed_world::{
+        MaterialMergePolicy, OBSERVED_WORLD_LEGACY_SCHEMA, ObservedContact, ObservedMaterial,
+        ObservedRegion, ObservedWorld,
+    };
+    use crate::implicate::MAX_SEED_MATERIALS;
+    use crate::provenance::Origin;
+
+    fn mini_world() -> ObservedWorld {
+        let material = ObservedMaterial {
+            albedo: [0.25, 0.35, 0.45],
+            roughness: 0.7,
+            form: 0,
+            weight: 0.5,
+            support_count: 1,
+            merged_from: 0,
+            appearance: None,
+        };
+        let region = |id: u16, weight: f32, neighbor: u16, confidence: f32| ObservedRegion {
+            id,
+            materials: [0, 0, 0, 0],
+            forms: [0; 4],
+            wall_form: 0,
+            weight,
+            support_count: 1,
+            confidence,
+            extent: [1.0, 1.1, 0.9],
+            aspect: 0.9,
+            openness: 0.2,
+            ceiling_openness: 0.1,
+            aperture: 0.15,
+            portal_width: 0.1,
+            light: [0.4, 0.2],
+            features_by_support: [0; 3],
+            max_feature_emission: 0.1,
+            contact: [neighbor, u16::MAX, u16::MAX, u16::MAX],
+            contact_weights: [1.0, 0.0, 0.0, 0.0],
+            support: None,
+        };
+        ObservedWorld {
+            schema: OBSERVED_WORLD_LEGACY_SCHEMA.into(),
+            frame_count: 2,
+            valid_frames: 2,
+            unknown_frames: 0,
+            unknown_fraction: 0.0,
+            dropped_frames: [0; 4],
+            chronology: vec![0, 1],
+            regions: vec![region(0, 0.6, 1, 0.8), region(1, 0.4, 0, 0.6)],
+            materials: vec![material.clone(), material],
+            features: Vec::new(),
+            contacts: vec![ObservedContact {
+                a: 0,
+                b: 1,
+                transitions: 2,
+                weight: 0.75,
+                relation: None,
+            }],
+            merge_policy: MaterialMergePolicy {
+                budget: MAX_SEED_MATERIALS,
+                requested: 2,
+                retained: 2,
+                merged: 0,
+                strategy: "test".into(),
+            },
+            provenance: Origin::Observed,
+            residual: None,
+        }
+    }
+
+    #[test]
+    fn observed_world_maps_to_validated_pre_space_and_seed() {
+        let world = mini_world();
+        world.validate().unwrap();
+        let complex = pre_space_from_observed_world(&world).unwrap();
+        assert_eq!(complex.regions.len(), 2);
+        assert_eq!(complex.p_sets.channels, OBSERVED_CHANNELS);
+        assert_eq!(complex.contact.entries().len(), 2);
+        assert!((complex.p_sets.values(RegionId(0)).unwrap()[0] - Complex::new(0.6, 0.0)).norm() < 1.0e-6);
+        assert!((complex.p_sets.values(RegionId(0)).unwrap()[2] - Complex::new(0.99, 0.0)).norm() < 1.0e-6);
+        let seed = core_seed_from_observed_world(&world).unwrap();
+        assert_eq!(seed.observations.len(), 2);
+        assert!((seed.project_channel(1, 0).unwrap() - Complex::new(0.4, 0.0)).norm() < 1.0e-6);
+        let text = seed.encode_json().unwrap();
+        let decoded = HolomovementSeed::decode_json(&text).unwrap();
+        assert_eq!(seed.digest().unwrap(), decoded.digest().unwrap());
+        let summary = core_seed_summary(&seed).unwrap();
+        assert_eq!(summary.regions, 2);
+        assert_eq!(summary.contacts, 2);
+        assert!(summary.dual_transform_invertible);
+    }
+}

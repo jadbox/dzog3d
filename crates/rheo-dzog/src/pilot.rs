@@ -8,7 +8,7 @@
 //! plane, the two-slit pilot on its y/z plane. There is no separate 2D body
 //! type and no second guidance law.
 
-use crate::bohm;
+use rheo_holomovement::two_slit::guidance;
 
 /// A shared phase field that guides matter by `∇S`. The field is 3D; a 2D
 /// carrier embeds as a fixed-axis projection.
@@ -103,21 +103,24 @@ pub fn guide_projectile<F: PilotField + ?Sized>(
 impl PilotField for TwoSlitPilot {
     fn guidance(&self, position: [f32; 3]) -> [f32; 3] {
         // The two-slit plane is (z, y); x is the invariant normal.
-        let [dz, dy] = bohm::guidance_scaled(
-            position[2],
-            position[1],
-            self.separation,
-            self.k,
-            self.h,
-            self.amplitude,
-        );
-        [0.0, dy, dz]
+        let velocity = guidance(
+            position[2] as f64,
+            position[1] as f64,
+            self.separation as f64,
+            self.k as f64,
+            self.h.max(1.0e-6) as f64,
+            self.amplitude as f64,
+            0.0,
+        )
+        .unwrap_or([0.0, 0.0]);
+        [0.0, velocity[1] as f32, velocity[0] as f32]
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rheo_holomovement::two_slit::fringe_contrast_f32;
 
     #[test]
     fn a_body_guided_by_phase_bunches_into_fringes() {
@@ -133,8 +136,8 @@ mod tests {
             classical.push(y0);
         }
         let range = (-5.4, 5.4);
-        let guided_contrast = bohm::fringe_contrast(&guided, range, 48);
-        let classical_contrast = bohm::fringe_contrast(&classical, range, 48);
+        let guided_contrast = fringe_contrast_f32(&guided, range, 48);
+        let classical_contrast = fringe_contrast_f32(&classical, range, 48);
         println!(
             "pilot body: guided contrast {guided_contrast:.3} classical {classical_contrast:.3}"
         );

@@ -17,6 +17,7 @@ pub mod order;
 pub mod prespace;
 pub mod projective;
 pub mod propagator;
+pub mod seed;
 pub mod two_qubit;
 pub mod two_slit;
 pub mod whole;
@@ -41,6 +42,7 @@ pub use prespace::{
 };
 pub use projective::{canonical_ray, projective_distance};
 pub use propagator::{Propagator, inner_product};
+pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationOperator};
 pub use two_qubit::{
     apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,
     reduced_density_b, singlet_state, spin_matrix, two_qubit_observable,

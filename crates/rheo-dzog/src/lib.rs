@@ -42,6 +42,7 @@ pub mod gpe;
 pub mod gpe_gpu;
 pub mod heat;
 pub mod holon;
+pub mod holomovement_bridge;
 pub mod implicate;
 pub mod material;
 pub mod multi_view;
@@ -119,6 +120,10 @@ pub use fit::{
     FitCache, FitCost, FitResult, GpeFit, GpePhaseSample, GpePrior, SyntheticEvent, fit_damping,
     fit_gpe_nonlinearity, fit_impedance_ratio, fit_synthetic, fit_wave_speed, fit_yield,
     measure_fit_cost, synthetic_event, synthetic_phase_samples,
+};
+pub use holomovement_bridge::{
+    CoreSeedSummary, OBSERVED_CHANNELS, core_seed_from_observed_world, core_seed_summary,
+    pre_space_from_observed_world,
 };
 pub use gi::{
     ColoredLight, GiAabb, Patch, PointLight, Probe, ProbeSolution, ProbeVolume, RadianceSample,

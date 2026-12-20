@@ -145,12 +145,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   correlations `-a·b`, CHSH `>2.8`, isotropic marginals and local
   no-signalling `<1e-12`, conditional opposite-B context. Remaining:
   replace legacy `bohm.rs`/`pilot.rs` on product paths (HM5/HM6 integration).
-  *Product bridge landed (2026-12-20):* `rheo-dzog::bohm` is now a thin f32
-  adapter over `rheo-holomovement::two_slit`; no local quantum-potential
-  implementation remains. `rheo-dzog` 602 tests pass, `dzog-play` 190 pass,
-  Q2 free-roam gate passes all checks and remains byte-identical to canonical
-  `truth_closure/free_roam.json`; audit witnesses `15 -> 13`. `pilot.rs` still
-  consumes the compatibility trait and is next to migrate.
+  *Product bridge landed (2026-12-20):* `rheo-dzog::bohm` is a thin f32 adapter
+  over `rheo-holomovement::two_slit`; `pilot.rs::TwoSlitPilot` now calls
+  `rheo_holomovement::two_slit::guidance` directly (no local Q/pilot formula).
+  `rheo-dzog` 603 tests pass, `dzog-play` 190 pass; all four canonical
+  free-roam gates pass and are byte-identical to stored reports (Q2/Wolf/Doom/
+  Raptor reachable `1.0`); audit witnesses `15 -> 13`; truth movement digest
+  `2fc9e342ac2b`.
 - [x] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock
@@ -184,7 +185,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   errors/zero-tail mutations rejected). `whole.rs` two-way `TwoWayCoupling`
   exchange hook validates both directions. **49/49 core tests pass**; HM4
   kernel is ready for HM5/HM6 integration.
-- [ ] **HM5 — Explicate projection renderer + GPU Holomovement kernel.**
+- [~] **HM5 — Explicate projection renderer + GPU Holomovement kernel.**
   Implement sparse active pre-space `RegionChart` atlas, complex/Clifford p-set
   and mode storage, one propagator update, observer conditional-projection
   visibility/radiance/material/appearance; preserve observed face/pages on
@@ -195,7 +196,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   default, p95 ≤16.7 ms at 1080p target, window/headless parity. *Falsifier:*
   old Cartesian pipeline writes independently; observed page leaks to inferred;
   projection is relabeled shader; cost scales with emitters/objects.
-- [ ] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
+  *Progress (2026-12-20):* `dzog-play` now reads a bundle `holomovement`
+  section when present, decodes `HolomovementSeed`, and reports its digest/
+  p-set summary in the world summary (existing canonical bundles without the
+  section are byte-identical; all four free-roam gates unchanged). GPU
+  visibility/radiance/material projection is still legacy Cartesian; next
+  migrate a real projection pass with parity gate.
+- [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
   charts; rebuild canonical Q2/Wolf/Doom/Raptor/SMB3/Pac-Man/film seeds through
@@ -205,6 +212,18 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   1395/closure by frozen margin; X6.7d + blind review pass; all controls fail;
   no source-type branch. *Falsifier:* inferred geometry samples observed pages;
   scene graph/kit; novel/continuation remains dark generic rooms; holdout leak.
+  *Progress (2026-12-20):* `rheo-holomovement::seed` adds canonical
+  `HolomovementSeed`/`ObservationOperator` projection with encode/decode/digest
+  tests (51/51 core tests pass). `rheo-dzog::holomovement_bridge` maps every
+  `ObservedWorld` measurement into pre-space extending regions, 10-channel
+  p-sets, contact matrix `C_ij`, order hierarchies and chronology observer
+  operators; `dzog-gen observe` now packs a validated `holomovement` section
+  and writes `work/holomovement_seed.json`. `dzog-gen holomovement` converts
+  canonical worlds: Q2 `d2eb5d1b3b5a` (10 regions/82 directed contacts/10
+  channels/275 observations), Wolf `78643143ce32`, Doom II `9fb3f5c10260`,
+  Raptor `9135d4d7cad6`; all dual-transform invertible. Remaining: replace
+  legacy `observed_level`/closure production assembly with inverse enfolder
+  fitting/holdout/controls and measure held-out source-video coherence.
 - [ ] **HM7 — Live dynamics, interventions, capture/fission, free-roam.**
   Bodies/agents/props as conditional beables/excitations/limit cycles guided by
   core `∇S/current/Q`; contact/aperture/field edits (doors, lamps, tears,

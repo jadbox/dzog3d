@@ -121,6 +121,9 @@ fn real_main() -> Result<(), String> {
 }
 
 fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
+    if args.first().map(String::as_str) == Some("holomovement") {
+        return holomovement_cli(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("world")
         && args.get(1).map(String::as_str) == Some("report")
     {
@@ -777,6 +780,32 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
             ],
             &repo,
         )?;
+        let core_seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?;
+        let holo_path = work.join("holomovement_seed.json");
+        std::fs::write(&holo_path, core_seed.encode_json()?)
+            .map_err(|e| format!("{}: {e}", holo_path.display()))?;
+        run_logged(
+            "python3",
+            &[
+                repo.join("scripts/pack_section.py")
+                    .to_string_lossy()
+                    .into_owned(),
+                holo_path.to_string_lossy().into_owned(),
+                "holomovement".into(),
+                out.to_string_lossy().into_owned(),
+                out.to_string_lossy().into_owned(),
+            ],
+            &repo,
+        )?;
+        let core_summary = rheo_dzog::holomovement_bridge::core_seed_summary(&core_seed)?;
+        eprintln!(
+            "dzog-gen: holomovement seed {} regions / {} contacts / {} channels / {} observations, digest {}",
+            core_summary.regions,
+            core_summary.contacts,
+            core_summary.channels,
+            core_summary.observations,
+            &core_summary.digest[..12],
+        );
         eprintln!(
             "dzog-gen: observed world {} regions / {} materials / {} features, {} valid / {} frames (unknown {:.2}) ({:.1}s)",
             world.regions.len(),
@@ -2313,6 +2342,39 @@ fn world_report_cli(args: &[String]) -> Result<(), String> {
             }
         }
     }
+    Ok(())
+}
+
+fn holomovement_cli(args: &[String]) -> Result<(), String> {
+    if args.len() != 2 || args.iter().any(|arg| arg.starts_with('-')) {
+        return Err("usage: dzog-gen holomovement <world.json|bundle.lvl> <out.holomovement.json>".into());
+    }
+    let bytes = std::fs::read(&args[0]).map_err(|e| format!("{}: {e}", args[0]))?;
+    let world_bytes = if bytes.first().is_some_and(|byte| *byte == b'{') {
+        bytes
+    } else {
+        rheo_bundle::read_section(
+            &bytes,
+            rheo_dzog::observed_world::OBSERVED_WORLD_SECTION,
+        )
+        .map_err(|e| format!("{}: observed world section: {e}", args[0]))?
+        .to_vec()
+    };
+    let world = rheo_dzog::observed_world::ObservedWorld::decode(&world_bytes)?;
+    let seed = rheo_dzog::holomovement_bridge::core_seed_from_observed_world(&world)?;
+    let summary = rheo_dzog::holomovement_bridge::core_seed_summary(&seed)?;
+    let text = seed.encode_json()?;
+    std::fs::write(&args[1], &text).map_err(|e| format!("{}: {e}", args[1]))?;
+    println!(
+        "dzog-gen holomovement: {} regions, {} contacts, {} p-set channels, {} observations, dual-transform={} digest {} -> {}",
+        summary.regions,
+        summary.contacts,
+        summary.channels,
+        summary.observations,
+        summary.dual_transform_invertible,
+        &summary.digest[..12],
+        args[1]
+    );
     Ok(())
 }
 

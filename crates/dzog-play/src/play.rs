@@ -14156,7 +14156,7 @@ fn record(
         "bundle_schema": bundle_manifest.as_ref().and_then(|manifest| manifest.get("schema")).cloned().unwrap_or(serde_json::Value::Null),
         "sections": bundle_manifest.as_ref().and_then(|manifest| manifest.get("sections")).and_then(|sections| sections.as_array()).map(|sections| sections.len()),
     });
-    let world_summary = match bundle_bytes.as_deref().and_then(|bytes| {
+    let mut world_summary = match bundle_bytes.as_deref().and_then(|bytes| {
         read_section(bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION).ok()
     }) {
         Some(raw) => match rheo_dzog::observed_world::ObservedWorld::decode(&raw) {
@@ -14193,6 +14193,35 @@ fn record(
             "present": false,
         }),
     };
+    if let Some(raw) = bundle_bytes
+        .as_deref()
+        .and_then(|bytes| read_section(bytes, "holomovement").ok())
+    {
+        let holomovement_summary = match std::str::from_utf8(&raw)
+            .map_err(|error| error.to_string())
+            .and_then(rheo_dzog::holomovement_bridge::CoreSeed::decode_json)
+            .and_then(|seed| rheo_dzog::holomovement_bridge::core_seed_summary(&seed))
+        {
+            Ok(summary) => serde_json::json!({
+                "schema": "rheo-holomovement-seed/1",
+                "present": true,
+                "digest": summary.digest,
+                "regions": summary.regions,
+                "contacts": summary.contacts,
+                "channels": summary.channels,
+                "observations": summary.observations,
+                "dual_transform_invertible": summary.dual_transform_invertible,
+            }),
+            Err(error) => serde_json::json!({
+                "schema": "rheo-holomovement-seed/1",
+                "present": true,
+                "error": error,
+            }),
+        };
+        if let Some(object) = world_summary.as_object_mut() {
+            object.insert("holomovement".into(), holomovement_summary);
+        }
+    }
     let seed_summary = match runtime_seed.as_ref() {
         Some(seed) => serde_json::json!({
             "schema": "rheo-seed-summary/1",
