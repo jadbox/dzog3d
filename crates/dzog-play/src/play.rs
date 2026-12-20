@@ -10177,6 +10177,31 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
     Ok((forms, carriers))
 }
 
+fn support_carrier_from_brick(
+    seed: &ImplicateSeed,
+    forms: &[rheo_dzog::unfoldment::FormSpec],
+) -> (Vec<rheo_dzog::unfoldment::ArchTriangle>, serde_json::Value) {
+    let triangles = rheo_dzog::unfoldment::support_form_triangles(seed, forms);
+    let observed_forms = forms
+        .iter()
+        .filter(|form| form.provenance.writes_evidence())
+        .count();
+    let observed_triangles = triangles
+        .iter()
+        .filter(|triangle| triangle.provenance.origin.writes_evidence())
+        .count();
+    let summary = serde_json::json!({
+        "active": true,
+        "forms": forms.len(),
+        "observed_forms": observed_forms,
+        "inferred_forms": forms.len().saturating_sub(observed_forms),
+        "triangles": triangles.len(),
+        "observed_triangles": observed_triangles,
+        "inferred_triangles": triangles.len().saturating_sub(observed_triangles),
+    });
+    (triangles, summary)
+}
+
 struct StreamState {
     step: f32,
     seed: ImplicateSeed,
@@ -11675,6 +11700,7 @@ fn record(
     let mut closure_summary: Option<serde_json::Value> = None;
     let mut route_digest: Option<String> = None;
     let mut route_visited: Vec<usize> = Vec::new();
+    let mut support_carrier_summary: Option<serde_json::Value> = None;
     let (
         mut stream_state,
         mut architecture_forms,
@@ -11861,8 +11887,24 @@ fn record(
         let (arch, arch_metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
         profile("planar_architecture_triangles", phase);
-        let mut arch = cull_remote_observed_decals(arch, &seed);
-        ground_inferred_materials_in_observed_start(&mut arch, &seed);
+        let arch = if config.config.carrier.support_splat_carrier == Some(true) {
+            let brick = rheo_dzog::unfoldment::unfold_brick(
+                &seed,
+                rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+                win_options,
+            )?;
+            let (triangles, summary) = support_carrier_from_brick(&seed, &brick.forms);
+            eprintln!(
+                "support carrier: {} forms ({} observed), {} triangles",
+                summary["forms"], summary["observed_forms"], summary["triangles"]
+            );
+            support_carrier_summary = Some(summary);
+            triangles
+        } else {
+            let mut arch = cull_remote_observed_decals(arch, &seed);
+            ground_inferred_materials_in_observed_start(&mut arch, &seed);
+            arch
+        };
         let phase = std::time::Instant::now();
         let (arch_forms, arch_carriers) = architecture_triangles_to_surface_form_carriers(
             &arch,
@@ -14035,11 +14077,19 @@ fn record(
                                 &stream.seed,
                                 opts,
                             );
-                        let mut arch = cull_remote_observed_decals(arch, &stream.seed);
-                        ground_inferred_materials_in_observed_start(
-                            &mut arch,
-                            &stream.seed,
-                        );
+                        let arch = if config.config.carrier.support_splat_carrier == Some(true) {
+                            let (triangles, summary) =
+                                support_carrier_from_brick(&stream.seed, &brick.forms);
+                            support_carrier_summary = Some(summary);
+                            triangles
+                        } else {
+                            let mut arch = cull_remote_observed_decals(arch, &stream.seed);
+                            ground_inferred_materials_in_observed_start(
+                                &mut arch,
+                                &stream.seed,
+                            );
+                            arch
+                        };
                         let (next_forms, next_carriers) =
                             architecture_triangles_to_surface_form_carriers(
                                 &arch,
@@ -16105,6 +16155,11 @@ fn record(
             "frame_ms_p95": frame_ms_p95,
         },
     });
+    if let Some(summary) = support_carrier_summary.as_ref() {
+        if let Some(object) = manifest.as_object_mut() {
+            object.insert("support_splat_carrier".into(), summary.clone());
+        }
+    }
     if config.config.carrier.support_splat == Some(true) {
         const SUPPORT_SPLAT_MIN_SPREAD: f64 = 0.15;
         const GENERATED_SPLAT_SPACING: f32 = 0.2;

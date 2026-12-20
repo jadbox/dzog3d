@@ -27,6 +27,28 @@ def main() -> int:
     suite = json.loads(suite_proc.stdout) if suite_proc.returncode == 0 else {"pass": False}
     e4 = json.loads(Path("/mnt/storage/opencode/e4_rebuild/e4d_report.json").read_text())
     player = json.loads(Path("/mnt/storage/opencode/e4e_probe/e4e_player_report.json").read_text())
+    e4f = json.loads(Path("/mnt/storage/opencode/e4f_probe/e4f_report.json").read_text())
+    e4f_worlds = e4f.get("worlds") or {}
+
+    def carrier_world_ok(world: str) -> bool:
+        row = e4f_worlds.get(world) or {}
+        checks = row.get("checks") or {}
+        carrier = row.get("carrier") or {}
+        return bool(
+            row.get("renderer_carrier_pass")
+            and all(checks.values())
+            and carrier.get("active")
+            and carrier.get("forms", 0) > 0
+            and carrier.get("triangles", 0) > 0
+        )
+
+    e4f_renderer_ok = bool(e4f.get("renderer_carrier_pass")) and all(
+        carrier_world_ok(world) for world in ("q2_clean3", "pacman_30")
+    )
+    e4f_default_off_ok = all(
+        bool(((e4f_worlds.get(world) or {}).get("checks") or {}).get("default_off"))
+        for world in ("q2_clean3", "pacman_30")
+    )
     player_worlds = player.get("worlds") or {}
     q2 = e4["worlds"]["q2_clean3"]
     pac = e4["worlds"]["pacman_30"]
@@ -118,6 +140,10 @@ def main() -> int:
         "e4e_default_off_frame_parity": player_frames_ok,
         "e4e_free_roam_opt_in_parity": player_parity_ok,
         "e4e_l2_l3_measured": player_levels_ok,
+        "e4f_renderer_carrier_pass": e4f_renderer_ok,
+        "e4f_default_off": e4f_default_off_ok,
+        "e4f_l2_l3_measured": bool(e4f.get("l2_l3_measured")),
+        "e4f_free_roam_parity_pass": bool(e4f.get("free_roam_parity_pass")),
         "q2_player_center_coverage>=0.60": q2["player_support_splat"]["coverage"] >= 0.60,
         "q2_player_min_angle_coverage>=0.30": min_angle >= 0.30,
         "q2_holdout_coverage>=0.65": hold["coverage"] >= 0.65,
@@ -135,16 +161,17 @@ def main() -> int:
         "video_1411_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1411_support_splat_dedup_probe_4s.mp4").stat().st_size > 1000,
     }
     report = {
-        "schema": "rheo-coherence-monitor/9",
+        "schema": "rheo-coherence-monitor/10",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "suite_digest": suite.get("digest"),
         "e4d_report_digest": e4.get("digest"),
         "e4e_player_report_digest": player.get("digest"),
+        "e4f_report_digest": e4f.get("digest"),
         "checks": checks,
         "pass": all(checks.values()),
     }
     report["digest"] = digest(report)
-    out = Path("/mnt/storage/opencode/coherence/levels/e4e_monitor.json")
+    out = Path("/mnt/storage/opencode/coherence/levels/e4f_monitor.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

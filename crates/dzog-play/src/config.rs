@@ -223,6 +223,8 @@ pub struct CarrierConfig {
     pub observed_field: Option<bool>,
     pub motif_charts: Option<bool>,
     pub support_splat: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub support_splat_carrier: Option<bool>,
     pub mesh: Option<bool>,
     pub mesh_override: Option<PathBuf>,
 }
@@ -1318,6 +1320,7 @@ fn env_patch_with(get: &dyn Fn(&str) -> Option<String>) -> RunConfig {
     config.carrier.observed_field = env_present(get, "RHEO_NO_OBSERVED_FIELD").map(|_| false);
     config.carrier.motif_charts = env_flag(get, "RHEO_MOTIF_CHARTS");
     config.carrier.support_splat = env_flag(get, "RHEO_SUPPORT_SPLAT");
+    config.carrier.support_splat_carrier = env_flag(get, "RHEO_SUPPORT_SPLAT_CARRIER");
     config.carrier.mesh = env_present(get, "RHEO_NO_MESH").map(|_| false);
     config.carrier.mesh_override = env_path(get, "RHEO_MESH_OVERRIDE");
 
@@ -1906,6 +1909,7 @@ mod tests {
             ("RHEO_NO_FIELD_TEXTURE", ""),
             ("RHEO_MOTIF_CHARTS", "1"),
             ("RHEO_SUPPORT_SPLAT", "1"),
+            ("RHEO_SUPPORT_SPLAT_CARRIER", "1"),
             ("RHEO_DIMS_gi", "24x18x36"),
             ("RHEO_GI_PERIOD", "2"),
             ("RHEO_WALK_SPEED", "3.25"),
@@ -1929,6 +1933,7 @@ mod tests {
         assert_eq!(env.carrier.field_texture, Some(false));
         assert_eq!(env.carrier.motif_charts, Some(true));
         assert_eq!(env.carrier.support_splat, Some(true));
+        assert_eq!(env.carrier.support_splat_carrier, Some(true));
         assert_eq!(env.walk.speed, Some(3.25));
         assert_eq!(env.walk.floor, Some([0.1, -0.2]));
         assert_eq!(env.walk.cell, Some(0.5));

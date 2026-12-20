@@ -585,8 +585,24 @@ not renderer polish, threshold tuning or showreel promotion.
   novel continuation 0 inferred frames fails. Report `a8859e7d3e81`; monitor
   `d07856afaaa1` fails only Q2 MAE ratio; core 112/112, bridge 6/6, dzog-play
   lib 194/194. This is real player diagnostic integration, not renderer
-  consumption; next **E4f** feeds clipped fields into rendered geometry and
-  closes L2/L3 visual structure while keeping production off.
+  consumption.
+- **Phase E4f (completed, opt-in renderer carrier consumption):**
+  `support_form_triangles` keeps FormSpec material/provenance/winding and
+  projects support patches into exact `ArchTriangle`s; `RHEO_SUPPORT_SPLAT_CARRIER=1`
+  replaces the architecture carrier through the existing SurfaceForm path
+  (headless, runtime, window) while default-off manifest/frame parity stays
+  untouched. Q2: 1143 forms → 2286 triangles (34 observed/2252 inferred),
+  still + hidden-pose frames change deterministically, free-roam 9/9 holds,
+  L2 visual `.6306` (from `.6172`, still <.72), L3 `.2703/.3016/.1617` fail.
+  Pac-Man: 163 forms → 326 triangles (2/324), observed-start frame unchanged
+  (observed planar page), hidden pose changes deterministically; free-roam
+  **8/9** (`free_actions` introduced-light delta `0.0` vs default `1.1717`),
+  L2/L3 pass (`.9621`; `.8827/.9372/.6833`) but novel continuation still
+  fails. Report `9dc8b6f63f8e`; monitor `a1e70b3bebe1` now fails
+  `e4f_free_roam_parity_pass` in addition to Q2 MAE ratio; core 112/112,
+  bridge 6/6, support-form test pass, dzog-play lib 194/194. Production
+  default-off; next **E4g** fixes planar carrier light/shadow response and
+  support-field visual L2/L3 structure.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   eight synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
@@ -657,15 +673,15 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E4e — real player diagnostic integration (completed).**
-   `generated_support_splat_from_window` + opt-in player manifest diagnostic
-   consume the active stream window; Q2/Pac-Man generated fields structured,
-   clipped, mixed provenance, coverage `.8628`/`.9107`, deterministic,
-   default-off and pixel/free-roam 9/9 parity. Canonical L2/L3 recorded (Q2
-   L2/L3 fail; Pac-Man L2/L3 pass but novel continuation fails). Report
-   `a8859e7d3e81`; monitor `d07856afaaa1` fails only Q2 MAE ratio; core
-   112/112, bridge 6/6, dzog-play lib 194/194. Next **E4f**: renderer carrier
-   consumption of clipped support fields + visual L2/L3 closure; keep off.
+1. **E4f — opt-in renderer carrier consumption (completed, parity gap).**
+   `support_form_triangles` + `RHEO_SUPPORT_SPLAT_CARRIER=1` render generated
+   support forms through the architecture SurfaceForm carrier; Q2/Pac-Man
+   deterministic, default-off and hidden-pose changed. Q2 free-roam 9/9,
+   L2 visual `.6306`/L3 fail; Pac-Man free-roam 8/9 (`free_actions` light
+   delta zero), L2/L3 pass but novel continuation fails. Report
+   `9dc8b6f63f8e`; monitor `a1e70b3bebe1` fails Q2 MAE + E4f parity; core
+   112/112, bridge 6/6, dzog-play lib 194/194. Next **E4g**: fix planar
+   carrier light/shadow response + L2/L3 visual structure; keep off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

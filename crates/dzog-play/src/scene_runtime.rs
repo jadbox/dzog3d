@@ -1850,6 +1850,16 @@ impl SceneRuntime {
             .map(|view| [view.position[0], view.position[2]]);
         let (triangles, metrics) =
             rheo_dzog::unfoldment::planar_architecture_triangles(seed, options);
+        let triangles = if self.config.config.carrier.support_splat_carrier == Some(true) {
+            let brick = rheo_dzog::unfoldment::unfold_brick(
+                seed,
+                rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
+                options,
+            )?;
+            rheo_dzog::unfoldment::support_form_triangles(seed, &brick.forms)
+        } else {
+            triangles
+        };
         if triangles.is_empty() {
             return Ok((Vec::new(), Vec::new(), metrics));
         }

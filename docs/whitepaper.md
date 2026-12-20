@@ -676,8 +676,21 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   pass (`.9621`; `.8827/.9372/.6833`) but novel continuation fails (`0`
   inferred frames). Report `a8859e7d3e81`; monitor `d07856afaaa1` fails only
   Q2 MAE ratio; core 112/112, bridge 6/6, dzog-play lib 194/194. This is player
-  diagnostic integration, not renderer consumption; next E4f consumes clipped
-  fields in rendered geometry and closes L2/L3 visual structure. Visual
+  diagnostic integration, not renderer consumption. **Phase E4f** adds
+  `support_form_triangles` (FormSpec → exact `ArchTriangle` with material,
+  provenance and winding preserved) and opt-in
+  `RHEO_SUPPORT_SPLAT_CARRIER=1` rendering through the existing architecture
+  SurfaceForm carrier path; default-off manifest/frame parity is untouched.
+  Q2 1143 forms → 2286 triangles (34 observed/2252 inferred), deterministic
+  still/hidden frame changes, free-roam 9/9, L2 visual `.6306` (up from
+  `.6172`, still below `.72`), L3 `.2703/.3016/.1617` fail. Pac-Man 163 forms
+  → 326 triangles (2/324), deterministically changed hidden pose but
+  observed-start planar frame unchanged; free-roam 8/9 (`free_actions` light
+  delta `0.0` vs default `1.1717`), L2/L3 pass (`.9621`; `.8827/.9372/.6833`)
+  but novel continuation fails. Report `9dc8b6f63f8e`; monitor
+  `a1e70b3bebe1` fails Q2 MAE + E4f parity; core 112/112, bridge 6/6,
+  dzog-play lib 194/194. Next E4g fixes planar carrier light/shadow response
+  and support-field L2/L3 visual structure; production stays off. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,

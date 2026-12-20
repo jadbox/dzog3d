@@ -1709,6 +1709,20 @@ impl WindowState {
                         ) {
                             (Ok(brick), (arch, metrics)) => {
                                 let next_pack = Arc::new(brick.complex.pack());
+                                let arch = if self
+                                    .resolved_config
+                                    .config
+                                    .carrier
+                                    .support_splat_carrier
+                                    == Some(true)
+                                {
+                                    rheo_dzog::unfoldment::support_form_triangles(
+                                        &seed,
+                                        &brick.forms,
+                                    )
+                                } else {
+                                    arch
+                                };
                                 let (next_forms, next_carriers) =
                                     crate::play::architecture_triangles_to_surface_form_carriers(
                                         &arch,

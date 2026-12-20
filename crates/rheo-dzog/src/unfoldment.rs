@@ -14294,6 +14294,112 @@ fn architecture_plan(
     unreachable!("observed production branch returns above")
 }
 
+/// Project neutral support `FormSpec` patches into exact planar triangles for
+/// the renderer carrier path. Each patch keeps its seed material and producer
+/// provenance; degenerate patches are refused.
+pub fn support_form_triangles(seed: &ImplicateSeed, forms: &[FormSpec]) -> Vec<ArchTriangle> {
+    let unit = |v: [f32; 3]| -> Option<[f32; 3]> {
+        let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (length.is_finite() && length > 1.0e-6)
+            .then_some([v[0] / length, v[1] / length, v[2] / length])
+    };
+    let mut out = Vec::with_capacity(forms.len() * 2);
+    for form in forms {
+        let (Some(normal), Some(u), Some(v)) = (
+            unit(form.normal),
+            unit(form.tangent_u),
+            unit(form.tangent_v),
+        ) else {
+            continue;
+        };
+        let [hu, hv] = form.half_extent;
+        if !(hu.is_finite() && hv.is_finite() && hu > 0.0 && hv > 0.0)
+            || !form.center.iter().all(|value| value.is_finite())
+        {
+            continue;
+        }
+        let du = [u[0] * hu, u[1] * hu, u[2] * hu];
+        let dv = [v[0] * hv, v[1] * hv, v[2] * hv];
+        let corner = |su: f32, sv: f32| -> [f32; 3] {
+            [
+                form.center[0] + du[0] * su + dv[0] * sv,
+                form.center[1] + du[1] * su + dv[1] * sv,
+                form.center[2] + du[2] * su + dv[2] * sv,
+            ]
+        };
+        let corners = [
+            corner(-1.0, -1.0),
+            corner(1.0, -1.0),
+            corner(1.0, 1.0),
+            corner(-1.0, 1.0),
+        ];
+        let cross_normal = cross(
+            [
+                corners[1][0] - corners[0][0],
+                corners[1][1] - corners[0][1],
+                corners[1][2] - corners[0][2],
+            ],
+            [
+                corners[2][0] - corners[0][0],
+                corners[2][1] - corners[0][1],
+                corners[2][2] - corners[0][2],
+            ],
+        );
+        let winding = if cross_normal[0] * normal[0]
+            + cross_normal[1] * normal[1]
+            + cross_normal[2] * normal[2]
+            >= 0.0
+        {
+            [[corners[0], corners[1], corners[2]], [corners[0], corners[2], corners[3]]]
+        } else {
+            [[corners[0], corners[2], corners[1]], [corners[0], corners[3], corners[2]]]
+        };
+        let material = seed
+            .materials
+            .get(form.material as usize)
+            .copied()
+            .unwrap_or(SeedMaterial {
+                albedo: [0.5; 3],
+                roughness: 0.7,
+                form: 0,
+                weight: 0.0,
+            });
+        let provenance = region_observed_provenance(form.provenance, true);
+        for positions in winding {
+            let area = cross(
+                [
+                    positions[1][0] - positions[0][0],
+                    positions[1][1] - positions[0][1],
+                    positions[1][2] - positions[0][2],
+                ],
+                [
+                    positions[2][0] - positions[0][0],
+                    positions[2][1] - positions[0][1],
+                    positions[2][2] - positions[0][2],
+                ],
+            );
+            if area[0] * area[0] + area[1] * area[1] + area[2] * area[2] <= 1.0e-12 {
+                continue;
+            }
+            out.push(ArchTriangle {
+                positions,
+                normal,
+                color: material.albedo,
+                emission: 0.0,
+                role: 0,
+                material: form.material,
+                roughness: material.roughness,
+                metallic: 0.0,
+                form_scale: 0.0,
+                form: material.form,
+                spatial: None,
+                provenance,
+            });
+        }
+    }
+    out
+}
+
 pub fn planar_architecture_triangles(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -15755,6 +15861,50 @@ mod tests {
         seed.push_motor(SeedMotor::new([0.0, 0.0, 2.0], [0.0, 0.0, 0.0, 1.0], 8.0, 2).unwrap())
             .unwrap();
         seed
+    }
+
+    #[test]
+    fn support_form_triangles_keep_material_provenance_and_winding() {
+        let mut seed = test_seed();
+        let material = seed.materials[0];
+        let form = |center: [f32; 3], normal: [f32; 3], provenance: Origin| FormSpec {
+            center,
+            normal,
+            tangent_u: [1.0, 0.0, 0.0],
+            tangent_v: [0.0, 1.0, 0.0],
+            half_extent: [0.5, 0.25],
+            material: 0,
+            provenance,
+            regions: 1,
+        };
+        let forms = vec![
+            form([0.0, 0.0, 2.0], [0.0, 0.0, 1.0], Origin::Observed),
+            form([0.0, 0.0, 3.0], [0.0, 0.0, 1.0], Origin::Inferred),
+            form([0.0, 0.0, 4.0], [0.0, 0.0, 0.0], Origin::Inferred),
+        ];
+        let tris = support_form_triangles(&seed, &forms);
+        assert_eq!(tris.len(), 4);
+        assert!(tris[..2].iter().all(|t| t.provenance.origin == Origin::Observed));
+        assert!(tris[2..].iter().all(|t| t.provenance.origin == Origin::Inferred));
+        assert!(tris.iter().all(|t| t.material == 0
+            && t.color == material.albedo
+            && (t.roughness - material.roughness).abs() < 1.0e-6
+            && t.form == material.form));
+        for tri in &tris {
+            let cross_normal = cross(
+                [
+                    tri.positions[1][0] - tri.positions[0][0],
+                    tri.positions[1][1] - tri.positions[0][1],
+                    tri.positions[1][2] - tri.positions[0][2],
+                ],
+                [
+                    tri.positions[2][0] - tri.positions[0][0],
+                    tri.positions[2][1] - tri.positions[0][1],
+                    tri.positions[2][2] - tri.positions[0][2],
+                ],
+            );
+            assert!(cross_normal[2] > 0.0);
+        }
     }
 
     #[test]
