@@ -667,6 +667,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   remains. Tightening the blend ramp to `.22..0.26` raised Q2 `.8253`, Raptor
   `.8700`, and packed HSEED4 Q2 `.8246`, but regressed Wolf `.9063 -> .9052`
   and actions `44.3488 -> 44.1650`; the baseline `.22..0.30` law is retained.
+  *Additional genre clips (2026-12-20):*
+  `out/1398_pacman30_holomovement_4s.mp4` (640x360, SSAA2, 24 fps, 4.000 s,
+  `support` walk 12.5 m, 2 visited regions; render mean 14.9 vs source 12.3)
+  and `out/1399_smb3_holomovement_4s.mp4` (same media spec, `support` walk
+  5.0 m, 2 visited regions; render mean 167.1 vs source 146.6). Rheo advisory
+  review found Pac-Man coherent dark arcade silhouette/UI and SMB3 coherent
+  tiled/UI planar layout but flagged repetitive SMB3 wall texture and empty
+  UI slots; both remain source-seed calibration targets.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

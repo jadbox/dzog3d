@@ -328,7 +328,13 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `.8443`) and free-action response was lost. Tightening the contrast ramp to
   `.22..0.26` improved Q2 `.8253`, Raptor `.8700`, and packed HSEED4 Q2
   `.8246`, but regressed Wolf `.9063 -> .9052` and actions
-  `44.3488 -> 44.1650`; the baseline `.22..0.30` law is retained. After
+  `44.3488 -> 44.1650`; the baseline `.22..0.30` law is retained. Four-second
+  held-out genre clips followed: `out/1398_pacman30_holomovement_4s.mp4`
+  (640x360 SSAA2, 24 fps, `support` walk 12.5 m, 2 regions; render mean 14.9
+  vs source 12.3) and `out/1399_smb3_holomovement_4s.mp4` (same spec, 5.0 m,
+  2 regions; render mean 167.1 vs source 146.6); advisory review found dark
+  arcade structure in Pac-Man and planar tiled/UI structure in SMB3 with
+  repetitive wall texture noted as a calibration target. After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
