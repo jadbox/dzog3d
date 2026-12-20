@@ -3705,6 +3705,18 @@ fn hit_is_observed_support(hit: Hit, form: SurfaceForm) -> bool {
     if (hit.kind != 9u) {
         return false;
     }
+    // Under the core pre-space path, the core region's p-set provenance owns
+    // observed-page admission inside its chart: an inferred core region
+    // refuses observed pages even if legacy carrier provenance would allow
+    // them. Points outside every core chart keep the carrier-provenance
+    // fallback (the chart AABBs are the projected region quadrature, not a
+    // promise to cover every observed pixel).
+    if (holon_params.core_params.y > 0.5) {
+        let core = core_pre_space_at(hit.p);
+        if (core.x >= 0.0 && core.z < 0.5) {
+            return false;
+        }
+    }
     if (hit.page == 0xFFFFFFFDu || hit.synth == 4098u) {
         return false;
     }
@@ -6084,7 +6096,7 @@ fn core_pre_space_at(p: vec3<f32>) -> vec4<f32> {
     let hi = holon_params.core_max[u];
     let vals = holon_params.core_vals[u];
     let local_radiance = lo.w / max(hi.w, 1.0e-4);
-    return vec4<f32>(local_radiance, hi.w, vals.x, vals.z);
+    return vec4<f32>(local_radiance, hi.w, vals.w, vals.z);
 }
 
 fn core_pre_space_center(p: vec3<f32>) -> vec3<f32> {

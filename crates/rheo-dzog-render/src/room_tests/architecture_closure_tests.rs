@@ -57,6 +57,26 @@
     }
 
     #[test]
+    fn core_pre_space_provenance_gates_observed_pages() {
+        let source = room_shader_source();
+        let lookup = source
+            .split("fn core_pre_space_at(")
+            .nth(1)
+            .expect("core_pre_space_at");
+        assert!(
+            lookup.contains("return vec4<f32>(local_radiance, hi.w, vals.w, vals.z);"),
+            "core region lookup must expose observed provenance in z"
+        );
+        let gate_fn = source
+            .split("fn hit_is_observed_support(")
+            .nth(1)
+            .expect("hit_is_observed_support");
+        assert!(gate_fn.contains("holon_params.core_params.y > 0.5"));
+        assert!(gate_fn.contains("let core = core_pre_space_at(hit.p);"));
+        assert!(gate_fn.contains("core.x >= 0.0 && core.z < 0.5"));
+    }
+
+    #[test]
     fn surface_provenance_gates_observed_pages_before_sampling() {
         let source = room_shader_source();
         let function = source

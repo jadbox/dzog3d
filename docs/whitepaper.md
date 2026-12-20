@@ -340,6 +340,15 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once
   supplied, but canonical captures still report `predicted_only`.
+  Observed-page admission inside a projected core region now joins the core
+  pre-space provenance: `core_pre_space_at` exposes the region `observed`
+  flag and `hit_is_observed_support` refuses pages in inferred core regions;
+  outside the projected core chart the carrier-provenance fallback remains.
+  Canonical reports stay byte-identical and packed HSEED4 Q2 passes 9/9
+  (`.8236`). A pure-core replacement of the low-contrast GI blend was probed
+  and rejected as a coherence regression (avg `.8791 -> .8629`; Doom
+  `.9207 -> .8634`, Wolf `.9063 -> .8928`); the spatial fallback remains
+  pending a core p-set transport that preserves source detail.
 
 ---
 

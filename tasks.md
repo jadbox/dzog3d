@@ -438,6 +438,22 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `9.83`, post `0.51 ms`), now under the `16.7 ms` p95 target. Truth movement
   `90ac1018b147` (14 checks, only G3 false). Remaining oracle authority:
   geometry raster/observed pages/gbuffer and the low-contrast blend fallback.
+  *Core pre-space observed-page provenance gate (2026-12-20):*
+  `core_pre_space_at` now returns the region p-set `observed` provenance flag
+  in `z`, and `hit_is_observed_support` refuses observed pages inside a core
+  chart region whose provenance is inferred; points outside every projected
+  core chart retain the legacy carrier-provenance fallback because the region
+  AABBs do not cover every observed pixel. Canonical Q2/Wolf/Doom/Raptor
+  reports remain byte-identical (hashes `23c032c2736a`, `d411ebcc7d2c`,
+  `1f67d925edf0`, `c9a17809adf3`; psets `.8242/.9063/.9207/.8651`), packed
+  HSEED4 Q2 passes 9/9 at `.8236`, and the new
+  `core_pre_space_provenance_gates_observed_pages` test passes.
+  *Low-contrast GI fallback probe (rejected):* replacing the contrast-gated
+  blend with pure core region radiance regressed continuity coherence (avg
+  `.8791 -> .8629`; Doom `.9207 -> .8634`, Wolf `.9063 -> .8928`), and adding
+  holon appearance-luma modulation regressed further (avg `.8611`; Doom
+  `.8497`, Wolf `.8893`). The classical spatial residual remains until a core
+  p-set spatial transport preserves source detail.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active
