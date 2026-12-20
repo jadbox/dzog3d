@@ -5,8 +5,6 @@
 //! utilities, not a second scene/world authority: observed geometry still
 //! enters through `ObservationOperator` projection into the pre-space complex.
 
-use serde::{Deserialize, Serialize};
-
 /// Drop empty clusters, recompute non-empty centroids and remap labels. Keeps
 /// cluster indices in their previous relative order for deterministic ties.
 pub fn compact_cluster_centers(

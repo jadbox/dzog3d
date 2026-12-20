@@ -229,8 +229,18 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `/mnt/storage/opencode/truth_closure/backup_freeroam_pre_chroma_projection/`)
   pass all nine checks and improve continuation p-set in **all four** domains:
   Q2 `.7837 -> .7843`, Wolf `.8943 -> .8976`, Doom II `.9219 -> .9233`,
-  Raptor `.7782 -> .7954` (average `.8445 -> .8502`). GPU
-  visibility/radiance/material projection is still legacy Cartesian.
+  Raptor `.7782 -> .7954` (average `.8445 -> .8502`). *GPU projection pass
+  (2026-12-20):* `rheo-dzog-render/src/holomovement_projection.{rs,wgsl}` owns
+  the per-pixel core projection as a three-pass WGSL compute pipeline (core
+  luma mean/contrast + saturation partial reduction, stable first-frame
+  saturation reference/factor, luma-preserving saturation transform);
+  `dzog-play` calls the GPU pass instead of the CPU pixel loop. All four
+  canonical free-roam gates pass nine checks with portal frames byte-identical
+  to the CPU path (max pixel diff `0`; fresh reports backed up under
+  `/mnt/storage/opencode/truth_closure/backup_freeroam_pre_gpu_projection/`);
+  `truth_closure` movement `c91bc58b6276`. Full GPU
+  visibility/radiance/material authority remains legacy Cartesian; the pass
+  still receives a CPU-composited frame.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

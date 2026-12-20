@@ -20,6 +20,7 @@ pub mod doom3;
 pub mod field_scene;
 pub mod geometry;
 pub mod gpu;
+pub mod holomovement_projection;
 pub mod holon_upload;
 pub mod level;
 pub mod material;

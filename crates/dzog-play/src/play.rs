@@ -9689,56 +9689,19 @@ fn core_display_level(
     (mean, contrast)
 }
 
-/// Stable per-run display-carrier saturation reference. The reference is
-/// fixed from the first inferred carrier frame (not re-normalized per frame),
-/// so temporal saturation structure is preserved. A carrier already near the
-/// seed target uses a target-scaled ceiling; a persistently desaturated
-/// carrier (first frame below half the target) is boosted from its measured
-/// level.
-#[derive(Clone, Copy, Debug, Default)]
-struct CoreSaturationReference {
-    reference: Option<f32>,
-}
-
-impl CoreSaturationReference {
-    fn reference(&mut self, measured: f32, target: f32) -> f32 {
-        if let Some(reference) = self.reference {
-            return reference;
-        }
-        let measured = measured.clamp(0.0, 1.0);
-        let target = target.clamp(0.0, 1.0);
-        let reference = if measured < 0.5 * target {
-            measured.max(0.02)
-        } else {
-            measured.max(1.5 * target).max(0.02)
-        };
-        self.reference = Some(reference);
-        reference
-    }
-}
-
-fn apply_core_display_projection(
-    rgba: &mut [u8],
-    width: usize,
-    height: usize,
-    target_luma: f32,
-    target_contrast: f32,
-    target_saturation: f32,
-    saturation_reference: &mut CoreSaturationReference,
-    strength: f32,
-    saturation_strength: f32,
-) -> bool {
+/// Measure the central world window luma mean/std (10..90% x, 8..70% y) used
+/// by the core display projection. The pixel transform itself lives in the
+/// renderer's GPU holomovement projection pass.
+fn measure_core_display_stats(rgba: &[u8], width: usize, height: usize) -> Option<(f32, f32)> {
     if width == 0 || height == 0 || rgba.len() != width * height * 4 {
-        return false;
+        return None;
     }
-    // Measure the same central world window the source-seed p-set instrument
-    // uses (10..90% x, 8..70% y).
     let x0 = (width as f32 * 0.10).floor() as usize;
     let x1 = (width as f32 * 0.90).ceil().min(width as f32) as usize;
     let y0 = (height as f32 * 0.08).floor() as usize;
     let y1 = (height as f32 * 0.70).ceil().min(height as f32) as usize;
     if x1 <= x0 + 4 || y1 <= y0 + 4 {
-        return false;
+        return None;
     }
     let mut sum = 0.0f64;
     let mut sum_sq = 0.0f64;
@@ -9755,65 +9718,44 @@ fn apply_core_display_projection(
         }
     }
     if count == 0 {
-        return false;
+        return None;
     }
     let mean = (sum / count as f64) as f32;
     let variance = (sum_sq / count as f64) - (mean as f64) * (mean as f64);
-    let std = variance.max(0.0).sqrt() as f32;
-    let (new_mean, contrast) = core_display_level(
-        target_luma,
-        target_contrast,
+    Some((mean, variance.max(0.0).sqrt() as f32))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_core_display_projection_gpu(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    projection: &rheo_dzog_render::holomovement_projection::HolomovementProjectionGpu,
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    target_luma: f32,
+    target_contrast: f32,
+    target_saturation: f32,
+    strength: f32,
+    saturation_strength: f32,
+    reset_reference: bool,
+) -> Result<Vec<u8>, String> {
+    let Some((mean, std)) = measure_core_display_stats(rgba, width as usize, height as usize)
+    else {
+        return Ok(rgba.to_vec());
+    };
+    let (new_mean, contrast) = core_display_level(target_luma, target_contrast, mean, std, strength);
+    projection.apply(
+        device,
+        queue,
+        rgba,
         mean,
-        std,
-        strength,
-    );
-    let luma_changed = (new_mean - mean).abs() > 1.0e-4 || (contrast - 1.0).abs() > 1.0e-4;
-    if luma_changed {
-        for pixel in rgba.chunks_exact_mut(4) {
-            for channel in 0..3 {
-                let value = pixel[channel] as f32;
-                pixel[channel] = ((value - mean) * contrast + new_mean)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    // Chroma/saturation p-set projection: move the measured HSV-style
-    // saturation toward the source seed's material-saturation channel while
-    // preserving each pixel's luminance (and alpha). Measured after the luma
-    // projection so the channel is read in its display-referred carrier.
-    let mut saturation_sum = 0.0f64;
-    for y in y0..y1 {
-        for x in x0..x1 {
-            let at = (y * width + x) * 4;
-            let r = rgba[at] as f64;
-            let g = rgba[at + 1] as f64;
-            let b = rgba[at + 2] as f64;
-            let high = r.max(g).max(b);
-            let low = r.min(g).min(b);
-            saturation_sum += if high > 1.0 { (high - low) / high } else { 0.0 };
-        }
-    }
-    let measured_saturation = (saturation_sum / count as f64) as f32;
-    let reference = saturation_reference.reference(measured_saturation, target_saturation);
-    let saturation_scale = (target_saturation.max(0.0) / reference.max(0.02)).clamp(0.6, 1.6);
-    let saturation_factor =
-        1.0 + saturation_strength.clamp(0.0, 1.0) * (saturation_scale - 1.0);
-    let chroma_changed = (saturation_factor - 1.0).abs() > 1.0e-4;
-    if chroma_changed {
-        for pixel in rgba.chunks_exact_mut(4) {
-            let r = pixel[0] as f32;
-            let g = pixel[1] as f32;
-            let b = pixel[2] as f32;
-            let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-            for (channel, value) in [r, g, b].into_iter().enumerate() {
-                pixel[channel] = (luma + (value - luma) * saturation_factor)
-                    .round()
-                    .clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    luma_changed || chroma_changed
+        new_mean,
+        contrast,
+        target_saturation,
+        saturation_strength,
+        reset_reference,
+    )
 }
 
 fn evidence_pose_sequence(
@@ -11866,6 +11808,18 @@ fn record(
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
+    let core_projection_gpu = if core_display_target.is_some() {
+        Some(
+            rheo_dzog_render::holomovement_projection::HolomovementProjectionGpu::new(
+                &device,
+                &queue,
+                options.width,
+                options.height,
+            )?,
+        )
+    } else {
+        None
+    };
     let mut previous: Option<Vec<u8>> = None;
     // Control protocol: one running player, many experiments. A JSON file
     // named by RHEO_CONTROL carries {pose, shot, quit}; the apply is read only
@@ -12341,7 +12295,6 @@ fn record(
     let mut previous_handoff_hidden = false;
     let mut previous_handoff_transition = 0.0f32;
     let mut core_projection_frames: u32 = 0;
-    let mut core_saturation_reference = CoreSaturationReference::default();
     let mut observed_frames = 0usize;
     let mut inferred_frames = 0usize;
     for frame in 0..total_frames {
@@ -14176,27 +14129,32 @@ fn record(
         // after the observer-attached face composition so the display level
         // is one whole-frame projection; observed playback never enters here.
         if observed_hidden && !observed_playback {
-            if let Some(target) = core_display_target.as_ref() {
-                // Ramp the projection over the first six inferred frames so
-                // the observed->inferred handoff remains below its local
-                // motion bound; full strength is reached after the handoff.
+            if let (Some(target), Some(projection)) =
+                (core_display_target.as_ref(), core_projection_gpu.as_ref())
+            {
+                // Ramp the luma projection over the first six inferred frames
+                // so the observed->inferred handoff remains below its local
+                // motion bound; the GPU pass owns the pixel transform.
                 let ramp = ((core_projection_frames as f32 + 1.0) / 6.0).clamp(0.0, 1.0);
-                let _ = apply_core_display_projection(
-                    &mut rgba,
-                    options.width as usize,
-                    options.height as usize,
+                let reset_reference = core_projection_frames == 0;
+                rgba = apply_core_display_projection_gpu(
+                    &device,
+                    &queue,
+                    projection,
+                    &rgba,
+                    options.width,
+                    options.height,
                     target.luma_mean,
                     target.luma_contrast,
                     target.saturation,
-                    &mut core_saturation_reference,
                     0.55 * ramp,
                     0.55,
-                );
+                    reset_reference,
+                )?;
             }
             core_projection_frames = core_projection_frames.saturating_add(1);
         } else {
             core_projection_frames = 0;
-            core_saturation_reference = CoreSaturationReference::default();
         }
         previous_handoff_hidden = observed_hidden;
         previous_handoff_transition = handoff.transition;
@@ -17147,7 +17105,7 @@ mod lighting_closure_tests {
     }
 
     #[test]
-    fn core_display_projection_tracks_core_mean_contrast_and_preserves_black() {
+    fn core_display_projection_tracks_core_mean_contrast_and_measurement_window() {
         let (mean, contrast) = core_display_level(20.0, 40.0, 40.0, 20.0, 0.4);
         assert!(mean < 40.0 && mean > 20.0);
         assert!(contrast > 1.0);
@@ -17159,45 +17117,14 @@ mod lighting_closure_tests {
             pixel[2] = value;
             pixel[3] = 255;
         }
-        let mut saturation_reference = CoreSaturationReference::default();
-        assert!(apply_core_display_projection(
-            &mut rgba,
-            8,
-            8,
-            20.0,
-            40.0,
-            0.0,
-            &mut saturation_reference,
-            0.4,
-            0.4
-        ));
-        assert_eq!((rgba[0], rgba[1], rgba[2]), (0, 0, 0));
-        assert!(rgba[4] != 40);
-        // Saturation projection preserves luma and moves chroma toward target.
-        let mut colored = vec![0u8; 4 * 64];
-        for pixel in colored.chunks_exact_mut(4) {
-            pixel[0] = 80;
-            pixel[1] = 60;
-            pixel[2] = 40;
-            pixel[3] = 255;
-        }
-        let mut saturation_reference = CoreSaturationReference::default();
-        assert!(apply_core_display_projection(
-            &mut colored,
-            8,
-            8,
-            60.0,
-            20.0,
-            0.5,
-            &mut saturation_reference,
-            0.55,
-            0.55
-        ));
-        let before_luma = 0.2126 * 80.0 + 0.7152 * 60.0 + 0.0722 * 40.0;
-        let after_luma = 0.2126 * colored[0] as f32
-            + 0.7152 * colored[1] as f32
-            + 0.0722 * colored[2] as f32;
-        assert!((before_luma - after_luma).abs() < 1.5);
+        let (measured_mean, measured_std) =
+            measure_core_display_stats(&rgba, 8, 8).expect("central stats");
+        assert!(measured_mean > 0.0 && measured_mean < 40.0);
+        assert!(measured_std > 0.0);
+        let (new_mean, new_contrast) =
+            core_display_level(20.0, 40.0, measured_mean, measured_std, 0.4);
+        assert!(new_mean < measured_mean);
+        assert!(new_contrast.is_finite() && new_contrast > 0.0);
     }
 
     #[test]

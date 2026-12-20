@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "54644ef21ce09b16c1d8c63dc7bd501ebbb12a44a52d75d6be97ff142a0bacb8",
+      "sha256": "da61e0576a107bc24aa0e0dbfa86f38b075bff8d2665cd10ad014a5ad88ae8af",
       "status": "open",
-      "movement_digest": "1519a7526a0bc4e40390db18eda1f0d8edd89858f07951ed0daf796995d5f475"
+      "movement_digest": "c91bc58b6276d94f6eaab6b239e58ddd3b6320ea5f9cd256814e868a63be5072"
     },
     "artifacts": {
       "baseline": {
@@ -2363,7 +2363,7 @@
       },
       "free_roam_wolf": {
         "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
-        "sha256": "d1c985eebf0b617d19626b6d1ed63f36da2b7b0165a005e9ba65375767c1faf9"
+        "sha256": "62fd312a3bf9bca05a4a95f31dd1b66edb7356e8b1b25d7390e243484dc9ba8c"
       },
       "free_roam_doom2": {
         "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
