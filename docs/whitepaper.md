@@ -252,7 +252,14 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   false). SMB3 passes continuation coherence `.6671` and source-calibrated
   temporal stability, but remains blocked by `one_support` (route fallback,
   `3/1866` walkable support cells) and `portal_traversal` (visited region
-  `[1]`).
+  `[1]`). Captured support bridging connected disconnected floor components
+  through the shortest unblocked missing-support gap (strict spawn pruning
+  remains for supports without an observed capture): SMB3 passes 9/9
+  (walk `support`, path `5.0 m`, visited regions `[0, 3, 0]`, continuation
+  pset `.6859`, actions `36.9052`, `132` walkable support cells), Pac-Man
+  remains 9/9 `.7646`, and canonical domains remain 9/9 with identical
+  pset/action metrics; truth closure archives six free-roam reports (movement
+  `fa0e77a9a724`, 14 checks, only G3 false).
   SMB3 and Pac-Man canonical source worlds were rebuilt through the core
   pipeline (`smb3_90` world `217d4a395712`, HSEED4 `6611c0183fb8`;
   `pacman_30` world `eaa79ed1105b`, HSEED4 `ff495db71109`), expanding the
