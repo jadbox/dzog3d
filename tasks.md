@@ -21,6 +21,95 @@ for this plan (especially §§3–15). **Measurement law:** source-seed coherenc
 instruments (C0–C4) and the existing nine-check free-roam gate remain mandatory
 observation constraints; passing them is necessary, not sufficient for HV2.
 
+### Resume state (2026-12-20, HEAD `3b2b67da`) — read this first after reboot
+
+**Current direction.** The local pre-space closure foundation is mathematically
+tested on exact/order-controlled charts and now reaches the renderer as a
+motif-mode field, but it is **not yet a coherent generative world carrier**.
+Raw observed screen/time p-sets mostly refuse the order law; coarse motif bands
+exist only on 2D planar captures; fine appearance modes improve palette/organic
+identity but do not preserve generated spatial structure (L3 fails). The next
+work must therefore be **controlled representation/extraction experiments**,
+not renderer polish, threshold tuning or showreel promotion.
+
+**Green baseline to preserve.**
+- Pure core: `cargo test --profile fast -p rheo-holomovement` = **99/99 pass**;
+  `rheo-dzog` bridge tests pass; `observed_level` tile feature/appearance tests
+  pass; `dzog-play` motif planar render test passes.
+- Six canonical observed-span capture ledgers remain I1–I5 green; six canonical
+  free-roam capability reports remain 9/9 (capability only, not coherence).
+- Canonical Pac-Man free-roam gate rechecked after motif renderer wiring:
+  checks identical 9/9.
+- Last archived truth ledger: movement `372d80046f15`, 15 checks; only G3 and
+  six-world multi-level continuation false (not refreshed after motif work).
+- Closure probes: `/mnt/storage/opencode/chart_closure_probe/span_probe.json`
+  (`d521caa21ae9`) and `motif_chart_probe.json` (`d19f7a6da6c5`) have passing
+  synthetic controls and honest real-span refusal/coverage measurements.
+
+**Measured state / blockers.**
+- `closure.rs`: order/periodic closure with two-repeat minimum, centered
+  amplitude, rolling persistence-control gate, holdout split/evaluation,
+  `ObservedSpanChart` and `HolomovementSeed` optional chart/motif records.
+- `motif.rs` / `observe.rs`: deterministic motif k-means, one-hot motif-mode
+  contact chart, ordered-band extraction/validation, optional 8x8 appearance
+  order prototypes (128 modes in `dzog-gen`), fit-view extraction wired into
+  `dzog-gen` and `HolomovementSeed.motif_charts`.
+- Raw observed-span probe: spatial rows close `30/540` SMB3, `105/540` Wolf32,
+  zero elsewhere; temporal 15-channel features close `0–1/19` per world; zero
+  periodic wins and no closed real group beats persistence. Raw screen/time
+  fields are not a lawful local-order chart.
+- Motif probe (first fit view): Pac-Man `14/22` closed lines / 3 bands / 112
+  generated cells at tile8/k4; Raptor `4/22` / 2 bands / 32 cells; SMB3
+  `4/22` / 1 band / 32 cells; Q2/Wolf/Doom **0 bands**.
+- Renderer test bundle `chart_closure_probe/pacman_motif_test2.lvl` (view7
+  tile8 k4, 14/22 closed lines, 4 bands, 128 fine appearance modes):
+  manifest observed/inferred frames `1/95` (`inferred_share .9896`);
+  multi-level report `/mnt/storage/opencode/coherence/levels/pacman_motif_probe.json`
+  digest `ac6ca68e3b57`: L0 `.88067` pass, L1 pass, novelty pass; L2 visual
+  `.7003` (<.72) though palette `.7457`, motif `.5002`, organic `.7948`,
+  landmark `.8683` pass; L3 fails best I1 `.2338`, SSIM `.2055`, edge `.1696`
+  (retention `.7335` passes).
+- Still red: G3 (blocked on real paired observed counterfactuals), all six
+  multi-level coherence reports, 3D Q2/Doom continuation (closure-kit rooms),
+  planar generated structure/coverage, and unresolved HM5/HM6/HM7/HM8 debt
+  (classical-limit oracle deletion, full inverse-generator production
+  replacement, renderer consumption beyond planar motif carrier).
+
+**Plan adjustment (adopted).** Pause broad renderer feature work. Run controlled
+extraction/representation experiments with fit/holdout splits and persistence/
+shuffle/other-view controls before changing the carrier again. Do not lower
+coherence thresholds or count reconstructed observed fit cells as generative
+success. Each experiment records artifact, digest, refusal causes and outcome
+in `tasks.md` (negative results kept).
+
+**Next controlled experiments (in order).**
+1. **E1 — motif-band holdout value.** For each closed band on real fit views
+   (Pac-Man/SMB3/Raptor), split the band sweep into fit/holdout columns and
+   measure motif-mode prediction/fine appearance reconstruction against
+   persistence, shuffled-row and constant controls. If bands only encode trivial
+   constant/flat rows or lose to persistence, reject that band class and stop
+   tuning it.
+2. **E2 — order-coupled fine structure.** Couple fine appearance modes to the
+   coarse closure/order law (e.g., hierarchical order modes or contact-conditional
+   recurrence), not only 3×3 context sampling. Gate on L2 **and** L3 plus held-out
+   structural error; require structural improvement over the current `.2055`
+   SSIM / `.1696` edge before wiring further.
+3. **E3 — 3D/depth observed local chart.** Extract local surface charts from
+   fit views using pose/depth/surface support (Q2/Wolf/Doom) and measure closure
+   coverage, holdout error and controls; current motif bands are zero on 3D.
+4. **E4 — production seed rebuild and parity.** Rebuild one canonical planar and
+   one 3D bundle through core `dzog-gen` fit-view extraction (fit-only, no
+   holdout leak), verify deterministic HSEED4 round-trip, observed share and
+   canonical free-roam parity; refresh truth closure only after real evidence.
+5. Keep G3 explicitly blocked until observed counterfactual pairs exist; no
+   `predicted_only` promotion.
+
+**Resume commands.**
+`cargo test --profile fast -p rheo-holomovement`; `python3 scripts/chart_closure_span_probe.py`;
+`python3 scripts/motif_chart_probe.py`; `python3 scripts/coherence_levels_gate.py --world pacman_30 --frames-dir <run> --manifest <manifest> --ledger /mnt/storage/opencode/coherence/pacman_30/observed_span_full/ledger.json --out <json>`;
+`python3 scripts/free_roam_gate.py --bundle <bundle> --manifest <manifest> --out <json>`.
+Warm the GPU shader cache with `demo3d --fixture` before render tests if needed.
+
 **Decision.** The current product is a classical-explicate prototype wearing
 the book's vocabulary. `out/1395_q2_clean3_observer_face_6s.mp4` passes observed
 coherence (Q2 ledger `257fabf54597`, I1–I5 green, free-roam reachable `1.0`,
