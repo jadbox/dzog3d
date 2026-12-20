@@ -13,6 +13,7 @@ pub mod clock;
 pub mod complex;
 pub mod density;
 pub mod field_functional;
+pub mod inverse;
 pub mod order;
 pub mod prespace;
 pub mod projective;
@@ -31,6 +32,7 @@ pub use channel::{ChannelDilation, ChannelKind, ChannelRecord};
 pub use clock::HolomovementClock;
 pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
+pub use inverse::{InverseEvaluation, TemporalEnfolder};
 pub use field_functional::{
     FieldMode, FieldTruncationBound, FockModeState, GaussianFieldFunctional, ModeFieldFunctional,
     SingleQuantumMode,

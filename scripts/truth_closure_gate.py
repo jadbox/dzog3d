@@ -33,6 +33,7 @@ ARTS = {
     "free_roam_wolf": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
     "free_roam_doom2": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
     "free_roam_raptor": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
+    "holomovement_inverse": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
 }
 
 
@@ -253,6 +254,28 @@ def summarize(name: str, data: dict) -> dict:
                 "same_world_digest": actions.get("same_world_digest"),
             },
         }
+    if name == "holomovement_inverse":
+        worlds = {}
+        for label, row in (data.get("worlds") or {}).items():
+            worlds[label] = {
+                "pass": row.get("pass"),
+                "baseline_global_error": row.get("baseline_global_error"),
+                "candidate_error": row.get("candidate_error"),
+                "shuffled_control_error": row.get("shuffled_control_error"),
+                "improvement": row.get("improvement"),
+                "alpha": row.get("alpha"),
+                "heldout_transitions": row.get("heldout_transitions"),
+                "seed_digest": row.get("seed_digest"),
+                "world_sha256": row.get("world_sha256"),
+            }
+        return {
+            "schema": data.get("schema"),
+            "verdict": data.get("verdict"),
+            "pass": data.get("pass"),
+            "aggregate_improvement": data.get("aggregate_improvement"),
+            "digest": data.get("digest"),
+            "worlds": worlds,
+        }
     return {"keys": sorted(data.keys())}
 
 
@@ -370,6 +393,18 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
                 for row in free_roam.values()
             ),
             "detail": ", ".join(sorted(free_roam.keys())),
+        })
+    if "holomovement_inverse" in summaries:
+        h = summaries["holomovement_inverse"]
+        checks.append({
+            "label": "holomovement inverse held-out panel beats global closure and frame-shuffle control",
+            "ok": h.get("pass") is True
+            and h.get("verdict") == "pass"
+            and isinstance(h.get("aggregate_improvement"), (int, float))
+            and h["aggregate_improvement"] > 0.0
+            and bool(h.get("worlds"))
+            and all((row or {}).get("pass") is True for row in h["worlds"].values()),
+            "detail": f"aggregate_improvement={h.get('aggregate_improvement')} digest={(h.get('digest') or '')[:12]}",
         })
     return {
         "schema": SCHEMA,
