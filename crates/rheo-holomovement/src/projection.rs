@@ -41,6 +41,12 @@ pub struct ObserverDisplayProjection {
     pub saturation: f64,
     /// Material luma in [0, 1].
     pub material_luma: f64,
+    /// Region openness weighted mean in [0, 1].
+    pub openness: f64,
+    /// Region aperture weighted mean in [0, 1].
+    pub aperture: f64,
+    /// Visibility-weighted cube-root region measure (gauge scale).
+    pub region_scale: f64,
 }
 
 /// Project one observer's conditional visibility/radiance/material slice from
@@ -60,6 +66,9 @@ pub fn project_observer_display(
     let mut contrast = 0.0f64;
     let mut saturation = 0.0f64;
     let mut material_luma = 0.0f64;
+    let mut openness = 0.0f64;
+    let mut aperture = 0.0f64;
+    let mut region_scale = 0.0f64;
     let mut raw = Vec::with_capacity(observer.region_weights.len());
     for (region, coefficient) in &observer.region_weights {
         if !coefficient.is_finite() {
@@ -81,6 +90,9 @@ pub fn project_observer_display(
         contrast += weight * values[4].re.max(0.0);
         saturation += weight * values[10].re.clamp(0.0, 1.0);
         material_luma += weight * values[9].re.clamp(0.0, 1.0);
+        openness += weight * values[5].re.clamp(0.0, 1.0);
+        aperture += weight * values[7].re.clamp(0.0, 1.0);
+        region_scale += weight * values[2].re.max(1.0e-12).cbrt();
         raw.push((*region, weight));
     }
     if weight_sum <= 1.0e-15 {
@@ -132,6 +144,9 @@ pub fn project_observer_display(
         luma_contrast: (contrast / weight_sum).clamp(0.0, 1.0),
         saturation: (saturation / weight_sum).clamp(0.0, 1.0),
         material_luma: (material_luma / weight_sum).clamp(0.0, 1.0),
+        openness: (openness / weight_sum).clamp(0.0, 1.0),
+        aperture: (aperture / weight_sum).clamp(0.0, 1.0),
+        region_scale: (region_scale / weight_sum).max(0.0),
     })
 }
 

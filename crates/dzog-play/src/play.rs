@@ -11074,10 +11074,16 @@ fn record(
             rheo_dzog::unfoldment::ArchMetrics::default(),
         )
     };
-    let architecture_haze = stream_state
+    let architecture_haze = core_render_projection
         .as_ref()
-        .map(|state| {
-            rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&state.seed).to_uniform()
+        .map(|projection| {
+            rheo_dzog::transport_moment::AerialHazeClosure::from_core_projection(projection)
+                .to_uniform()
+        })
+        .or_else(|| {
+            stream_state.as_ref().map(|state| {
+                rheo_dzog::transport_moment::AerialHazeClosure::from_seed(&state.seed).to_uniform()
+            })
         })
         .unwrap_or([1.8, 0.070, 0.62, 0.42]);
     let architecture_material = stream_state

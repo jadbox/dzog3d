@@ -57,18 +57,33 @@ def validate_row(row: dict) -> tuple[bool, str]:
         "luma_contrast",
         "saturation",
         "material_luma",
+        "openness",
+        "aperture",
+        "region_scale",
         "classical_limit_residual",
         "classical_limit_visibility_mass",
         "classical_limit_luma_mean",
         "classical_limit_luma_contrast",
         "classical_limit_saturation",
         "classical_limit_material_luma",
+        "classical_limit_openness",
+        "classical_limit_aperture",
+        "classical_limit_region_scale",
     ):
         if not finite(row.get(key)):
             return False, f"non-finite {key}"
-    for key in ("luma_mean", "luma_contrast", "saturation", "material_luma"):
+    for key in (
+        "luma_mean",
+        "luma_contrast",
+        "saturation",
+        "material_luma",
+        "openness",
+        "aperture",
+    ):
         if not 0.0 <= float(row[key]) <= 1.0:
             return False, f"{key} outside [0,1]"
+    if float(row["region_scale"]) <= 0.0:
+        return False, "region_scale must be positive"
     if row["visibility_mass"] <= 0.0 or row["classical_limit_residual"] < 0.0:
         return False, "visibility/residual invalid"
     for region in regions:
@@ -95,6 +110,9 @@ def aggregate(rows: dict) -> dict:
             "luma_contrast": row.get("luma_contrast"),
             "saturation": row.get("saturation"),
             "material_luma": row.get("material_luma"),
+            "openness": row.get("openness"),
+            "aperture": row.get("aperture"),
+            "region_scale": row.get("region_scale"),
             "classical_limit_residual": row.get("classical_limit_residual"),
         }
         worlds[label] = rows_out
@@ -129,12 +147,18 @@ def self_test() -> int:
         "luma_contrast": 0.2,
         "saturation": 0.35,
         "material_luma": 0.5,
+        "openness": 0.2,
+        "aperture": 0.15,
+        "region_scale": 1.0,
         "classical_limit_residual": 0.01,
         "classical_limit_visibility_mass": 1.0,
         "classical_limit_luma_mean": 0.4,
         "classical_limit_luma_contrast": 0.2,
         "classical_limit_saturation": 0.35,
         "classical_limit_material_luma": 0.5,
+        "classical_limit_openness": 0.2,
+        "classical_limit_aperture": 0.15,
+        "classical_limit_region_scale": 1.0,
     }
     report = aggregate({"a": (good, "x")})
     bad = dict(good)

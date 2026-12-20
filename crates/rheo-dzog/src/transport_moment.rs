@@ -110,6 +110,22 @@ pub struct AerialHazeClosure {
 }
 
 impl AerialHazeClosure {
+    /// Derive the haze closure from the core pre-space projection p-set
+    /// channels (openness/aperture/region scale).
+    pub fn from_core_projection(
+        projection: &rheo_holomovement::CoreRenderProjection,
+    ) -> Self {
+        let closure = projection.aerial_haze_closure();
+        Self {
+            start_distance: closure.start_distance,
+            extinction: closure.extinction,
+            max_scatter: closure.max_scatter,
+            gain: closure.gain,
+            path_scale: closure.path_scale,
+            openness: closure.openness,
+        }
+    }
+
     /// Measure the haze closure from one seed.
     pub fn from_seed(seed: &ImplicateSeed) -> Self {
         let stats = seed.stats();

@@ -60,7 +60,9 @@ pub use prespace::{
 };
 pub use projective::{canonical_ray, projective_distance};
 pub use projection::{ObserverDisplayProjection, PROJECTION_CHANNELS, pre_space_display_observer, project_observer_display, project_observer_display_propagated};
-pub use render_projection::{CoreLightingCalibration, CoreRenderProjection, ProjectedRegionSample};
+pub use render_projection::{
+    CoreAerialHazeClosure, CoreLightingCalibration, CoreRenderProjection, ProjectedRegionSample,
+};
 pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationCovariance, ObservationOperator};
 pub use two_qubit::{

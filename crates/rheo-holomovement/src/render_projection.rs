@@ -34,6 +34,18 @@ pub struct CoreLightingCalibration {
     pub material_scale: f64,
 }
 
+/// Core aerial in-scatter closure derived from p-set openness/aperture and
+/// visibility-weighted region scale.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CoreAerialHazeClosure {
+    pub start_distance: f32,
+    pub extinction: f32,
+    pub max_scatter: f32,
+    pub gain: f32,
+    pub path_scale: f32,
+    pub openness: f32,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CoreRenderProjection {
     pub schema: String,
@@ -44,6 +56,9 @@ pub struct CoreRenderProjection {
     pub luma_contrast: f64,
     pub saturation: f64,
     pub material_luma: f64,
+    pub openness: f64,
+    pub aperture: f64,
+    pub region_scale: f64,
     pub regions: Vec<ProjectedRegionSample>,
     pub observed_regions: usize,
     pub inferred_regions: usize,
@@ -55,6 +70,9 @@ pub struct CoreRenderProjection {
     pub classical_limit_luma_contrast: f64,
     pub classical_limit_saturation: f64,
     pub classical_limit_material_luma: f64,
+    pub classical_limit_openness: f64,
+    pub classical_limit_aperture: f64,
+    pub classical_limit_region_scale: f64,
 }
 
 impl CoreRenderProjection {
@@ -70,7 +88,10 @@ impl CoreRenderProjection {
         let residual_channels = (core.luma_mean - classical.luma_mean).abs()
             + (core.luma_contrast - classical.luma_contrast).abs()
             + (core.saturation - classical.saturation).abs()
-            + (core.material_luma - classical.material_luma).abs();
+            + (core.material_luma - classical.material_luma).abs()
+            + (core.openness - classical.openness).abs()
+            + (core.aperture - classical.aperture).abs()
+            + (core.region_scale - classical.region_scale).abs();
         let mut residual_regions = 0.0f64;
         let mut regions = Vec::with_capacity(core.regions.len());
         for row in &core.regions {
@@ -101,7 +122,7 @@ impl CoreRenderProjection {
         }
         let region_count = regions.len().max(1) as f64;
         let classical_limit_residual =
-            (residual_channels + residual_regions / region_count) / 5.0;
+            (residual_channels + residual_regions / region_count) / 8.0;
         let observed_regions = regions.iter().filter(|row| row.observed).count();
         Ok(Self {
             schema: "rheo-holomovement-render-projection/1".into(),
@@ -112,6 +133,9 @@ impl CoreRenderProjection {
             luma_contrast: core.luma_contrast,
             saturation: core.saturation,
             material_luma: core.material_luma,
+            openness: core.openness,
+            aperture: core.aperture,
+            region_scale: core.region_scale,
             regions,
             observed_regions,
             inferred_regions: complex.regions.len().saturating_sub(observed_regions),
@@ -121,6 +145,9 @@ impl CoreRenderProjection {
             classical_limit_luma_contrast: classical.luma_contrast,
             classical_limit_saturation: classical.saturation,
             classical_limit_material_luma: classical.material_luma,
+            classical_limit_openness: classical.openness,
+            classical_limit_aperture: classical.aperture,
+            classical_limit_region_scale: classical.region_scale,
         })
     }
 
@@ -132,12 +159,31 @@ impl CoreRenderProjection {
         }
     }
 
+    /// Core aerial in-scatter closure from p-set openness/aperture/scale.
+    pub fn aerial_haze_closure(&self) -> CoreAerialHazeClosure {
+        let openness = (0.5 * self.openness.clamp(0.0, 1.0)
+            + self.aperture.clamp(0.0, 1.0))
+        .clamp(0.005, 0.5) as f32;
+        let path_scale = (self.region_scale as f32).clamp(0.25, 8.0);
+        CoreAerialHazeClosure {
+            start_distance: (0.55 * path_scale).clamp(0.75, 3.0),
+            extinction: (2.5 * openness / path_scale).clamp(0.002, 0.25),
+            max_scatter: (0.5 + 1.5 * openness).clamp(0.35, 0.85),
+            gain: (0.25 + 2.2 * openness).clamp(0.2, 0.75),
+            path_scale,
+            openness,
+        }
+    }
+
     pub fn all_finite(&self) -> bool {
         self.visibility_mass.is_finite()
             && self.luma_mean.is_finite()
             && self.luma_contrast.is_finite()
             && self.saturation.is_finite()
             && self.material_luma.is_finite()
+            && self.openness.is_finite()
+            && self.aperture.is_finite()
+            && self.region_scale.is_finite()
             && self.classical_limit_residual.is_finite()
             && self.regions.iter().all(|row| {
                 row.visibility.is_finite()
@@ -230,5 +276,10 @@ mod tests {
         assert!(calibration.ambient_scale.is_finite() && calibration.ambient_scale > 0.0);
         assert!(calibration.direct_scale.is_finite() && calibration.direct_scale > 0.0);
         assert!(calibration.material_scale.is_finite() && calibration.material_scale > 0.0);
+        let haze = step.aerial_haze_closure();
+        assert!(haze.start_distance.is_finite() && haze.start_distance >= 0.75);
+        assert!(haze.extinction.is_finite() && haze.extinction > 0.0);
+        assert!(haze.gain.is_finite() && haze.gain > 0.0);
+        assert!((0.005..=0.5).contains(&haze.openness));
     }
 }
