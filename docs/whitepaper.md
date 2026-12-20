@@ -607,7 +607,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   one splat radius) shared by field and evaluation, plus non-aligned 33×19
   holdout/player ray grids (32×18 aligned with extraction inflated
   coverage/persistence). Synthetic consensus-bias and occlusion controls pass
-  (core 110/110). Q2 honest holdout: coverage `.2751`, RMSE `.1955` vs
+  (core 111/111). Q2 honest holdout: coverage `.2751`, RMSE `.1955` vs
   persistence `.5976`, normal `.9384`, edge `.6866`; flat Pac-Man rows refuse
   `EmptyHoldout`. Player non-aligned coverage is `.0654` center; chart is
   15–16 near-duplicate views with per-view spacing `.276`/`.177` scene, so
@@ -621,8 +621,22 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   holdout coverage `.7352`, RMSE `.0551` vs `.0841`, normal `.9913`, edge
   `1.0`. Coverage checks now pass; monitor fails only Q2 MAE-ratio and normal
   (`de2818e47768`); bridge 4/4. Unique-spacing splats overshoot Q2 depth edges,
-  so edge-aware visibility gating is next. Visual milestones (diagnostic, not
-  renderer claims): `out/1404_synthetic_paired_world_4s.mp4`,
+  so edge-aware visibility gating is next. **Phase E4a** adds structural
+  extension beyond the observed seed: `SupportSplatField::infer_lattice`
+  measures shortest independent translations from repeated surface
+  orientations (normal-bin validation, median refinement) and
+  `raycast_lattice_hit` streams coherent cells around remote player
+  coordinates, labelling non-identity cells inferred. Consensus clusters now
+  split across surface-normal discontinuities to stop corner blending.
+  `support_splat_infinite_sandbox` observes a 2×2 patch of a periodic 3D hall,
+  infers both `4 m` lattice vectors, and streams players three remote cells
+  away: coverage `1.0`, RMSE `0.0`, 25 observed / 215 inferred hits, 0 far
+  observed hits; controls fail (no extension `2/240`, wrong lattice `140/240`,
+  shuffled normals `240/240`). Report `1f96870738e6`; monitor `4203d1267fb7`
+  fails only Q2 MAE ratio. This is a controlled structural-extension law, not
+  yet integrated with real biome themes/player streaming (next E4b). Visual
+  milestones (diagnostic, not renderer claims):
+  `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
   `out/1406_support_splat_q2_pacman_geometry_4s.mp4`,
   `out/1407_support_splat_geometry_sweep_2s.mp4`,
@@ -649,7 +663,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fit/holdout/transfer, support-plane transfer/seed charts/raycast,
   context-coupled holdout, local-pattern synthesis, synthetic world/raster
   sandboxes, support-splat raycast, HSEED4 roundtrip and seed-chart tamper
-  rejection (core suite 110/110; bridge 4/4).
+  rejection (core suite 111/111; bridge 4/4).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

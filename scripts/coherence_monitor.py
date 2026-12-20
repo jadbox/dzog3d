@@ -25,17 +25,28 @@ def main() -> int:
         cwd=ROOT, capture_output=True, text=True, timeout=600,
     )
     suite = json.loads(suite_proc.stdout) if suite_proc.returncode == 0 else {"pass": False}
-    e3t = json.loads(Path("/mnt/storage/opencode/e3t_rebuild/e3t_report.json").read_text())
-    q2 = e3t["worlds"]["q2_clean3"]
-    pac = e3t["worlds"]["pacman_30"]
+    e4 = json.loads(Path("/mnt/storage/opencode/e4_rebuild/e4a_report.json").read_text())
+    q2 = e4["worlds"]["q2_clean3"]
+    pac = e4["worlds"]["pacman_30"]
     angles = q2["player_support_splat"]["angle_coverage"]
     min_angle = min(v["coverage"] for v in angles.values())
-    hold = e3t["q2_holdout"]
-    pac_hold = e3t["pacman_holdout"]
-    visual = e3t["visual_1408"]
+    hold = e4["q2_holdout"]
+    pac_hold = e4["pacman_holdout"]
+    visual = e4["visual_1408"]
+    structural = e4["structural_sandbox"]
+    structural_ok = (
+        bool(structural.get("pass"))
+        and structural.get("coverage", 0.0) >= 0.95
+        and structural.get("candidate_rmse", 1.0) <= 1.0e-6
+        and structural.get("inferred_hits", 0) > 0
+        and structural.get("far_observed_hits", 1) == 0
+        and structural.get("wrong_lattice_bad", 0) > 0
+        and structural.get("shuffled_normals_bad", 0) > 0
+    )
     checks = {
         "synthetic_suite_pass": bool(suite.get("pass")),
         "core_tests_pass": bool(suite.get("core_tests_pass")),
+        "splat_infinite_sandbox_pass": structural_ok,
         "q2_player_center_coverage>=0.60": q2["player_support_splat"]["coverage"] >= 0.60,
         "q2_player_min_angle_coverage>=0.30": min_angle >= 0.30,
         "q2_holdout_coverage>=0.65": hold["coverage"] >= 0.65,
@@ -53,15 +64,15 @@ def main() -> int:
         "video_1411_exists": Path("/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1411_support_splat_dedup_probe_4s.mp4").stat().st_size > 1000,
     }
     report = {
-        "schema": "rheo-coherence-monitor/4",
+        "schema": "rheo-coherence-monitor/5",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "suite_digest": suite.get("digest"),
-        "e3t_report_digest": e3t.get("digest"),
+        "e4a_report_digest": e4.get("digest"),
         "checks": checks,
         "pass": all(checks.values()),
     }
     report["digest"] = digest(report)
-    out = Path("/mnt/storage/opencode/coherence/levels/e3t_monitor.json")
+    out = Path("/mnt/storage/opencode/coherence/levels/e4a_monitor.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

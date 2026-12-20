@@ -485,7 +485,7 @@ not renderer polish, threshold tuning or showreel promotion.
   radius and returns their median depth (shared by `SupportSplatField::raycast_hit`
   and `evaluate_support_splat_raycast`), removing near-selection bias. Synthetic
   controls `support_splat_consensus_rejects_near_outlier_bias` and
-  `support_splat_consensus_preserves_occlusion_order` pass; core **110/110**.
+  `support_splat_consensus_preserves_occlusion_order` pass; core **111/111**.
   Critical measurement fix: 32×18 holdout/player rays were aligned with the
   extraction grid, inflating coverage/persistence; probe and player diagnostic
   now use non-aligned 33×19 rays. Q2 honest holdout: coverage `.2751`, RMSE
@@ -518,9 +518,22 @@ not renderer polish, threshold tuning or showreel promotion.
   next **E3u**: decouple support coverage radius from depth-edge splat extent
   (edge-aware visibility gating) before denser sampling. Support-splat stays
   sandbox-only/opt-in.
+- **Phase E4a (completed, structural extension foundation):** `SupportSplatField::infer_lattice`
+  infers shortest independent translations from repeated surface orientations
+  (normal-bin validation, median refinement); `raycast_lattice_hit` streams
+  coherent cells around arbitrary player coordinates with non-identity cells
+  labelled inferred. Depth consensus now splits across surface-normal
+  discontinuities, fixing corner blending. New `support_splat_infinite_sandbox`
+  observes only a 2×2 periodic 3D hall patch, infers both `CELL=4` vectors
+  (support `.583`, orthogonal), streams 3 remote player cells: coverage `1.0`,
+  RMSE `0.0`, observed `25` / inferred `215`, far observed `0`; controls fail
+  (no extension `2/240`, wrong lattice `140/240`, shuffled normals `240/240`).
+  Suite digest `456c090dbdb9`; E4a report `1f96870738e6`; monitor `4203d1267fb7`
+  fails only Q2 MAE ratio (normal `.8577` now passes). This is a controlled
+  lattice-extension law, not yet integrated with real biome themes/streaming.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   six synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `6a75ffaecfe9`. Use this as the quick coherence check
+  all pass, suite digest `456c090dbdb9`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -588,13 +601,13 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3t — dedup + single-view spacing (completed, mixed).** Dedup at 0.25
-   single-view spacing collapses charts (Q2 2,436/radius `.16794`; Pac-Man
-   842/`.17548`), raising Q2 player coverage to `.8262` and fixing Pac-Man
-   holdout (RMSE `.0551` vs `.0841`); Q2 accuracy degrades on depth-edge
-   outliers (`.5474` vs persistence `.6163`). Monitor fails only Q2 MAE-ratio
-   and normal (`de2818e47768`). Next **E3u**: edge-aware visibility gating to
-   stop support splats overshooting depth boundaries; keep production off.
+1. **E4a — structural splat extension (completed synthetic foundation).**
+   `infer_lattice` + `raycast_lattice_hit` extend observed splats into coherent
+   inferred cells around remote players; `support_splat_infinite_sandbox`
+   passes coverage `1.0`, RMSE `0.0`, controls fail; normal-aware consensus
+   removes corner blending. Monitor `4203d1267fb7` fails only Q2 MAE ratio.
+   Next **E4b**: integrate lattice/theme streaming into real player biomes
+   around the player and gate with L2/L3 + parity; keep production off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

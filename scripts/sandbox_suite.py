@@ -18,6 +18,7 @@ EXAMPLES = [
     ("synthetic_multi_entity", "synthetic_multi_entity_sandbox"),
     ("synthetic_multi_entity_partial", "synthetic_multi_entity_partial_sandbox"),
     ("splat_projection", "support_splat_projection_sandbox"),
+    ("splat_infinite", "support_splat_infinite_sandbox"),
 ]
 
 

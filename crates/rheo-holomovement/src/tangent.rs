@@ -627,10 +627,11 @@ pub struct SupportSplatField {
 }
 
 const SUPPORT_SPLAT_CONSENSUS_MIN_HITS: usize = 3;
+const SUPPORT_SPLAT_CONSENSUS_NORMAL_DOT: f64 = 0.5;
 
 fn support_splat_plane_hits(
     points: &[[f64; 3]],
-    normal_at: impl Fn(usize) -> Option<[f64; 3]>,
+    normal_at: &impl Fn(usize) -> Option<[f64; 3]>,
     splat_radius: f64,
     ray_origin: [f64; 3],
     direction: [f64; 3],
@@ -685,7 +686,7 @@ fn support_splat_plane_hits(
 /// Nearest depth-consensus cluster: overlapping noisy tangent planes can lie
 /// slightly in front of the true surface, so a single nearest splat biases
 /// depth toward the viewer. Require at least three support hits within one
-/// splat radius and return their median depth.
+/// splat radius and compatible surface normals, and return their median depth.
 fn support_splat_consensus_hit(
     points: &[[f64; 3]],
     normal_at: impl Fn(usize) -> Option<[f64; 3]>,
@@ -693,15 +694,25 @@ fn support_splat_consensus_hit(
     ray_origin: [f64; 3],
     direction: [f64; 3],
 ) -> Option<(usize, f64)> {
-    let mut hits = support_splat_plane_hits(points, normal_at, splat_radius, ray_origin, direction);
+    let mut hits = support_splat_plane_hits(points, &normal_at, splat_radius, ray_origin, direction);
     if hits.is_empty() {
         return None;
     }
     hits.sort_by(|a, b| a.1.total_cmp(&b.1));
     let mut start = 0usize;
     while start < hits.len() {
+        let start_normal = normal_at(hits[start].0);
         let mut end = start + 1;
-        while end < hits.len() && hits[end].1 - hits[end - 1].1 <= splat_radius {
+        while end < hits.len() {
+            let compatible = match (start_normal, normal_at(hits[end].0)) {
+                (Some(first), Some(next)) => {
+                    dot(first, next).abs() >= SUPPORT_SPLAT_CONSENSUS_NORMAL_DOT
+                }
+                _ => false,
+            };
+            if !compatible || hits[end].1 - hits[end - 1].1 > splat_radius {
+                break;
+            }
             end += 1;
         }
         if end - start >= SUPPORT_SPLAT_CONSENSUS_MIN_HITS {
@@ -716,6 +727,97 @@ fn support_splat_consensus_hit(
         start = end;
     }
     None
+}
+
+/// Inferred translatable structure of an observed support chart. Vectors are
+/// the shortest independent translations that map all surface orientations
+/// coherently; generated cells are always labelled inferred.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportSplatLattice {
+    pub vectors: Vec<[f64; 3]>,
+    pub support: f64,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportSplatLatticeHit {
+    pub depth: f64,
+    pub normal: [f64; 3],
+    pub cell: [i32; 3],
+    pub observed: bool,
+}
+
+const SUPPORT_SPLAT_LATTICE_MIN_SUPPORT: f64 = 0.25;
+const SUPPORT_SPLAT_LATTICE_NORMAL_DOT: f64 = 0.9;
+
+fn support_splat_normal_bin(normal: [f64; 3]) -> [i8; 3] {
+    let mut bin = [
+        normal[0].round().clamp(-1.0, 1.0) as i8,
+        normal[1].round().clamp(-1.0, 1.0) as i8,
+        normal[2].round().clamp(-1.0, 1.0) as i8,
+    ];
+    if bin == [0, 0, 0] {
+        let axis = (0..3)
+            .max_by(|a, b| normal[*a].abs().total_cmp(&normal[*b].abs()))
+            .unwrap_or(0);
+        bin[axis] = if normal[axis] >= 0.0 { 1 } else { -1 };
+    }
+    bin
+}
+
+fn canonical_translation(mut d: [f64; 3]) -> [f64; 3] {
+    let dominant = (0..3)
+        .max_by(|a, b| d[*a].abs().total_cmp(&d[*b].abs()))
+        .unwrap_or(0);
+    if d[dominant] < 0.0 {
+        for component in &mut d {
+            *component = -*component;
+        }
+    }
+    d
+}
+
+fn support_lattice_coordinates(vectors: &[[f64; 3]], point: [f64; 3]) -> Option<[f64; 3]> {
+    let k = vectors.len();
+    if k == 0 || k > 3 {
+        return None;
+    }
+    let mut a = [[0.0f64; 4]; 3];
+    for i in 0..k {
+        for j in 0..k {
+            a[i][j] = dot(vectors[i], vectors[j]);
+        }
+        a[i][k] = dot(vectors[i], point);
+    }
+    for col in 0..k {
+        let mut pivot = col;
+        for row in col + 1..k {
+            if a[row][col].abs() > a[pivot][col].abs() {
+                pivot = row;
+            }
+        }
+        if a[pivot][col].abs() <= 1.0e-9 {
+            return None;
+        }
+        a.swap(col, pivot);
+        let div = a[col][col];
+        for j in col..=k {
+            a[col][j] /= div;
+        }
+        for row in 0..k {
+            if row == col {
+                continue;
+            }
+            let factor = a[row][col];
+            for j in col..=k {
+                a[row][j] -= factor * a[col][j];
+            }
+        }
+    }
+    let mut coeff = [0.0f64; 3];
+    for i in 0..k {
+        coeff[i] = a[i][k];
+    }
+    Some(coeff)
 }
 
 impl SupportSplatField {
@@ -751,6 +853,258 @@ impl SupportSplatField {
     pub fn raycast(&self, ray_origin: [f64; 3], direction: [f64; 3]) -> Option<f64> {
         self.raycast_hit(ray_origin, direction).map(|(depth, _)| depth)
     }
+
+    /// Infer the shortest independent translations that repeat every surface
+    /// orientation of the observed chart. Uniform planes/floor samples do not
+    /// qualify because support is checked per normal bin; unstructured charts
+    /// return None instead of inventing a lattice.
+    pub fn infer_lattice(&self) -> Option<SupportSplatLattice> {
+        if self.points.len() < 64 || self.points.len() != self.normals.len() {
+            return None;
+        }
+        let tolerance = 2.0 * self.splat_radius;
+        if !tolerance.is_finite() || tolerance <= 0.0 {
+            return None;
+        }
+        let tol_sq = tolerance * tolerance;
+        let mut bins: std::collections::BTreeMap<[i8; 3], Vec<usize>> =
+            std::collections::BTreeMap::new();
+        for (index, normal) in self.normals.iter().enumerate() {
+            let len = dot(*normal, *normal).sqrt();
+            if len <= 1.0e-9 {
+                continue;
+            }
+            let unit = [normal[0] / len, normal[1] / len, normal[2] / len];
+            bins.entry(support_splat_normal_bin(unit)).or_default().push(index);
+        }
+        if bins.len() < 2 {
+            return None;
+        }
+        let bin_size = tolerance.max(1.0e-9);
+        let mut displacement_bins: std::collections::HashMap<(i64, i64, i64), ([f64; 3], usize)> =
+            std::collections::HashMap::new();
+        for list in bins.values() {
+            let stride = (list.len() / 24).max(1);
+            for &i in list.iter().step_by(stride).take(24) {
+                let pi = self.points[i];
+                for &j in list {
+                    let delta = [
+                        self.points[j][0] - pi[0],
+                        self.points[j][1] - pi[1],
+                        self.points[j][2] - pi[2],
+                    ];
+                    if dot(delta, delta) <= tol_sq {
+                        continue;
+                    }
+                    let d = canonical_translation(delta);
+                    let key = (
+                        (d[0] / bin_size).round() as i64,
+                        (d[1] / bin_size).round() as i64,
+                        (d[2] / bin_size).round() as i64,
+                    );
+                    let entry = displacement_bins.entry(key).or_insert(([0.0; 3], 0));
+                    entry.0[0] += d[0];
+                    entry.0[1] += d[1];
+                    entry.0[2] += d[2];
+                    entry.1 += 1;
+                }
+            }
+        }
+        let mut samples: Vec<(usize, [i8; 3])> = Vec::new();
+        for (key, list) in &bins {
+            let stride = (list.len() / 12).max(1);
+            for &index in list.iter().step_by(stride).take(12) {
+                samples.push((index, *key));
+            }
+        }
+        let mut candidates: Vec<([f64; 3], usize)> = displacement_bins
+            .into_values()
+            .filter(|(_, count)| *count >= 2)
+            .map(|(sum, count)| {
+                (
+                    [
+                        sum[0] / count as f64,
+                        sum[1] / count as f64,
+                        sum[2] / count as f64,
+                    ],
+                    count,
+                )
+            })
+            .collect();
+        candidates.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| dot(a.0, a.0).total_cmp(&dot(b.0, b.0)))
+        });
+        candidates.truncate(48);
+        let mut qualified: Vec<([f64; 3], f64)> = Vec::new();
+        for (delta, _) in candidates {
+            if !delta.iter().all(|value| value.is_finite()) {
+                continue;
+            }
+            let mut bin_total: std::collections::BTreeMap<[i8; 3], (usize, usize)> =
+                std::collections::BTreeMap::new();
+            let mut exact_matches: Vec<[f64; 3]> = Vec::new();
+            for &(index, key) in &samples {
+                let point = self.points[index];
+                let target = [
+                    point[0] + delta[0],
+                    point[1] + delta[1],
+                    point[2] + delta[2],
+                ];
+                let normal = self.normals[index];
+                let mut best_match: Option<(f64, [f64; 3])> = None;
+                for (other, other_normal) in self.points.iter().zip(&self.normals) {
+                    let offset = [
+                        target[0] - other[0],
+                        target[1] - other[1],
+                        target[2] - other[2],
+                    ];
+                    let d2 = dot(offset, offset);
+                    if d2 > tol_sq || dot(normal, *other_normal) < SUPPORT_SPLAT_LATTICE_NORMAL_DOT {
+                        continue;
+                    }
+                    if best_match.is_none_or(|(best, _)| d2 < best) {
+                        best_match = Some((
+                            d2,
+                            [other[0] - point[0], other[1] - point[1], other[2] - point[2]],
+                        ));
+                    }
+                }
+                let matched = best_match.is_some();
+                if let Some((_, exact)) = best_match {
+                    exact_matches.push(exact);
+                }
+                let entry = bin_total.entry(key).or_insert((0, 0));
+                entry.1 += 1;
+                if matched {
+                    entry.0 += 1;
+                }
+            }
+            if bin_total.len() < 2 {
+                continue;
+            }
+            let min_support = bin_total
+                .values()
+                .map(|(matched, total)| *matched as f64 / (*total).max(1) as f64)
+                .fold(f64::INFINITY, f64::min);
+            if min_support >= SUPPORT_SPLAT_LATTICE_MIN_SUPPORT {
+                let delta = if exact_matches.is_empty() {
+                    delta
+                } else {
+                    let mut refined = [0.0f64; 3];
+                    for axis in 0..3 {
+                        let mut values: Vec<f64> = exact_matches.iter().map(|d| d[axis]).collect();
+                        values.sort_by(f64::total_cmp);
+                        refined[axis] = values[values.len() / 2];
+                    }
+                    refined
+                };
+                qualified.push((canonical_translation(delta), min_support));
+            }
+        }
+        if qualified.is_empty() {
+            return None;
+        }
+        qualified.sort_by(|a, b| {
+            dot(a.0, a.0)
+                .total_cmp(&dot(b.0, b.0))
+                .then_with(|| b.1.total_cmp(&a.1))
+        });
+        let mut vectors: Vec<[f64; 3]> = Vec::new();
+        let mut support = 1.0f64;
+        for (candidate, candidate_support) in qualified {
+            if !vectors.is_empty() {
+                let mut residual = candidate;
+                for vector in &vectors {
+                    let denom = dot(*vector, *vector).max(1.0e-18);
+                    let projection = dot(residual, *vector) / denom;
+                    for axis in 0..3 {
+                        residual[axis] -= projection * vector[axis];
+                    }
+                }
+                if dot(residual, residual).sqrt() <= tolerance * 0.5 {
+                    continue;
+                }
+            }
+            vectors.push(candidate);
+            support = support.min(candidate_support);
+            if vectors.len() == 3 {
+                break;
+            }
+        }
+        if vectors.is_empty() {
+            return None;
+        }
+        Some(SupportSplatLattice { vectors, support })
+    }
+
+    /// Stream coherent support cells around any player position from the
+    /// inferred lattice. Non-zero cell coordinates are translated copies and
+    /// are always labelled inferred; the identity cell stays observed.
+    pub fn raycast_lattice_hit(
+        &self,
+        ray_origin: [f64; 3],
+        direction: [f64; 3],
+        lattice: &SupportSplatLattice,
+        cell_radius: i32,
+    ) -> Option<SupportSplatLatticeHit> {
+        let k = lattice.vectors.len();
+        if k == 0 || k > 3 || cell_radius < 0 {
+            return None;
+        }
+        let coords = support_lattice_coordinates(&lattice.vectors, ray_origin)?;
+        let mut center = [0i32; 3];
+        for axis in 0..k {
+            center[axis] = coords[axis].round() as i32;
+        }
+        let mut combos = vec![[0i32; 3]];
+        for axis in 0..k {
+            let mut next = Vec::with_capacity(combos.len() * (2 * cell_radius as usize + 1));
+            for combo in combos {
+                for delta in -cell_radius..=cell_radius {
+                    let mut cell = combo;
+                    cell[axis] = center[axis] + delta;
+                    next.push(cell);
+                }
+            }
+            combos = next;
+        }
+        let mut best: Option<SupportSplatLatticeHit> = None;
+        for cell in combos {
+            let mut shift = [0.0f64; 3];
+            for axis in 0..k {
+                for component in 0..3 {
+                    shift[component] += cell[axis] as f64 * lattice.vectors[axis][component];
+                }
+            }
+            let shifted_origin = [
+                ray_origin[0] - shift[0],
+                ray_origin[1] - shift[1],
+                ray_origin[2] - shift[2],
+            ];
+            let Some((depth, normal)) = self.raycast_hit(shifted_origin, direction) else {
+                continue;
+            };
+            let observed = cell == [0, 0, 0];
+            let better = match best.as_ref() {
+                None => true,
+                Some(hit) => {
+                    depth < hit.depth - 1.0e-9
+                        || ((depth - hit.depth).abs() <= 1.0e-9 && observed && !hit.observed)
+                }
+            };
+            if better {
+                best = Some(SupportSplatLatticeHit {
+                    depth,
+                    normal,
+                    cell,
+                    observed,
+                });
+            }
+        }
+        best
+    }
+
     /// Spread of support normals: sqrt(trace(covariance of unit normals)).
     /// A single planar support has ~0 spread; multi-surface 3D support is >0.
     pub fn normal_spread(&self) -> f64 {
@@ -1875,6 +2229,42 @@ mod tests {
         .unwrap();
         assert_eq!(evaluation.hits, 2, "{evaluation:?}");
         assert!(evaluation.candidate_depth_mae < 1.0e-9, "{evaluation:?}");
+    }
+
+    #[test]
+    fn support_splat_lattice_streams_remote_cells_and_labels_inferred() {
+        let mut points = Vec::new();
+        let mut normals = Vec::new();
+        for iy in -2i32..=2 {
+            for ix in -2i32..=2 {
+                points.push([ix as f64 * 0.1, iy as f64 * 0.1, 2.0]);
+                normals.push([0.0, 0.0, 1.0]);
+            }
+        }
+        let chart = SupportSplatChart {
+            rank: 3,
+            fit_views: 1,
+            splat_radius: 0.15,
+            points,
+            normals,
+        };
+        let field = SupportSplatField::from_chart(&chart).unwrap();
+        let lattice = SupportSplatLattice {
+            vectors: vec![[0.0, 0.0, 4.0]],
+            support: 0.5,
+        };
+        let origin = field
+            .raycast_lattice_hit([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], &lattice, 0)
+            .unwrap();
+        assert!((origin.depth - 1.0).abs() < 1.0e-9);
+        assert_eq!(origin.cell, [0, 0, 0]);
+        assert!(origin.observed);
+        let remote = field
+            .raycast_lattice_hit([0.0, 0.0, 5.0], [0.0, 0.0, 1.0], &lattice, 1)
+            .unwrap();
+        assert!((remote.depth - 1.0).abs() < 1.0e-9);
+        assert_eq!(remote.cell, [1, 0, 0]);
+        assert!(!remote.observed);
     }
 
     #[test]
