@@ -140,6 +140,7 @@ fn main() -> Result<(), String> {
     for world in &input.worlds {
         let field = SupportSplatField::from_chart(&world.chart)
             .map_err(|error| format!("{}: {error:?}", world.name))?;
+        let lattice = field.infer_lattice();
         for view in &world.views {
             let evaluation = match evaluate_support_splat_raycast(
                 &world.chart.points,
@@ -183,6 +184,7 @@ fn main() -> Result<(), String> {
             rows.push(serde_json::json!({
                 "name": format!("{}/{}", world.name, view.name),
                 "evaluation": evaluation,
+                "lattice": lattice,
             }));
         }
     }

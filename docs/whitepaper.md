@@ -634,7 +634,20 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   observed hits; controls fail (no extension `2/240`, wrong lattice `140/240`,
   shuffled normals `240/240`). Report `1f96870738e6`; monitor `4203d1267fb7`
   fails only Q2 MAE ratio. This is a controlled structural-extension law, not
-  yet integrated with real biome themes/player streaming (next E4b). Visual
+  yet integrated with real biome themes/player streaming (next E4b).
+  **Phase E4b** tightens lattice inference after a real-seed audit found a
+  spurious Q2 lattice (min support `.5`, reject vectors below matching
+  tolerance; real Q2/Pac now return `None`). The opt-in player diagnostic
+  reports `lattice`/`lattice_cell_radius` and streams through inferred cells
+  when present; parity stays 9/9. `raycast_support_biome_hit` adds
+  heterogeneous theme cells over a shared lattice, validated by
+  `support_splat_biome_sandbox`: three contact-linked room themes (heights
+  `2/3/4`) streamed around six player cells, coverage `1.0`, RMSE `0.0`, 60
+  observed / 300 inferred hits, all 3 themes seen, wrong-theme control fails
+  `300/360`. Suite 8/8 digest `46c81ff3bbb5`; report `1b19bac165aa`; monitor
+  `c1ed265a48ea` fails only Q2 MAE ratio. Real seeds lack translational
+  lattice, so next E4c wires `biome_theme_sequence` and per-theme support tiles
+  around the player. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,

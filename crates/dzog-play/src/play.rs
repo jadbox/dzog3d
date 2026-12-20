@@ -16129,6 +16129,8 @@ fn record(
                     Ok(field) => {
                         let spread = field.normal_spread();
                         let structured = spread >= 0.15;
+                        let lattice = field.infer_lattice();
+                        let lattice_cell_radius = 2i32;
                         let camera_pose = still_poses.first().cloned().or_else(|| {
                             observed_views.first().map(|view| rheo_dzog_render::room::RoomCamera {
                                 position: view.position,
@@ -16182,11 +16184,24 @@ fn record(
                                     f64::from(camera.position[1]),
                                     f64::from(camera.position[2]),
                                 ];
-                                let hits = field
-                                    .project_depth(origin, &directions)
-                                    .iter()
-                                    .filter(|hit| hit.is_some())
-                                    .count();
+                                let hits = if let Some(lattice) = lattice.as_ref() {
+                                    field
+                                        .project_depth_lattice(
+                                            origin,
+                                            &directions,
+                                            lattice,
+                                            lattice_cell_radius,
+                                        )
+                                        .iter()
+                                        .filter(|hit| hit.is_some())
+                                        .count()
+                                } else {
+                                    field
+                                        .project_depth(origin, &directions)
+                                        .iter()
+                                        .filter(|hit| hit.is_some())
+                                        .count()
+                                };
                                 let angle_rays = directions.len();
                                 let angle_cov = hits as f64 / angle_rays.max(1) as f64;
                                 angle_coverage.insert(
@@ -16205,6 +16220,8 @@ fn record(
                             "points": field.points.len(),
                             "normal_spread": spread,
                             "structured_gate": structured,
+                            "lattice": lattice,
+                            "lattice_cell_radius": lattice_cell_radius,
                             "rays": rays,
                             "coverage": coverage,
                             "angle_coverage": angle_coverage,

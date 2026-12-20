@@ -531,9 +531,22 @@ not renderer polish, threshold tuning or showreel promotion.
   Suite digest `456c090dbdb9`; E4a report `1f96870738e6`; monitor `4203d1267fb7`
   fails only Q2 MAE ratio (normal `.8577` now passes). This is a controlled
   lattice-extension law, not yet integrated with real biome themes/streaming.
+- **Phase E4b (completed, biome theme streaming + real-seed lattice audit):**
+  lattice inference tightened (min support `.5`, reject vectors below matching
+  tolerance) after real-seed audit exposed a spurious Q2 lattice; real Q2/Pac
+  charts now correctly infer `None`. Opt-in player diagnostic consumes
+  `infer_lattice` when present (reports `lattice` + `lattice_cell_radius`) and
+  keeps parity 9/9; Q2 player coverage `.8102`. Added
+  `raycast_support_biome_hit` + `support_splat_biome_sandbox`: three
+  contact-linked themes (heights `2/3/4`) over a shared lattice, players in
+  remote cells: coverage `1.0`, RMSE `0.0`, 3 themes seen, `360` rays,
+  60 observed/300 inferred, wrong-theme control fails `300/360`; suite
+  **8/8** digest `46c81ff3bbb5`. Report `1b19bac165aa`; monitor `c1ed265a48ea`
+  fails only Q2 MAE ratio. Real seeds lack translational lattice, so next
+  **E4c** wires `biome_theme_sequence`/per-theme support tiles around the player.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
-  six synthetic controlled sandboxes + core tests and seals one digest:
-  all pass, suite digest `456c090dbdb9`. Use this as the quick coherence check
+  eight synthetic controlled sandboxes + core tests and seals one digest:
+  all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
   before any production integration; each sandbox remains independently
   replayable with its own digest/controls.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
@@ -601,13 +614,14 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E4a — structural splat extension (completed synthetic foundation).**
-   `infer_lattice` + `raycast_lattice_hit` extend observed splats into coherent
-   inferred cells around remote players; `support_splat_infinite_sandbox`
-   passes coverage `1.0`, RMSE `0.0`, controls fail; normal-aware consensus
-   removes corner blending. Monitor `4203d1267fb7` fails only Q2 MAE ratio.
-   Next **E4b**: integrate lattice/theme streaming into real player biomes
-   around the player and gate with L2/L3 + parity; keep production off.
+1. **E4b — biome theme streaming + lattice audit (completed foundation).**
+   Tightened inference rejects spurious Q2 lattice; real Q2/Pac now `None`.
+   Opt-in player diagnostic streams through inferred lattice when present and
+   keeps parity 9/9. `support_splat_biome_sandbox` streams three contact-linked
+   themes over a shared lattice around remote players (coverage `1.0`, RMSE
+   `0.0`, wrong-theme control `300/360`). Monitor `c1ed265a48ea` fails only Q2
+   MAE ratio. Next **E4c**: connect real `biome_theme_sequence`/per-theme
+   support tiles around player with L2/L3 + parity; keep production off.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

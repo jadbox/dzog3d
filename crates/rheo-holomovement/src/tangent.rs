@@ -746,7 +746,7 @@ pub struct SupportSplatLatticeHit {
     pub observed: bool,
 }
 
-const SUPPORT_SPLAT_LATTICE_MIN_SUPPORT: f64 = 0.25;
+const SUPPORT_SPLAT_LATTICE_MIN_SUPPORT: f64 = 0.5;
 const SUPPORT_SPLAT_LATTICE_NORMAL_DOT: f64 = 0.9;
 
 fn support_splat_normal_bin(normal: [f64; 3]) -> [i8; 3] {
@@ -818,6 +818,45 @@ fn support_lattice_coordinates(vectors: &[[f64; 3]], point: [f64; 3]) -> Option<
         coeff[i] = a[i][k];
     }
     Some(coeff)
+}
+
+fn support_lattice_query_shifts(
+    vectors: &[[f64; 3]],
+    ray_origin: [f64; 3],
+    cell_radius: i32,
+) -> Option<Vec<([i32; 3], [f64; 3])>> {
+    let k = vectors.len();
+    if k == 0 || k > 3 || cell_radius < 0 {
+        return None;
+    }
+    let coords = support_lattice_coordinates(vectors, ray_origin)?;
+    let mut center = [0i32; 3];
+    for axis in 0..k {
+        center[axis] = coords[axis].round() as i32;
+    }
+    let mut combos = vec![[0i32; 3]];
+    for axis in 0..k {
+        let mut next = Vec::with_capacity(combos.len() * (2 * cell_radius as usize + 1));
+        for combo in combos {
+            for delta in -cell_radius..=cell_radius {
+                let mut cell = combo;
+                cell[axis] = center[axis] + delta;
+                next.push(cell);
+            }
+        }
+        combos = next;
+    }
+    let mut out = Vec::with_capacity(combos.len());
+    for cell in combos {
+        let mut shift = [0.0f64; 3];
+        for axis in 0..k {
+            for component in 0..3 {
+                shift[component] += cell[axis] as f64 * vectors[axis][component];
+            }
+        }
+        out.push((cell, shift));
+    }
+    Some(out)
 }
 
 impl SupportSplatField {
@@ -999,7 +1038,11 @@ impl SupportSplatField {
                     }
                     refined
                 };
-                qualified.push((canonical_translation(delta), min_support));
+                let delta = canonical_translation(delta);
+                if dot(delta, delta).sqrt() <= tolerance {
+                    continue;
+                }
+                qualified.push((delta, min_support));
             }
         }
         if qualified.is_empty() {
@@ -1048,35 +1091,9 @@ impl SupportSplatField {
         lattice: &SupportSplatLattice,
         cell_radius: i32,
     ) -> Option<SupportSplatLatticeHit> {
-        let k = lattice.vectors.len();
-        if k == 0 || k > 3 || cell_radius < 0 {
-            return None;
-        }
-        let coords = support_lattice_coordinates(&lattice.vectors, ray_origin)?;
-        let mut center = [0i32; 3];
-        for axis in 0..k {
-            center[axis] = coords[axis].round() as i32;
-        }
-        let mut combos = vec![[0i32; 3]];
-        for axis in 0..k {
-            let mut next = Vec::with_capacity(combos.len() * (2 * cell_radius as usize + 1));
-            for combo in combos {
-                for delta in -cell_radius..=cell_radius {
-                    let mut cell = combo;
-                    cell[axis] = center[axis] + delta;
-                    next.push(cell);
-                }
-            }
-            combos = next;
-        }
+        let query = support_lattice_query_shifts(&lattice.vectors, ray_origin, cell_radius)?;
         let mut best: Option<SupportSplatLatticeHit> = None;
-        for cell in combos {
-            let mut shift = [0.0f64; 3];
-            for axis in 0..k {
-                for component in 0..3 {
-                    shift[component] += cell[axis] as f64 * lattice.vectors[axis][component];
-                }
-            }
+        for (cell, shift) in query {
             let shifted_origin = [
                 ray_origin[0] - shift[0],
                 ray_origin[1] - shift[1],
@@ -1161,6 +1178,78 @@ impl SupportSplatField {
             .map(|direction| self.raycast(ray_origin, *direction))
             .collect()
     }
+
+    pub fn project_depth_lattice(
+        &self,
+        ray_origin: [f64; 3],
+        directions: &[[f64; 3]],
+        lattice: &SupportSplatLattice,
+        cell_radius: i32,
+    ) -> Vec<Option<SupportSplatLatticeHit>> {
+        directions
+            .iter()
+            .map(|direction| self.raycast_lattice_hit(ray_origin, *direction, lattice, cell_radius))
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportSplatBiomeHit {
+    pub depth: f64,
+    pub normal: [f64; 3],
+    pub cell: [i32; 3],
+    pub theme: usize,
+    pub observed: bool,
+}
+
+/// Stream heterogeneous biome theme cells around any player position. Each
+/// theme field is a local cell chart; `theme_at` selects the contact-order
+/// theme for every lattice cell and translated cells stay labelled inferred.
+pub fn raycast_support_biome_hit(
+    themes: &[SupportSplatField],
+    lattice: &SupportSplatLattice,
+    theme_at: impl Fn([i32; 3]) -> usize,
+    ray_origin: [f64; 3],
+    direction: [f64; 3],
+    cell_radius: i32,
+) -> Option<SupportSplatBiomeHit> {
+    if themes.is_empty() {
+        return None;
+    }
+    let query = support_lattice_query_shifts(&lattice.vectors, ray_origin, cell_radius)?;
+    let mut best: Option<SupportSplatBiomeHit> = None;
+    for (cell, shift) in query {
+        let theme = theme_at(cell);
+        let Some(field) = themes.get(theme) else {
+            continue;
+        };
+        let shifted_origin = [
+            ray_origin[0] - shift[0],
+            ray_origin[1] - shift[1],
+            ray_origin[2] - shift[2],
+        ];
+        let Some((depth, normal)) = field.raycast_hit(shifted_origin, direction) else {
+            continue;
+        };
+        let observed = cell == [0, 0, 0];
+        let better = match best.as_ref() {
+            None => true,
+            Some(hit) => {
+                depth < hit.depth - 1.0e-9
+                    || ((depth - hit.depth).abs() <= 1.0e-9 && observed && !hit.observed)
+            }
+        };
+        if better {
+            best = Some(SupportSplatBiomeHit {
+                depth,
+                normal,
+                cell,
+                theme,
+                observed,
+            });
+        }
+    }
+    best
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
