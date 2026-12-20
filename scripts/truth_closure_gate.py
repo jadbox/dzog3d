@@ -263,6 +263,9 @@ def summarize(name: str, data: dict) -> dict:
                 "candidate_error": row.get("candidate_error"),
                 "persistence_control_error": row.get("persistence_control_error"),
                 "shuffled_control_error": row.get("shuffled_control_error"),
+                "baseline_order_error": row.get("baseline_order_error"),
+                "candidate_order_error": row.get("candidate_order_error"),
+                "shuffled_order_error": row.get("shuffled_order_error"),
                 "improvement": row.get("improvement"),
                 "alpha": row.get("alpha"),
                 "heldout_transitions": row.get("heldout_transitions"),
@@ -398,7 +401,7 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
     if "holomovement_inverse" in summaries:
         h = summaries["holomovement_inverse"]
         checks.append({
-            "label": "holomovement inverse held-out panel beats global closure, persistence and frame-shuffle control",
+            "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",
             "ok": h.get("pass") is True
             and h.get("verdict") == "pass"
             and isinstance(h.get("aggregate_improvement"), (int, float))

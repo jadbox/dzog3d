@@ -302,8 +302,13 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `.09930`, alpha `0`, `69`, seed `2ac265e7decc`); Raptor `.12517` -> `.06887`
   (persistence `.06887`, shuffle `.13913`, alpha `0`, `25`, seed
   `4b8f1fdbb6ac`); all four beat global closure, persistence and frame-shuffle
-  controls. Truth ledger carries the artifact and its check (movement
-  `1519a7526a0b`, 12 checks; only G3 observed counterfactual remains false).
+  controls. *Order panel (2026-12-20):* `InverseEvaluation` and
+  `holomovement_inverse_gate.py` now enforce recursive similar-differences
+  order-axis errors; candidate beats baseline and frame-shuffle controls on
+  all four worlds (Q2 `.07044 < .08770/.11600`, Wolf `.06621 < .07685/.07833`,
+  Doom II `.08379 < .15334/.14354`, Raptor `.11075 < .18890/.22161`), panel
+  digest `88a6764bc48c`. Truth ledger carries the artifact and its check
+  (12 checks; only G3 observed counterfactual remains false).
   Remaining: replace legacy `observed_level`/closure production assembly with
   inverse enfolder fitting/holdout/controls and measure rendered pixel held-out
   coherence (this panel is p-set/contact prediction, not a rendered-clip

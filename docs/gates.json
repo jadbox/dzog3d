@@ -2308,9 +2308,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "da61e0576a107bc24aa0e0dbfa86f38b075bff8d2665cd10ad014a5ad88ae8af",
+      "sha256": "037342bf15daf7efdbcff0a9866106ce07ef5589e5918f150dd85b8579519750",
       "status": "open",
-      "movement_digest": "c91bc58b6276d94f6eaab6b239e58ddd3b6320ea5f9cd256814e868a63be5072"
+      "movement_digest": "e89b1a032f214d47bc776bd13b2165daa17f5794764a7905373bc15d46771c78"
     },
     "artifacts": {
       "baseline": {
@@ -2375,7 +2375,7 @@
       },
       "holomovement_inverse": {
         "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
-        "sha256": "b84c924f619a6022b57c90101746423ae05c2f1fdc9358ba6155434feb215526"
+        "sha256": "61ca2c7d0fd857539004a324f35437dbc32edc963cf5166985f09f2850283fbc"
       }
     },
     "checks": [
@@ -2441,9 +2441,9 @@
         "detail": "free_roam_doom2, free_roam_q2, free_roam_raptor, free_roam_wolf"
       },
       {
-        "label": "holomovement inverse held-out panel beats global closure, persistence and frame-shuffle control",
+        "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",
         "ok": true,
-        "detail": "aggregate_improvement=0.0310751739514104 digest=e542faddeb41"
+        "detail": "aggregate_improvement=0.0310751739514104 digest=88a6764bc48c"
       }
     ],
     "updated": "2026-12-20"

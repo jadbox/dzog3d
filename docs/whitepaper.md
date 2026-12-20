@@ -181,8 +181,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `Raptor 4b8f1fdbb6ac`) with content-addressed `HSEED4` envelopes. The
   held-out p-set/contact inverse panel passes all four domains with aggregate
   improvement `0.03108` and beats global-closure, persistence and
-  frame-shuffle controls (`holomovement_inverse` in the truth ledger, digest
-  `e542faddeb41`). The HM5 core display projection unfolds the observed
+  frame-shuffle controls; the recursive similar-differences order axis also
+  beats baseline/shuffle in every domain (`holomovement_inverse` in the truth
+  ledger, digest `88a6764bc48c`). The HM5 core display projection unfolds the observed
   seed's p-set weighted light mean, contrast and material saturation into the
   inferred continuation display pass with a stable first-frame domain
   reference; fresh canonical free-roam reports pass all nine checks and improve

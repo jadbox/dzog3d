@@ -31,6 +31,9 @@ pub struct InverseEvaluation {
     pub candidate_error: f64,
     pub persistence_control_error: f64,
     pub shuffled_control_error: f64,
+    pub baseline_order_error: f64,
+    pub candidate_order_error: f64,
+    pub shuffled_order_error: f64,
     pub improvement: f64,
     pub per_channel_baseline: Vec<f64>,
     pub per_channel_candidate: Vec<f64>,
@@ -42,6 +45,8 @@ impl InverseEvaluation {
         self.candidate_error < self.baseline_global_error
             && self.candidate_error <= self.persistence_control_error + 1.0e-12
             && self.candidate_error < self.shuffled_control_error
+            && self.candidate_order_error < self.baseline_order_error
+            && self.candidate_order_error < self.shuffled_order_error
             && self.improvement > 0.0
     }
 }
@@ -120,6 +125,33 @@ impl TemporalEnfolder {
             .map(|(a, b)| (a - b).abs())
             .sum::<f64>()
             / target.len() as f64
+    }
+
+    /// Recursive similar-differences order signature (`level 0/1/2`) of a
+    /// predicted p-set field. This is the HM6 order conservation axis.
+    fn order_signature(feature: &[f64]) -> Vec<f64> {
+        if feature.len() < 2 {
+            return feature.to_vec();
+        }
+        let sample: Vec<f64> = if feature.len() >= 11 {
+            [0usize, 1, 3, 4, 5, 6, 7, 8, 9, 10]
+                .iter()
+                .map(|index| feature[*index])
+                .collect()
+        } else {
+            feature.to_vec()
+        };
+        let first: Vec<f64> = sample.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let second: Vec<f64> = first.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        let mut out = Vec::with_capacity(sample.len() + first.len() + second.len());
+        out.extend_from_slice(&sample);
+        out.extend_from_slice(&first);
+        out.extend_from_slice(&second);
+        out
+    }
+
+    fn order_error(prediction: &[f64], target: &[f64]) -> f64 {
+        Self::l1(&Self::order_signature(prediction), &Self::order_signature(target))
     }
 
     pub fn fit(seed: &HolomovementSeed) -> Result<Self, String> {
@@ -353,6 +385,8 @@ impl TemporalEnfolder {
         let mut baseline_errors = Vec::new();
         let mut candidate_errors = Vec::new();
         let mut persistence_errors = Vec::new();
+        let mut baseline_order_errors = Vec::new();
+        let mut candidate_order_errors = Vec::new();
         let mut control_rows: Vec<(Vec<f64>, Vec<f64>)> = Vec::new();
         let mut channel_baseline = vec![0.0; features.values().next().map_or(0, Vec::len)];
         let mut channel_candidate = vec![0.0; channel_baseline.len()];
@@ -380,6 +414,8 @@ impl TemporalEnfolder {
             baseline_errors.push(Self::l1(&self.global_mean, target));
             candidate_errors.push(Self::l1(&prediction, target));
             persistence_errors.push(Self::l1(previous, target));
+            baseline_order_errors.push(Self::order_error(&self.global_mean, target));
+            candidate_order_errors.push(Self::order_error(&prediction, target));
             control_rows.push((prediction.clone(), target.clone()));
             for (index, (p, t)) in self.global_mean.iter().zip(target).enumerate() {
                 channel_baseline[index] += (p - t).abs();
@@ -396,10 +432,12 @@ impl TemporalEnfolder {
         // held-out target instead of its own target. A model that ignores the
         // temporal order loses its margin.
         let mut control_errors = Vec::with_capacity(heldout_transitions);
+        let mut control_order_errors = Vec::with_capacity(heldout_transitions);
         for index in 0..heldout_transitions {
             let (prediction, _) = &control_rows[index];
             let (_, shuffled_target) = &control_rows[(index + 1) % heldout_transitions];
             control_errors.push(Self::l1(prediction, shuffled_target));
+            control_order_errors.push(Self::order_error(prediction, shuffled_target));
             for (slot, (p, t)) in prediction.iter().zip(shuffled_target).enumerate() {
                 channel_control[slot] += (p - t).abs();
             }
@@ -409,6 +447,9 @@ impl TemporalEnfolder {
         let candidate_error = mean(&candidate_errors);
         let persistence_control_error = mean(&persistence_errors);
         let shuffled_control_error = mean(&control_errors);
+        let baseline_order_error = mean(&baseline_order_errors);
+        let candidate_order_error = mean(&candidate_order_errors);
+        let shuffled_order_error = mean(&control_order_errors);
         for values in [&mut channel_baseline, &mut channel_candidate, &mut channel_control] {
             for value in values.iter_mut() {
                 *value /= heldout_transitions as f64;
@@ -427,6 +468,9 @@ impl TemporalEnfolder {
             candidate_error,
             persistence_control_error,
             shuffled_control_error,
+            baseline_order_error,
+            candidate_order_error,
+            shuffled_order_error,
             improvement: baseline_global_error - candidate_error,
             per_channel_baseline: channel_baseline,
             per_channel_candidate: channel_candidate,
@@ -500,6 +544,8 @@ mod tests {
         assert!(evaluation.candidate_error < evaluation.baseline_global_error);
         assert!(evaluation.candidate_error <= evaluation.persistence_control_error + 1.0e-12);
         assert!(evaluation.candidate_error < evaluation.shuffled_control_error);
+        assert!(evaluation.candidate_order_error < evaluation.baseline_order_error);
+        assert!(evaluation.candidate_order_error < evaluation.shuffled_order_error);
         assert!(evaluation.pass());
         let prediction = model.predict_next(RegionId(0)).unwrap();
         assert_eq!(prediction.len(), 2);

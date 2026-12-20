@@ -49,6 +49,9 @@ def aggregate(world_rows: dict) -> dict:
             and row.get("candidate_error", 1e9)
             <= row.get("persistence_control_error", 0.0) + 1e-12
             and row.get("candidate_error", 1e9) < row.get("shuffled_control_error", 0.0)
+            and row.get("candidate_order_error", 1e9) < row.get("baseline_order_error", 0.0)
+            and row.get("candidate_order_error", 1e9)
+            < row.get("shuffled_order_error", 0.0)
             and row.get("improvement", -1e9) > 0.0
         )
         row["pass"] = bool(passed)
@@ -73,6 +76,9 @@ def self_test() -> int:
                 "candidate_error": 0.05,
                 "persistence_control_error": 0.07,
                 "shuffled_control_error": 0.12,
+                "baseline_order_error": 0.10,
+                "candidate_order_error": 0.05,
+                "shuffled_order_error": 0.12,
                 "improvement": 0.05,
             }
         }
@@ -84,6 +90,9 @@ def self_test() -> int:
                 "candidate_error": 0.05,
                 "persistence_control_error": 0.07,
                 "shuffled_control_error": 0.04,
+                "baseline_order_error": 0.10,
+                "candidate_order_error": 0.05,
+                "shuffled_order_error": 0.12,
                 "improvement": 0.05,
             }
         }
@@ -95,6 +104,9 @@ def self_test() -> int:
                 "candidate_error": 0.05,
                 "persistence_control_error": 0.04,
                 "shuffled_control_error": 0.12,
+                "baseline_order_error": 0.10,
+                "candidate_order_error": 0.05,
+                "shuffled_order_error": 0.12,
                 "improvement": 0.05,
             }
         }
