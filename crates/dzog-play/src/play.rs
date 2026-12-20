@@ -13236,7 +13236,15 @@ fn record(
                     .compose_billboards(&style, &runtime_layers, &taken_supports)
                     .map_err(|error| format!("presented billboards: {error}"))?;
                 renderer
-                    .set_billboards_presented(&device, &queue, &billboards)
+                    .set_presentation(
+                        &device,
+                        &queue,
+                        rheo_dzog_render::room::PresentationUpload {
+                            billboards: Some(&billboards),
+                            screen_layers: None,
+                            process_metadata: None,
+                        },
+                    )
                     .map_err(|error| format!("presented billboards: {error}"))?;
             }
         }
@@ -13520,9 +13528,6 @@ fn record(
             }
         }
     }
-    renderer
-        .set_screen_layers(&device, &queue, &screen_layers)
-        .map_err(|error| format!("screen layers: {error}"))?;
     // Dynamic capsule/sphere/panel process metadata rows indexed to the
     // renderer's dynamic arrays; observer rows keep their provenance explicit.
     let process_records = crate::presentation::process_metadata_records(
@@ -13533,8 +13538,16 @@ fn record(
     )
     .map_err(|error| format!("process metadata: {error}"))?;
     renderer
-        .set_process_metadata(&queue, &process_records)
-        .map_err(|error| format!("process metadata: {error}"))?;
+        .set_presentation(
+            &device,
+            &queue,
+            rheo_dzog_render::room::PresentationUpload {
+                billboards: None,
+                screen_layers: Some(&screen_layers),
+                process_metadata: Some(&process_records),
+            },
+        )
+        .map_err(|error| format!("presentation: {error}"))?;
     let report = renderer.render(&device, &queue, &view, render_w, render_h, &scene)?;
     // One-hit provenance lens: the base field already resolved the closest
     // hit's page state. Product pixels with base/outside (3/4) are not

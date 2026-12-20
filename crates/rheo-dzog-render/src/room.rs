@@ -5571,6 +5571,14 @@ fn create_presentation_atlas(
     Ok((view, aw, ah, offsets))
 }
 
+/// One active-set presentation upload bundle. Missing payloads are left
+/// unchanged; supplied payloads go through `RoomRenderer::set_presentation`.
+pub struct PresentationUpload<'a> {
+    pub billboards: Option<&'a [PresentedBillboard]>,
+    pub screen_layers: Option<&'a [ScreenLayer]>,
+    pub process_metadata: Option<&'a [ProcessPresentationRecord]>,
+}
+
 impl RoomRenderer {
     pub fn new(
         device: &wgpu::Device,
@@ -10923,10 +10931,29 @@ impl RoomRenderer {
         self.update_surface_carriers_atomic(queue, dispatch.entries())
     }
 
-    /// Upload a complete dynamic process metadata table (capsules, spheres,
-    /// panels). Validation and slot uniqueness are atomic; an invalid batch
-    /// leaves the previous table untouched.
-    pub fn set_process_metadata(
+    /// Apply any presentation payloads (billboards, observer/UI screen
+    /// layers, dynamic process metadata) through the one active-set upload
+    /// entrypoint. Each supplied payload is validated and applied atomically;
+    /// an invalid batch leaves that payload unchanged.
+    pub fn set_presentation(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        upload: PresentationUpload<'_>,
+    ) -> Result<(), String> {
+        if let Some(billboards) = upload.billboards {
+            self.apply_presented_billboards(device, queue, billboards)?;
+        }
+        if let Some(layers) = upload.screen_layers {
+            self.apply_screen_layers(device, queue, layers)?;
+        }
+        if let Some(records) = upload.process_metadata {
+            self.apply_process_metadata(queue, records)?;
+        }
+        Ok(())
+    }
+
+    fn apply_process_metadata(
         &mut self,
         queue: &wgpu::Queue,
         records: &[ProcessPresentationRecord],
@@ -15301,7 +15328,7 @@ fn build_architecture_bvh(
     /// presentation transport. Every billboard carries alpha, composition,
     /// provenance and a `SurfaceForm`; validation and atlas upload are atomic,
     /// so a rejected batch leaves the previous billboards intact.
-    pub fn set_billboards_presented(
+    fn apply_presented_billboards(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -15536,7 +15563,7 @@ fn build_architecture_bvh(
     /// Replace observer/UI screen layers through the shared presentation
     /// transport. Layers carry normalized rect, RGBA texture, alpha,
     /// composition, provenance and `SurfaceForm`; validation/upload are atomic.
-    pub fn set_screen_layers(
+    fn apply_screen_layers(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,

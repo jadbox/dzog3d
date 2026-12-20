@@ -1953,10 +1953,12 @@ attested measurement.
     `ProcessMetadataGpuTable` into process-metadata row helpers over the one
     bounded table. The presentation overlay helper is now private
     (`overlay_record`), and the duplicate billboard composers are one
-    `compose_billboards` returning presented records. Sweep
-    `parallel_transport` `27 -> 21`, digest `035a8209e0a2` (remaining:
-    presentation.rs 3, billboard WGSL 8, presentation transport records 3,
-    room upload methods 3, screen WGSL 4); lawful projection 34/34,
+    `compose_billboards` returning presented records; the three renderer
+    upload methods are one `RoomRenderer::set_presentation` /
+    `PresentationUpload` entrypoint. Sweep `parallel_transport` `27 -> 18`,
+    digest `72dd61e68c89` (remaining: presentation.rs 3, billboard WGSL 8,
+    presentation transport records 3, screen WGSL 4); all four free-roam
+    gates remain byte-identical to canonical, lawful projection 34/34,
     conformance 29/29, render/play tests pass.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
@@ -1983,8 +1985,8 @@ attested measurement.
     `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
     standard gate suite. Cleared `env_switch` (`83 -> 0`),
     `fixed_style_constant` (`25 -> 0`), `role_branch` (`4 -> 0`) and
-    `light_loop` (`6 -> 0`); baseline red `21` witnesses
-    (`parallel_transport` 21), digest `035a8209e0a2`; role-branch rules cover
+    `light_loop` (`6 -> 0`); baseline red `18` witnesses
+    (`parallel_transport` 18), digest `72dd61e68c89`; role-branch rules cover
     `room_surface_form.rs`, remaining work is G6 billboard/HUD transport
     deletion.
 
@@ -2010,8 +2012,8 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `21` witnesses
-    (`parallel_transport` only), movement digest `038027ef3f9b`, all four
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `18` witnesses
+    (`parallel_transport` only), movement digest `69822a3c5f59`, all four
     source-seed ledgers still I1–I5 green.
     `truth_closure_gate.py` now excludes volatile cascade `p95_ms` timing from
     the movement digest (self-test and repeated cascade reruns hold the digest

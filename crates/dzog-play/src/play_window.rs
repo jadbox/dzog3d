@@ -2031,9 +2031,6 @@ impl WindowState {
                 screen_layers.push(layer);
             }
         }
-        self.renderer
-            .set_screen_layers(&self.device, &self.queue, &screen_layers)
-            .map_err(|error| format!("window screen layers: {error}"))?;
         let process_records = crate::presentation::process_metadata_records(
             &self.processes,
             &dynamic_capsule_entries,
@@ -2042,8 +2039,16 @@ impl WindowState {
         )
         .map_err(|error| format!("window process metadata: {error}"))?;
         self.renderer
-            .set_process_metadata(&self.queue, &process_records)
-            .map_err(|error| format!("window process metadata: {error}"))?;
+            .set_presentation(
+                &self.device,
+                &self.queue,
+                rheo_dzog_render::room::PresentationUpload {
+                    billboards: None,
+                    screen_layers: Some(&screen_layers),
+                    process_metadata: Some(&process_records),
+                },
+            )
+            .map_err(|error| format!("window presentation: {error}"))?;
         self.renderer
             .upload_surface_carrier_dispatch(&self.queue, &self.carrier_dispatch)
             .map_err(|error| format!("window surface carriers: {error}"))?;
@@ -2897,10 +2902,15 @@ impl WindowState {
         };
         match billboards {
             Ok(billboards) => {
-                if let Err(error) = self
-                    .renderer
-                    .set_billboards_presented(&self.device, &self.queue, &billboards)
-                {
+                if let Err(error) = self.renderer.set_presentation(
+                    &self.device,
+                    &self.queue,
+                    rheo_dzog_render::room::PresentationUpload {
+                        billboards: Some(&billboards),
+                        screen_layers: None,
+                        process_metadata: None,
+                    },
+                ) {
                     eprintln!("window presented billboards: {error}");
                 }
             }
