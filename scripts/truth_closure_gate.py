@@ -29,6 +29,14 @@ ARTS = {
     "coherence_wolf": "/mnt/storage/opencode/coherence/wolf30_501/observed_span_full/ledger.json",
     "coherence_doom2": "/mnt/storage/opencode/coherence/doom2_238/observed_span_full/ledger.json",
     "coherence_raptor": "/mnt/storage/opencode/coherence/raptor_124/observed_span_full/ledger.json",
+    "coherence_pacman": "/mnt/storage/opencode/coherence/pacman_30/observed_span_full/ledger.json",
+    "coherence_smb3": "/mnt/storage/opencode/coherence/smb3_90/observed_span_full/ledger.json",
+    "coherence_levels_q2": "/mnt/storage/opencode/coherence/levels/free_roam_q2.json",
+    "coherence_levels_wolf": "/mnt/storage/opencode/coherence/levels/free_roam_wolf.json",
+    "coherence_levels_doom2": "/mnt/storage/opencode/coherence/levels/free_roam_doom.json",
+    "coherence_levels_raptor": "/mnt/storage/opencode/coherence/levels/free_roam_raptor.json",
+    "coherence_levels_pacman": "/mnt/storage/opencode/coherence/levels/free_roam_pacman.json",
+    "coherence_levels_smb3": "/mnt/storage/opencode/coherence/levels/free_roam_smb3.json",
     "free_roam_q2": "/mnt/storage/opencode/truth_closure/free_roam.json",
     "free_roam_wolf": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
     "free_roam_doom2": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
@@ -194,7 +202,7 @@ def summarize(name: str, data: dict) -> dict:
             "seed_control_margin": data.get("seed_control_margin"),
             "checks": [{"label": c.get("label"), "ok": c.get("ok")} for c in data.get("checks", [])],
         }
-    if name.startswith("coherence_"):
+    if name.startswith("coherence_") and not name.startswith("coherence_levels_"):
         instruments = data.get("instruments") or {}
 
         def inst(key: str) -> dict:
@@ -229,6 +237,38 @@ def summarize(name: str, data: dict) -> dict:
                    "checks": i4.get("checks")},
             "I5": {"pass": i5.get("pass"), "status": i5.get("status"),
                    "checks": i5.get("checks")},
+        }
+    if name.startswith("coherence_levels_"):
+        levels = data.get("levels") or {}
+        start = levels.get("observed_start") or {}
+        span = levels.get("observed_span") or {}
+        identity = levels.get("continuation_identity") or {}
+        structure = levels.get("continuation_structure") or {}
+        return {
+            "schema": data.get("schema"),
+            "label": data.get("label"),
+            "pass": data.get("pass"),
+            "complete": data.get("complete"),
+            "pending": data.get("pending"),
+            "observed_start": {
+                "pass": start.get("pass"),
+                "i1_score": start.get("i1_score"),
+            },
+            "observed_span": {
+                "available": span.get("available"),
+                "pass": span.get("pass"),
+                "ledger_digest": span.get("ledger_digest"),
+            },
+            "continuation_identity": {
+                "pass": identity.get("pass"),
+                "axes": identity.get("axes"),
+            },
+            "continuation_structure": {
+                "pass": structure.get("pass"),
+                "axes": structure.get("axes"),
+                "visual_retention": structure.get("visual_retention"),
+            },
+            "digest": data.get("digest"),
         }
     if name.startswith("free_roam_"):
         portal = (data.get("portal") or {}).get("continuation") or {}
@@ -406,12 +446,15 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
                     for name, row in sorted(i["seed_controls"].items())
                 ),
             })
-    coherence = {k: v for k, v in summaries.items() if k.startswith("coherence_")}
+    coherence = {
+        k: v for k, v in summaries.items()
+        if k.startswith("coherence_") and not k.startswith("coherence_levels_")
+    }
     if coherence:
         required = ("I1", "I2", "I3", "I4", "I5")
         checks.append({
-            "label": "all four source-seed coherence ledgers pass I1–I5",
-            "ok": len(coherence) == 4 and all(
+            "label": "all canonical source-seed coherence ledgers pass I1–I5",
+            "ok": len(coherence) >= 6 and all(
                 row.get("pass") is True
                 and all((row.get(key) or {}).get("pass") is True for key in required)
                 for row in coherence.values()
@@ -419,6 +462,22 @@ def build_ledger(artifacts: dict[str, Path]) -> dict:
             "detail": ", ".join(
                 f"{name}:{(row.get('ledger_digest') or '')[:12]}"
                 for name, row in sorted(coherence.items())
+            ),
+        })
+    levels = {k: v for k, v in summaries.items() if k.startswith("coherence_levels_")}
+    if levels:
+        checks.append({
+            "label": "all six multi-level free-roam coherence reports pass L0–L3",
+            "ok": len(levels) >= 6 and all(
+                row.get("pass") is True and row.get("complete") is True
+                and not row.get("pending")
+                for row in levels.values()
+            ),
+            "detail": ", ".join(
+                f"{name}:{'pass' if row.get('pass') else 'fail'}"
+                f"(vis={(row.get('continuation_identity') or {}).get('axes', {}).get('visual_score')},"
+                f"i1={(row.get('continuation_structure') or {}).get('axes', {}).get('best_i1_score')})"
+                for name, row in sorted(levels.items())
             ),
         })
     free_roam = {k: v for k, v in summaries.items() if k.startswith("free_roam_")}

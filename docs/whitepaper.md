@@ -358,7 +358,27 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   both manifests still point `source_frames_dir` at the whole-video scan.
   Advisory still-image review is rejected as a promotion basis; continuation
   multi-level coherence blocks new clip/showreel claims until the HM5/HM6
-  core carrier replaces the closure-kit inferred world. After
+  core carrier replaces the closure-kit inferred world.
+  **Core planar-chart carrier (2026-12-20):** an observed 2D chart is
+  measured, not assumed: `observed_carrier` accepts robust depth spread
+  `(p95-p05)/p50 <= .12` (measured pixel-art depth bias SMB3 `.092`,
+  Pac-Man `.029`, Wolf `.066`, Raptor `.048`; genuine 3D Q2 `12.57`, Doom II
+  `1.37`). `PlanarChart` learns fit-view 2D content flow (coarse luma SAD,
+  subpixel parabola, recent-6 linear extrapolation), accumulates observed
+  chart offsets, projects bounded chart windows (spatial scroll) or
+  bounce-cycles observed temporal views (static charts), extrapolates fit-only
+  flow for aligned novel observed-playback poses (exact fits still blit),
+  preserves HUD overlay and refuses closure-kit substitution outside the
+  chart. SMB3 held-out I2 now passes (holdout mean MAE `19.6 -> 6.54`, SSIM
+  `.713 -> .893`, IoU `.470 -> .745`; ledger `f6af1d87de19` I1–I5 pass;
+  Pac-Man `fbebe07bb491` I1–I5 pass). All six free-roam gates pass 9/9;
+  multi-level L0–L3 passes Wolf (`.971/.727` visual/best-I1), Raptor
+  (`.940/.730`), Pac-Man (`.966/.884`), SMB3 (`.927/.762`), with Q2
+  (`.629/.291`) and Doom II (`.607/.367`) still failing 3D continuation.
+  Four 4 s clips `out/1400`–`1403` pass full L0–L3; truth closure adds six
+  coherence ledgers and six multi-level reports (15 checks, movement
+  `d3f9b4db7b1c`; only G3 and 3D multi-level continuation remain false).
+  After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median

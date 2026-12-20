@@ -1408,6 +1408,523 @@ impl ObservedView {
     }
 }
 
+/// Intrinsic 2D planar-chart carrier for flat observed sheets (arcade screens,
+/// side-scrollers). A flat capture has rank 2, not a 3D room: the observed fit
+/// views form one planar chart sampled at a sequence of clocks. Learn their
+/// 2D content flow, keep the union of observed chart regions in chart pixels,
+/// and project bounded chart windows for free-roam (or extrapolate the fit-only
+/// flow for novel observed-playback poses). Exact observed poses still blit
+/// their own view; outside the observed chart the carrier refuses rather than
+/// substituting closure-kit geometry.
+#[derive(Clone, Debug)]
+struct PlanarChart {
+    width: usize,
+    height: usize,
+    /// Content displacement of each observed view relative view 0 (source pixels).
+    offsets: Vec<[f32; 2]>,
+    qmin: [f32; 2],
+    qmax: [f32; 2],
+    /// Predicted next-clock content displacement and its per-clock change.
+    flow_step: [f32; 2],
+    flow_slope: [f32; 2],
+    spatial_chart: bool,
+    base_index: Option<usize>,
+    start_position: Option<[f32; 3]>,
+    start_yaw: f32,
+    motion_range: f32,
+    last_match_view: Option<usize>,
+    novel_counter: u32,
+    pose_cache: Vec<([f32; 5], usize, [f32; 2])>,
+}
+
+impl PlanarChart {
+    fn build(views: &[ObservedView]) -> Option<Self> {
+        if views.len() < 2 {
+            return None;
+        }
+        let width = views[0].width;
+        let height = views[0].height;
+        if width < 8 || height < 8 {
+            return None;
+        }
+        if views.iter().any(|view| {
+            view.width != width
+                || view.height != height
+                || view.rgba.len() != width * height * 4
+        }) {
+            return None;
+        }
+        // Coarse 320-wide luma/mask grids keep the flow search small at startup.
+        let gw = 320usize.min(width);
+        let gh = ((height * gw) / width).max(2);
+        let mut lumas = Vec::with_capacity(views.len());
+        let mut masks = Vec::with_capacity(views.len());
+        for view in views {
+            let mut luma = vec![0.0f32; gw * gh];
+            let mut mask = vec![false; gw * gh];
+            for gy in 0..gh {
+                let sy = ((((gy as f32 + 0.5) * height as f32) / gh as f32) as usize)
+                    .min(height - 1);
+                for gx in 0..gw {
+                    let sx = ((((gx as f32 + 0.5) * width as f32) / gw as f32) as usize)
+                        .min(width - 1);
+                    let at = (sy * width + sx) * 4;
+                    let rgba = &view.rgba;
+                    luma[gy * gw + gx] = 0.2126 * rgba[at] as f32
+                        + 0.7152 * rgba[at + 1] as f32
+                        + 0.0722 * rgba[at + 2] as f32;
+                    mask[gy * gw + gx] = rgba[at + 3] >= 128;
+                }
+            }
+            lumas.push(luma);
+            masks.push(mask);
+        }
+        let y0 = (gh / 12).max(1);
+        let y1 = ((gh * 7) / 10).min(gh.saturating_sub(1));
+        if y1 <= y0 + 4 {
+            return None;
+        }
+        let max_dx = (gw as i32 / 12).max(8);
+        let max_dy = (gh as i32 / 30).max(2);
+        let sad_at = |a: &[f32],
+                      b: &[f32],
+                      ma: &[bool],
+                      mb: &[bool],
+                      dx: i32,
+                      dy: i32|
+         -> (f32, usize) {
+            let mut sum = 0.0f64;
+            let mut count = 0usize;
+            for y in (y0..y1).step_by(2) {
+                let yy = y as i32 + dy;
+                if yy < 0 || yy >= gh as i32 {
+                    continue;
+                }
+                let ya = y * gw;
+                let yb = yy as usize * gw;
+                let x_start = (-dx).max(0);
+                let x_end = (gw as i32 - dx).min(gw as i32);
+                let mut xx = x_start;
+                while xx < x_end {
+                    let xa = (xx + dx) as usize;
+                    let xb = xx as usize;
+                    if ma[ya + xa] && mb[yb + xb] {
+                        sum += (a[ya + xa] - b[yb + xb]).abs() as f64;
+                        count += 1;
+                    }
+                    xx += 2;
+                }
+            }
+            ((sum / count.max(1) as f64) as f32, count)
+        };
+        let scale_x = width as f32 / gw as f32;
+        let scale_y = height as f32 / gh as f32;
+        let mut offsets = Vec::with_capacity(views.len());
+        offsets.push([0.0f32, 0.0f32]);
+        for index in 1..views.len() {
+            let a = &lumas[index - 1];
+            let b = &lumas[index];
+            let ma = &masks[index - 1];
+            let mb = &masks[index];
+            let mut best = (f32::INFINITY, 0i32, 0i32);
+            for dy in -max_dy..=max_dy {
+                for dx in -max_dx..=max_dx {
+                    let (value, count) = sad_at(a, b, ma, mb, dx, dy);
+                    if count > 64 && value < best.0 {
+                        best = (value, dx, dy);
+                    }
+                }
+            }
+            if !best.0.is_finite() {
+                offsets.push(*offsets.last().unwrap());
+                continue;
+            }
+            let (center, _) = sad_at(a, b, ma, mb, best.1, best.2);
+            let (less, _) = sad_at(a, b, ma, mb, best.1 - 1, best.2);
+            let (more, _) = sad_at(a, b, ma, mb, best.1 + 1, best.2);
+            let denom = less - 2.0 * center + more;
+            let sub = if denom.abs() > 1.0e-6 {
+                (0.5 * (less - more) / denom).clamp(-0.5, 0.5)
+            } else {
+                0.0
+            };
+            // B(x) ≈ A(x + dx) means content moved left by dx: displacement = -dx.
+            let displacement = [
+                -(best.1 as f32 + sub) * scale_x,
+                -(best.2 as f32) * scale_y,
+            ];
+            let previous = *offsets.last().unwrap();
+            offsets.push([
+                previous[0] + displacement[0],
+                previous[1] + displacement[1],
+            ]);
+        }
+        let mut deltas = Vec::with_capacity(offsets.len().saturating_sub(1));
+        for index in 1..offsets.len() {
+            deltas.push([
+                offsets[index][0] - offsets[index - 1][0],
+                offsets[index][1] - offsets[index - 1][1],
+            ]);
+        }
+        let mut flow_step = [0.0f32; 2];
+        let mut flow_slope = [0.0f32; 2];
+        let window = deltas.len().min(6);
+        if window >= 2 {
+            let start = deltas.len() - window;
+            let mean_x = (window - 1) as f32 / 2.0;
+            for axis in 0..2 {
+                let max_step = deltas[start..]
+                    .iter()
+                    .map(|delta| delta[axis].abs())
+                    .fold(0.0f32, f32::max);
+                if max_step < 0.25 {
+                    continue;
+                }
+                let mean_y = deltas[start..]
+                    .iter()
+                    .map(|delta| delta[axis])
+                    .sum::<f32>()
+                    / window as f32;
+                let mut cov = 0.0f32;
+                let mut var = 0.0f32;
+                for j in 0..window {
+                    let dx = j as f32 - mean_x;
+                    cov += dx * (deltas[start + j][axis] - mean_y);
+                    var += dx * dx;
+                }
+                let slope = if var > 1.0e-6 { cov / var } else { 0.0 };
+                let intercept = mean_y - slope * mean_x;
+                let next = intercept + slope * window as f32;
+                let cap = (max_step * 1.5).max(1.0);
+                flow_step[axis] = next.clamp(-cap, cap);
+                flow_slope[axis] = slope.clamp(-cap, cap);
+            }
+        }
+        let mut qmin = [f32::INFINITY; 2];
+        let mut qmax = [f32::NEG_INFINITY; 2];
+        for offset in &offsets {
+            qmin[0] = qmin[0].min(-offset[0]);
+            qmax[0] = qmax[0].max(width as f32 - 1.0 - offset[0]);
+            qmin[1] = qmin[1].min(-offset[1]);
+            qmax[1] = qmax[1].max(height as f32 - 1.0 - offset[1]);
+        }
+        let extra_x = (qmax[0] - qmin[0]) - (width as f32 - 1.0);
+        let extra_y = (qmax[1] - qmin[1]) - (height as f32 - 1.0);
+        let spatial_chart =
+            extra_x > width as f32 * 0.02 || extra_y > height as f32 * 0.02;
+        Some(Self {
+            width,
+            height,
+            offsets,
+            qmin,
+            qmax,
+            flow_step,
+            flow_slope,
+            spatial_chart,
+            base_index: None,
+            start_position: None,
+            start_yaw: 0.0,
+            motion_range: 1.0,
+            last_match_view: None,
+            novel_counter: 0,
+            pose_cache: Vec::new(),
+        })
+    }
+
+    fn ensure_start(
+        &mut self,
+        views: &[ObservedView],
+        observed_idx: Option<usize>,
+        camera: &rheo_dzog_render::room::RoomCamera,
+        walk_poses: &[rheo_dzog_render::room::RoomCamera],
+    ) {
+        if self.base_index.is_some() {
+            return;
+        }
+        let base = observed_idx
+            .unwrap_or(0)
+            .min(views.len().saturating_sub(1));
+        self.base_index = Some(base);
+        self.start_position = Some(camera.position);
+        self.start_yaw = camera.yaw;
+        let right = [camera.yaw.cos(), 0.0, -camera.yaw.sin()];
+        let mut range = 0.0f32;
+        for pose in walk_poses {
+            let dx = pose.position[0] - camera.position[0];
+            let dz = pose.position[2] - camera.position[2];
+            range = range.max((dx * right[0] + dz * right[2]).abs());
+        }
+        self.motion_range = if range.is_finite() && range > 0.05 {
+            range
+        } else {
+            1.0
+        };
+    }
+
+    fn note_observed_match(&mut self, index: usize) {
+        self.last_match_view = Some(index);
+        self.novel_counter = 0;
+    }
+
+    fn temporal_cycle(&self) -> bool {
+        !self.spatial_chart
+    }
+
+    fn sample_rgb(view: &ObservedView, sx: f32, sy: f32) -> [u8; 3] {
+        let w = view.width;
+        let h = view.height;
+        let fx = sx.clamp(0.0, (w - 1) as f32);
+        let fy = sy.clamp(0.0, (h - 1) as f32);
+        let x0 = fx.floor() as usize;
+        let y0 = fy.floor() as usize;
+        let x1 = (x0 + 1).min(w - 1);
+        let y1 = (y0 + 1).min(h - 1);
+        let tx = fx - x0 as f32;
+        let ty = fy - y0 as f32;
+        let rgba = &view.rgba;
+        let mut out = [0u8; 3];
+        for channel in 0..3 {
+            let at = |px: usize, py: usize| {
+                rgba[(py * w + px) * 4 + channel] as f32
+            };
+            let top = at(x0, y0) * (1.0 - tx) + at(x1, y0) * tx;
+            let bottom = at(x0, y1) * (1.0 - tx) + at(x1, y1) * tx;
+            out[channel] = (top * (1.0 - ty) + bottom * ty)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+        out
+    }
+
+    fn render_shifted(
+        &self,
+        views: &[ObservedView],
+        view_index: usize,
+        displacement: [f32; 2],
+        rgba: &mut [u8],
+        out_w: usize,
+        out_h: usize,
+    ) {
+        if out_w == 0 || out_h == 0 || view_index >= views.len() {
+            return;
+        }
+        let view = &views[view_index];
+        for y in 0..out_h {
+            let sy = (y as f32 + 0.5) * view.height as f32 / out_h as f32 - 0.5
+                - displacement[1];
+            for x in 0..out_w {
+                let sx = (x as f32 + 0.5) * view.width as f32 / out_w as f32 - 0.5
+                    - displacement[0];
+                let color = Self::sample_rgb(view, sx, sy);
+                let target = (y * out_w + x) * 4;
+                rgba[target] = color[0];
+                rgba[target + 1] = color[1];
+                rgba[target + 2] = color[2];
+                rgba[target + 3] = 255;
+            }
+        }
+    }
+
+    fn render_chart(
+        &self,
+        views: &[ObservedView],
+        base_index: usize,
+        center: [f32; 2],
+        zoom: f32,
+        rgba: &mut [u8],
+        out_w: usize,
+        out_h: usize,
+    ) {
+        if out_w == 0 || out_h == 0 || views.is_empty() {
+            return;
+        }
+        let mut order: Vec<usize> = (0..views.len())
+            .filter(|&index| {
+                views[index].width == self.width && views[index].height == self.height
+            })
+            .collect();
+        order.sort_by_key(|&index| {
+            ((index as isize - base_index as isize).abs(), index)
+        });
+        let base = base_index.min(views.len() - 1);
+        let zoom = zoom.max(1.0);
+        let width = self.width as f32;
+        let height = self.height as f32;
+        for y in 0..out_h {
+            let src_y = (y as f32 + 0.5) * height / out_h as f32;
+            let qy = center[1] + (src_y - height * 0.5) / zoom;
+            for x in 0..out_w {
+                let src_x = (x as f32 + 0.5) * width / out_w as f32;
+                let qx = center[0] + (src_x - width * 0.5) / zoom;
+                let mut color = None;
+                for &index in &order {
+                    let px = qx + self.offsets[index][0];
+                    let py = qy + self.offsets[index][1];
+                    if px >= 0.0
+                        && px <= width - 1.0
+                        && py >= 0.0
+                        && py <= height - 1.0
+                    {
+                        color = Some(Self::sample_rgb(&views[index], px, py));
+                        break;
+                    }
+                }
+                let color = color.unwrap_or_else(|| {
+                    let px = qx + self.offsets[base][0];
+                    let py = qy + self.offsets[base][1];
+                    Self::sample_rgb(&views[base], px, py)
+                });
+                let target = (y * out_w + x) * 4;
+                rgba[target] = color[0];
+                rgba[target + 1] = color[1];
+                rgba[target + 2] = color[2];
+                rgba[target + 3] = 255;
+            }
+        }
+    }
+
+    fn render_observed_novel(
+        &mut self,
+        views: &[ObservedView],
+        camera: &rheo_dzog_render::room::RoomCamera,
+        rgba: &mut [u8],
+        out_w: usize,
+        out_h: usize,
+    ) -> bool {
+        if views.is_empty() {
+            return false;
+        }
+        // Planar chart clock continuation applies only to cameras close to the
+        // observed planar pose track. A free-look rotation or unrelated custom
+        // pose remains with the 3D observer carrier.
+        let aligned = views.iter().any(|view| {
+            let dx = view.position[0] - camera.position[0];
+            let dy = view.position[1] - camera.position[1];
+            let dz = view.position[2] - camera.position[2];
+            let yaw = (view.yaw - camera.yaw + std::f32::consts::PI)
+                .rem_euclid(std::f32::consts::TAU)
+                - std::f32::consts::PI;
+            let pitch = view.pitch - camera.pitch;
+            dx * dx + dy * dy + dz * dz <= 6.25 && yaw.abs() <= 0.12 && pitch.abs() <= 0.12
+        });
+        if !aligned {
+            return false;
+        }
+        let key = [
+            camera.position[0],
+            camera.position[1],
+            camera.position[2],
+            camera.yaw,
+            camera.pitch,
+        ];
+        for (cached, base, displacement) in &self.pose_cache {
+            let same_pose = (0..5).all(|index| {
+                let delta = (cached[index] - key[index]).abs();
+                if index >= 3 {
+                    let wrapped = delta.min(std::f32::consts::TAU - delta);
+                    wrapped <= 2.0e-3
+                } else {
+                    delta <= 2.0e-3
+                }
+            });
+            if same_pose {
+                self.render_shifted(views, *base, *displacement, rgba, out_w, out_h);
+                return true;
+            }
+        }
+        let base = self
+            .last_match_view
+            .or_else(|| nearest_observer_view(views, camera))
+            .unwrap_or(0)
+            .min(views.len() - 1);
+        self.novel_counter = self.novel_counter.saturating_add(1);
+        let k = self.novel_counter as f32;
+        let mut displacement = [0.0f32; 2];
+        for axis in 0..2 {
+            displacement[axis] = k * self.flow_step[axis]
+                + 0.5 * self.flow_slope[axis] * k * (k - 1.0);
+        }
+        if self.pose_cache.len() >= 64 {
+            self.pose_cache.remove(0);
+        }
+        self.pose_cache.push((key, base, displacement));
+        self.render_shifted(views, base, displacement, rgba, out_w, out_h);
+        true
+    }
+
+    fn render_free_roam(
+        &mut self,
+        views: &[ObservedView],
+        camera: &rheo_dzog_render::room::RoomCamera,
+        frame_index: usize,
+        rgba: &mut [u8],
+        out_w: usize,
+        out_h: usize,
+    ) -> bool {
+        if views.is_empty() {
+            return false;
+        }
+        let base = self
+            .base_index
+            .unwrap_or(0)
+            .min(views.len() - 1);
+        if !self.spatial_chart {
+            // Static observed chart (no scroll): bounce through the observed
+            // temporal sequence; every frame is a certified observed chart
+            // state and the bounce avoids a wrap-around jump in the handoff.
+            let count = views.len();
+            let index = if count <= 1 {
+                0
+            } else {
+                let period = 2 * (count - 1);
+                let phase = ((frame_index as isize - base as isize)
+                    .rem_euclid(period as isize)) as usize;
+                if phase <= count - 1 {
+                    phase
+                } else {
+                    period - phase
+                }
+            };
+            self.render_shifted(views, index, [0.0, 0.0], rgba, out_w, out_h);
+            return true;
+        }
+        let start = self.start_position.unwrap_or(camera.position);
+        let right = [self.start_yaw.cos(), 0.0, -self.start_yaw.sin()];
+        let dx = camera.position[0] - start[0];
+        let dz = camera.position[2] - start[2];
+        let motion = dx * right[0] + dz * right[2];
+        let mv = (motion.abs() / self.motion_range.max(1.0e-3)).clamp(0.0, 1.0);
+        let base_offset = self.offsets[base];
+        let width = self.width as f32;
+        let height = self.height as f32;
+        let center_x0 = width * 0.5 - base_offset[0];
+        let center_y0 = height * 0.5 - base_offset[1];
+        let zoom = 1.0 + 0.04 * mv;
+        let half_w = width / (2.0 * zoom);
+        let half_h = height / (2.0 * zoom);
+        let min_cx = self.qmin[0] + half_w;
+        let max_cx = self.qmax[0] - half_w;
+        let min_cy = self.qmin[1] + half_h;
+        let max_cy = self.qmax[1] - half_h;
+        let margin_pos = (max_cx - center_x0).max(0.0);
+        let margin_neg = (center_x0 - min_cx).max(0.0);
+        let cx = if margin_pos >= margin_neg {
+            center_x0 + margin_pos * mv
+        } else {
+            center_x0 - margin_neg * mv
+        };
+        let margin_up = (max_cy - center_y0).max(0.0);
+        let margin_down = (center_y0 - min_cy).max(0.0);
+        let cy = if margin_up >= margin_down {
+            center_y0 + margin_up * mv
+        } else {
+            center_y0 - margin_down * mv
+        };
+        self.render_chart(views, base, [cx, cy], zoom, rgba, out_w, out_h);
+        true
+    }
+}
+
 /// Evidence-pose playback maps recorded frame `frame - warmup` to its own
 /// OBSV view when the run renders one frame per observed view, so duplicate
 /// near-static poses still show each observation's own source frame.
@@ -12077,6 +12594,11 @@ fn record(
         field_texture_upload.as_ref(),
         &config.config.carrier,
     );
+    let mut planar_chart = if planar_sheet {
+        PlanarChart::build(&observed_field.views)
+    } else {
+        None
+    };
     // Register every carrier class into the GPU table atomically; the exact
     // architecture/object row/tile additionally takes the direct upload path
     // so it is never bootstrap-only.
@@ -14592,6 +15114,43 @@ fn record(
                 handoff_observed_hold = None;
             }
         }
+        let mut planar_chart_rendered = false;
+        let planar_chart_allowed =
+            !inferred_start && config.config.control.spawn_light.is_none();
+        if planar_chart_allowed && let Some(chart) = planar_chart.as_mut() {
+            if observed_playback {
+                if let Some(index) = observed_idx {
+                    chart.note_observed_match(index);
+                } else if frame >= warmup
+                    && chart.render_observed_novel(
+                        observed_views,
+                        &scene.camera,
+                        &mut rgba,
+                        options.width as usize,
+                        options.height as usize,
+                    )
+                {
+                    planar_chart_rendered = true;
+                    observed_blitted = false;
+                }
+            } else {
+                chart.ensure_start(observed_views, observed_idx, &scene.camera, &still_poses);
+                if !observed_blitted && frame >= warmup {
+                    chart.render_free_roam(
+                        observed_views,
+                        &scene.camera,
+                        frame.saturating_sub(warmup) as usize,
+                        &mut rgba,
+                        options.width as usize,
+                        options.height as usize,
+                    );
+                    planar_chart_rendered = true;
+                    if chart.temporal_cycle() {
+                        observed_blitted = true;
+                    }
+                }
+            }
+        }
         // The observer-attached face (measured HUD/held viewmodel pixels from
         // the OBSV alpha mask) stays screen-fixed over both observed and
         // inferred carriers. It is composed after world exposure/afterglow,
@@ -14657,7 +15216,9 @@ fn record(
             eprintln!("control: shot {shot} at frame {frame} ({status_path})");
         }
         if frame >= warmup {
-            if !observed_field.views.is_empty() && (observed_playback || !observed_hidden) {
+            if !observed_field.views.is_empty()
+                && (observed_playback || !observed_hidden || planar_chart_rendered)
+            {
                 observed_frames += 1;
             } else {
                 inferred_frames += 1;
@@ -18128,6 +18689,76 @@ mod typed_config_behavior_tests {
             support.nearest_walkable(0.0, 0.0).is_some(),
             "observed start should remain on a real floor cell"
         );
+    }
+
+    #[test]
+    fn planar_chart_learns_scroll_flow_and_predicts_next_clock() {
+        let width = 320usize;
+        let height = 180usize;
+        let extra = 320usize;
+        let mut views = Vec::new();
+        for frame in 0..6usize {
+            let shift = frame * 12;
+            let mut rgba = vec![0u8; width * height * 4];
+            for y in 0..height {
+                for x in 0..width {
+                    let sx = x + shift;
+                    let dst = (y * width + x) * 4;
+                    if sx < width + extra {
+                        // High-contrast deterministic strip shifted left by 12 px
+                        // per observed clock; rows below 70% are observer HUD.
+                        let value = if y < height * 7 / 10 {
+                            let cell = ((sx / 13) * 3 + (y / 11) * 5) % 7;
+                            let streak = if (sx + 2 * y) % 29 < 4 { 90 } else { 0 };
+                            (40 + cell * 28 + streak).min(255) as u8
+                        } else {
+                            12
+                        };
+                        rgba[dst] = value;
+                        rgba[dst + 1] = value.wrapping_mul(3).wrapping_add(40);
+                        rgba[dst + 2] = value / 2;
+                        rgba[dst + 3] = if y < height * 82 / 100 { 255 } else { 0 };
+                    }
+                }
+            }
+            views.push(ObservedView {
+                name: format!("{frame:04}"),
+                position: [0.0; 3],
+                yaw: 0.0,
+                pitch: 0.0,
+                fov_deg: 60.0,
+                roll: 0.0,
+                width,
+                height,
+                rgba,
+                depth_width: 32,
+                depth_height: 18,
+                depth: vec![1.0; 32 * 18],
+                excitation: Vec::new(),
+                excitation_width: 0,
+                excitation_height: 0,
+            });
+        }
+        let chart = PlanarChart::build(&views).expect("planar chart");
+        for (frame, offset) in chart.offsets.iter().enumerate() {
+            let expected = -(frame as f32) * 12.0;
+            assert!(
+                (offset[0] - expected).abs() <= 1.2,
+                "frame {frame} offset {} should track {expected}",
+                offset[0]
+            );
+        }
+        assert!(chart.spatial_chart, "scroll union is a spatial chart");
+        assert!(
+            (chart.flow_step[0] + 12.0).abs() <= 1.5,
+            "next-clock flow {} should predict about -12 px",
+            chart.flow_step[0]
+        );
+        // A chart projection covers the expanded union with observed views.
+        let mut out = vec![0u8; 64 * 36 * 4];
+        chart.render_chart(&views, 0, [chart.width as f32 * 0.5 + 24.0,
+            chart.height as f32 * 0.5], 1.0, &mut out, 64, 36);
+        assert!(out.iter().any(|&v| v != 0));
     }
 
 }

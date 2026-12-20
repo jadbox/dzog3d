@@ -45,8 +45,12 @@ pub const OBSERVED_HANDOFF_AFTERGLOW_FRAMES: u8 = 4;
 /// switches carrier from an exact planar observation to the inferred world; a
 /// longer bounded fade keeps the planar handoff smooth on a shared clock.
 pub const OBSERVED_HANDOFF_PLANAR_AFTERGLOW_FRAMES: u8 = 12;
-/// Maximum `(p95 - p05) / p50` depth spread for a strongly planar sheet.
-pub const PLANAR_SHEET_DEPTH_SPREAD_MAX: f32 = 0.05;
+/// Maximum `(p95 - p05) / p50` depth spread for an observed planar chart.
+/// Measured monocular depth on 2D pixel-art captures carries up to ~9%
+/// mid-quantile bias (SMB3 0.092, Pac-Man 0.029) while 3D observed rooms are
+/// far above 1.0 (Q2 12.57, Doom 1.37). Below this bound the observed surface
+/// is an intrinsic 2D chart, not a 3D room shell.
+pub const PLANAR_SHEET_DEPTH_SPREAD_MAX: f32 = 0.12;
 
 /// Afterglow length for a handoff on the shared clock.
 pub fn observed_handoff_afterglow_frames(planar_sheet: bool) -> u8 {
@@ -3222,20 +3226,27 @@ pub(crate) mod tests {
         let config = CarrierConfig::default();
         let sheet = observed_carrier(&field(vec![2.0; 32 * 32]), &config);
         assert!(sheet.has_depth_views && sheet.flat_depth && sheet.planar_sheet);
-        let mut varying = vec![1.92f32; 32 * 32];
+        let mut varying = vec![1.9f32; 32 * 32];
         for (index, value) in varying.iter_mut().enumerate() {
             if index % 10 == 0 {
-                *value = 1.85;
+                *value = 1.68;
             } else if index % 10 == 5 {
-                *value = 1.99;
+                *value = 2.12;
             }
         }
         let raycaster = observed_carrier(&field(varying), &config);
-        assert!(raycaster.flat_depth, "range stays under the flat-depth bound");
+        assert!(!raycaster.flat_depth, "range leaves the flat-depth bound");
         assert!(
             !raycaster.planar_sheet,
-            "robust spread above 5% is a flat raycaster, not a planar sheet"
+            "robust spread above 12% is a curved/3D carrier, not a planar chart"
         );
+        // A 9% depth-model bias on a genuine 2D screen remains a planar chart.
+        let biased = field(
+            (0..32 * 32)
+                .map(|index| if index % 10 == 0 { 1.04 } else { 1.14 })
+                .collect(),
+        );
+        assert!(observed_carrier(&biased, &config).planar_sheet);
     }
 
     #[test]

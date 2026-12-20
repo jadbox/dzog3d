@@ -718,6 +718,33 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   clip/showreel claim, and the next work is HM6/HM5 carrier replacement (core
   pre-space chart continuation/planar chart projection, local observed-span
   appearance), not scalar GI or performance polish.
+  *Core planar-chart carrier (2026-12-20):* `observed_carrier` now classifies
+  an observed planar chart from the robust depth spread with the measured
+  2D pixel-art bias bound `.12` (SMB3 `.092`, Pac-Man `.029`, Wolf `.066`,
+  Raptor `.048`; 3D Q2 `12.57`, Doom II `1.37`); unit test updated. New
+  `PlanarChart` in `dzog-play/src/play.rs` learns 2D content flow between fit
+  views (coarse luma SAD + subpixel parabola + recent-6 linear extrapolation),
+  accumulates chart offsets, projects bounded chart windows for spatial scroll
+  or bounce-cycles observed temporal views for static charts, extrapolates
+  fit-only flow for novel observed-playback poses under an aligned-pose guard
+  (exact fit poses still blit; repeated poses cached), keeps HUD overlay and
+  refuses closure-kit substitution outside the observed chart. New Rust test
+  `planar_chart_learns_scroll_flow_and_predicts_next_clock` passes.
+  SMB3 held-out observed-span capture re-run improves holdout mean MAE
+  `19.6 -> 6.54`, SSIM `.713 -> .893`, IoU `.470 -> .745`; **I2 now passes**
+  and ledger `f6af1d87de19` passes I1–I5 (Pac-Man ledger `fbebe07bb491`
+  passes I1–I5). All six free-roam gates pass 9/9; the multi-level gate now
+  passes four worlds: Wolf visual `.971`/best I1 `.727`, Raptor `.940/.730`,
+  Pac-Man `.966/.884`, SMB3 `.927/.762`; Q2 `.629/.291` and Doom II
+  `.607/.367` remain fail because 3D pre-space continuation is not yet
+  replaced. New 4 s 640x360 SSAA2 24 fps AV1/AAC clips:
+  `out/1400_smb3_planar_chart_4s.mp4` (L2 `.908`, L3 best I1 `.745`),
+  `out/1401_pacman_planar_chart_4s.mp4` (`.898/.833`),
+  `out/1402_wolf30_planar_chart_4s.mp4` (`.935/.713`), and
+  `out/1403_raptor124_planar_chart_4s.mp4` (`.867/.713`), all passing full
+  L0–L3. Truth closure now includes six coherence ledgers (all pass) and six
+  multi-level reports (4 pass / 2 fail), **15 checks**, movement
+  `d3f9b4db7b1c`; G3 and 3D multi-level continuation remain false.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
