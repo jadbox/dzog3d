@@ -1528,18 +1528,28 @@ struct ObserverFaceOverlay {
     view: usize,
     width: usize,
     height: usize,
-    /// `(byte offset in the RGBA frame, source RGB)` for masked observer pixels.
-    pixels: Vec<(u32, [u8; 3])>,
+    /// Per output row: `(byte column offset within the row, source RGB)` for
+    /// masked observer pixels.
+    rows: Vec<Vec<(u32, [u8; 3])>>,
 }
 
 fn apply_observer_face_overlay(rgba: &mut [u8], overlay: &ObserverFaceOverlay) {
-    for &(offset, rgb) in &overlay.pixels {
-        let at = offset as usize;
-        if at + 4 <= rgba.len() {
-            rgba[at..at + 3].copy_from_slice(&rgb);
-            rgba[at + 3] = 255;
-        }
+    use rayon::prelude::*;
+    let out_rows = overlay.width * 4;
+    if out_rows == 0 || rgba.len() != out_rows * overlay.height {
+        return;
     }
+    rgba.par_chunks_mut(out_rows)
+        .zip(overlay.rows.par_iter())
+        .for_each(|(row, pixels)| {
+            for &(column, rgb) in pixels {
+                let at = column as usize;
+                if at + 4 <= row.len() {
+                    row[at..at + 3].copy_from_slice(&rgb);
+                    row[at + 3] = 255;
+                }
+            }
+        });
 }
 
 fn build_observer_face_overlay(
@@ -1553,7 +1563,7 @@ fn build_observer_face_overlay(
         view: view_index,
         width,
         height,
-        pixels: Vec::new(),
+        rows: (0..height).map(|_| Vec::new()).collect(),
     };
     if width == 0 || height == 0 || view.width == 0 || view.height == 0 {
         return overlay;
@@ -1597,21 +1607,18 @@ fn build_observer_face_overlay(
     if x_lo > x_hi || y_lo > y_hi {
         return overlay;
     }
-    let rows = y_hi + 1 - y_lo;
-    let threads = std::thread::available_parallelism()
-        .map(|n| n.get())
-        .unwrap_or(1)
-        .min(rows.max(1));
-    let chunk = rows.div_ceil(threads).max(1);
-    let out_rows = width * 4;
-    let compose_rows = |y_start: usize, y_end: usize| -> Vec<(u32, [u8; 3])> {
-        let mut pixels = Vec::new();
-        for y in y_start..=y_end {
+    use rayon::prelude::*;
+    overlay.rows[y_lo..=y_hi]
+        .par_iter_mut()
+        .enumerate()
+        .for_each(|(offset, row_pixels)| {
+            let y = y_lo + offset;
             let &(row0, row1, ty, omy) = &ys[y];
             let s0 = &src[row0..row0 + vw * 4];
             let s1 = &src[row1..row1 + vw * 4];
-            let target_row = y * out_rows;
-            for (x, &(c0, c1, tx, omx)) in xs.iter().enumerate().take(x_hi + 1).skip(x_lo) {
+            let mut pixels = Vec::new();
+            for x in x_lo..=x_hi {
+                let (c0, c1, tx, omx) = xs[x];
                 let (alpha, rgb) = unsafe {
                     let top3 = (*s0.get_unchecked(c0 + 3) as f32) * omx
                         + (*s0.get_unchecked(c1 + 3) as f32) * tx;
@@ -1630,27 +1637,12 @@ fn build_observer_face_overlay(
                     }
                     (alpha, rgb)
                 };
-                if alpha >= 128.0 {
-                    continue;
+                if alpha < 128.0 {
+                    pixels.push(((x * 4) as u32, rgb));
                 }
-                pixels.push(((target_row + x * 4) as u32, rgb));
             }
-        }
-        pixels
-    };
-    overlay.pixels = if threads <= 1 {
-        compose_rows(y_lo, y_hi)
-    } else {
-        use rayon::prelude::*;
-        (0..rows.div_ceil(chunk))
-            .into_par_iter()
-            .flat_map_iter(|part| {
-                let start = y_lo + part * chunk;
-                let end = (start + chunk - 1).min(y_hi);
-                compose_rows(start, end).into_iter()
-            })
-            .collect()
-    };
+            *row_pixels = pixels;
+        });
     overlay
 }
 
