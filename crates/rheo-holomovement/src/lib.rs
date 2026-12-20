@@ -32,6 +32,7 @@ pub mod render_projection;
 pub mod provenance;
 pub mod propagator;
 pub mod seed;
+pub mod tangent;
 pub mod two_qubit;
 pub mod transport;
 pub mod two_slit;
@@ -85,6 +86,10 @@ pub use render_projection::{
 };
 pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationCovariance, ObservationOperator};
+pub use tangent::{
+    TangentChart, TangentHoldoutEvaluation, TangentRefusal, TangentTransferEvaluation,
+    evaluate_tangent_chart_transfer, evaluate_tangent_holdout, fit_tangent_chart,
+};
 pub use two_qubit::{
     apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,
     reduced_density_b, singlet_state, spin_matrix, two_qubit_observable,

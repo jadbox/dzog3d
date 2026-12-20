@@ -110,6 +110,28 @@ not renderer polish, threshold tuning or showreel promotion.
   stronger causal/contact conditioning. Artifact
   `/mnt/storage/opencode/chart_closure_probe/hierarchical_overlap_holdout_probe.json`
   digest `23ee4a49b2b9`.
+- **Phase E3 (completed, mixed):** core `tangent.rs`
+  (`fit_tangent_chart`, `evaluate_tangent_holdout`,
+  `evaluate_tangent_chart_transfer`) + `scripts/tangent_chart_holdout_probe.py`
+  on pose/depth 48×27 world grids (16 fit / 4 holdout views; Q2/Wolf/Doom plus
+  2D Raptor control; 5×5 windows, depth-jump gate 0.35, planarity bounds
+  0.02/0.05/0.10). Controls pass: tilted plane exact and beats persistence/
+  best-axis, axis-aligned plane not promoted against axis control, rough
+  non-planar surface refused (0 charts, 480 planarity refusals), step depth
+  gated. **Local chart holdout** (outer ring fit, inner 3×3 held out) beats
+  both nearest-fit-point persistence and best-axis plane in all 16 configs:
+  at planarity 0.05 candidate RMS vs persistence/best-axis: Q2 `.0387` vs
+  `.511`/`.201`, Doom `.0199` vs `.353`/`.0946`, Wolf `.00296` vs `.0897`/
+  `.00442`, Raptor `.00216` vs `.1007`/`.00354`; chart coverage Q2
+  `.16/.40/.48`, Doom `.16/.45/.56`, Wolf `.64/.80/.91`, Raptor
+  `.89/1.0/1.0`. **Cross-view chart transfer rejected in 3D:** candidate
+  plane RMS is worse than persistence and best-axis in Q2 (`.870` vs `.140`/
+  `.324` at 0.05), Wolf (`.0308` vs `.0178`/`.0133`) and Doom (`.218` vs
+  `.157`/`.131`); Raptor beats persistence (`.0146` vs `.0212`) but not axis
+  (`.0080`). Local tangent closure is supported; dictionary lookup across
+  views needs contact-conditioned association/segmentation. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/tangent_chart_holdout_probe.json`
+  digest `d7e3f804588a`.
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -140,11 +162,13 @@ digest, refusal causes and outcome in `tasks.md` (negative results kept).
    recurrence on the same splits. Require a clear held-out structural gain over
    E2/E2b and current L3 (`.2055` SSIM / `.1696` edge) before wiring renderer
    again.
-2. **E3 — 3D/depth observed local chart.** Extract local surface charts from
-   fit views using pose/depth/surface support (PCA tangent charts over
-   depth-discontinuity-segmented neighborhoods; TSDF optional) for
-   Q2/Wolf/Doom and measure closure/holdout coverage vs controls; current 2D
-   motif bands are zero on 3D.
+2. **E3b — contact-conditioned 3D chart association.** E3 local closure beats
+   persistence/axis, but cross-view dictionary lookup fails; segment observed
+   fit support into consistent planar/curved regions (normal-agreement/TSDF)
+   and associate holdout view points by contact/support instead of nearest
+   window origin, with reversed-normal/shuffled-region controls. Require
+   cross-view transfer to beat persistence and best-axis before consuming
+   charts in `dzog-gen`.
 3. **E4 — production seed rebuild and parity.** Rebuild one canonical planar and
    one 3D bundle through core `dzog-gen` fit-view extraction (fit-only, no
    holdout leak), verify deterministic HSEED4 round-trip, observed share and
@@ -154,7 +178,8 @@ digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Resume commands.**
 `cargo test --profile fast -p rheo-holomovement`; `python3 scripts/chart_closure_span_probe.py`;
-`python3 scripts/motif_chart_probe.py`; `python3 scripts/coherence_levels_gate.py --world pacman_30 --frames-dir <run> --manifest <manifest> --ledger /mnt/storage/opencode/coherence/pacman_30/observed_span_full/ledger.json --out <json>`;
+`python3 scripts/motif_chart_probe.py`; `python3 scripts/tangent_chart_holdout_probe.py`;
+`python3 scripts/coherence_levels_gate.py --world pacman_30 --frames-dir <run> --manifest <manifest> --ledger /mnt/storage/opencode/coherence/pacman_30/observed_span_full/ledger.json --out <json>`;
 `python3 scripts/free_roam_gate.py --bundle <bundle> --manifest <manifest> --out <json>`.
 Warm the GPU shader cache with `demo3d --fixture` before render tests if needed.
 

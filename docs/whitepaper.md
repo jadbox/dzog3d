@@ -468,15 +468,24 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   fine `(coarse target, fine left)` transitions; artifact digest
   `23ee4a49b2b9`) improves persistence on Pac-Man tile16/c4 (`16/16`) and
   Raptor tile16/c4 (`15/16`) but loses to the reversed-fine-row control on
-  Raptor/Pac-Man tile8 and remains mixed, so it is not promoted. Research-
-  guided next candidates are overlapping WFC/model synthesis with a causal
-  shuffled fine-association control, graph trend/bandlimited/Prony modes and
-  depth-aware PCA tangent charts for 3D.
+  Raptor/Pac-Man tile8 and remains mixed, so it is not promoted. **Phase E3
+  (tangent chart extraction):** `fit_tangent_chart` on depth-continuity-gated
+  5×5 world-point windows reduces held-out inner-3×3 plane error well below
+  nearest-point persistence and best-axis plane controls on Q2/Wolf/Doom (and
+  2D Raptor) across planarity bounds 0.02–0.10 (coverage Q2 `.16–.48`, Doom
+  `.16–.56`, Wolf `.64–.91`; artifact digest `d7e3f804588a`), while cross-view
+  nearest-chart transfer is worse than persistence/best-axis in all three 3D
+  worlds (Raptor beats persistence only), so local closure is supported but
+  view-to-view chart association remains unpromoted. Research-guided next
+  candidates are overlapping WFC/model synthesis with a causal shuffled
+  fine-association control, graph trend/bandlimited/Prony modes, and
+  contact-conditioned region/TSDF chart association for 3D.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,
-  persistence/control separation, motif band extraction/refusal and seed-chart
-  tamper rejection (core suite 99/99; bridge 3/3).
+  persistence/control separation, motif band extraction/refusal, tangent chart
+  fit/holdout/transfer and seed-chart tamper rejection (core suite 102/102;
+  bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local
