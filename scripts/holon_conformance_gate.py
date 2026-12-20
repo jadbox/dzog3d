@@ -256,7 +256,8 @@ check(
     and "surface_forms: array<SurfaceForm" in WGSL
     and "surface_form_for_hit" in WGSL
     and "evaluate_micro_surface" in WGSL
-    and "surface_form_descriptor" in UNFOLD
+    and "material_form_descriptor" in UNFOLD
+    and "fn surface_form_descriptor(" not in UNFOLD
     and "else if (role == 10u)" not in WGSL
     and "else if (role == 11u)" not in WGSL
     and "else if (role == 12u)" not in WGSL

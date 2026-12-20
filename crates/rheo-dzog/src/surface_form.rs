@@ -37,6 +37,9 @@ pub const SURFACE_FORM_DESCRIPTOR_ACCENT: u32 = 42;
 pub const SURFACE_FORM_DESCRIPTOR_VENT: u32 = 43;
 pub const SURFACE_FORM_DESCRIPTOR_MACHINE: u32 = 44;
 pub const SURFACE_FORM_DESCRIPTOR_DOOR: u32 = 45;
+pub const SURFACE_FORM_DESCRIPTOR_FLOOR: u32 = 46;
+pub const SURFACE_FORM_DESCRIPTOR_CEILING: u32 = 47;
+pub const SURFACE_FORM_DESCRIPTOR_LAMP: u32 = 48;
 
 /// Named surface prior. Values are used only where the measured carrier or
 /// material p-set left a field unmeasured (zero/absent); measured values always
@@ -98,7 +101,7 @@ const fn prior(
 
 /// One named prior per surface descriptor. These are architectural/material
 /// *form* priors, not measured reflectance: measured fields override them.
-pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
+pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 15] = [
     prior(
         SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
         "masonry",
@@ -207,59 +210,49 @@ pub const SURFACE_FORM_PRIORS: [SurfaceFormPrior; 12] = [
         0.68,
         prior_spatial([0.08, 0.14, 0.28, 0.40], 0.68, 0.56, 0.42, 0.68, 0.30, 0.72, 0.45),
     ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_FLOOR,
+        "floor",
+        0,
+        0.72,
+        0.0,
+        1.28,
+        prior_spatial([0.10, 0.20, 0.34, 0.36], 0.55, 0.38, 0.34, 1.28, 0.52, 0.52, 0.72),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_CEILING,
+        "ceiling",
+        0,
+        0.72,
+        0.0,
+        0.65,
+        prior_spatial([0.10, 0.20, 0.34, 0.36], 0.55, 0.38, 0.34, 0.65, 0.52, 0.52, 0.72),
+    ),
+    prior(
+        SURFACE_FORM_DESCRIPTOR_LAMP,
+        "lamp",
+        0,
+        0.72,
+        0.0,
+        0.50,
+        prior_spatial([0.10, 0.20, 0.34, 0.36], 0.55, 0.38, 0.34, 0.50, 0.52, 0.52, 0.72),
+    ),
 ];
 
-/// Carrier-class prior scales for form-unmeasured architecture roles
-/// (floor/ceiling/facade/stone/portal etc.). Only the spatial scale is a
-/// prior; material form/roughness/emission stay measured.
-const CARRIER_ROLE_SCALE_PRIORS: &[(u32, f32)] = &[
-    (1, 1.28),
-    (2, 0.50),
-    (3, 0.65),
-    (4, 0.16),
-    (5, 0.48),
-    (6, 0.50),
-    (7, 0.16),
-    (8, 0.50),
-    (9, 1.28),
-];
-
-/// Ordered descriptor rules. Measured explicit material forms (door, wall
-/// timber, wall panel) win first; remaining rows are form-unmeasured carrier
-/// priors. This is data, not a role branch chain, and contains no hue test.
-const DESCRIPTOR_RULES: &[(u32, Option<u32>, u32)] = &[
-    // (role, required material form (None = any), descriptor)
-    (u32::MAX, Some(10), SURFACE_FORM_DESCRIPTOR_DOOR),
-    (10, Some(1), SURFACE_FORM_DESCRIPTOR_WALL_TIMBER),
-    (10, Some(9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL),
-    (10, None, SURFACE_FORM_DESCRIPTOR_WALL_MASONRY),
-    (6, Some(0), SURFACE_FORM_DESCRIPTOR_DECAL),
-    (11, None, SURFACE_FORM_DESCRIPTOR_CROWN_TRIM),
-    (12, None, SURFACE_FORM_DESCRIPTOR_DARK_REVEAL),
-    (13, None, SURFACE_FORM_DESCRIPTOR_SCREEN),
-    (14, None, SURFACE_FORM_DESCRIPTOR_RIB),
-    (15, None, SURFACE_FORM_DESCRIPTOR_ACCENT),
-    (16, None, SURFACE_FORM_DESCRIPTOR_VENT),
-    (17, None, SURFACE_FORM_DESCRIPTOR_MACHINE),
-];
-
-/// Resolve a material form + carrier class to its explicit surface descriptor.
-/// Measured door form always wins; wood/panel map on the wall carrier; other
-/// form-unmeasured carrier classes use named priors; unmeasured ordinary
-/// material forms pass through unchanged.
-pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
-    for &(rule_role, required_form, descriptor) in DESCRIPTOR_RULES {
-        if rule_role != u32::MAX && rule_role != role {
-            continue;
-        }
-        if let Some(form) = required_form
-            && form != material_form
-        {
-            continue;
-        }
-        return descriptor;
+/// Resolve a measured seed material form to its canonical surface descriptor.
+/// Carrier-specific descriptors (decal, screen, rib, accent, vent, machine,
+/// trim, reveal) are explicit carrier fields set by their producers, never
+/// inferred here from a role id.
+pub fn material_form_descriptor(material_form: u32) -> u32 {
+    match material_form {
+        0 => SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
+        1 => SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
+        2 => SURFACE_FORM_DESCRIPTOR_ACCENT,
+        5 => SURFACE_FORM_DESCRIPTOR_RIB,
+        9 => SURFACE_FORM_DESCRIPTOR_WALL_PANEL,
+        10 => SURFACE_FORM_DESCRIPTOR_DOOR,
+        other => other,
     }
-    material_form
 }
 
 /// Named prior for one explicit descriptor id.
@@ -281,22 +274,12 @@ fn material_form_prior(material_form: u32) -> &'static SurfaceFormPrior {
     surface_form_prior(descriptor).unwrap_or(&SURFACE_FORM_PRIORS[0])
 }
 
-fn carrier_prior(descriptor: u32, material_form: u32, role: u32) -> SurfaceFormPrior {
+fn carrier_prior(descriptor: u32, material_form: u32) -> SurfaceFormPrior {
     if let Some(&prior) = surface_form_prior(descriptor) {
         return prior;
     }
     let mut prior = *material_form_prior(material_form);
     prior.descriptor = descriptor;
-    // Carrier-class scale prior applies only when the material form itself is
-    // unmeasured (form 0); a measured form always selects its own prior.
-    if material_form == 0
-        && let Some(&(_, scale)) = CARRIER_ROLE_SCALE_PRIORS
-            .iter()
-            .find(|(candidate, _)| *candidate == role)
-    {
-        prior.form_scale = scale;
-        prior.spatial.periodicity_scale = scale;
-    }
     prior
 }
 
@@ -308,7 +291,7 @@ pub struct SurfaceCarrierSample {
     pub slot: u16,
     pub role: u32,
     pub material_form: u32,
-    /// Explicit descriptor id; `None` resolves through `surface_form_descriptor`.
+    /// Explicit descriptor id; `None` resolves from measured `material_form`.
     pub descriptor: Option<u32>,
     pub albedo: [f32; 3],
     pub roughness: f32,
@@ -529,7 +512,7 @@ impl SurfaceForm {
         material: &SeedMaterial,
         provenance: ProvenanceRecord,
     ) -> Self {
-        let prior = carrier_prior(material.form, material.form, 0);
+        let prior = *material_form_prior(material.form);
         let roughness = if material.roughness.is_finite() {
             material.roughness.clamp(0.0, 1.0)
         } else {
@@ -566,10 +549,14 @@ impl SurfaceForm {
     /// fields through the one descriptor/prior table. Measurements always win;
     /// priors fill only unmeasured scale/spatial/optics.
     pub fn from_carrier(sample: &SurfaceCarrierSample) -> Self {
-        let descriptor = sample
-            .descriptor
-            .unwrap_or_else(|| surface_form_descriptor(sample.role, sample.material_form));
-        let prior = carrier_prior(descriptor, sample.material_form, sample.role);
+        let descriptor = if sample.material_form == 10 {
+            SURFACE_FORM_DESCRIPTOR_DOOR
+        } else {
+            sample
+                .descriptor
+                .unwrap_or_else(|| material_form_descriptor(sample.material_form))
+        };
+        let prior = carrier_prior(descriptor, sample.material_form);
         let roughness = if sample.roughness.is_finite() {
             sample.roughness.clamp(0.0, 1.0)
         } else {
@@ -1427,8 +1414,7 @@ mod tests {
         });
         carrier.validate().unwrap();
         assert_eq!(carrier.form, SURFACE_FORM_DESCRIPTOR_DOOR);
-        assert_eq!(carrier.form, surface_form_descriptor(10, 10));
-        assert_eq!(carrier.form, surface_form_descriptor(6, 10));
+        assert_eq!(carrier.form, material_form_descriptor(10));
         assert_eq!(carrier.form_scale, seed_form.form_scale);
         assert_eq!(carrier.roughness, seed_form.roughness);
         assert_eq!(carrier.spatial, seed_form.spatial);
@@ -1487,12 +1473,12 @@ mod tests {
 
     #[test]
     fn door_wood_panel_masonry_descriptors_are_material_form_and_hue_blind() {
-        assert_eq!(surface_form_descriptor(10, 10), SURFACE_FORM_DESCRIPTOR_DOOR);
-        assert_eq!(surface_form_descriptor(6, 10), SURFACE_FORM_DESCRIPTOR_DOOR);
-        assert_eq!(surface_form_descriptor(10, 1), SURFACE_FORM_DESCRIPTOR_WALL_TIMBER);
-        assert_eq!(surface_form_descriptor(10, 9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
-        assert_eq!(surface_form_descriptor(10, 0), SURFACE_FORM_DESCRIPTOR_WALL_MASONRY);
-        assert_eq!(surface_form_descriptor(1, 1), 1);
+        assert_eq!(material_form_descriptor(10), SURFACE_FORM_DESCRIPTOR_DOOR);
+        assert_eq!(material_form_descriptor(1), SURFACE_FORM_DESCRIPTOR_WALL_TIMBER);
+        assert_eq!(material_form_descriptor(9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
+        assert_eq!(material_form_descriptor(0), SURFACE_FORM_DESCRIPTOR_WALL_MASONRY);
+        assert_eq!(material_form_descriptor(3), 3);
+        assert_eq!(material_form_descriptor(12), 12);
         for descriptor in [
             SURFACE_FORM_DESCRIPTOR_WALL_MASONRY,
             SURFACE_FORM_DESCRIPTOR_WALL_TIMBER,
@@ -1530,9 +1516,36 @@ mod tests {
         assert_eq!(red.roughness, blue.roughness);
         assert_eq!(red.form_scale, blue.form_scale);
         assert_ne!(red.seed, blue.seed);
-        // No role-only branch may overwrite a measured explicit form.
-        assert_eq!(surface_form_descriptor(13, 10), SURFACE_FORM_DESCRIPTOR_DOOR);
-        assert_eq!(surface_form_descriptor(10, 9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
+        // Carrier-specific descriptors are explicit data, not role branches;
+        // measured door form stays authoritative when an explicit carrier
+        // descriptor is supplied.
+        assert_eq!(material_form_descriptor(10), SURFACE_FORM_DESCRIPTOR_DOOR);
+        assert_eq!(material_form_descriptor(9), SURFACE_FORM_DESCRIPTOR_WALL_PANEL);
+        let door = SurfaceForm::from_carrier(&SurfaceCarrierSample {
+            slot: 3,
+            role: 13,
+            material_form: 10,
+            descriptor: Some(SURFACE_FORM_DESCRIPTOR_SCREEN),
+            albedo: [0.4; 3],
+            roughness: 0.45,
+            metallic: 0.0,
+            emission: 0.0,
+            form_scale: 0.0,
+            spatial: None,
+            order: None,
+            appearance: None,
+            coverage: None,
+            confidence: None,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        });
+        assert_eq!(door.form, SURFACE_FORM_DESCRIPTOR_DOOR);
+        let floor = surface_form_prior(SURFACE_FORM_DESCRIPTOR_FLOOR).expect("floor prior");
+        let ceiling =
+            surface_form_prior(SURFACE_FORM_DESCRIPTOR_CEILING).expect("ceiling prior");
+        let lamp = surface_form_prior(SURFACE_FORM_DESCRIPTOR_LAMP).expect("lamp prior");
+        assert!((floor.form_scale - 1.28).abs() < 1.0e-6);
+        assert!((ceiling.form_scale - 0.65).abs() < 1.0e-6);
+        assert!((lamp.form_scale - 0.50).abs() < 1.0e-6);
     }
 
     #[test]

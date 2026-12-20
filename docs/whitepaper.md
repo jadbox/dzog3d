@@ -1975,8 +1975,8 @@ are stripped with line numbers preserved) and permits direct process
 environment reads in exactly one gateway (`crates/rheo-env/src/lib.rs`); any
 other `std::env::var/var_os` is a red `env_switch` witness. The sweep is red
 until the witnesses are deleted or made unrepresentable, never masked by a
-threshold. Current red inventory is 37 witnesses (`light_loop` 6,
-`parallel_transport` 27, `role_branch` 4); `env_switch`, `fixed_style_constant`
+threshold. Current red inventory is 33 witnesses (`light_loop` 6,
+`parallel_transport` 27); `role_branch`, `env_switch`, `fixed_style_constant`
 and `gi_limit` are green. This foundation adds measurement only; G2–G9 close
 the gaps. The sparse
 residual acceptance law (`rheo_dzog::residual_accept::ResidualAcceptance`) is
@@ -3007,8 +3007,15 @@ renderer receives them as `RenderCalibration` in `holon_params.arch7/arch8`.
 Horizontal architecture emitters select their lobe by measured emitting area
 (compact sconce to display panel smoothstep), closure support slots follow
 carrier orientation, and feature coloring/decal classification follow measured
-emission/support rather than role ids. Unmeasured descriptor fallback priors
-are data only: measured carrier fields always override them.
+emission/support rather than role ids. Carrier descriptors are explicit
+producer data: `material_form_descriptor` resolves measured material forms
+(0 masonry, 1 timber, 2 accent, 5 rib, 9 panel, 10 door), while each
+architecture producer selects its carrier descriptor (floor, ceiling, lamp,
+trim, reveal, decal, screen, rib, accent, vent, machine, wall stock) at the
+emission site. Unmeasured-form carrier priors preserve the measured scales
+and renderer profiles with no role-indexed table, and measured door form stays
+authoritative in `SurfaceForm::from_carrier`. Unmeasured descriptor fallback
+priors are data only: measured carrier fields always override them.
 
 **The gauge is not observability.** SfM recovers a world only up to a similarity;
 the metric scale is a separate inference. The engine's prior is the camera's
@@ -3816,7 +3823,7 @@ narrow default-path clearance (8.5 m path reached, clearance 0.12 m).
 observer now measures wall micro-form from the wall-band normalized luma
 gradient (floored 8-bit contrast; texture cue, no colour): Q2 whole-video
 re-observation marks both wall p-sets form 9 panel while Wolf masonry stays
-rough; `surface_form_descriptor` maps form 9 role-10 walls to explicit
+rough; `material_form_descriptor` maps form 9 role-10 walls to explicit
 `ARCH_FORM_WALL_PANEL`, rendered as coated industrial panel modules with
 seams, painted rails, rivets and band-limited louver vents. The inferred
 surface closure repeats the whole observed biome motif per bay by biome

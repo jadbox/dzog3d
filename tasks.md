@@ -1902,9 +1902,20 @@ attested measurement.
     architecture emitter lobe selection (measured emitting area smoothstep
     between compact sconce and display panel), and field-tile fallback
     (descriptor prior material-form mapping). `role_branch` witnesses
-    `15 -> 4` (remaining only the `surface_form.rs` descriptor prior table /
-    role-indexed resolution); `demo3d --fixture` 0 px; all four free-roam gates
-    pass; canonical ledgers remain I1–I5 green with unchanged digests.
+    `15 -> 4`; all four free-roam gates pass; canonical ledgers remain I1–I5
+    green with unchanged digests.
+  - Progress (2026-12-19, role-table deletion): removed
+    `CARRIER_ROLE_SCALE_PRIORS`, `DESCRIPTOR_RULES` and the role-indexed
+    `surface_form_descriptor`; `material_form_descriptor` maps measured
+    forms only, producers pass explicit carrier descriptors (floor, ceiling,
+    lamp, trim, reveal, decal, screen, rib, accent, vent, machine, wall stock)
+    and named priors + renderer profiles preserve unmeasured-form carrier
+    scales; `from_carrier` keeps measured door form authoritative. Sweep
+    `role_branch` `4 -> 0`, red inventory `37 -> 33` (`light_loop` 6,
+    `parallel_transport` 27), digest `a310f66343ec`; ontology/ledger
+    self-tests pass, lawful projection 34/34, holon conformance 29/29;
+    all four free-roam gates match stored nine-check reports and canonical
+    ledgers remain I1–I5 green with unchanged digests.
 
 - [~] **G8 — Enforce the ontology in the type system and gates.** Provenance
   cannot silently upgrade (compile/type error); adding a second carrier or a
@@ -1928,10 +1939,10 @@ attested measurement.
   - Progress (2026-12-19): sweep strips `#[cfg(test)]` items and reports only
     production paths; direct env reads allowed only in `crates/rheo-env`;
     `--self-test`/`truth_closure_gate --self-test` wired into `scripts/qa.py`
-    standard gate suite. Cleared `env_switch` (`83 -> 0`) and
-    `fixed_style_constant` (`25 -> 0`); baseline red `37` witnesses
-    (`light_loop` 6, `parallel_transport` 27, `role_branch` 4), digest
-    `f29c51a8cba3`; remaining are G5 light loop and G6 billboard/HUD/role
+    standard gate suite. Cleared `env_switch` (`83 -> 0`),
+    `fixed_style_constant` (`25 -> 0`) and `role_branch` (`4 -> 0`);
+    baseline red `33` witnesses (`light_loop` 6, `parallel_transport` 27),
+    digest `a310f66343ec`; remaining are G5 light loop and G6 billboard/HUD
     transport deletion.
 
 - [~] **G9 — Truth-closure ledger, whitepaper and archive.** Publish one
@@ -1956,8 +1967,8 @@ attested measurement.
     current ledger is `open` with cascade green, ontology red `165` witnesses
     and interventions `predicted_only` (observed counterfactuals unavailable).
     Remaining: wire green ontology/intervention artifacts and archive after
-    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `37` witnesses, movement
-    digest `175d6225751a`, all four source-seed ledgers still I1–I5 green.
+    G3/G6/G8 land. Refreshed 2026-12-19: ontology red `33` witnesses, movement
+    digest `58fd805523a6`, all four source-seed ledgers still I1–I5 green.
 
 
 ## Verification ladder (each slice)

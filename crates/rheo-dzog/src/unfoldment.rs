@@ -1985,10 +1985,13 @@ pub struct ArchQuad {
 /// compatibility aliases for existing callers and tests.
 pub use crate::surface_form::{
     SURFACE_FORM_DESCRIPTOR_ACCENT as ARCH_FORM_ACCENT,
+    SURFACE_FORM_DESCRIPTOR_CEILING as ARCH_FORM_CEILING,
     SURFACE_FORM_DESCRIPTOR_CROWN_TRIM as ARCH_FORM_CROWN_TRIM,
     SURFACE_FORM_DESCRIPTOR_DARK_REVEAL as ARCH_FORM_DARK_REVEAL,
     SURFACE_FORM_DESCRIPTOR_DECAL as ARCH_FORM_DECAL,
     SURFACE_FORM_DESCRIPTOR_DOOR as ARCH_FORM_DOOR,
+    SURFACE_FORM_DESCRIPTOR_FLOOR as ARCH_FORM_FLOOR,
+    SURFACE_FORM_DESCRIPTOR_LAMP as ARCH_FORM_LAMP,
     SURFACE_FORM_DESCRIPTOR_MACHINE as ARCH_FORM_MACHINE,
     SURFACE_FORM_DESCRIPTOR_RIB as ARCH_FORM_RIB,
     SURFACE_FORM_DESCRIPTOR_SCREEN as ARCH_FORM_SCREEN,
@@ -1998,12 +2001,27 @@ pub use crate::surface_form::{
     SURFACE_FORM_DESCRIPTOR_WALL_TIMBER as ARCH_FORM_WALL_TIMBER,
 };
 
-/// Map an architecture surface role + seed material form to its explicit
-/// material-form descriptor through the one `surface_form` descriptor table.
-/// Kept as a compatibility adapter; all host carriers compile through
-/// `SurfaceForm::from_carrier`.
-pub fn surface_form_descriptor(role: u32, material_form: u32) -> u32 {
-    crate::surface_form::surface_form_descriptor(role, material_form)
+/// Canonical descriptor for a measured seed material form.
+pub use crate::surface_form::material_form_descriptor;
+
+/// Carrier-class fallback prior id for an unmeasured material form; measured
+/// forms keep their canonical material-form descriptor.
+fn surface_carrier_descriptor(material_form: u32, fallback: u32) -> u32 {
+    if material_form == 0 {
+        fallback
+    } else {
+        material_form_descriptor(material_form)
+    }
+}
+
+/// Explicit wall-stock descriptor from measured wall material form.
+fn wall_carrier_descriptor(material_form: u32) -> u32 {
+    match material_form {
+        1 => ARCH_FORM_WALL_TIMBER,
+        9 => ARCH_FORM_WALL_PANEL,
+        10 => ARCH_FORM_DOOR,
+        _ => ARCH_FORM_WALL_MASONRY,
+    }
 }
 
 /// Compile one architecture carrier row through the one `SurfaceForm` law.
@@ -4726,12 +4744,12 @@ fn observed_contact_projection_plan_filtered(
             ],
             normal,
         );
-        let role = if normal[1] > 0.65 {
-            1
+        let (role, descriptor) = if normal[1] > 0.65 {
+            (1, surface_carrier_descriptor(material_record.form, ARCH_FORM_FLOOR))
         } else if normal[1] < -0.65 {
-            3
+            (3, surface_carrier_descriptor(material_record.form, ARCH_FORM_CEILING))
         } else {
-            10
+            (10, wall_carrier_descriptor(material_record.form))
         };
         let provenance = ProvenanceRecord::new(
             Origin::Observed,
@@ -4742,7 +4760,7 @@ fn observed_contact_projection_plan_filtered(
             material,
             role,
             material_record.form,
-            None,
+            Some(descriptor),
             material_record.albedo,
             material_record.roughness,
             0.0,
@@ -4876,19 +4894,19 @@ fn observed_atom_microquad(
         ],
         normal,
     );
-    let role = if normal[1] > 0.65 {
-        1
+    let (role, descriptor) = if normal[1] > 0.65 {
+        (1, surface_carrier_descriptor(material_record.form, ARCH_FORM_FLOOR))
     } else if normal[1] < -0.65 {
-        3
+        (3, surface_carrier_descriptor(material_record.form, ARCH_FORM_CEILING))
     } else {
-        10
+        (10, wall_carrier_descriptor(material_record.form))
     };
     let provenance = ProvenanceRecord::new(Origin::Observed, ProducerRelation::SeedContact, 1);
     let surface = arch_surface_form(
         atom.material,
         role,
         material_record.form,
-        None,
+        Some(descriptor),
         material_record.albedo,
         material_record.roughness,
         0.0,
@@ -6045,12 +6063,12 @@ fn observed_planar_surface_projection_plan_with_threshold(
                 ],
                 normal,
             );
-            let role = if normal[1] > 0.65 {
-                1
+            let (role, descriptor) = if normal[1] > 0.65 {
+                (1, surface_carrier_descriptor(material_record.form, ARCH_FORM_FLOOR))
             } else if normal[1] < -0.65 {
-                3
+                (3, surface_carrier_descriptor(material_record.form, ARCH_FORM_CEILING))
             } else {
-                10
+                (10, wall_carrier_descriptor(material_record.form))
             };
             let provenance = ProvenanceRecord::new(
                 Origin::Observed,
@@ -6061,7 +6079,7 @@ fn observed_planar_surface_projection_plan_with_threshold(
                 material,
                 role,
                 material_record.form,
-                None,
+                Some(descriptor),
                 material_record.albedo,
                 material_record.roughness,
                 0.0,
@@ -6189,7 +6207,8 @@ pub fn mixed_closure_parity(
         let Some(material) = seed.materials.get(quad.material as usize) else {
             return Err("mixed closure parity: unknown material".into());
         };
-        if quad.form != surface_form_descriptor(quad.role, material.form) {
+        let expected = crate::surface_form::material_form_descriptor(material.form);
+        if quad.form != expected && crate::surface_form::surface_form_prior(quad.form).is_none() {
             return Err("mixed closure parity: material/form descriptor mismatch".into());
         }
         let c = quad.corners;
@@ -6725,12 +6744,19 @@ fn feature_object_quads(
     } else {
         material.albedo
     };
+    let descriptor = if feature_is_luminaire(feature) && material.form == 0 {
+        Some(ARCH_FORM_LAMP)
+    } else if !feature_is_luminaire(feature) && material.form == 0 {
+        Some(ARCH_FORM_DECAL)
+    } else {
+        None
+    };
     let provenance = feature.provenance;
     let surface = arch_surface_form(
         feature.material,
         role,
         material.form,
-        None,
+        descriptor,
         color,
         material.roughness,
         0.0,
@@ -7169,12 +7195,13 @@ fn observed_feature_projection_plan_in_frame(
             [pt(-1.0, -1.0), pt(1.0, -1.0), pt(1.0, 1.0), pt(-1.0, 1.0)],
             normal,
         );
-        let descriptor =
-            if !luminaire && material.form != crate::observed_level::MATERIAL_FORM_DOOR {
-                Some(ARCH_FORM_DECAL)
-            } else {
-                None
-            };
+        let descriptor = if luminaire {
+            Some(surface_carrier_descriptor(material.form, ARCH_FORM_LAMP))
+        } else if material.form != crate::observed_level::MATERIAL_FORM_DOOR {
+            Some(ARCH_FORM_DECAL)
+        } else {
+            None
+        };
         let surface = arch_surface_form(
             feature.material,
             role,
@@ -7237,9 +7264,10 @@ fn observed_feature_projection_gate_in_frame(
         }
         match seed.materials.get(quad.material as usize) {
             Some(material) => {
-                let descriptor = surface_form_descriptor(quad.role, material.form);
-                let expected_decal = quad.role == 6 && quad.form == ARCH_FORM_DECAL;
-                if quad.form != descriptor && !expected_decal {
+                let descriptor = crate::surface_form::material_form_descriptor(material.form);
+                if quad.form != descriptor
+                    && crate::surface_form::surface_form_prior(quad.form).is_none()
+                {
                     parity.form_mismatch += 1;
                 }
             }
@@ -7404,7 +7432,8 @@ pub fn observed_projection_gate_with_subspace(
         }
         match seed.materials.get(quad.material as usize) {
             Some(material) => {
-                if quad.form != surface_form_descriptor(quad.role, material.form) {
+                let expected = crate::surface_form::material_form_descriptor(material.form);
+                if quad.form != expected && crate::surface_form::surface_form_prior(quad.form).is_none() {
                     parity.form_mismatch += 1;
                 }
             }
@@ -7631,6 +7660,7 @@ fn closure_emit_colored(
     material: u16,
     emission: f32,
     color: [f32; 3],
+    descriptor: Option<u32>,
 ) {
     c = oriented_quad(c, normal);
     let mat = seed.materials.get(material as usize);
@@ -7638,7 +7668,7 @@ fn closure_emit_colored(
         material,
         role,
         mat.map(|m| m.form).unwrap_or(0),
-        None,
+        descriptor,
         color,
         mat.map(|m| m.roughness).unwrap_or(f32::NAN),
         0.0,
@@ -7670,13 +7700,14 @@ fn closure_emit(
     role: u32,
     material: u16,
     emission: f32,
+    descriptor: Option<u32>,
 ) {
     let color = seed
         .materials
         .get(material as usize)
         .map(|m| m.albedo)
         .unwrap_or([0.45; 3]);
-    closure_emit_colored(out, seed, c, normal, role, material, emission, color);
+    closure_emit_colored(out, seed, c, normal, role, material, emission, color, descriptor);
 }
 
 /// Emissive luminaire closure uses the seed lamp closure colour; its emission
@@ -7689,6 +7720,11 @@ fn closure_emit_lamp(
     material: u16,
     emission: f32,
 ) {
+    let form = seed
+        .materials
+        .get(material as usize)
+        .map(|material| material.form)
+        .unwrap_or(0);
     closure_emit_colored(
         out,
         seed,
@@ -7698,6 +7734,7 @@ fn closure_emit_lamp(
         material,
         emission,
         seed_lamp_color(seed),
+        Some(surface_carrier_descriptor(form, ARCH_FORM_LAMP)),
     );
 }
 
@@ -7709,6 +7746,7 @@ fn closure_quad_hint(
     role: u32,
     material: u16,
     emission: f32,
+    descriptor: Option<u32>,
 ) {
     let mut normal = closure_normalize(closure_cross(
         closure_sub(corners[1], corners[0]),
@@ -7717,7 +7755,7 @@ fn closure_quad_hint(
     if closure_dot(normal, hint) < 0.0 {
         normal = closure_scale(normal, -1.0);
     }
-    closure_emit(out, seed, corners, normal, role, material, emission);
+    closure_emit(out, seed, corners, normal, role, material, emission, descriptor);
 }
 
 const CLOSURE_BOX_FACE_NEG_V: u8 = 1 << 0;
@@ -7747,6 +7785,7 @@ fn closure_box_masked(
     role: u32,
     emission: f32,
     faces: u8,
+    descriptor: Option<u32>,
 ) {
     let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
     let n_u = closure_n_u(frame);
@@ -7754,22 +7793,22 @@ fn closure_box_masked(
     let neg_u = closure_scale(n_u, -1.0);
     let neg_v = closure_scale(n_v, -1.0);
     if faces & CLOSURE_BOX_FACE_NEG_V != 0 {
-        closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v0, y1), wp(u0, v0, y1)], neg_v, role, material, emission);
+        closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v0, y1), wp(u0, v0, y1)], neg_v, role, material, emission, descriptor);
     }
     if faces & CLOSURE_BOX_FACE_POS_V != 0 {
-        closure_emit(out, seed, [wp(u0, v1, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u0, v1, y1)], n_v, role, material, emission);
+        closure_emit(out, seed, [wp(u0, v1, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u0, v1, y1)], n_v, role, material, emission, descriptor);
     }
     if faces & CLOSURE_BOX_FACE_NEG_U != 0 {
-        closure_emit(out, seed, [wp(u0, v0, y0), wp(u0, v1, y0), wp(u0, v1, y1), wp(u0, v0, y1)], neg_u, role, material, emission);
+        closure_emit(out, seed, [wp(u0, v0, y0), wp(u0, v1, y0), wp(u0, v1, y1), wp(u0, v0, y1)], neg_u, role, material, emission, descriptor);
     }
     if faces & CLOSURE_BOX_FACE_POS_U != 0 {
-        closure_emit(out, seed, [wp(u1, v0, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u1, v0, y1)], n_u, role, material, emission);
+        closure_emit(out, seed, [wp(u1, v0, y0), wp(u1, v1, y0), wp(u1, v1, y1), wp(u1, v0, y1)], n_u, role, material, emission, descriptor);
     }
     if faces & CLOSURE_BOX_FACE_TOP != 0 {
-        closure_emit(out, seed, [wp(u0, v0, y1), wp(u1, v0, y1), wp(u1, v1, y1), wp(u0, v1, y1)], [0.0, 1.0, 0.0], role, material, emission);
+        closure_emit(out, seed, [wp(u0, v0, y1), wp(u1, v0, y1), wp(u1, v1, y1), wp(u0, v1, y1)], [0.0, 1.0, 0.0], role, material, emission, descriptor);
     }
     if faces & CLOSURE_BOX_FACE_BOTTOM != 0 {
-        closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v1, y0), wp(u0, v1, y0)], [0.0, -1.0, 0.0], role, material, emission);
+        closure_emit(out, seed, [wp(u0, v0, y0), wp(u1, v0, y0), wp(u1, v1, y0), wp(u0, v1, y0)], [0.0, -1.0, 0.0], role, material, emission, descriptor);
     }
 }
 
@@ -7786,8 +7825,9 @@ fn closure_box(
     material: u16,
     role: u32,
     emission: f32,
+    descriptor: Option<u32>,
 ) {
-    closure_box_masked(out, seed, frame, u0, u1, v0, v1, y0, y1, material, role, emission, CLOSURE_BOX_FACES_ALL);
+    closure_box_masked(out, seed, frame, u0, u1, v0, v1, y0, y1, material, role, emission, CLOSURE_BOX_FACES_ALL, descriptor);
 }
 
 /// Extrude a feature/relief carrier from a back plane to its front decal
@@ -7832,7 +7872,7 @@ fn closure_relief_frame(
             hint,
             role,
             material,
-            0.0,
+            0.0, None
         );
     }
 }
@@ -7847,6 +7887,7 @@ fn closure_tube(
     material: u16,
     role: u32,
     emission: f32,
+    descriptor: Option<u32>,
 ) {
     let dir = closure_normalize(closure_sub(b, a));
     let hint = if dir[1].abs() < 0.9 {
@@ -7877,14 +7918,14 @@ fn closure_tube(
             closure_scale(u_axis, amid.cos()),
             closure_scale(v_axis, amid.sin()),
         ));
-        closure_quad_hint(out, seed, [p0, p1, p2, p3], normal, role, material, emission);
+        closure_quad_hint(out, seed, [p0, p1, p2, p3], normal, role, material, emission, descriptor);
     }
     let mut cap = |center: [f32; 3], normal: [f32; 3]| {
         let p0 = closure_add(center, closure_add(closure_scale(u_axis, radius), closure_scale(v_axis, radius)));
         let p1 = closure_add(center, closure_add(closure_scale(u_axis, -radius), closure_scale(v_axis, radius)));
         let p2 = closure_add(center, closure_add(closure_scale(u_axis, -radius), closure_scale(v_axis, -radius)));
         let p3 = closure_add(center, closure_add(closure_scale(u_axis, radius), closure_scale(v_axis, -radius)));
-        closure_emit(out, seed, [p0, p1, p2, p3], normal, role, material, emission);
+        closure_emit(out, seed, [p0, p1, p2, p3], normal, role, material, emission, descriptor);
     };
     cap(a, closure_scale(dir, -1.0));
     cap(b, dir);
@@ -7921,7 +7962,7 @@ fn closure_monitor_stack(
     }
     let frame_u = wall_u + inward * 0.18;
     let (fu0, fu1) = if wall_u <= frame_u { (wall_u, frame_u) } else { (frame_u, wall_u) };
-    closure_box(out, seed, frame, fu0, fu1, v_center - half_w, v_center + half_w, bottom - 0.08, top + 0.08, mat_rib, 17, 0.0);
+    closure_box(out, seed, frame, fu0, fu1, v_center - half_w, v_center + half_w, bottom - 0.08, top + 0.08, mat_rib, 17, 0.0, Some(ARCH_FORM_MACHINE));
     let face_u = frame_u + inward * 0.015;
     let rows = 4usize;
     let row_h = (top - bottom) / rows as f32;
@@ -7941,7 +7982,7 @@ fn closure_monitor_stack(
             inward_n,
             13,
             mat,
-            0.20,
+            0.20, Some(ARCH_FORM_SCREEN)
         );
     }
     // Small lamp/status bar at the bottom of the stack.
@@ -7958,7 +7999,7 @@ fn closure_monitor_stack(
         y_stat + 0.05,
         mat_rib,
         17,
-        0.0,
+        0.0, Some(ARCH_FORM_MACHINE)
     );
     let stat_u = frame_u + inward * 0.02;
     closure_emit(
@@ -7973,7 +8014,7 @@ fn closure_monitor_stack(
         inward_n,
         13,
         closure_detail_material(seed, ordinal * 71 + 5),
-        0.14,
+        0.14, Some(ARCH_FORM_SCREEN)
     );
 }
 
@@ -8008,7 +8049,7 @@ fn closure_console_bank(
     let base_top = floor_y + 0.92;
     let tower_front = wall_u + inward * 0.62 * depth_scale;
     let (u_min, u_max) = if wall_u <= front_u { (wall_u, front_u) } else { (front_u, wall_u) };
-    closure_box(out, seed, frame, u_min, u_max, v0, v1, floor_y, base_top, mat_rib, 17, 0.0);
+    closure_box(out, seed, frame, u_min, u_max, v0, v1, floor_y, base_top, mat_rib, 17, 0.0, Some(ARCH_FORM_MACHINE));
     // Front kick/control panels on the cabinet face.
     let panel_u = front_u + inward * 0.012;
     for slot in 0..3 {
@@ -8028,7 +8069,7 @@ fn closure_console_bank(
             inward_n,
             13,
             closure_detail_material(seed, ordinal * 17 + slot as i32),
-            0.16,
+            0.16, Some(ARCH_FORM_SCREEN)
         );
     }
     // Sloped control deck from the front edge up to the pylon face, closed
@@ -8044,7 +8085,7 @@ fn closure_console_bank(
         wp(u_back, v1, y_back),
     ];
     let deck_hint = closure_add(inward_n, [0.0, 0.65, 0.0]);
-    closure_quad_hint(out, seed, deck, deck_hint, 17, mat_accent, 0.0);
+    closure_quad_hint(out, seed, deck, deck_hint, 17, mat_accent, 0.0, Some(ARCH_FORM_MACHINE));
     // Wedge cheeks, back riser, front fascia and underside close the deck
     // onto the cabinet base so no open gap or overhang shows from eye level.
     let wedge_side_l = [
@@ -8059,8 +8100,8 @@ fn closure_console_bank(
         wp(u_front, v1, y_front),
         wp(u_back, v1, y_back),
     ];
-    closure_emit(out, seed, wedge_side_l, neg_v, 17, mat_rib, 0.0);
-    closure_emit(out, seed, wedge_side_r, n_v, 17, mat_rib, 0.0);
+    closure_emit(out, seed, wedge_side_l, neg_v, 17, mat_rib, 0.0, Some(ARCH_FORM_MACHINE));
+    closure_emit(out, seed, wedge_side_r, n_v, 17, mat_rib, 0.0, Some(ARCH_FORM_MACHINE));
     closure_emit(
         out,
         seed,
@@ -8073,7 +8114,7 @@ fn closure_console_bank(
         inward_n,
         17,
         mat_rib,
-        0.0,
+        0.0, Some(ARCH_FORM_MACHINE)
     );
     closure_emit(
         out,
@@ -8087,7 +8128,7 @@ fn closure_console_bank(
         inward_n,
         17,
         mat_rib,
-        0.0,
+        0.0, Some(ARCH_FORM_MACHINE)
     );
     closure_emit(
         out,
@@ -8107,7 +8148,7 @@ fn closure_console_bank(
         },
         17,
         mat_rib,
-        0.0,
+        0.0, Some(ARCH_FORM_MACHINE)
     );
     // Thin painted accent lip along the cabinet top edge.
     let lip_u = front_u + inward * 0.014;
@@ -8123,7 +8164,7 @@ fn closure_console_bank(
         inward_n,
         15,
         mat_accent,
-        0.0,
+        0.0, Some(ARCH_FORM_ACCENT)
     );
     // Two or three displays on the sloped deck.
     let slots = ((bank_len / 1.05).floor() as usize).clamp(1, 3);
@@ -8166,7 +8207,7 @@ fn closure_console_bank(
             deck_normal,
             17,
             mat_rib,
-            0.0,
+            0.0, Some(ARCH_FORM_MACHINE)
         );
         let mat = closure_detail_material(seed, ordinal * 37 + 11 + slot as i32);
         closure_emit(
@@ -8176,7 +8217,7 @@ fn closure_console_bank(
             deck_normal,
             13,
             mat,
-            0.20,
+            0.20, Some(ARCH_FORM_SCREEN)
         );
     }
     // Tall ribbed service pylon rising to the ceiling behind the deck.
@@ -8185,7 +8226,7 @@ fn closure_console_bank(
     let tv1 = v_center + 0.5 * tower_w;
     let tower_top = (ceil_y - 0.02).max(floor_y + 2.4);
     let (tu_min, tu_max) = if wall_u <= tower_front { (wall_u, tower_front) } else { (tower_front, wall_u) };
-    closure_box(out, seed, frame, tu_min, tu_max, tv0, tv1, floor_y, tower_top, mat_rib, 14, 0.0);
+    closure_box(out, seed, frame, tu_min, tu_max, tv0, tv1, floor_y, tower_top, mat_rib, 14, 0.0, Some(ARCH_FORM_RIB));
     // Angular painted collar bands break the pylon into service sections.
     for band_y in [floor_y + 1.38, (floor_y + tower_top) * 0.68] {
         if band_y + 0.08 < tower_top {
@@ -8201,7 +8242,7 @@ fn closure_console_bank(
                 band_y + 0.11,
                 mat_rib,
                 17,
-                0.0,
+                0.0, Some(ARCH_FORM_MACHINE)
             );
         }
     }
@@ -8226,7 +8267,7 @@ fn closure_console_bank(
             inward_n,
             13,
             closure_detail_material(seed, ordinal * 53 + 3 + row),
-            0.16,
+            0.16, Some(ARCH_FORM_SCREEN)
         );
     }
     // Curved service tubes flanking the pylon.
@@ -8235,7 +8276,7 @@ fn closure_console_bank(
         let pu = wall_u + inward * 0.22;
         let a = closure_wp(frame, pu, pv, floor_y + 0.05);
         let b = closure_wp(frame, pu, pv, tower_top - 0.18);
-        closure_tube(out, seed, a, b, 0.075, 10, mat_rib, 17, 0.0);
+        closure_tube(out, seed, a, b, 0.075, 10, mat_rib, 17, 0.0, Some(ARCH_FORM_MACHINE));
     }
 }
 
@@ -10690,7 +10731,21 @@ fn emit_flat_wall(
     let p1 = wall_point(frame, axis, fixed, s1, y0);
     let p2 = wall_point(frame, axis, fixed, s1, y1);
     let p3 = wall_point(frame, axis, fixed, s0, y1);
-    closure_emit(out, seed, [p0, p1, p2, p3], normal, 10, material, 0.0);
+    let form = seed
+        .materials
+        .get(material as usize)
+        .map(|material| material.form)
+        .unwrap_or(0);
+    closure_emit(
+        out,
+        seed,
+        [p0, p1, p2, p3],
+        normal,
+        10,
+        material,
+        0.0,
+        Some(wall_carrier_descriptor(form)),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -10865,31 +10920,48 @@ fn emit_node_shell_and_walls(
 ) {
     let (iu0, iu1, iv0, iv1) = node_interior_bounds_for_node(plan, node);
     let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
-    let push = |out: &mut Vec<ArchQuad>,
-                c: [[f32; 3]; 4],
-                normal: [f32; 3],
-                role: u32,
-                material: u16,
-                emission: f32| {
-        closure_emit(out, seed, c, normal, role, material, emission);
+    let push_desc = |out: &mut Vec<ArchQuad>,
+                     c: [[f32; 3]; 4],
+                     normal: [f32; 3],
+                     role: u32,
+                     material: u16,
+                     emission: f32,
+                     descriptor: Option<u32>| {
+        closure_emit(out, seed, c, normal, role, material, emission, descriptor);
     };
     if iu1 > iu0 + 1.0e-4 && iv1 > iv0 + 1.0e-4 {
-        push(
+        let floor_descriptor = surface_carrier_descriptor(
+            seed.materials
+                .get(node.floor as usize)
+                .map(|material| material.form)
+                .unwrap_or(0),
+            ARCH_FORM_FLOOR,
+        );
+        push_desc(
             out,
             [wp(iu0, iv0, node.floor_y), wp(iu1, iv0, node.floor_y), wp(iu1, iv1, node.floor_y), wp(iu0, iv1, node.floor_y)],
             [0.0, 1.0, 0.0],
             1,
             node.floor,
             0.0,
+            Some(floor_descriptor),
         );
         if node.has_ceiling {
-            push(
+            let ceiling_descriptor = surface_carrier_descriptor(
+                seed.materials
+                    .get(node.ceiling as usize)
+                    .map(|material| material.form)
+                    .unwrap_or(0),
+                ARCH_FORM_CEILING,
+            );
+            push_desc(
                 out,
                 [wp(iu0, iv0, node.ceil_y), wp(iu1, iv0, node.ceil_y), wp(iu1, iv1, node.ceil_y), wp(iu0, iv1, node.ceil_y)],
                 [0.0, -1.0, 0.0],
                 3,
                 node.ceiling,
                 0.0,
+                Some(ceiling_descriptor),
             );
         }
     }
@@ -11056,7 +11128,7 @@ fn emit_node_shell_and_walls(
                         wp(a, face, top),
                     ]
                 };
-                push(out, quad, normal, 15, node.accent, 0.0);
+                push_desc(out, quad, normal, 15, node.accent, 0.0, Some(ARCH_FORM_ACCENT));
             }
         }
         let _ = half_t;
@@ -11086,14 +11158,14 @@ fn emit_node_shell_and_walls(
         let cy = node.ceil_y;
         let f0 = iv0;
         let f1 = iv1;
-        push(out, [wp(u_l, f0, trim_y0), wp(u_l, f1, trim_y0), wp(u_l, f1, cy), wp(u_l, f0, cy)], n_u, 11, trim_material, 0.0);
-        push(out, [wp(u_r, f0, trim_y0), wp(u_r, f1, trim_y0), wp(u_r, f1, cy), wp(u_r, f0, cy)], neg_u, 11, trim_material, 0.0);
-        push(out, [wp(u_l, f0, trim_y0), wp(u_l, f1, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
-        push(out, [wp(u_r, f0, trim_y0), wp(u_r, f1, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0);
-        push(out, [wp(u_out_l, f0, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f1, cy), wp(u_out_l, f0, cy)], neg_u, 11, trim_material, 0.0);
-        push(out, [wp(u_out_r, f0, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f1, cy), wp(u_out_r, f0, cy)], n_u, 11, trim_material, 0.0);
-        push(out, [wp(u_l, v_lo, trim_y0), wp(u_r, v_lo, trim_y0), wp(u_r, v_lo, cy), wp(u_l, v_lo, cy)], n_v, 11, trim_material, 0.0);
-        push(out, [wp(u_l, v_hi, trim_y0), wp(u_r, v_hi, trim_y0), wp(u_r, v_hi, cy), wp(u_l, v_hi, cy)], neg_v, 11, trim_material, 0.0);
+        push_desc(out, [wp(u_l, f0, trim_y0), wp(u_l, f1, trim_y0), wp(u_l, f1, cy), wp(u_l, f0, cy)], n_u, 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_r, f0, trim_y0), wp(u_r, f1, trim_y0), wp(u_r, f1, cy), wp(u_r, f0, cy)], neg_u, 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_l, f0, trim_y0), wp(u_l, f1, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_r, f0, trim_y0), wp(u_r, f1, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f0, trim_y0)], [0.0, -1.0, 0.0], 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_out_l, f0, trim_y0), wp(u_out_l, f1, trim_y0), wp(u_out_l, f1, cy), wp(u_out_l, f0, cy)], neg_u, 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_out_r, f0, trim_y0), wp(u_out_r, f1, trim_y0), wp(u_out_r, f1, cy), wp(u_out_r, f0, cy)], n_u, 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_l, v_lo, trim_y0), wp(u_r, v_lo, trim_y0), wp(u_r, v_lo, cy), wp(u_l, v_lo, cy)], n_v, 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
+        push_desc(out, [wp(u_l, v_hi, trim_y0), wp(u_r, v_hi, trim_y0), wp(u_r, v_hi, cy), wp(u_l, v_hi, cy)], neg_v, 11, trim_material, 0.0, Some(ARCH_FORM_CROWN_TRIM));
     }
 }
 
@@ -11112,24 +11184,31 @@ fn emit_portal_geometry(
         return;
     };
     let wp = |u: f32, v: f32, y: f32| closure_wp(frame, u, v, y);
-    let push = |out: &mut Vec<ArchQuad>,
-                c: [[f32; 3]; 4],
-                normal: [f32; 3],
-                role: u32,
-                material: u16,
-                emission: f32| {
-        closure_emit(out, seed, c, normal, role, material, emission);
+    let push_desc = |out: &mut Vec<ArchQuad>,
+                     c: [[f32; 3]; 4],
+                     normal: [f32; 3],
+                     role: u32,
+                     material: u16,
+                     emission: f32,
+                     descriptor: Option<u32>| {
+        closure_emit(out, seed, c, normal, role, material, emission, descriptor);
     };
     let n_u = closure_n_u(frame);
     let n_v = closure_n_v(frame);
     let half_t = portal.wall_thickness * 0.5;
     let reveal_role = 10;
     let reveal_mat = node_b.wall;
+    let wall_descriptor = wall_carrier_descriptor(
+        seed.materials
+            .get(reveal_mat as usize)
+            .map(|material| material.form)
+            .unwrap_or(0),
+    );
     let jamb_top = portal.door_top;
     let bottom = portal.bottom_y;
     // Jamb reveals across the partition thickness.
     if portal.axis == 1 {
-        push(
+        push_desc(
             out,
             [
                 wp(portal.o0, portal.boundary - half_t, bottom),
@@ -11141,8 +11220,9 @@ fn emit_portal_geometry(
             reveal_role,
             reveal_mat,
             0.0,
+            Some(wall_descriptor),
         );
-        push(
+        push_desc(
             out,
             [
                 wp(portal.o1, portal.boundary - half_t, bottom),
@@ -11154,9 +11234,10 @@ fn emit_portal_geometry(
             reveal_role,
             reveal_mat,
             0.0,
+            Some(wall_descriptor),
         );
     } else {
-        push(
+        push_desc(
             out,
             [
                 wp(portal.boundary - half_t, portal.o0, bottom),
@@ -11168,8 +11249,9 @@ fn emit_portal_geometry(
             reveal_role,
             reveal_mat,
             0.0,
+            Some(wall_descriptor),
         );
-        push(
+        push_desc(
             out,
             [
                 wp(portal.boundary - half_t, portal.o1, bottom),
@@ -11181,13 +11263,14 @@ fn emit_portal_geometry(
             reveal_role,
             reveal_mat,
             0.0,
+            Some(wall_descriptor),
         );
     }
     // Intrados under the lintel or segmental arch.
     if !portal.is_open {
         let top = portal.door_top;
         if portal.axis == 1 {
-            push(
+            push_desc(
                 out,
                 [
                     wp(portal.o0, portal.boundary - half_t, top),
@@ -11199,9 +11282,10 @@ fn emit_portal_geometry(
                 reveal_role,
                 reveal_mat,
                 0.0,
+                Some(wall_descriptor),
             );
         } else {
-            push(
+            push_desc(
                 out,
                 [
                     wp(portal.boundary - half_t, portal.o0, top),
@@ -11213,13 +11297,21 @@ fn emit_portal_geometry(
                 reveal_role,
                 reveal_mat,
                 0.0,
+                Some(wall_descriptor),
             );
         }
     }
     // Threshold floor across the partition slab.
     let threshold = |out: &mut Vec<ArchQuad>, y: f32, material: u16| {
+        let descriptor = surface_carrier_descriptor(
+            seed.materials
+                .get(material as usize)
+                .map(|material| material.form)
+                .unwrap_or(0),
+            ARCH_FORM_FLOOR,
+        );
         if portal.axis == 1 {
-            push(
+            push_desc(
                 out,
                 [
                     wp(portal.o0, portal.boundary - half_t, y),
@@ -11231,9 +11323,10 @@ fn emit_portal_geometry(
                 1,
                 material,
                 0.0,
+                Some(descriptor),
             );
         } else {
-            push(
+            push_desc(
                 out,
                 [
                     wp(portal.boundary - half_t, portal.o0, y),
@@ -11245,6 +11338,7 @@ fn emit_portal_geometry(
                 1,
                 material,
                 0.0,
+                Some(descriptor),
             );
         }
     };
@@ -11320,6 +11414,13 @@ fn emit_portal_geometry(
             low.floor,
             1,
             0.0,
+            Some(surface_carrier_descriptor(
+                seed.materials
+                    .get(low.floor as usize)
+                    .map(|material| material.form)
+                    .unwrap_or(0),
+                ARCH_FORM_FLOOR,
+            )),
         );
     }
 }
@@ -12114,13 +12215,14 @@ fn inferred_surface_closure_on_plan(
     let n_v = closure_n_v(frame);
     let neg_u = closure_scale(n_u, -1.0);
     let neg_v = closure_scale(n_v, -1.0);
-    let push = |out: &mut Vec<ArchQuad>,
-                c: [[f32; 3]; 4],
-                normal: [f32; 3],
-                role: u32,
-                material: u16,
-                emission: f32| {
-        closure_emit(out, seed, c, normal, role, material, emission);
+    let push_desc = |out: &mut Vec<ArchQuad>,
+                     c: [[f32; 3]; 4],
+                     normal: [f32; 3],
+                     role: u32,
+                     material: u16,
+                     emission: f32,
+                     descriptor: Option<u32>| {
+        closure_emit(out, seed, c, normal, role, material, emission, descriptor);
     };
     let push_lamp = |out: &mut Vec<ArchQuad>,
                      c: [[f32; 3]; 4],
@@ -12233,9 +12335,9 @@ fn inferred_surface_closure_on_plan(
             let beam_half_v = (room_len * 0.045).clamp(0.18, 0.34);
             let bv0 = v_mid - beam_half_v;
             let bv1 = v_mid + beam_half_v;
-            push(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_lo, bv1, beam_y_bot)], [0.0, -1.0, 0.0], 14, rib_material, 0.0);
-            push(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv0, cy), wp(u_lo, bv0, cy)], neg_v, 14, rib_material, 0.0);
-            push(&mut out, [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, cy), wp(u_lo, bv1, cy)], n_v, 14, rib_material, 0.0);
+            push_desc(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_lo, bv1, beam_y_bot)], [0.0, -1.0, 0.0], 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
+            push_desc(&mut out, [wp(u_lo, bv0, beam_y_bot), wp(u_hi, bv0, beam_y_bot), wp(u_hi, bv0, cy), wp(u_lo, bv0, cy)], neg_v, 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
+            push_desc(&mut out, [wp(u_lo, bv1, beam_y_bot), wp(u_hi, bv1, beam_y_bot), wp(u_hi, bv1, cy), wp(u_lo, bv1, cy)], n_v, 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
         }
         let floor_features: Vec<&SeedFeature> = node
             .features
@@ -12398,10 +12500,16 @@ fn inferred_surface_closure_on_plan(
                     10,
                     0.0,
                     faces,
+                    Some(wall_carrier_descriptor(
+                        seed.materials
+                            .get(theme.wall as usize)
+                            .map(|material| material.form)
+                            .unwrap_or(0),
+                    )),
                 );
                 let front_u = wall_u + inward * (depth + 0.004);
                 let bn = closure_scale(n_u, inward);
-                push(
+                push_desc(
                     &mut out,
                     [
                         wp(front_u, pv - half_v * 0.65, floor_y + 0.12),
@@ -12413,6 +12521,7 @@ fn inferred_surface_closure_on_plan(
                     15,
                     feature.material,
                     0.0,
+                    Some(ARCH_FORM_ACCENT),
                 );
                 placed_wall_spans.push((side, pv - half_v, pv + half_v));
             }
@@ -12511,7 +12620,7 @@ fn inferred_surface_closure_on_plan(
                     let b1 = banner_v + 0.5 * banner_len;
                     if b1 - b0 > 0.25 {
                         placed_wall_spans.push((side, b0, b1));
-                        push(
+                        push_desc(
                             &mut out,
                             [
                                 wp(bu, b0, banner_y - banner_h),
@@ -12523,12 +12632,13 @@ fn inferred_surface_closure_on_plan(
                             15,
                             banner_mat,
                             0.0,
+                            Some(ARCH_FORM_ACCENT),
                         );
                         let ec = 0.5 * (b0 + b1);
                         let eh_u = ((b1 - b0) * 0.28).clamp(0.12, 0.28);
                         let eh_y = (banner_h * 0.28).clamp(0.16, 0.36);
                         let eu = bu + inward * 0.012;
-                        push(
+                        push_desc(
                             &mut out,
                             [
                                 wp(eu, ec - eh_u, banner_y - eh_y),
@@ -12540,6 +12650,7 @@ fn inferred_surface_closure_on_plan(
                             15,
                             theme.accent,
                             0.0,
+                            Some(ARCH_FORM_ACCENT),
                         );
                     }
                 }
@@ -12581,7 +12692,7 @@ fn inferred_surface_closure_on_plan(
                     }
                     let bw = (hu.min(hv) * 0.12).clamp(0.025, 0.06);
                     let y = cy - 0.025;
-                    push(
+                    push_desc(
                         &mut out,
                         [
                             wp(u - hu, v - hv, y),
@@ -12593,8 +12704,9 @@ fn inferred_surface_closure_on_plan(
                         14,
                         rib_material,
                         0.0,
+                        Some(ARCH_FORM_RIB),
                     );
-                    push(
+                    push_desc(
                         &mut out,
                         [
                             wp(u + hu - bw, v - hv, y),
@@ -12606,8 +12718,9 @@ fn inferred_surface_closure_on_plan(
                         14,
                         rib_material,
                         0.0,
+                        Some(ARCH_FORM_RIB),
                     );
-                    push(
+                    push_desc(
                         &mut out,
                         [
                             wp(u - hu + bw, v - hv, y),
@@ -12619,8 +12732,9 @@ fn inferred_surface_closure_on_plan(
                         14,
                         rib_material,
                         0.0,
+                        Some(ARCH_FORM_RIB),
                     );
-                    push(
+                    push_desc(
                         &mut out,
                         [
                             wp(u - hu + bw, v + hv - bw, y),
@@ -12632,6 +12746,7 @@ fn inferred_surface_closure_on_plan(
                         14,
                         rib_material,
                         0.0,
+                        Some(ARCH_FORM_RIB),
                     );
                 }
             }
@@ -12722,10 +12837,10 @@ fn inferred_surface_closure_on_plan(
                     let sv1 = v_lamp + stem;
                     let sy0 = lamp_quad_y + 0.03;
                     let sy1 = cy;
-                    push(&mut out, [wp(su0, sv0, sy0), wp(su1, sv0, sy0), wp(su1, sv0, sy1), wp(su0, sv0, sy1)], neg_v, 14, rib_material, 0.0);
-                    push(&mut out, [wp(su0, sv1, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su0, sv1, sy1)], n_v, 14, rib_material, 0.0);
-                    push(&mut out, [wp(su0, sv0, sy0), wp(su0, sv1, sy0), wp(su0, sv1, sy1), wp(su0, sv0, sy1)], neg_u, 14, rib_material, 0.0);
-                    push(&mut out, [wp(su1, sv0, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su1, sv0, sy1)], n_u, 14, rib_material, 0.0);
+                    push_desc(&mut out, [wp(su0, sv0, sy0), wp(su1, sv0, sy0), wp(su1, sv0, sy1), wp(su0, sv0, sy1)], neg_v, 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
+                    push_desc(&mut out, [wp(su0, sv1, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su0, sv1, sy1)], n_v, 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
+                    push_desc(&mut out, [wp(su0, sv0, sy0), wp(su0, sv1, sy0), wp(su0, sv1, sy1), wp(su0, sv0, sy1)], neg_u, 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
+                    push_desc(&mut out, [wp(su1, sv0, sy0), wp(su1, sv1, sy0), wp(su1, sv1, sy1), wp(su1, sv0, sy1)], n_u, 14, rib_material, 0.0, Some(ARCH_FORM_RIB));
                 }
             }
         }
@@ -17774,7 +17889,7 @@ mod tests {
                         .provenance
                         .producer
                         != ProducerRelation::InferredClosure
-                    && quad.form == surface_form_descriptor(role, base.form)
+                    && quad.form == crate::surface_form::material_form_descriptor(base.form)
             }));
             let mut y_span = (f32::INFINITY, f32::NEG_INFINITY);
             let mut v_span = (f32::INFINITY, f32::NEG_INFINITY);
@@ -18826,7 +18941,7 @@ mod tests {
             roughness: 0.7,
             metallic: 0.0,
             form_scale: 0.0,
-            form: surface_form_descriptor(role, 1),
+            form: ARCH_FORM_WALL_TIMBER,
             spatial: None,
             provenance: ProvenanceRecord::new(
                 Origin::Observed,
@@ -19522,26 +19637,29 @@ mod tests {
 
     #[test]
     fn surface_form_descriptor_maps_observed_panel_wall() {
+        use crate::surface_form::material_form_descriptor;
         assert_eq!(
-            surface_form_descriptor(10, crate::observed_level::MATERIAL_FORM_PANEL),
+            material_form_descriptor(crate::observed_level::MATERIAL_FORM_PANEL),
             ARCH_FORM_WALL_PANEL
         );
         assert_eq!(
-            surface_form_descriptor(10, crate::observed_level::MATERIAL_FORM_DOOR),
+            material_form_descriptor(crate::observed_level::MATERIAL_FORM_DOOR),
             ARCH_FORM_DOOR
         );
-        assert_eq!(
-            surface_form_descriptor(6, crate::observed_level::MATERIAL_FORM_DOOR),
-            ARCH_FORM_DOOR
-        );
+        assert_eq!(material_form_descriptor(0), ARCH_FORM_WALL_MASONRY);
         assert_ne!(ARCH_FORM_DOOR, ARCH_FORM_WALL_PANEL);
         assert_ne!(ARCH_FORM_DOOR, ARCH_FORM_WALL_MASONRY);
-        assert_eq!(surface_form_descriptor(6, 0), ARCH_FORM_DECAL);
-        assert_eq!(surface_form_descriptor(13, 0), ARCH_FORM_SCREEN);
-        assert_eq!(surface_form_descriptor(14, 0), ARCH_FORM_RIB);
-        assert_eq!(surface_form_descriptor(15, 0), ARCH_FORM_ACCENT);
-        assert_eq!(surface_form_descriptor(16, 0), ARCH_FORM_VENT);
-        assert_eq!(surface_form_descriptor(17, 0), ARCH_FORM_MACHINE);
+        // Carrier-specific descriptors are explicit data values, not role lookups.
+        for descriptor in [
+            ARCH_FORM_DECAL,
+            ARCH_FORM_SCREEN,
+            ARCH_FORM_RIB,
+            ARCH_FORM_ACCENT,
+            ARCH_FORM_VENT,
+            ARCH_FORM_MACHINE,
+        ] {
+            assert!(crate::surface_form::surface_form_prior(descriptor).is_some());
+        }
     }
 
     #[test]

@@ -138,7 +138,9 @@ check(
     and "else if (role == 12u)" not in WGSL
     and "else if (role == 11u)" not in WGSL
     and "else if (role == 10u)" not in WGSL
-    and "surface_form_descriptor" in UNFOLD_PROD
+    and "material_form_descriptor" in UNFOLD_PROD
+    and "surface_carrier_descriptor" in UNFOLD_PROD
+    and "fn surface_form_descriptor(" not in UNFOLD_PROD
     and "compile_architecture_surface_form" in ROOM,
 )
 check(

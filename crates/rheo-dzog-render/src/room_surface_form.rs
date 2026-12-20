@@ -1584,9 +1584,10 @@ pub(crate) struct DescriptorProfile {
 
 use rheo_dzog::observed_level::{MATERIAL_FORM_DOOR, MATERIAL_FORM_PANEL};
 use rheo_dzog::unfoldment::{
-    ARCH_FORM_ACCENT, ARCH_FORM_CROWN_TRIM, ARCH_FORM_DARK_REVEAL, ARCH_FORM_DECAL,
-    ARCH_FORM_DOOR, ARCH_FORM_MACHINE, ARCH_FORM_RIB, ARCH_FORM_SCREEN, ARCH_FORM_VENT,
-    ARCH_FORM_WALL_MASONRY, ARCH_FORM_WALL_PANEL, ARCH_FORM_WALL_TIMBER,
+    ARCH_FORM_ACCENT, ARCH_FORM_CEILING, ARCH_FORM_CROWN_TRIM, ARCH_FORM_DARK_REVEAL,
+    ARCH_FORM_DECAL, ARCH_FORM_DOOR, ARCH_FORM_FLOOR, ARCH_FORM_LAMP, ARCH_FORM_MACHINE,
+    ARCH_FORM_RIB, ARCH_FORM_SCREEN, ARCH_FORM_VENT, ARCH_FORM_WALL_MASONRY,
+    ARCH_FORM_WALL_PANEL, ARCH_FORM_WALL_TIMBER,
 };
 
 /// Descriptor -> compiled surface profile table. Observed/measured form ids
@@ -1613,6 +1614,9 @@ pub(crate) const DESCRIPTOR_PROFILES: &[DescriptorProfile] = &[
     DescriptorProfile { material_form: MATERIAL_FORM_DOOR, level: LevelRule::Fixed(0.40), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 11, lamp_closure: false },
     DescriptorProfile { material_form: 4, level: LevelRule::Fixed(1.12), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 4, lamp_closure: false },
     DescriptorProfile { material_form: 6, level: LevelRule::Fixed(0.30), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 7, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_FLOOR, level: LevelRule::Fixed(1.12), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 4, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_CEILING, level: LevelRule::Fixed(0.125), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 6, lamp_closure: false },
+    DescriptorProfile { material_form: ARCH_FORM_LAMP, level: LevelRule::Fixed(0.16), gain: 0.62, mix: MixRule::Zero, neutral: NeutralTone::Trim, spatial_form: 0, lamp_closure: true },
 ];
 
 /// Role fallback profile used only when no material form is measured

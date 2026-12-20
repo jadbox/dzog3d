@@ -15944,7 +15944,7 @@ mod overlay_tests {
             roughness: material.roughness,
             metallic: 0.0,
             form_scale: 0.0,
-            form: rheo_dzog::unfoldment::surface_form_descriptor(10, material.form),
+            form: rheo_dzog::unfoldment::material_form_descriptor(material.form),
             spatial: None,
             provenance,
         };
@@ -16090,7 +16090,7 @@ mod overlay_tests {
             roughness: 0.55,
             metallic: 0.1,
             form_scale: 0.0,
-            form: rheo_dzog::unfoldment::surface_form_descriptor(10, 3),
+            form: rheo_dzog::unfoldment::material_form_descriptor(3),
             spatial: None,
             provenance,
         };
@@ -16429,8 +16429,8 @@ mod architecture_carrier_tests {
     use rheo_dzog::observed_world::{ObjectAttachment, TemporalMode};
     use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
     use rheo_dzog::unfoldment::{
-        surface_form_descriptor, ArchTriangle, BrickKey, UnfoldOptions, ARCH_FORM_DECAL,
-        ARCH_FORM_DOOR, ARCH_FORM_MACHINE,
+        ArchTriangle, BrickKey, UnfoldOptions, ARCH_FORM_DECAL, ARCH_FORM_DOOR,
+        ARCH_FORM_MACHINE,
     };
     use rheo_dzog_render::room::{decode_architecture_provenance, SURFACE_ATLAS_NONE};
 
@@ -16593,7 +16593,7 @@ mod architecture_carrier_tests {
             make(6, ARCH_FORM_DOOR, door, 0.41, observed()),
             make(6, ARCH_FORM_DOOR, door, 0.41, inferred()),
             make(17, ARCH_FORM_MACHINE, machine, 0.55, observed()),
-            make(17, surface_form_descriptor(17, 0), machine, 0.55, inferred()),
+            make(17, ARCH_FORM_MACHINE, machine, 0.55, inferred()),
         ];
         let (converted, tiles) =
             architecture_triangles_to_observed_with_fields(&tris, Some(&seed), Some(&field))
@@ -16628,7 +16628,7 @@ mod architecture_carrier_tests {
 
     #[test]
     fn feature_object_carriers_enter_support_and_walk_geometry() {
-        let (seed, material) = feature_seed_with_objects();
+        let (seed, _material) = feature_seed_with_objects();
         let options = UnfoldOptions {
             dims: [16, 16, 16],
             cell: 0.25,
@@ -16677,7 +16677,7 @@ mod architecture_carrier_tests {
                     assert_eq!(tiles[index], 5);
                     assert_eq!(
                         tri.uv0[1],
-                        surface_form_descriptor(6, seed.materials[material as usize].form) as f32
+                        ARCH_FORM_DECAL as f32
                     );
                 }
                 Some(Origin::Inferred) => {

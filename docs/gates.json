@@ -2306,9 +2306,9 @@
     "schema": "rheo-truth-closure-ledger/1",
     "ledger": {
       "path": "/mnt/storage/opencode/truth_closure/ledger.json",
-      "sha256": "3660b112cefaf375e9103d6ad35ea666be8846ee7073a17536995d8d8e7ff272",
+      "sha256": "b069cc6079cc3516013cd2b201709f87f04ad4bd7dfe66b167a94bdfdf557547",
       "status": "open",
-      "movement_digest": "5b6b2f81722c77f9af48590ed7ce8da85a34279bf7184db0b6edd4a7834ce176"
+      "movement_digest": "58fd805523a62872b1a3be85b375ead2a82dbfbce03c069d1d7f916d27e27c6f"
     },
     "artifacts": {
       "baseline": {
@@ -2317,19 +2317,19 @@
       },
       "heldout_truth": {
         "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
-        "sha256": "ab4fe901de411e0ba2f0d25e5de29715197db711c51f31a30c792bb12a3bb245"
+        "sha256": "47e84e813474682af8f9c64a4d9568f6b9b19a50d329fe222037f2741af7a368"
       },
       "source_fidelity": {
         "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
-        "sha256": "3533a25ba0d3dee21d12121cc86073d0f2c065e5582f9fa789734db35fbaaef3"
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
       },
       "residual_fidelity": {
         "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
-        "sha256": "c5ee78a5a46689a2f754222b86360921d796857b1d2e1db76155daf5030030d3"
+        "sha256": "13f7ff2ab39ac297e2cfcbecac2163328b69807e9114da39d6d8f92eb5c9457d"
       },
       "cascade_parity": {
         "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
-        "sha256": "19e48d55811004c08815554614ff5b11e6b47de658f13da938c7d1e7f4383f22"
+        "sha256": "e05fd67579f9533fc9adc10f1dadc781c5ef104b2ca3cfed07eadd03d4355d9e"
       },
       "interventions": {
         "path": "/mnt/storage/opencode/truth_closure/interventions.json",
@@ -2337,14 +2337,13 @@
       },
       "ontology_sweep": {
         "path": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
-        "sha256": "6f22f14c03477b4bf11f6f39f2cbd533d7dc5c385d6a580a340992df151f91f4"
+        "sha256": "7d43496b010da8d9e9c81835d92690d64d761a84fa6d5e7e82d662ea3eadb021"
       }
     },
     "checks": [
       {
         "label": "all required truth artifacts present",
-        "ok": true,
-        "detail": null
+        "ok": true
       },
       {
         "label": "held-out split recorded for every world",
@@ -2361,6 +2360,11 @@
         "detail": "weights=f43d106a2c3d46895f0fcf5d7fdab8bce955effa65a621dd337a38ee62b23cce worlds=['q2_rtx', 'raptor_2d', 'wolf3d']"
       },
       {
+        "label": "seed controls satisfy per-control held-out gap policy",
+        "ok": true,
+        "detail": "flat_heat[seed_ablation]:+0.0307>=0.01, observed_only[scope_guard]:+0.0976>=0.00, shuffled_motors[seed_ablation]:+0.0162>=0.01, single_scale[seed_ablation]:+0.0320>=0.01"
+      },
+      {
         "label": "accepted residuals bind to held-out error decline",
         "ok": true,
         "detail": [
@@ -2371,7 +2375,7 @@
       {
         "label": "ontology sweep green (no parallel transport/role witness)",
         "ok": false,
-        "detail": "verdict=red witnesses=165"
+        "detail": "verdict=red witnesses=33"
       },
       {
         "label": "cascade edge parity and 2x invariance green",
@@ -2382,8 +2386,13 @@
         "label": "intervention outcomes available and pass",
         "ok": false,
         "detail": "pass=False"
+      },
+      {
+        "label": "seed negative controls diverge from matched lamp response by frozen margin",
+        "ok": true,
+        "detail": "flat_heat:+2.4416>=0.50, observed_only:+3.5852>=0.50, shuffled_motors:+1.8029>=0.50, single_scale:+0.5004>=0.50"
       }
     ],
-    "updated": "2026-12-17"
+    "updated": "2026-12-19"
   }
 }
