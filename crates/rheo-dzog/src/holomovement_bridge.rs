@@ -21,7 +21,7 @@ pub use rheo_holomovement::{
     MotifChartExtraction, MotifHoldoutEvaluation, ObservationOperator, OrderHierarchy,
     HierarchicalOverlapHoldoutEvaluation, ObservedSpanChart as CoreObservedSpanChart,
     OverlapMotifHoldoutEvaluation, OverlapStencil, PSet, PreSpaceComplex, Provenance,
-    RegionChart, RegionId, SupportPlane, SupportPlaneChart, TemporalEnfolder,
+    RegionChart, RegionId, SupportPlane, SupportPlaneChart, SupportSplatChart, TemporalEnfolder,
     attach_motif_appearance_order, deterministic_kmeans, evaluate_hierarchical_overlap_holdout,
     evaluate_motif_chart_holdout, evaluate_observed_chart_holdout, evaluate_overlap_motif_holdout,
     extend_observed_chart, extract_motif_charts, extract_observed_chart_fit,
@@ -685,6 +685,132 @@ pub fn extract_fit_support_plane_chart(
         tolerance,
         assigned_fit_fraction: assigned as f64 / points.len() as f64,
         planes,
+    };
+    chart.validate()?;
+    Ok(Some(chart))
+}
+
+/// Attach validated fit-only support-splat charts to a canonical seed.
+pub fn core_seed_with_support_splat_charts(
+    seed: &HolomovementSeed,
+    charts: Vec<SupportSplatChart>,
+) -> Result<HolomovementSeed, String> {
+    seed.clone().with_support_splat_charts(charts)
+}
+
+/// Extract deterministic fit-only oriented support-splat charts (32×18
+/// samples, grid-normal orientation, splat radius = median nearest spacing).
+pub fn extract_fit_support_splat_chart(
+    views: &[crate::observed_level::ObserverView],
+) -> Result<Option<SupportSplatChart>, String> {
+    const GRID_W: usize = 32;
+    const GRID_H: usize = 18;
+    let mut points = Vec::new();
+    let mut normals = Vec::new();
+    let mut fit_views = 0usize;
+    for view in views {
+        let (Some(pose), Some(depth)) = (view.pose.as_ref(), view.depth.as_ref()) else {
+            continue;
+        };
+        let width = view.frame.width;
+        let height = view.frame.height;
+        if width == 0 || height == 0 || depth.len() != width * height
+            || pose.fx.abs() <= 1.0e-9 || pose.fy.abs() <= 1.0e-9 {
+            continue;
+        }
+        let rotation = pose.world_to_camera;
+        let center = pose.center;
+        let mut grid = vec![[f64::NAN; 3]; GRID_W * GRID_H];
+        for gy in 0..GRID_H {
+            let sy = (((gy as f32 + 0.5) * height as f32 / GRID_H as f32) as usize)
+                .min(height - 1);
+            for gx in 0..GRID_W {
+                let sx = (((gx as f32 + 0.5) * width as f32 / GRID_W as f32) as usize)
+                    .min(width - 1);
+                let z = f64::from(depth[sy * width + sx]);
+                if !z.is_finite() || z <= 0.05 {
+                    continue;
+                }
+                let pc = [
+                    (sx as f64 - f64::from(pose.cx)) / f64::from(pose.fx) * z,
+                    (sy as f64 - f64::from(pose.cy)) / f64::from(pose.fy) * z,
+                    z,
+                ];
+                let mut world = [0.0f64; 3];
+                for row in 0..3 {
+                    world[row] = f64::from(center[row])
+                        + f64::from(rotation[0][row]) * pc[0]
+                        + f64::from(rotation[1][row]) * pc[1]
+                        + f64::from(rotation[2][row]) * pc[2];
+                }
+                grid[gy * GRID_W + gx] = world;
+            }
+        }
+        fit_views += 1;
+        for gy in 0..GRID_H {
+            for gx in 0..GRID_W {
+                let p = grid[gy * GRID_W + gx];
+                if !p.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
+                if gx == 0 || gy == 0 || gx + 1 >= GRID_W || gy + 1 >= GRID_H {
+                    continue;
+                }
+                let x0 = grid[gy * GRID_W + gx - 1];
+                let x1 = grid[gy * GRID_W + gx + 1];
+                let y0 = grid[(gy - 1) * GRID_W + gx];
+                let y1 = grid[(gy + 1) * GRID_W + gx];
+                if ![x0, x1, y0, y1].iter().all(|q| q.iter().all(|v| v.is_finite())) {
+                    continue;
+                }
+                let ax = [x1[0] - x0[0], x1[1] - x0[1], x1[2] - x0[2]];
+                let ay = [y1[0] - y0[0], y1[1] - y0[1], y1[2] - y0[2]];
+                let n = [
+                    ax[1] * ay[2] - ax[2] * ay[1],
+                    ax[2] * ay[0] - ax[0] * ay[2],
+                    ax[0] * ay[1] - ax[1] * ay[0],
+                ];
+                let length = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+                if length <= 1.0e-9 {
+                    continue;
+                }
+                points.push(p);
+                normals.push([n[0] / length, n[1] / length, n[2] / length]);
+            }
+        }
+    }
+    if fit_views == 0 || points.len() < 16 {
+        return Ok(None);
+    }
+    let stride = (points.len() / 256).max(1);
+    let mut nearest = Vec::new();
+    for sample in points.iter().step_by(stride).take(256) {
+        let mut best = f64::INFINITY;
+        for candidate in &points {
+            let d = [
+                sample[0] - candidate[0],
+                sample[1] - candidate[1],
+                sample[2] - candidate[2],
+            ];
+            let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if d2 > 1.0e-18 && d2 < best {
+                best = d2;
+            }
+        }
+        if best.is_finite() {
+            nearest.push(best.sqrt());
+        }
+    }
+    if nearest.is_empty() {
+        return Ok(None);
+    }
+    nearest.sort_by(f64::total_cmp);
+    let chart = SupportSplatChart {
+        rank: 3,
+        fit_views,
+        splat_radius: nearest[nearest.len() / 2],
+        points,
+        normals,
     };
     chart.validate()?;
     Ok(Some(chart))

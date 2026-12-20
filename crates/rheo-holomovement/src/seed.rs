@@ -177,6 +177,10 @@ pub struct HolomovementSeed {
     /// empty seeds stay byte-identical.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub support_plane_charts: Vec<crate::tangent::SupportPlaneChart>,
+    /// Fit-only oriented contact-splat support charts (visibility-aware
+    /// geometry field); empty seeds stay byte-identical.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub support_splat_charts: Vec<crate::tangent::SupportSplatChart>,
 }
 
 impl HolomovementSeed {
@@ -195,6 +199,7 @@ impl HolomovementSeed {
             local_chart: None,
             motif_charts: Vec::new(),
             support_plane_charts: Vec::new(),
+            support_splat_charts: Vec::new(),
         };
         seed.validate()?;
         Ok(seed)
@@ -218,6 +223,20 @@ impl HolomovementSeed {
             chart.validate()?;
         }
         self.motif_charts = charts;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Attach validated fit-only oriented support-splat charts; absent charts
+    /// keep seed bytes unchanged.
+    pub fn with_support_splat_charts(
+        mut self,
+        charts: Vec<crate::tangent::SupportSplatChart>,
+    ) -> Result<Self, String> {
+        for chart in &charts {
+            chart.validate()?;
+        }
+        self.support_splat_charts = charts;
         self.validate()?;
         Ok(self)
     }
@@ -295,6 +314,9 @@ impl HolomovementSeed {
             chart.validate()?;
         }
         for chart in &self.support_plane_charts {
+            chart.validate()?;
+        }
+        for chart in &self.support_splat_charts {
             chart.validate()?;
         }
         Ok(())

@@ -533,6 +533,42 @@ impl SupportPlaneChart {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportSplatChart {
+    pub rank: u8,
+    pub fit_views: usize,
+    pub splat_radius: f64,
+    pub points: Vec<[f64; 3]>,
+    pub normals: Vec<[f64; 3]>,
+}
+
+impl SupportSplatChart {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.rank != 3 {
+            return Err("support splat chart must be rank 3".into());
+        }
+        if self.fit_views == 0 || self.points.is_empty() {
+            return Err("support splat chart is empty".into());
+        }
+        if !self.splat_radius.is_finite() || self.splat_radius <= 0.0 {
+            return Err("support splat chart radius must be finite and positive".into());
+        }
+        if self.points.len() != self.normals.len() {
+            return Err("support splat chart points/normals mismatch".into());
+        }
+        for (point, normal) in self.points.iter().zip(&self.normals) {
+            if point.iter().chain(normal).any(|value| !value.is_finite()) {
+                return Err("support splat chart has non-finite values".into());
+            }
+            let length = dot(*normal, *normal).sqrt();
+            if !length.is_finite() || length <= 1.0e-6 {
+                return Err("support splat chart normal is zero".into());
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupportSplatRaycastEvaluation {
     pub rays: usize,
     pub hits: usize,
@@ -1510,6 +1546,46 @@ mod tests {
         assert!(evaluation.improved_persistence, "{evaluation:?}");
         assert!(evaluation.improved_shuffled, "{evaluation:?}");
         assert!(evaluation.improved_normal, "{evaluation:?}");
+        // Visibility / occlusion: front wall occludes back wall; missing support refuses.
+        let mut occ_points = Vec::new();
+        let mut occ_normals = Vec::new();
+        for y in -5i32..=5 {
+            for x in -5i32..=5 {
+                occ_points.push([x as f64 * 0.15, y as f64 * 0.15, 3.0]);
+                occ_normals.push([0.0, 0.0, 1.0]);
+                if x.abs() <= 1 && y.abs() <= 1 {
+                    occ_points.push([x as f64 * 0.15, y as f64 * 0.15, 1.0]);
+                    occ_normals.push([0.0, 0.0, 1.0]);
+                }
+            }
+        }
+        let occ_eval = evaluate_support_splat_raycast(
+            &occ_points,
+            &occ_normals,
+            0.25,
+            [0.0, 0.0, 0.0],
+            &[[0.0, 0.0, 1.0], [0.5, 0.0, 1.0]],
+            &[1.0, 3.0],
+            &[4.0, 4.0],
+            &[[0.0, 0.0, 1.0], [0.0, 0.0, 1.0]],
+            [2, 1],
+        )
+        .unwrap();
+        assert!(occ_eval.candidate_depth_mae < 1.0e-9, "{occ_eval:?}");
+        assert!(
+            evaluate_support_splat_raycast(
+                &points,
+                &normals,
+                0.1,
+                [0.0, 0.0, 0.0],
+                &[[10.0, 10.0, 1.0]],
+                &[2.0],
+                &[3.0],
+                &[[0.0, 0.0, 1.0]],
+                [1, 1],
+            )
+            .is_err()
+        );
         assert!(evaluate_support_splat_raycast(
             &points, &normals, 0.0, [0.0; 3], &[[0.0, 0.0, 1.0]], &[2.0], &[3.0],
             &[[0.0, 0.0, 1.0]], [1, 1]

@@ -549,7 +549,15 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   depth-ordered occlusion: held-out model MAE `0.0` vs persistence
   `.0232/.0123` and shuffled contact `.0089/.0022`; shared-present edit changes
   roaming probability `.0413` and raster MAE `.00327/.00073` while asset
-  difference is `0.0` (digest `06bb5ae551f9`). Visual milestones for review:
+  difference is `0.0` (digest `06bb5ae551f9`). **Partial-observation
+  multi-entity/occlusion** fits asset rate `1.0` and roam rate `.21934` (true
+  `.22`) from occluded noisy 2D/3D prefix frames; held-out model MAE
+  `.0000478/.0000160` vs persistence `.0112/.0089` and shuffled
+  `.000209/.000049`, edge IoU `.999/.997` vs `.618/.638`, edit branch error
+  `.000045` vs baseline `.000774` (digest `74bf07aead10`). **Phase E3h** packs
+  fit-only `SupportSplatChart` into HSEED4 (Pac-Man 7,680 points, Q2 8,160
+  points) with free-roam 9/9 parity and visibility/occlusion unit controls
+  (report digest `8f0b780ff83b`). Visual milestones for review:
   `out/1404_synthetic_paired_world_4s.mp4` and
   `out/1405_synthetic_multi_entity_world_4s.mp4` (synthetic paired 2D/3D
   law/intervention demos, not real-video fidelity).

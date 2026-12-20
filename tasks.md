@@ -339,6 +339,30 @@ not renderer polish, threshold tuning or showreel promotion.
   `out/1404_synthetic_paired_world_contact.png`; reproducible via
   `scripts/render_synthetic_world_video.py`. This is a synthetic law-consistency
   demo, not a real-video/gameplay claim.
+- **Phase E3h (completed, integrated and parity-green):**
+  `SupportSplatChart` added to core seed (`support_splat_charts`, validated,
+  legacy bytes untouched); bridge `extract_fit_support_splat_chart` samples
+  fit-only pose/depth 32×18 grids with grid-derived normals and radius = median
+  nearest spacing; `dzog-gen observe` packs it into HSEED4. Sandbox rebuilds:
+  Pac-Man 7,680 points / radius `.00138` / fit views 16, payload digest
+  `71871ae72fad`; Q2 8,160 points / radius `.05422` / fit views 17, payload
+  digest `0ead4748e90d`; both checksum-valid and free-roam **9/9** (temporal
+  metrics byte-identical to canonical: Pac-Man `3.836`/`0.0`, Q2 `13.773`/
+  `5.718`); motif default-off preserved. Visibility/occlusion core test passes
+  (front/back wall nearest-hit and unsupported-ray refusal). Report
+  `/mnt/storage/opencode/e3h_rebuild/e3h_report.json` digest `8f0b780ff83b`.
+  Chart is packed but not yet consumed by renderer geometry.
+- **Partial-observation multi-entity/occlusion sandbox (completed, controlled
+  pass):** `synthetic_multi_entity_partial_sandbox.rs` + wrapper; 10-region
+  linear contact transport with localized 3-cycle asset + 7-region roaming
+  ring, paired 2D/3D depth-ordered occlusion, 1/5 scattered pixel occlusion and
+  ±0.0015 noise over 24 prefix frames. Fitted asset rate `1.0` (true `1.0`),
+  roam rate `.21934` (true `.22`); held-out 12-frame model MAE `.0000478`/
+  `.0000160` vs persistence `.0112`/`.0089`, replay `.0216`/`.0157`, shuffled
+  contact `.000209`/`.000049`; edge IoU `.999`/`.997` vs `.618`/`.638`.
+  Contact-edit branch keeps asset difference `0.0`, changes roam `.0196`, and
+  improves edited error `.000045` vs baseline `.000774`. Artifact digest
+  `74bf07aead10`.
 - **Harmonious path assertion (2026-12-20):** one contact/order field,
   projected into 2D/3D geometry, appearance and process; explicate charts
   (motif tiles, planes) are measurements/projections, not primitives. Synthetic
@@ -404,17 +428,17 @@ transport on one shared clock; production stays default-off until L2/L3,
 free-roam parity and real paired observed counterfactuals (G3) pass.
 
 **Next controlled experiments (in order).**
-1. **E3h — visibility-aware support geometry integration.** E3f
-   support-splat field is the winning sandbox geometry (Q2/Doom held-out
-   gains); E3g dense/full-res normals and radius-only bounds failed. Next add
-   real occlusion/horizon rejection (visibility culling or TSDF support cells)
-   and test Q2 edge IoU / Wolf/Pac-Man flat parity, then pack into HSEED4 as
-   fit-only geometry chart with canonical parity before any renderer use.
-2. **Synthetic multi-entity/occlusion sandbox (completed).** Exact paired
-   2D/3D controlled pass and video `1405`; next expand with **fitted partial
-   observations under occlusion** (contact/periodic parameter recovery and
-   hidden-entity branch) plus hostile/asset interaction controls.
-3. **Planar contact/order field closure.** Local kNN and global cosine modes
+1. **E3i — support-splat geometry renderer consumption sandbox.** E3h packs
+   fit-only support-splat charts into HSEED4 with 9/9 parity; next consume them
+   in a sandbox geometry/support projection path (visible horizons/refusals,
+   Q2 edge IoU, Wolf/Pac-Man flat parity, canonical free-roam parity) before
+   any production geometry wiring. Keep motif/splat consumption opt-in.
+2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
+   2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
+   fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction
+   controls and multi-entity hidden-state recovery to the video sample.
+3. **Planar contact/order field closure (next unresolved).** Local kNN and
+   global cosine modes
    both fail E2e/order-field controls; next planar candidate must derive a
    global contact/order field (not fixed tile/patch basis) and beat current L3
    floors plus observed-replay/copy controls before wiring.
