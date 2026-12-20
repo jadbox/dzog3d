@@ -11,12 +11,27 @@ use crate::complex::Complex;
 
 pub const PROJECTION_CHANNELS: usize = 11;
 
+/// One region's conditional projection from the shared pre-space state:
+/// observer visibility, radiance, material luma/saturation and the
+/// observer-weighted contact support reaching neighboring regions.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RegionProjection {
+    pub region: RegionId,
+    pub visibility: f64,
+    pub radiance: f64,
+    pub material_luma: f64,
+    pub saturation: f64,
+    pub contact_support: f64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObserverDisplayProjection {
     /// Total observer visibility mass over the selected regions.
     pub visibility_mass: f64,
     /// Normalized observer visibility per region.
     pub region_visibility: Vec<(RegionId, f64)>,
+    /// Per-region visibility/radiance/material/contact projection.
+    pub regions: Vec<RegionProjection>,
     /// Display luminance mean in scene-referred [0, 1] channel units.
     pub luma_mean: f64,
     /// Display contrast measure in scene-referred [0, 1] channel units.
@@ -70,13 +85,48 @@ pub fn project_observer_display(
     if weight_sum <= 1.0e-15 {
         return Err("observer projection has zero visibility mass".into());
     }
-    let region_visibility = raw
-        .into_iter()
-        .map(|(region, weight)| (region, weight / weight_sum))
+    let region_visibility: Vec<(RegionId, f64)> = raw
+        .iter()
+        .map(|(region, weight)| (*region, weight / weight_sum))
         .collect();
+    let mut regions = Vec::with_capacity(raw.len());
+    for (region, _) in &raw {
+        let visibility = region_visibility
+            .iter()
+            .find(|(candidate, _)| candidate == region)
+            .map_or(0.0, |(_, value)| *value);
+        let values = complex
+            .p_sets
+            .values(*region)
+            .ok_or_else(|| "observer projection lost region".to_string())?;
+        let radiance = visibility * values[3].re.max(0.0);
+        let material_luma = values[9].re.clamp(0.0, 1.0);
+        let saturation = values[10].re.clamp(0.0, 1.0);
+        let contact_support = complex
+            .contact
+            .neighbors(*region)
+            .into_iter()
+            .map(|neighbor| {
+                let neighbor_visibility = region_visibility
+                    .iter()
+                    .find(|(candidate, _)| *candidate == neighbor)
+                    .map_or(0.0, |(_, value)| *value);
+                complex.contact.get(*region, neighbor).norm() * neighbor_visibility
+            })
+            .sum();
+        regions.push(RegionProjection {
+            region: *region,
+            visibility,
+            radiance,
+            material_luma,
+            saturation,
+            contact_support,
+        });
+    }
     Ok(ObserverDisplayProjection {
         visibility_mass: weight_sum,
         region_visibility,
+        regions,
         luma_mean: (light / weight_sum).clamp(0.0, 1.0),
         luma_contrast: (contrast / weight_sum).clamp(0.0, 1.0),
         saturation: (saturation / weight_sum).clamp(0.0, 1.0),
@@ -200,10 +250,41 @@ mod tests {
         assert!((projected.saturation - expected_sat).abs() < 1.0e-12);
         let vis_sum: f64 = projected.region_visibility.iter().map(|(_, w)| *w).sum();
         assert!((vis_sum - 1.0).abs() < 1.0e-12);
+        assert_eq!(projected.regions.len(), 2);
+        let region0 = projected
+            .regions
+            .iter()
+            .find(|row| row.region == RegionId(0))
+            .unwrap();
+        assert!((region0.visibility - 2.0 / 3.0).abs() < 1.0e-12);
+        assert!((region0.radiance - (2.0 / 3.0) * 0.2).abs() < 1.0e-12);
+        assert!((region0.material_luma - 0.4).abs() < 1.0e-12);
+        assert!((region0.saturation - 0.3).abs() < 1.0e-12);
+        assert!(region0.contact_support > 0.0);
         let canonical = pre_space_display_observer(&complex).unwrap();
         let projected_canonical = project_observer_display(&complex, &canonical).unwrap();
         let expected_luma = (2.0 * 0.2 + 1.0 * 0.8) / 3.0;
         assert!((projected_canonical.luma_mean - expected_luma).abs() < 1.0e-12);
+    }
+
+    #[test]
+    fn contact_edit_changes_core_visibility_radiance_material_support() {
+        let complex = complex();
+        let observer = pre_space_display_observer(&complex).unwrap();
+        let before = project_observer_display(&complex, &observer).unwrap();
+        let support_before = before.regions[0].contact_support;
+        let mut edited = complex;
+        edited
+            .contact
+            .set(RegionId(0), RegionId(1), Complex::new(3.0, 0.0))
+            .unwrap();
+        edited
+            .contact
+            .set(RegionId(1), RegionId(0), Complex::new(3.0, 0.0))
+            .unwrap();
+        let after = project_observer_display(&edited, &observer).unwrap();
+        assert!(after.regions[0].contact_support > support_before);
+        assert_eq!(before.luma_mean, after.luma_mean);
     }
 
     #[test]

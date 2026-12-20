@@ -250,6 +250,10 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   complex; `holomovement_bridge::core_display_target_from_observed_world`
   now consumes that core projection. Core suite **64/64 tests pass**; fresh
   canonical free-roam reports are byte-identical (all nine checks pass).
+  *Per-region core surface projection (2026-12-20):* `ObserverDisplayProjection`
+  now carries per-region `visibility`, `radiance`, `material_luma`,
+  `saturation` and observer-weighted `contact_support` (`RegionProjection`)
+  with contact-edit sensitivity tests; core suite **68/68 tests pass**.
   Full GPU visibility/radiance/material authority remains legacy Cartesian;
   the pass still receives a CPU-composited frame.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
@@ -302,7 +306,11 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `.09930`, alpha `0`, `69`, seed `2ac265e7decc`); Raptor `.12517` -> `.06887`
   (persistence `.06887`, shuffle `.13913`, alpha `0`, `25`, seed
   `4b8f1fdbb6ac`); all four beat global closure, persistence and frame-shuffle
-  controls. *Order panel (2026-12-20):* `InverseEvaluation` and
+  controls. *Observation covariance contract (2026-12-20):*
+  `ObservationCovariance` adds pose/mask/depth/appearance and per-channel
+  diagonal variance validation + projected variance (`operators with no
+  covariance stay byte-identical`); legacy seed digests unchanged.
+  *Order panel (2026-12-20):* `InverseEvaluation` and
   `holomovement_inverse_gate.py` now enforce recursive similar-differences
   order-axis errors; candidate beats baseline and frame-shuffle controls on
   all four worlds (Q2 `.07044 < .08770/.11600`, Wolf `.06621 < .07685/.07833`,

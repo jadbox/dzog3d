@@ -21,6 +21,42 @@ pub const HSEED4_MAGIC: &[u8; 8] = b"HSEED4\x00\x01";
 const HSEED4_HEADER_BYTES: usize = 12;
 const HSEED4_CHECKSUM_BYTES: usize = 32;
 
+/// Diagonal observation uncertainty contract: pose (position/rotation),
+/// mask, depth, appearance RGB and per-p-set-channel variances. All values
+/// are finite non-negative variances; absent covariance preserves legacy seed
+/// bytes and means "not reported".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ObservationCovariance {
+    pub pose: [f64; 6],
+    pub mask_variance: f64,
+    pub depth_variance: f64,
+    pub appearance_variance: [f64; 3],
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub channel_variance: Vec<f64>,
+}
+
+impl ObservationCovariance {
+    pub fn validate(&self) -> Result<(), String> {
+        if self.pose.iter().any(|value| !value.is_finite() || *value < 0.0)
+            || !self.mask_variance.is_finite()
+            || self.mask_variance < 0.0
+            || !self.depth_variance.is_finite()
+            || self.depth_variance < 0.0
+            || self
+                .appearance_variance
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+            || self
+                .channel_variance
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+        {
+            return Err("observation covariance contains negative or non-finite variance".into());
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ObservationOperator {
     pub id: u64,
@@ -29,6 +65,8 @@ pub struct ObservationOperator {
     pub region_weights: Vec<(RegionId, Complex)>,
     pub mask_fraction: f64,
     pub provenance: Provenance,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covariance: Option<ObservationCovariance>,
 }
 
 impl ObservationOperator {
@@ -57,7 +95,43 @@ impl ObservationOperator {
             region_weights,
             mask_fraction,
             provenance,
+            covariance: None,
         })
+    }
+
+    pub fn with_covariance(mut self, covariance: ObservationCovariance) -> Result<Self, String> {
+        covariance.validate()?;
+        self.covariance = Some(covariance);
+        Ok(self)
+    }
+
+    /// Diagonal variance of the dual-pairing projected channel estimate.
+    /// Uses the normalized observation weights and the reported per-channel
+    /// variance; returns `None` when no channel covariance was supplied.
+    pub fn projected_variance(&self, channel: usize) -> Result<Option<f64>, String> {
+        let Some(covariance) = &self.covariance else {
+            return Ok(None);
+        };
+        covariance.validate()?;
+        if covariance.channel_variance.is_empty() {
+            return Ok(Some(0.0));
+        }
+        if channel >= covariance.channel_variance.len() {
+            return Err(format!(
+                "observation covariance channel {channel} is outside {} channels",
+                covariance.channel_variance.len()
+            ));
+        }
+        let weight_sum: f64 = self.region_weights.iter().map(|(_, weight)| weight.norm()).sum();
+        if weight_sum <= 1.0e-15 {
+            return Err("observation operator has zero weight norm".into());
+        }
+        let normalized_sq: f64 = self
+            .region_weights
+            .iter()
+            .map(|(_, weight)| (weight.norm() / weight_sum).powi(2))
+            .sum();
+        Ok(Some(covariance.channel_variance[channel] * normalized_sq))
     }
 
     /// Dual-pairing projection of one p-set channel: `Σ_i w_i e_i^p`.
@@ -136,6 +210,9 @@ impl HolomovementSeed {
                 || observation.region_weights.is_empty()
             {
                 return Err("observation operator is invalid".into());
+            }
+            if let Some(covariance) = &observation.covariance {
+                covariance.validate()?;
             }
             if !ids.insert(observation.id) {
                 return Err("duplicate observation id".into());
@@ -385,6 +462,44 @@ mod tests {
         let mut wrong_version = first.clone();
         wrong_version[7] = 0x02;
         assert!(HolomovementSeed::decode_hseed4(&wrong_version).is_err());
+    }
+
+    #[test]
+    fn observation_covariance_validates_and_projects_variance() {
+        let complex = mini_complex();
+        let operator = ObservationOperator::new(
+            9,
+            0,
+            vec![
+                (RegionId(0), Complex::new(3.0, 0.0)),
+                (RegionId(1), Complex::new(1.0, 0.0)),
+            ],
+            1.0,
+            Provenance::Observed,
+        )
+        .unwrap();
+        assert_eq!(operator.projected_variance(0).unwrap(), None);
+        let covariance = ObservationCovariance {
+            pose: [0.01, 0.02, 0.03, 0.001, 0.001, 0.001],
+            mask_variance: 0.02,
+            depth_variance: 0.04,
+            appearance_variance: [0.01, 0.02, 0.03],
+            channel_variance: vec![4.0, 9.0],
+        };
+        let operator = operator.with_covariance(covariance).unwrap();
+        let variance = operator.projected_variance(0).unwrap().unwrap();
+        let expected = 4.0 * ((3.0f64 / 4.0).powi(2) + (1.0f64 / 4.0).powi(2));
+        assert!((variance - expected).abs() < 1.0e-12);
+        assert!(operator.projected_variance(2).is_err());
+        let bad = ObservationCovariance {
+            pose: [-0.01, 0.0, 0.0, 0.0, 0.0, 0.0],
+            ..operator.covariance.clone().unwrap()
+        };
+        assert!(operator.clone().with_covariance(bad).is_err());
+        let seed = HolomovementSeed::new(complex, vec![operator], None, None).unwrap();
+        let text = seed.encode_json().unwrap();
+        let decoded = HolomovementSeed::decode_json(&text).unwrap();
+        assert_eq!(seed.digest().unwrap(), decoded.digest().unwrap());
     }
 
 }
