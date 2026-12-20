@@ -150,6 +150,84 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   decorative consciousness module. *Gate:* coupling changes dynamics, no
   hard-coded terminal level, mutants fail.
 
+### HV2 research lane — mathematical extensions worth carrying (2026-12-19)
+
+**Status: exploratory; no production code; first deterministic spike run.**
+Script: [`scripts/holomovement_research_spike.py`](scripts/holomovement_research_spike.py).
+Artifact: `/mnt/storage/opencode/holomovement_research/spike.json` (schema
+`rheo-holomovement-research-spike/1`). Question: which proposed refinements of
+the book's sketch make the core more robust without weakening faithfulness?
+All candidates stay gated by the same rule: exact small-system law tests,
+seeded mutants, and cost/benefit measurement before entering an HM phase.
+
+- [~] **R1 — Discrete Clifford–Dirac pre-space complex (time-boxed spike;
+  do not block HM1/HM2).** Formalize p-set/contact pre-space as a sparse
+  Clifford-valued chain complex with a covariant Hermitian Dirac/Green operator
+  `D = d_U + d_U† + m`, contact connection `U_ij`, and emergent chart/holonomy.
+  *Initial spike:* 3D periodic `4×4×4` lattice with 4-component Clifford sector
+  (`dim 256`, ~7 nnz/row) gives Hermitian error `0.0`, Cayley step unitary
+  error `1.06e-14`, p-set dual pairing error `2.76e-16`, and flux holonomy
+  `0.0` (zero flux) vs `0.23` (flux `0.23`). **Finding:** viable as a unifying
+  sparse operator, but the naive central-difference graph Dirac has a
+  degenerate low positive gap (`1.17e-15`) — species doubling/degeneracy must
+  be resolved (Wilson/staggered/Clifford connection choice) before it can
+  replace the simpler HM1 pre-space complex; sparse-memory estimate for
+  `64³` cells at complex64/7 nnz is ~`88 MB` before hierarchy. *Disposition:*
+  carry a time-boxed `R1a` proof against HM1/HM2 exact laws and budget, not yet
+  a foundation.
+- [~] **R2 — Projective/gauge-invariant active information (carry early into
+  HM2/HM3 interfaces).** Store the state as a ray/density element modulo overall
+  positive scale and phase; derive `Q`, guidance, current and order only from
+  gauge-invariant projective form. *Spike:* scale ×4.7 plus global phase 1.9
+  leaves `Q` at `8.1e-14` and current at `8.1e-16` relative error; changing
+  spatial form moves `Q`/current by ~`1.0`. *Disposition:* low-cost, high-value;
+  make gauge-quotient normalization part of HM2 state and HM3 law tests.
+- [~] **R3 — Certified hierarchical whole algebra (carry into HM4).**
+  Represent many-body/active wholes by conditional configuration charts /
+  tensor-network-like decompositions with explicit coupling rank and truncation
+  error. *Spike:* 8-qubit product/GHZ states have exact Schmidt rank 1/2
+  (error `0` at rank 2); a random volume-law state has rank 16 with truncation
+  error `0.60` at bond 4 and `0.33` at bond 8; for 16 sites dense complex64 is
+  `524288 B` vs bond-4 MPS estimate `4096 B` (~128×). *Finding:* compression
+  is real but not free/universal; every whole needs a certified truncation
+  bound and `Unknown`/split behavior, never silent rank clipping.
+  *Disposition:* required for HM4 tractability; gate exact small-N reference
+  and area-law/volume-law controls.
+- [~] **R4 — Two-sided causal unfold vs adjoint re-enfold (carry into
+  HM2/HM6).** Keep forward causal propagator `T` on one succession order
+  distinct from adjoint/variational `T†` used by observation and generator
+  fitting. *Spike:* random Hermitian `dim 64` propagator unitary error
+  `2.89e-15`; adjoint Wirtinger gradient matches finite difference at
+  `2.0e-10`; local-unitary action on one half leaves other marginal invariant
+  at `7.9e-17` (no-signalling discipline). *Finding:* low-risk formulation
+  that supports inverse enfolding without retrocausal beable updates.
+  *Disposition:* carry as an explicit type/operation distinction and gate;
+  generator uses `T†`, beables use `T`.
+- [~] **R5 — Channel dilation provenance (carry schema into HM2/HM3; full
+  environment modes later).** Derive `Observed`/`Inferred`/potentiality from
+  explicit system–apparatus–environment channel dilation instead of manual
+  tags. *Spike:* 3-mode CNOT record dilation yields two orthogonal channels
+  (overlap `0.0`, probabilities `.5/.5`) and a well-defined observed channel.
+  *Finding:* gives provenance a structural definition and test; full
+  environment-mode cost must be budgeted in HM5/HM6. *Disposition:* carry
+  channel IDs/provenance derivation into core schema; defer full dilation
+  simulation if cost exceeds budget, but never regress to untracked tags.
+- [~] **R6 — Super-implicate coherent/Gaussian field sector (carry into
+  HM4/HM5 with bounded residual).** Represent the classical field sector as
+  coherent/Gaussian modes and keep `Q[φ]`/non-Gaussian residual explicitly.
+  *Spike:* coherent oscillator `mean|Q|/E` falls from `0.167` at α=1 to
+  `0.000975` at α=16 (max-in-3σ ratio `1.17 → 0.0068`), so the classical field
+  limit is quantitatively recoverable with a bounded correction. *Finding:*
+  viable for light/audio/classical media; low-occupation/Fock/non-Gaussian
+  fields still need an explicit mode sector; do not use coherent-only
+  approximation silently. *Disposition:* carry coherent classical sector +
+  certified residual/error into HM4/HM5.
+- **Provisional carry order:** R2 + R4 + R5 (low-risk interface/schema
+  discipline) into HM2/HM3; R3 + R6 into HM4/HM5; R1 time-boxed `R1a` against
+  HM1/HM2 exact tests and GPU budget. Any candidate that cannot pass its
+  seeded mutants or raises core cost without a measured capability win is
+  dropped from the v2 evolution.
+
 **Existing task relationship.** C0–C4 and canonical coherence/free-roam reports
 stay in force as observation law. X6.2–X6.6/X6.7e/i are supervised deliverables
 inside HM5–HM8 (observed span in HM6, visual identity in HM6, throughput in HM8);

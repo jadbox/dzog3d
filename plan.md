@@ -496,3 +496,17 @@ gate/report + whitepaper/tasks update. No scalar score promotes a phase.
   conformance; G9 archives HV2 artifacts in the truth ledger.
 - No phase is checked until its gate and seeded controls are green and the
   whitepaper/tasks evidence is updated in the same commit.
+
+## 8. Research lane (provisional, not authoritative design change)
+
+`tasks.md` §"HV2 research lane" tracks R1–R6 mathematical extensions with a
+deterministic spike: `scripts/holomovement_research_spike.py`
+(`/mnt/storage/opencode/holomovement_research/spike.json`). Provisional carry
+order from the first spike: **R2** projective/gauge-invariant active
+information and **R4** causal-unfold/adjoint-re-enfold into HM2/HM3; **R5**
+channel-dilation provenance schema into HM2/HM3 (full environment dilation
+deferred); **R3** certified hierarchical wholes and **R6** coherent/Gaussian
+super-implicate field sector into HM4/HM5; **R1** discrete Clifford–Dirac
+pre-space complex as a time-boxed R1a proof against HM1/HM2 exact laws and GPU
+budget, not a blocker. Any candidate that fails its seeded mutants or adds cost
+without a measured capability win is dropped.
