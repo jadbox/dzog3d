@@ -1524,15 +1524,39 @@ fn composite_observer_face(
     composite_observer_face_bounded(rgba, width, height, view, bounds);
 }
 
-fn composite_observer_face_bounded(
-    rgba: &mut [u8],
+struct ObserverFaceOverlay {
+    view: usize,
+    width: usize,
+    height: usize,
+    /// `(byte offset in the RGBA frame, source RGB)` for masked observer pixels.
+    pixels: Vec<(u32, [u8; 3])>,
+}
+
+fn apply_observer_face_overlay(rgba: &mut [u8], overlay: &ObserverFaceOverlay) {
+    for &(offset, rgb) in &overlay.pixels {
+        let at = offset as usize;
+        if at + 4 <= rgba.len() {
+            rgba[at..at + 3].copy_from_slice(&rgb);
+            rgba[at + 3] = 255;
+        }
+    }
+}
+
+fn build_observer_face_overlay(
+    view_index: usize,
     width: usize,
     height: usize,
     view: &ObservedView,
     (bx0, bx1, by0, by1): (usize, usize, usize, usize),
-) {
+) -> ObserverFaceOverlay {
+    let mut overlay = ObserverFaceOverlay {
+        view: view_index,
+        width,
+        height,
+        pixels: Vec::new(),
+    };
     if width == 0 || height == 0 || view.width == 0 || view.height == 0 {
-        return;
+        return overlay;
     }
     let (vw, vh) = (view.width, view.height);
     let src = &view.rgba;
@@ -1571,7 +1595,7 @@ fn composite_observer_face_bounded(
         .rposition(|&(row0, row1, _, _)| (row0 / (vw * 4)) <= by1 && (row1 / (vw * 4)) >= by0)
         .unwrap_or(0);
     if x_lo > x_hi || y_lo > y_hi {
-        return;
+        return overlay;
     }
     let rows = y_hi + 1 - y_lo;
     let threads = std::thread::available_parallelism()
@@ -1580,12 +1604,13 @@ fn composite_observer_face_bounded(
         .min(rows.max(1));
     let chunk = rows.div_ceil(threads).max(1);
     let out_rows = width * 4;
-    let compose_rows = |y_start: usize, y_end: usize, out: &mut [u8]| {
-        for (offset, y) in (y_start..=y_end).enumerate() {
+    let compose_rows = |y_start: usize, y_end: usize| -> Vec<(u32, [u8; 3])> {
+        let mut pixels = Vec::new();
+        for y in y_start..=y_end {
             let &(row0, row1, ty, omy) = &ys[y];
-            let target_row = offset * out_rows;
             let s0 = &src[row0..row0 + vw * 4];
             let s1 = &src[row1..row1 + vw * 4];
+            let target_row = y * out_rows;
             for (x, &(c0, c1, tx, omx)) in xs.iter().enumerate().take(x_hi + 1).skip(x_lo) {
                 let (alpha, rgb) = unsafe {
                     let top3 = (*s0.get_unchecked(c0 + 3) as f32) * omx
@@ -1608,26 +1633,36 @@ fn composite_observer_face_bounded(
                 if alpha >= 128.0 {
                     continue;
                 }
-                let target = target_row + x * 4;
-                out[target..target + 3].copy_from_slice(&rgb);
-                out[target + 3] = 255;
+                pixels.push(((target_row + x * 4) as u32, rgb));
             }
         }
+        pixels
     };
-    if threads <= 1 {
-        compose_rows(y_lo, y_hi, &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows]);
+    overlay.pixels = if threads <= 1 {
+        compose_rows(y_lo, y_hi)
     } else {
         use rayon::prelude::*;
-        let slice = &mut rgba[y_lo * out_rows..(y_hi + 1) * out_rows];
-        slice
-            .par_chunks_mut(chunk * out_rows)
-            .enumerate()
-            .for_each(|(part, out)| {
+        (0..rows.div_ceil(chunk))
+            .into_par_iter()
+            .flat_map_iter(|part| {
                 let start = y_lo + part * chunk;
                 let end = (start + chunk - 1).min(y_hi);
-                compose_rows(start, end, out);
-            });
-    }
+                compose_rows(start, end).into_iter()
+            })
+            .collect()
+    };
+    overlay
+}
+
+fn composite_observer_face_bounded(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    view: &ObservedView,
+    bounds: (usize, usize, usize, usize),
+) {
+    let overlay = build_observer_face_overlay(0, width, height, view, bounds);
+    apply_observer_face_overlay(rgba, &overlay);
 }
 
 fn parse_observed_views(bytes: &[u8]) -> Option<Vec<ObservedView>> {
@@ -12559,6 +12594,7 @@ fn record(
         .iter()
         .map(observer_face_mask_bounds)
         .collect();
+    let mut observer_face_overlay: Option<ObserverFaceOverlay> = None;
     let mut stage_sums = [0.0f64; 5];
     let mut stage_frames = 0usize;
     for frame in 0..total_frames {
@@ -14408,13 +14444,20 @@ fn record(
         ) && let Some(index) = nearest_observer_view(observed_views, &scene.camera)
             && let Some(bounds) = observer_face_bounds.get(index).copied().flatten()
         {
-            composite_observer_face_bounded(
-                &mut rgba,
-                options.width as usize,
-                options.height as usize,
-                &observed_views[index],
-                bounds,
-            );
+            let dims = (options.width as usize, options.height as usize);
+            match observer_face_overlay.as_ref() {
+                Some(overlay)
+                    if overlay.view == index && (overlay.width, overlay.height) == dims =>
+                {
+                    apply_observer_face_overlay(&mut rgba, overlay);
+                }
+                _ => {
+                    let overlay =
+                        build_observer_face_overlay(index, dims.0, dims.1, &observed_views[index], bounds);
+                    apply_observer_face_overlay(&mut rgba, &overlay);
+                    observer_face_overlay = Some(overlay);
+                }
+            }
         }
         // HM5 core projection pass: unfold the observed seed's p-set light
         // target into the inferred carrier display mean/contrast. Applied
