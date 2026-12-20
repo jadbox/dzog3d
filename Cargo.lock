@@ -5049,6 +5049,7 @@ dependencies = [
 name = "rheo-holomovement"
 version = "0.2.0"
 dependencies = [
+ "rheo-algebra 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "serde",
  "serde_json",
  "sha2",

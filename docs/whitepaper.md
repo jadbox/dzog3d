@@ -173,7 +173,8 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   measurement law; no phase is checked until its gate and controls are green.
 - **Measured progress (2026-12-20).** The pure core crate now carries
   p-set/contact algebra, projective active information, propagator/adjoint,
-  Clifford density element, whole-chart certified truncation, coupled
+  full Cl(3,0,1) density element/observables/current and Cayley generator,
+  whole-chart certified truncation, coupled
   super-implicate modes, Fock truncation, canonical `HolomovementSeed`, and
   the HM6 inverse `TemporalEnfolder`. All four canonical worlds map to valid
   core seeds (`Q2 d2eb5d1b3b5a`, `Wolf 78643143ce32`, `Doom 9fb3f5c10260`,

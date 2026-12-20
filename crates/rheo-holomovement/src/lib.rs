@@ -9,6 +9,7 @@
 pub mod active;
 pub mod algebra;
 pub mod channel;
+pub mod clifford;
 pub mod clock;
 pub mod complex;
 pub mod density;
@@ -29,6 +30,7 @@ pub use algebra::{
     matrix_power, superposition_apply,
 };
 pub use channel::{ChannelDilation, ChannelKind, ChannelRecord};
+pub use clifford::{PgaDensityElement, pga_primitive_idempotent};
 pub use clock::HolomovementClock;
 pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
@@ -44,7 +46,7 @@ pub use prespace::{
     dual_pairing, local_chart,
 };
 pub use projective::{canonical_ray, projective_distance};
-pub use propagator::{Propagator, inner_product};
+pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationOperator};
 pub use two_qubit::{
     apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,

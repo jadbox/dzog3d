@@ -107,7 +107,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   M^-T` producing dense complex contact, and inverse transform restores local
   contact (`<1e-9`), with diagonal contact entries supported for duality;
   **54/54 core tests pass**. R1a connection/holonomy remains research lane.
-- [~] **HM2 — Propagator, transformation algebra, Clifford density element.**
+- [x] **HM2 — Propagator, transformation algebra, Clifford density element.**
   Implement one `T`/Green propagator, partial groupoid composition,
   noncommuting generators, complex superposition/interference over left/right
   ideals, idempotent `P_R`, `unfold`/`enfold` adjoints, `ψ_L ε ψ_R` density
@@ -122,9 +122,16 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `ObserverIdempotent` and propagated `T P T†` pure-state check; `density.rs`
   `CliffordDensityElement` `ψ_L ε ψ_R` with validated idempotent epsilon,
   expectation/unitary propagation, and `DiracSpinor` timelike current/velocity;
-  `clock.rs` one `HolomovementClock`. Remaining for HM2: full Cl(3,0,1)
-  left/right ideal representation and continuous generator/Green integration
-  into the shared state; core suite now **39/39 tests pass**.
+  `clock.rs` one `HolomovementClock`. *HM2 completion (2026-12-20):*
+  `clifford.rs` adds the full 16-blade Cl(3,0,1) `PgaDensityElement`
+  (`ψ_L ε ψ_R`), idempotent `ε=(1+e1)/2`, rotor conjugation, grade-resolved
+  observables and projective density/current `(scalar, grade-1)` recovery;
+  coherent left/right ideal superposition is tested to differ from the
+  positive mixture. `ContinuousGenerator` constructs Hermitian Cayley/Green
+  propagators (`T†T=I`); semigroup powers `T^m T^n=T^{m+n}`, partial groupoid
+  associativity, noncommuting order difference, interference vs cancellation,
+  `P²=P` and propagated pure-state preservation all pass. **59/59 core tests
+  pass**.
 - [x] **HM3 — Active information and quantum potential core.** Implement state-
   derived `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac
   current, form-not-amplitude scaling, node/density-phase handling,
