@@ -82,7 +82,9 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   seeded category; baseline hashes frozen for `out/1395` (`6da1b474de66…`),
   Q2/Wolf/Doom/Raptor coherence, free-roam, visual identity, ontology sweep
   and truth ledger. New pure crate `crates/rheo-holomovement` added to the
-  workspace; no legacy authority removed yet (by design).
+  workspace; no legacy authority removed yet (by design). *Current audit after
+  HM3 bohm product bridge:* legacy witnesses `15 -> 13`, digest
+  `a1d681ddf2d8` (`toy_quantum_potential` witnesses removed).
 - [~] **HM1 — Pre-space complex, p-sets and contact algebra.** Implement
   extended `RegionChart`, `PSet`, `ContactMatrix`, `DualTransform`,
   `OrderHierarchy`, locality/horizon reduction, projective→affine→metric chart
@@ -143,6 +145,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   correlations `-a·b`, CHSH `>2.8`, isotropic marginals and local
   no-signalling `<1e-12`, conditional opposite-B context. Remaining:
   replace legacy `bohm.rs`/`pilot.rs` on product paths (HM5/HM6 integration).
+  *Product bridge landed (2026-12-20):* `rheo-dzog::bohm` is now a thin f32
+  adapter over `rheo-holomovement::two_slit`; no local quantum-potential
+  implementation remains. `rheo-dzog` 602 tests pass, `dzog-play` 190 pass,
+  Q2 free-roam gate passes all checks and remains byte-identical to canonical
+  `truth_closure/free_roam.json`; audit witnesses `15 -> 13`. `pilot.rs` still
+  consumes the compatibility trait and is next to migrate.
 - [x] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock

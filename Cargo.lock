@@ -5002,6 +5002,7 @@ dependencies = [
  "pollster",
  "rheo-algebra 0.2.0 (registry+https://github.com/rust-lang/crates.io-index)",
  "rheo-env",
+ "rheo-holomovement",
  "serde",
  "serde_json",
  "sha2",

@@ -159,6 +159,115 @@ pub fn fringe_contrast(samples: &[f64], range: (f64, f64), bins: usize) -> f64 {
     }
 }
 
+
+/// f32 compatibility adapters for the legacy `rheo-dzog::bohm` diagnostic API.
+/// The law lives once in this core module; these only convert units.
+pub fn two_slit_psi_f32(
+    z: f32,
+    y: f32,
+    separation: f32,
+    k: f32,
+) -> (f32, f32) {
+    let psi = two_slit_psi(z as f64, y as f64, separation as f64, k as f64, 1.0, 0.0);
+    (psi.re as f32, psi.im as f32)
+}
+
+pub fn quantum_potential_f32(z: f32, y: f32, separation: f32, k: f32, step: f32) -> f32 {
+    quantum_potential(
+        z as f64,
+        y as f64,
+        separation as f64,
+        k as f64,
+        step.max(1.0e-6) as f64,
+    )
+    .unwrap_or(0.0) as f32
+}
+
+pub fn guidance_f32(z: f32, y: f32, separation: f32, k: f32, step: f32) -> [f32; 2] {
+    guidance(
+        z as f64,
+        y as f64,
+        separation as f64,
+        k as f64,
+        step.max(1.0e-6) as f64,
+        1.0,
+        0.0,
+    )
+    .map(|value| [value[0] as f32, value[1] as f32])
+    .unwrap_or([0.0, 0.0])
+}
+
+pub fn guidance_scaled_f32(
+    z: f32,
+    y: f32,
+    separation: f32,
+    k: f32,
+    step: f32,
+    scale: f32,
+) -> [f32; 2] {
+    guidance(
+        z as f64,
+        y as f64,
+        separation as f64,
+        k as f64,
+        step.max(1.0e-6) as f64,
+        scale as f64,
+        0.0,
+    )
+    .map(|value| [value[0] as f32, value[1] as f32])
+    .unwrap_or([0.0, 0.0])
+}
+
+pub fn advect_to_screen_f32(
+    z0: f32,
+    y0: f32,
+    z_screen: f32,
+    separation: f32,
+    k: f32,
+) -> f32 {
+    advect_path_f32(z0, y0, z_screen, separation, k)
+        .last()
+        .map_or(y0, |point| point[1])
+}
+
+pub fn advect_path_f32(
+    z0: f32,
+    y0: f32,
+    z_screen: f32,
+    separation: f32,
+    k: f32,
+) -> Vec<[f32; 2]> {
+    let mut z = z0 as f64;
+    let mut y = y0 as f64;
+    let mut path = vec![[z0, y0]];
+    let step = 0.02;
+    let dt = 0.02;
+    while z < z_screen as f64 {
+        let velocity = match guidance(z, y, separation as f64, k as f64, step, 1.0, 0.0) {
+            Ok(value) => value,
+            Err(_) => break,
+        };
+        let zm = z + velocity[0] * dt * 0.5;
+        let ym = y + velocity[1] * dt * 0.5;
+        let mid = match guidance(zm, ym, separation as f64, k as f64, step, 1.0, 0.0) {
+            Ok(value) => value,
+            Err(_) => break,
+        };
+        z += mid[0] * dt;
+        y += mid[1] * dt;
+        path.push([z as f32, y as f32]);
+        if mid[0] <= 0.0 {
+            break;
+        }
+    }
+    path
+}
+
+pub fn fringe_contrast_f32(screen_ys: &[f32], y_range: (f32, f32), bins: usize) -> f32 {
+    let samples: Vec<f64> = screen_ys.iter().map(|value| *value as f64).collect();
+    fringe_contrast(&samples, (y_range.0 as f64, y_range.1 as f64), bins) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
