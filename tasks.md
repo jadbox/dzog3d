@@ -615,6 +615,26 @@ contact sign, seam, memory and controls.
   with the highest identity leverage because observed pages stay on
   observed geometry; it extends the exact-source span, not the inferred
   world. Run beside X6.7.
+  - Progress (2026-12-19): `motor_chain --stitch-windows` runs overlapping
+    certified windows (`chain` width, `max(4, window/3)` overlap) and aligns
+    them by shared-frame rotation averaging plus metric scale/translation
+    (overlap residuals reported); `dzog-gen observe` passes the flag so any
+    capture longer than one chain window chains to one evidence graph.
+    Unit test `stitch_windows_aligns_overlap_scale_rotation_and_holds_out_tail`
+    pins exact similarity recovery. Raptor 1.3 s probe (39 frames, default
+    chain 20 -> 3 windows, 39 cameras / 113412 points, overlap 0.003 m /
+    0.07 deg) matches the single-chain 39-view graph to 7.8 mm max / 0.07 deg,
+    rebuilds `world.lvl`/seed/`unfolded.lvl` with 30 OBSV views + 9 interior
+    holdout and passes the full coherence vector: I1 39 pairs MAE `.0041`
+    SSIM `.9727` I1 `.9612`, I2 9 unseen MAE `.0176` SSIM `.8816` I1 `.8319`
+    pset `.9848`, I3 visual `.9876`, I4 free-roam all nine checks (support
+    3615/3615, temporal 15.13/6.42, handoff 5.192/12.839), I5 pass; ledger
+    `/mnt/storage/opencode/x63_probe_stitched/ledger.json` digest
+    `a7f9aaebd901…`. Wolf 1.3 s stitched probe (40 frames, 3 windows) also
+    certifies (overlap 0.011 m / 0.18 deg; window-2 depth scale 0.656
+    normalized; relative pose error <= .25 deg vs single chain). Remaining:
+    promote multi-window canonical windows across Q2/Wolf/Doom/Raptor so
+    default showcases use the extended observed span.
 - [ ] **X6.4 — Seed-measured lighting/material fidelity + cross-game
   re-gate:** route observed emissive features directly into
   `architecture_lights`, carry measured spectral/edge stats into inferred

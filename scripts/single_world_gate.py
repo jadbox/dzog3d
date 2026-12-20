@@ -38,7 +38,8 @@ check("renderer uploads one support/aperture relation",
       "upload_gi_support(" in ROOM and "build_gi_support_mask(support_bytes" in ROOM)
 check("walk reads the same Holon pack support",
       "scene.options.holon_pack.as_deref()" in SCENE
-      and "apply_holon_support(pack, &mut support" in SCENE
+      and ("apply_holon_support(pack, &mut support" in SCENE
+           or "apply_holon_support_with_observed(" in SCENE)
       and "One support authority for headless and window: SceneRuntime already" in PLAY
       and "runtime_support.as_ref()" in PLAY
       and "walk: support authority" in PLAY

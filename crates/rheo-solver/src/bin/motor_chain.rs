@@ -2,6 +2,7 @@
 //! gated groupoid chain, scored against COLMAP's evidence as the oracle.
 //!
 //! usage: motor_chain <workdir> [--chain N] [--width 960] [--views 3000]
+//!        [--stitch-windows] (overlapping certified windows -> one evidence graph)
 
 use std::path::{Path, PathBuf};
 
@@ -712,6 +713,433 @@ fn export_certified(
     Ok(())
 }
 
+fn matrix_quaternion(m: Mat3) -> [f64; 4] {
+    let trace = m[0][0] + m[1][1] + m[2][2];
+    if trace > 0.0 {
+        let s = (trace + 1.0).sqrt() * 2.0;
+        [0.25 * s, (m[2][1] - m[1][2]) / s, (m[0][2] - m[2][0]) / s, (m[1][0] - m[0][1]) / s]
+    } else if m[0][0] > m[1][1] && m[0][0] > m[2][2] {
+        let s = (1.0 + m[0][0] - m[1][1] - m[2][2]).sqrt() * 2.0;
+        [(m[2][1] - m[1][2]) / s, 0.25 * s, (m[0][1] + m[1][0]) / s, (m[0][2] + m[2][0]) / s]
+    } else if m[1][1] > m[2][2] {
+        let s = (1.0 + m[1][1] - m[0][0] - m[2][2]).sqrt() * 2.0;
+        [(m[0][2] - m[2][0]) / s, (m[0][1] + m[1][0]) / s, 0.25 * s, (m[1][2] + m[2][1]) / s]
+    } else {
+        let s = (1.0 + m[2][2] - m[0][0] - m[1][1]).sqrt() * 2.0;
+        [(m[1][0] - m[0][1]) / s, (m[0][2] + m[2][0]) / s, (m[1][2] + m[2][1]) / s, 0.25 * s]
+    }
+}
+
+fn vec3(value: &serde_json::Value, field: &str) -> Result<[f64; 3], String> {
+    let array = value
+        .get(field)
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("window evidence camera missing {field}"))?;
+    if array.len() != 3 {
+        return Err(format!("window evidence camera {field} is not a triple"));
+    }
+    let at = |index: usize| {
+        array[index]
+            .as_f64()
+            .ok_or_else(|| format!("window evidence camera {field}[{index}] is not a number"))
+    };
+    Ok([at(0)?, at(1)?, at(2)?])
+}
+
+fn quat4(value: &serde_json::Value, field: &str) -> Result<[f64; 4], String> {
+    let array = value
+        .get(field)
+        .and_then(|v| v.as_array())
+        .ok_or_else(|| format!("window evidence camera missing {field}"))?;
+    if array.len() != 4 {
+        return Err(format!("window evidence camera {field} is not a quaternion"));
+    }
+    let at = |index: usize| {
+        array[index]
+            .as_f64()
+            .ok_or_else(|| format!("window evidence camera {field}[{index}] is not a number"))
+    };
+    Ok([at(0)?, at(1)?, at(2)?, at(3)?])
+}
+
+struct WindowCamera {
+    name: String,
+    center: [f64; 3],
+    rotation: Mat3,
+}
+
+fn parse_window_cameras(value: &serde_json::Value) -> Result<Vec<WindowCamera>, String> {
+    let cameras = value
+        .get("cameras")
+        .and_then(|v| v.as_array())
+        .ok_or("window evidence missing cameras")?;
+    let mut out = Vec::with_capacity(cameras.len());
+    for camera in cameras {
+        let name = camera
+            .get("name")
+            .and_then(|v| v.as_str())
+            .ok_or("window evidence camera missing name")?
+            .to_string();
+        out.push(WindowCamera {
+            name,
+            center: vec3(camera, "center")?,
+            rotation: quaternion_rotation(quat4(camera, "quaternion")?),
+        });
+    }
+    Ok(out)
+}
+
+/// Align overlapping certified windows into one pose graph. Each window is
+/// judged in its first-camera frame; shared frames fix the similarity
+/// (rotation average of shared camera rotors, metric scale and translation
+/// from shared centres). New cameras and their back-projected points are
+/// transformed into the first window's frame; the first window remains the
+/// authority on shared poses, so overlap drift is reported not hidden.
+fn stitch_window_values(
+    windows: &[serde_json::Value],
+    interior_holdout: bool,
+) -> Result<serde_json::Value, String> {
+    let first = windows.first().ok_or("multi-window stitch needs at least one window")?;
+    let mut merged_cameras: Vec<serde_json::Value> = first
+        .get("cameras")
+        .and_then(|v| v.as_array())
+        .ok_or("window evidence missing cameras")?
+        .clone();
+    let mut merged_poses: std::collections::BTreeMap<String, (([f64; 3], Mat3), serde_json::Value)> =
+        std::collections::BTreeMap::new();
+    for camera in &merged_cameras {
+        let name = camera["name"].as_str().unwrap_or_default().to_string();
+        let center = vec3(camera, "center")?;
+        let rotation = quaternion_rotation(quat4(camera, "quaternion")?);
+        merged_poses.insert(name, ((center, rotation), camera.clone()));
+    }
+    let mut merged_points: Vec<serde_json::Value> = first
+        .get("points")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for (index, window) in windows.iter().enumerate().skip(1) {
+        let window_cameras = parse_window_cameras(window)?;
+        let mut window_poses = std::collections::BTreeMap::new();
+        for camera in &window_cameras {
+            window_poses.insert(camera.name.clone(), camera);
+        }
+        let shared: Vec<String> = merged_poses
+            .keys()
+            .filter(|name| window_poses.contains_key(*name))
+            .cloned()
+            .collect();
+        if shared.len() < 2 {
+            return Err(format!(
+                "window {index} shares {} frames with the stitched graph; need >= 2",
+                shared.len()
+            ));
+        }
+        // Shared camera rotation gives A^T = R_window^T R_base.
+        let mut average = [0.0f64; 4];
+        let mut reference: Option<[f64; 4]> = None;
+        for name in &shared {
+            let r_base = merged_poses[name].0.1;
+            let r_window = window_poses[name].rotation;
+            let a_transpose = compose(transpose(r_window), r_base);
+            let mut q = matrix_quaternion(a_transpose);
+            if let Some(first_q) = reference {
+                if q[0] * first_q[0] + q[1] * first_q[1] + q[2] * first_q[2] + q[3] * first_q[3]
+                    < 0.0
+                {
+                    for value in &mut q {
+                        *value = -*value;
+                    }
+                }
+            } else {
+                reference = Some(q);
+            }
+            for axis in 0..4 {
+                average[axis] += q[axis];
+            }
+        }
+        let length = (average[0] * average[0]
+            + average[1] * average[1]
+            + average[2] * average[2]
+            + average[3] * average[3])
+            .sqrt();
+        if !length.is_finite() || length <= 1.0e-9 {
+            return Err(format!("window {index}: shared rotation average degenerated"));
+        }
+        for value in &mut average {
+            *value /= length;
+        }
+        let a_transpose = quaternion_rotation(average);
+        let a = transpose(a_transpose);
+
+        let mut p_mean = [0.0f64; 3];
+        let mut q_mean = [0.0f64; 3];
+        for name in &shared {
+            let p = merged_poses[name].0.0;
+            let q = mul_vec(a, window_poses[name].center);
+            for axis in 0..3 {
+                p_mean[axis] += p[axis];
+                q_mean[axis] += q[axis];
+            }
+        }
+        let count = shared.len() as f64;
+        for axis in 0..3 {
+            p_mean[axis] /= count;
+            q_mean[axis] /= count;
+        }
+        let mut dot = 0.0f64;
+        let mut norm = 0.0f64;
+        for name in &shared {
+            let p = merged_poses[name].0.0;
+            let q = mul_vec(a, window_poses[name].center);
+            for axis in 0..3 {
+                dot += (p[axis] - p_mean[axis]) * (q[axis] - q_mean[axis]);
+                norm += (q[axis] - q_mean[axis]) * (q[axis] - q_mean[axis]);
+            }
+        }
+        let scale = if norm > 1.0e-12 && (dot / norm).is_finite() {
+            (dot / norm).clamp(0.25, 4.0)
+        } else {
+            1.0
+        };
+        let translation = [
+            p_mean[0] - scale * q_mean[0],
+            p_mean[1] - scale * q_mean[1],
+            p_mean[2] - scale * q_mean[2],
+        ];
+        let mut residual_center = 0.0f64;
+        let mut residual_rotation = 0.0f64;
+        for name in &shared {
+            let (base_center, base_rotation) = merged_poses[name].0;
+            let window_cam = window_poses[name];
+            let aligned = [
+                scale * mul_vec(a, window_cam.center)[0] + translation[0],
+                scale * mul_vec(a, window_cam.center)[1] + translation[1],
+                scale * mul_vec(a, window_cam.center)[2] + translation[2],
+            ];
+            let d = [
+                aligned[0] - base_center[0],
+                aligned[1] - base_center[1],
+                aligned[2] - base_center[2],
+            ];
+            residual_center = residual_center.max((d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt());
+            let aligned_rotation = compose(window_cam.rotation, a_transpose);
+            residual_rotation =
+                residual_rotation.max(rotation_error(aligned_rotation, base_rotation));
+        }
+        println!(
+            "window {index}: {} shared frames, scale {scale:.4}, overlap centre {:.4} m / rotation {:.3} deg",
+            shared.len(),
+            residual_center,
+            residual_rotation
+        );
+        let mut new_names: Vec<String> = Vec::new();
+        for camera in &window_cameras {
+            if merged_poses.contains_key(&camera.name) {
+                continue;
+            }
+            new_names.push(camera.name.clone());
+            let aligned_center = mul_vec(a, camera.center);
+            let center = [
+                scale * aligned_center[0] + translation[0],
+                scale * aligned_center[1] + translation[1],
+                scale * aligned_center[2] + translation[2],
+            ];
+            let aligned_rotation = compose(camera.rotation, a_transpose);
+            let quaternion = matrix_quaternion(aligned_rotation);
+            let mut camera_value = window
+                .get("cameras")
+                .and_then(|v| v.as_array())
+                .and_then(|cameras| cameras.iter().find(|c| c["name"] == camera.name))
+                .cloned()
+                .ok_or("window camera disappeared")?;
+            camera_value["center"] = serde_json::json!(center);
+            camera_value["quaternion"] =
+                serde_json::json!([quaternion[0], quaternion[1], quaternion[2], quaternion[3]]);
+            merged_poses.insert(
+                camera.name.clone(),
+                ((center, aligned_rotation), camera_value.clone()),
+            );
+            merged_cameras.push(camera_value);
+        }
+        let new_set: std::collections::BTreeSet<String> = new_names.into_iter().collect();
+        if let Some(points) = window.get("points").and_then(|v| v.as_array()) {
+            for point in points {
+                let Some(observations) = point.get("observations").and_then(|v| v.as_array()) else {
+                    continue;
+                };
+                let belongs_to_new = !observations.is_empty()
+                    && observations.iter().all(|observation| {
+                        observation
+                            .get("camera")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|name| new_set.contains(name))
+                    });
+                if !belongs_to_new {
+                    continue;
+                }
+                let xyz = vec3(point, "xyz")?;
+                let aligned = mul_vec(a, xyz);
+                let moved = [
+                    scale * aligned[0] + translation[0],
+                    scale * aligned[1] + translation[1],
+                    scale * aligned[2] + translation[2],
+                ];
+                let mut point_value = point.clone();
+                point_value["xyz"] = serde_json::json!(moved);
+                merged_points.push(point_value);
+            }
+        }
+    }
+    // Global fit/holdout split: last four views held out (or interior every
+    // fourth) regardless of which window certified a frame.
+    let total = merged_cameras.len();
+    for (index, camera) in merged_cameras.iter_mut().enumerate() {
+        let holdout = if interior_holdout {
+            index % 4 == 3 && index + 1 < total
+        } else {
+            index >= total.saturating_sub(4)
+        };
+        camera["split"] = serde_json::json!(if holdout { "holdout" } else { "fit" });
+    }
+    let first_name = merged_cameras
+        .first()
+        .and_then(|c| c["name"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    let last_name = merged_cameras
+        .last()
+        .and_then(|c| c["name"].as_str())
+        .unwrap_or_default()
+        .to_string();
+    let mut output = first.clone();
+    output["window"] = serde_json::json!(format!("{first_name}..{last_name}"));
+    output["cameras"] = serde_json::Value::Array(merged_cameras);
+    output["points"] = serde_json::Value::Array(merged_points);
+    output["solver"] = serde_json::json!({
+        "name": "rheo-solver",
+        "mode": "multi-window-cycle-certified-tree",
+        "oracle": false,
+    });
+    Ok(output)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stitched_windows(
+    work: &Path,
+    chain_len: usize,
+    width: usize,
+    max_points: usize,
+    threshold_px: f64,
+    hfov_deg: f64,
+    no_oracle: bool,
+    depth_dir: Option<&Path>,
+    depth_gauge: Option<f64>,
+    write_evidence: &str,
+) -> Result<(), String> {
+    let frames_dir = work.join("frames");
+    let mut names: Vec<String> = std::fs::read_dir(&frames_dir)
+        .map_err(|error| format!("{}: {error}", frames_dir.display()))?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|path| {
+            path.extension()
+                .is_some_and(|ext| ext == "png" || ext == "jpg" || ext == "jpeg")
+        })
+        .map(|path| {
+            path.file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    names.sort();
+    let total = names.len();
+    if total <= chain_len {
+        return Err("window stitch requested but frames fit one window".into());
+    }
+    let window = chain_len.max(4).min(total);
+    let overlap = (window / 3).max(4).min(window - 1);
+    let step = (window - overlap).max(1);
+    let mut starts = Vec::new();
+    let mut start = 0usize;
+    while start + window < total {
+        starts.push(start);
+        start += step;
+    }
+    let last = total - window;
+    if starts.last().copied() != Some(last) {
+        starts.push(last);
+    }
+    let executable = std::env::current_exe().map_err(|error| error.to_string())?;
+    let scratch = work.join(".motor_windows");
+    let _ = std::fs::remove_dir_all(&scratch);
+    std::fs::create_dir_all(&scratch)
+        .map_err(|error| format!("{}: {error}", scratch.display()))?;
+    let mut windows = Vec::with_capacity(starts.len());
+    for (index, start) in starts.iter().enumerate() {
+        let path = scratch.join(format!("window_{index:03}.json"));
+        let mut command = std::process::Command::new(&executable);
+        command.arg(work);
+        if no_oracle {
+            command.arg("--no-oracle");
+        }
+        if let Some(dir) = depth_dir {
+            command.arg("--depth-dir").arg(dir);
+        }
+        if let Some(gauge) = depth_gauge {
+            command.arg("--depth-gauge").arg(gauge.to_string());
+        }
+        command
+            .arg("--width").arg(width.to_string())
+            .arg("--views").arg(max_points.to_string())
+            .arg("--threshold").arg(threshold_px.to_string())
+            .arg("--chain").arg(window.to_string())
+            .arg("--start").arg(start.to_string())
+            .arg("--hfov").arg(hfov_deg.to_string())
+            .arg("--certify")
+            .arg("--write-evidence").arg(&path);
+        println!(
+            "window chain: window {index} frames {}..{}",
+            start + 1,
+            start + window
+        );
+        let status = command
+            .status()
+            .map_err(|error| format!("window {index} spawn: {error}"))?;
+        if !status.success() || !path.exists() {
+            return Err(format!(
+                "window {index} (frames {}..{}) failed to certify; no fragmented evidence exported",
+                start + 1,
+                start + window
+            ));
+        }
+        let text = std::fs::read_to_string(&path)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        windows.push(
+            serde_json::from_str::<serde_json::Value>(&text)
+                .map_err(|error| format!("{}: {error}", path.display()))?,
+        );
+    }
+    let interior = rheo_env::var("RHEO_HOLDOUT_INTERIOR").is_ok();
+    let evidence = stitch_window_values(&windows, interior)?;
+    std::fs::write(
+        write_evidence,
+        serde_json::to_string_pretty(&evidence).map_err(|error| error.to_string())?,
+    )
+    .map_err(|error| format!("{write_evidence}: {error}"))?;
+    let count = evidence["cameras"].as_array().map_or(0, |v| v.len());
+    let points = evidence["points"].as_array().map_or(0, |v| v.len());
+    println!(
+        "window chain: {} certified windows stitched -> {} cameras, {} points -> {}",
+        windows.len(),
+        count,
+        points,
+        write_evidence
+    );
+    let _ = std::fs::remove_dir_all(&scratch);
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
     let mut work = PathBuf::new();
     let mut chain_len = 20usize;
@@ -725,6 +1153,7 @@ fn main() -> Result<(), String> {
     let mut hfov_deg = 90.0f64;
     let mut write_evidence: Option<String> = None;
     let mut certify = false;
+    let mut stitch_windows = false;
     let mut close_loop = false;
     let mut closure_factor = 4usize;
     let mut depth_dir: Option<PathBuf> = None;
@@ -742,6 +1171,7 @@ fn main() -> Result<(), String> {
             "--hfov" => hfov_deg = args.next().ok_or("--hfov DEG")?.parse().map_err(|e| format!("{e}"))?,
             "--write-evidence" => write_evidence = Some(args.next().ok_or("--write-evidence PATH")?),
             "--certify" => certify = true,
+            "--stitch-windows" => stitch_windows = true,
             "--depth-dir" => depth_dir = Some(PathBuf::from(args.next().ok_or("--depth-dir DIR")?)),
             "--close" => close_loop = true,
             "--closure-factor" => closure_factor = args.next().ok_or("--closure-factor N")?.parse().map_err(|e| format!("{e}"))?,
@@ -750,6 +1180,37 @@ fn main() -> Result<(), String> {
     }
     if work.as_os_str().is_empty() {
         return Err("usage: motor_chain <workdir> [--chain N] [--width PX] [--views K]".into());
+    }
+    if stitch_windows {
+        let frame_count = std::fs::read_dir(work.join("frames"))
+            .map_err(|error| format!("{}: {error}", work.join("frames").display()))?
+            .filter_map(|entry| entry.ok().map(|e| e.path()))
+            .filter(|path| {
+                path.extension()
+                    .is_some_and(|ext| ext == "png" || ext == "jpg" || ext == "jpeg")
+            })
+            .count();
+        if frame_count > chain_len {
+            let path = write_evidence
+                .clone()
+                .ok_or("--stitch-windows needs --write-evidence PATH")?;
+            if !certify {
+                return Err("--stitch-windows needs --certify".into());
+            }
+            run_stitched_windows(
+                &work,
+                chain_len,
+                width,
+                max_points,
+                threshold_px,
+                hfov_deg,
+                no_oracle,
+                depth_dir.as_deref(),
+                depth_gauge,
+                &path,
+            )?;
+            return Ok(());
+        }
     }
     // Oracle mode reads evidence.json; --no-oracle ingests a frames directory
     // directly (the solver replaces COLMAP, so the oracle stops being a
@@ -2138,6 +2599,94 @@ mod tests {
         let exp = (((bits >> 23) & 0xff) as i32) - 127 + 15;
         let mant = ((bits >> 13) & 0x3ff) as u16;
         sign | ((exp as u16) << 10) | mant
+    }
+
+    #[test]
+    fn stitch_windows_aligns_overlap_scale_rotation_and_holds_out_tail() {
+        // Base window: two shared frames plus one new frame from the second.
+        // Transform window world -> base world: rotation 90deg y, scale 1.2, t=[2,0,-1].
+        let a = rotation_exp([0.0, std::f64::consts::FRAC_PI_2, 0.0]);
+        let a_transpose = transpose(a);
+        let scale = 1.2f64;
+        let translation = [2.0, 0.0, -1.0];
+        let mut second_cameras = Vec::new();
+        let shared_centers = [[0.5, 0.0, 0.0], [1.0, 0.0, 0.0]];
+        for (offset, &center_base) in shared_centers.iter().enumerate() {
+            let center_window = mul_vec(a_transpose, [
+                (center_base[0] - translation[0]) / scale,
+                (center_base[1] - translation[1]) / scale,
+                (center_base[2] - translation[2]) / scale,
+            ]);
+            let r_base = if offset == 0 {
+                quaternion_rotation(matrix_quaternion(rotation_exp([0.1, 0.2, -0.1])))
+            } else {
+                quaternion_rotation(matrix_quaternion(rotation_exp([0.3, 0.5, 0.2])))
+            };
+            let r_window = compose(r_base, a);
+            second_cameras.push(serde_json::json!({
+                "name": format!("shared_{offset}"),
+                "split": "fit",
+                "center": center_window,
+                "quaternion": matrix_quaternion(r_window),
+            }));
+        }
+        let new_center_base = [3.0, 0.4, 0.5];
+        let new_center_window = mul_vec(a_transpose, [
+            (new_center_base[0] - translation[0]) / scale,
+            (new_center_base[1] - translation[1]) / scale,
+            (new_center_base[2] - translation[2]) / scale,
+        ]);
+        let new_r_base = quaternion_rotation(matrix_quaternion(rotation_exp([0.0, 0.8, 0.1])));
+        let new_r_window = compose(new_r_base, a);
+        second_cameras.push(serde_json::json!({
+            "name": "0004.jpg",
+            "split": "fit",
+            "center": new_center_window,
+            "quaternion": matrix_quaternion(new_r_window),
+        }));
+        let second_point_window = mul_vec(a_transpose, [
+            (4.0 - translation[0]) / scale,
+            (0.5 - translation[1]) / scale,
+            (6.0 - translation[2]) / scale,
+        ]);
+        let base_value = serde_json::json!({
+            "schema": "ecrs/evidence/1", "source": "rheo-solver", "window": "a..c",
+            "intrinsics": {"width": 8, "height": 6, "fx": 4.0, "fy": 4.0, "cx": 4.0, "cy": 3.0},
+            "gauge": {"scale_m_per_unit": 1.0, "camera_height_m": 1.6},
+            "cameras": [
+                // Use the same shared names so the overlap matches.
+                {"name":"shared_0","split":"fit","center":shared_centers[0],"quaternion":matrix_quaternion(quaternion_rotation(matrix_quaternion(rotation_exp([0.1,0.2,-0.1]))))},
+                {"name":"shared_1","split":"fit","center":shared_centers[1],"quaternion":matrix_quaternion(quaternion_rotation(matrix_quaternion(rotation_exp([0.3,0.5,0.2]))))},
+            ],
+            "points": [],
+        });
+        let second_value = serde_json::json!({
+            "schema": "ecrs/evidence/1", "source": "rheo-solver", "window": "b..d",
+            "intrinsics": {"width": 8, "height": 6, "fx": 4.0, "fy": 4.0, "cx": 4.0, "cy": 3.0},
+            "gauge": {"scale_m_per_unit": 1.0, "camera_height_m": 1.6},
+            "cameras": second_cameras,
+            "points": [{
+                "xyz": second_point_window,
+                "observations": [{"camera":"0004.jpg","uv":[0.0,0.0]}],
+            }],
+        });
+        let stitched = stitch_window_values(&[base_value, second_value], false).unwrap();
+        let cameras = stitched["cameras"].as_array().unwrap();
+        assert_eq!(cameras.len(), 3);
+        let added = cameras.iter().find(|c| c["name"] == "0004.jpg").unwrap();
+        let center = vec3(added, "center").unwrap();
+        for axis in 0..3 {
+            assert!((center[axis] - new_center_base[axis]).abs() < 1.0e-5, "{center:?}");
+        }
+        let rotation = quaternion_rotation(quat4(added, "quaternion").unwrap());
+        assert!(rotation_error(rotation, new_r_base) < 1.0e-4);
+        let points = stitched["points"].as_array().unwrap();
+        assert_eq!(points.len(), 1);
+        let xyz = vec3(&points[0], "xyz").unwrap();
+        for (got, want) in xyz.iter().zip([4.0, 0.5, 6.0]) {
+            assert!((got - want).abs() < 1.0e-5, "{xyz:?}");
+        }
+        assert_eq!(cameras[2]["split"], "holdout");
     }
 
     #[test]

@@ -1685,7 +1685,15 @@ Inferred closure unfolds surfaces and carriers from this measured order with
 shells are fallback only, and no inferred carrier may sample an observed page. Observed pages stay
 legal only on observed geometry; the exact observed start (masked source frame
 at source pose) remains the first identity gate, and multi-window observed
-span extends the exact-source region. HUD and held viewmodel are
+span extends the exact-source region. `motor_chain --stitch-windows` certifies
+overlapping windows independently (observer-masked matches, cycle/closure
+gates) and stitches them into one pose graph: shared frames average the
+window-to-base rotor, shared metric centres fix the similarity scale and
+translation, and only newly covered frames/points are appended (overlap
+residuals reported; first window keeps shared poses). `dzog-gen observe`
+enables it for captures longer than one chain window; Raptor's 39-frame
+stitched probe extends OBSV views 16 -> 30 and passes I1–I5 with a 1.3 s exact
+observed span. HUD and held viewmodel are
 observer-attached substructures on their own support and provenance, never
 baked into world seed/pages/contacts/GI. Promotion requires a visual identity
 gate beside the statistical source-fidelity gate: matched source/render

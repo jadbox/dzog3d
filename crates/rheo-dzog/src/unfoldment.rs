@@ -11957,7 +11957,7 @@ fn scale_inferred_luminance(quads: &mut [ArchQuad], factor: f32) {
     }
 }
 
-fn luma(rgb: [f32; 3]) -> f32 {
+fn luminance_of(rgb: [f32; 3]) -> f32 {
     0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
 }
 
@@ -11988,8 +11988,8 @@ fn tint_inferred_support_radiance(
         {
             continue;
         }
-        let target_luma = luma(measured.mean_rgb);
-        let current_luma = luma(quad.color);
+        let target_luma = luminance_of(measured.mean_rgb);
+        let current_luma = luminance_of(quad.color);
         if target_luma <= 1.0e-4 || current_luma <= 1.0e-4 {
             continue;
         }
@@ -11998,7 +11998,7 @@ fn tint_inferred_support_radiance(
             (measured.mean_rgb[1] / target_luma).clamp(0.25, 2.75),
             (measured.mean_rgb[2] / target_luma).clamp(0.25, 2.75),
         ];
-        let norm = luma(target).max(1.0e-4);
+        let norm = luminance_of(target).max(1.0e-4);
         for channel in &mut target {
             *channel /= norm;
         }
@@ -21348,10 +21348,10 @@ mod tests {
             quad([0.40, 0.40, 0.40], [0.0, 0.0, 1.0], 2, 0.0),
             quad([0.40, 0.40, 0.40], [0.0, -1.0, 0.0], 8, 2.0),
         ];
-        let before_luma = luma(quads[0].color);
+        let before_luma = luminance_of(quads[0].color);
         let before_lamp = quads[1].color;
         tint_inferred_support_radiance(&mut quads, &radiance);
-        assert!((luma(quads[0].color) - before_luma).abs() < 1.0e-5);
+        assert!((luminance_of(quads[0].color) - before_luma).abs() < 1.0e-5);
         assert!(
             quads[0].color[1] > quads[0].color[0] * 1.08,
             "measured green wall radiance must tint inferred wall chroma: {:?}",

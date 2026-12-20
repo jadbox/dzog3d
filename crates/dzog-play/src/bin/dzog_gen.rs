@@ -456,6 +456,7 @@ fn real_main_with_args(args: Vec<String>) -> Result<(), String> {
                 "--hfov".into(),
                 hfov.to_string(),
                 "--certify".into(),
+                "--stitch-windows".into(),
                 "--write-evidence".into(),
                 evidence_path.to_string_lossy().into_owned(),
             ],
