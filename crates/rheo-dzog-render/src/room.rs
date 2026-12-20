@@ -5062,8 +5062,11 @@ pub struct ClassicalLimitProjection {
     base_aperture_sub: Vec<f32>,
     base_room: ([f32; 3], [f32; 3]),
     /// Pack/holon support projection cache: the projected grid is a pure
-    /// function of the immutable pack arc, grid dims and room bounds.
-    pack_support_key: Option<(usize, [usize; 3], [u32; 3], [u32; 3])>,
+    /// function of the immutable pack arc, grid dims and room bounds. The
+    /// source arc is held so its allocation address cannot be reused while
+    /// the cache is live.
+    pack_support_key: Option<([usize; 3], [u32; 3], [u32; 3])>,
+    pack_support_source: Option<std::sync::Arc<rheo_dzog::holon::HolonPack>>,
     pack_support_cache: Option<(Vec<u8>, [usize; 3], Vec<f32>, Vec<f32>)>,
     holon_support_cells: usize,
     holon_generation_seen: u64,
@@ -9803,6 +9806,7 @@ impl ClassicalLimitProjection {
             base_aperture_sub: Vec::new(),
             base_room: ([0.0; 3], [0.0; 3]),
             pack_support_key: None,
+            pack_support_source: None,
             pack_support_cache: None,
             holon_support_cells: 0,
             holon_generation_seen: 0,
@@ -12802,17 +12806,23 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         // scene publishes a HolonPack, the support is its projection on an
         // all-free grid; an observed frame (no pack) is used exactly; the
         // authored builder is the final fallback. `--prespace` is the gate.
-        let pack_key = scene.options.holon_pack.as_ref().map(|pack| {
+        let pack_key = scene.options.holon_pack.as_ref().map(|_| {
             (
-                std::sync::Arc::as_ptr(pack) as usize,
                 self.gi_dims,
                 scene.room_min.map(f32::to_bits),
                 scene.room_max.map(f32::to_bits),
             )
         });
+        let pack_source_matches = match (
+            scene.options.holon_pack.as_ref(),
+            self.pack_support_source.as_ref(),
+        ) {
+            (Some(current), Some(previous)) => std::sync::Arc::ptr_eq(current, previous),
+            _ => false,
+        };
         let cached_pack_support = match (&pack_key, &self.pack_support_cache) {
             (Some(_), Some((support, counts, aperture, sub)))
-                if self.pack_support_key == pack_key =>
+                if pack_source_matches && self.pack_support_key == pack_key =>
             {
                 Some((support.clone(), *counts, aperture.clone(), Some(sub.clone())))
             }
@@ -12834,10 +12844,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     )
                 }),
             )?;
-            if let (Some(key), Some((support, counts, aperture, Some(sub)))) =
-                (pack_key, &selected)
+            if let (Some(key), Some(pack), Some((support, counts, aperture, Some(sub)))) =
+                (pack_key, scene.options.holon_pack.as_ref(), &selected)
             {
                 self.pack_support_key = Some(key);
+                self.pack_support_source = Some(std::sync::Arc::clone(pack));
                 self.pack_support_cache =
                     Some((support.clone(), *counts, aperture.clone(), sub.clone()));
             }
