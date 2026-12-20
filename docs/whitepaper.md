@@ -253,8 +253,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
-  `~30-33 ms` (inferred `~49 ms`; stage post `18.0 -> 11.4 ms`, stats
-  `4.2 -> 0.5 ms`, composite `4 -> 1.5-2.4 ms`, apply `5 -> 3.2 ms`), still
+  `~30-33 ms` (inferred `~49 ms`; stage post `18.0 -> 11.4 ms` and inferred
+  pre-face luma scan `5.6 -> 1.0 ms` with per-view observer-face overlay cache;
+  stats `4.2 -> 0.5 ms`, composite `4 -> 1.5-2.4 ms`, apply `5 -> 3.2 ms`), still
   above the `16.7 ms` p95 target, so HM8 performance/showreel promotion
   stays open. Observed G3 counterfactuals remain open; `intervention_gate.py` now accepts
   and scores a validated `rheo-observed-counterfactuals/1` pair manifest once

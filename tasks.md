@@ -482,8 +482,12 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `5 -> 3.2 ms` (in-place readback, no padded upload); inferred
   `RHEO_HOLON_START=1` 1080p post stage avg `18.0 -> 11.4 ms`. Frames remain
   byte-identical at 640x360 and canonical Q2 free-roam stays byte-identical
-  (`f7e9116fd52d`, 9/9 checks, pset `.7849`). Warm Q2 headless remains median
-  `~30-33 ms` (inferred `~49 ms`), still above the `16.7 ms` target. X6.7i capture
+  (`f7e9116fd52d`, 9/9 checks, pset `.7849`). *Inferred post-path follow-up
+  (2026-12-20):* `rgba_central_luma` inferred-exposure scan parallelized
+  (pre-face `5.6 -> 1.0 ms`) and observer-face overlay cached per observed view
+  (repeated views skip rebinding/bilinear); inferred 1080p post avg `~9-11 ms`.
+  Warm Q2 headless remains median `~30-33 ms` (inferred `~49 ms`), still above
+  the `16.7 ms` target. X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete
   legacy production paths, prune storage <10 GB. *Gate:* all HV + existing
