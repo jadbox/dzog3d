@@ -148,6 +148,41 @@ not renderer polish, threshold tuning or showreel promotion.
   Current hierarchical fine-context class is rejected for renderer promotion.
   Artifact `/mnt/storage/opencode/chart_closure_probe/context_coupled_holdout_probe.json`
   digest `251539018a94`.
+- **Phase E2d (completed, modest positive):** core `pattern.rs`
+  (`evaluate_local_pattern_holdout`) carries the continuous order-aware 4x4
+  RGB tile appearance vector (48-d) instead of quantized motif modes, continues
+  held-out columns with causal kNN overlap (inner-selected context length 1–2
+  and k 1/3/5), and compares against persistence, row mean, linear
+  extrapolation, reversed fit rows and deterministic within-row shuffled
+  association. Controls pass (synthetic alternating rows exact).
+  `scripts/motif_local_pattern_probe.py` over 196 fit-view grids: candidate
+  beats row mean, linear, shuffled and reversed controls broadly, and beats
+  persistence on Pac-Man tile8/16 `16/16` (`.04502` vs `.07071`; `.05192` vs
+  `.06151`), Raptor tile8 `13/16` (`.05744` vs `.06509`), SMB3 tile8 `13/17`
+  (`.07600` vs `.07933`), but loses persistence on Raptor tile16 `6/16`
+  (`.06723` vs `.06418`) and SMB3 tile16 `5/17` (`.08150` vs `.07269`);
+  selected context/k is view-dependent. Not yet renderer-wired; needs L2/L3
+  structural evidence. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/local_pattern_holdout_probe.json`
+  digest `508e6ce72ec7`.
+- **Phase E3b (completed, positive holdout):** core
+  `extract_support_planes` / `evaluate_support_plane_transfer` extracts
+  deterministic RANSAC support-plane regions from fit-view world point clouds
+  and associates holdout points via the plane of their nearest fit support
+  point (contact-conditioned association instead of nearest window origin).
+  Probe `scripts/support_plane_holdout_probe.py` on 32×18 pose/depth grids
+  (Q2/Wolf/Doom + 2D Raptor; tolerance = 0.5 and 1.0 × median nearest-neighbour
+  fit spacing): controls pass (tilted two-plane exact and beats controls;
+  axis-aligned plane not promoted vs best-axis). Candidate beats persistence,
+  best-axis plane and shuffled-region-normal controls in all 8 real configs:
+  ratio 0.5 coverage `.773/.812/.535/.990` and candidate vs persistence/axis/
+  shuffled: Q2 `.1805` vs `.2835`/`6.77`/`6.33`; Wolf `.0140` vs `.0172`/
+  `.0249`/`.0412`; Doom `.0421` vs `.1354`/`.665`/`1.75`; Raptor `.0099` vs
+  `.0172`/`.0316`/`.0160`. This removes the E3 cross-view transfer failure at
+  the cost of support coverage; not yet wired into `dzog-gen`/renderer, and
+  needs integration parity/L2/L3 checks before consumption. Artifact
+  `/mnt/storage/opencode/chart_closure_probe/support_plane_holdout_probe.json`
+  digest `fed453e5362c`.
 - **Phase E4 (completed, parity restored by opt-in gate):** clean rebuilds of
   canonical planar `pacman_30` and 3D `q2_clean3` through `rebuild_world.py`
   and current `dzog-gen observe` fit-view extraction under
@@ -190,21 +225,20 @@ observed fit cells as generative success. Each experiment records artifact,
 digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Next controlled experiments (in order).**
-1. **E2d — representation-level structure check.** E2/E2b/E2c fine-context
-   gains are mostly captured by row priors and association-shuffle controls.
-   Before more context tuning, test graph trend/bandlimited/Prony modes and
-   overlapping-pattern/model-synthesis on the same splits with a representation
-   that preserves more spatial/contact structure (e.g. higher-resolution/order-
-   aware motif features) and a causal shuffled-association control. Require a
-   clear held-out gain over row prior, shuffled association and current L3
-   (`.2055` SSIM / `.1696` edge) before wiring renderer again.
-2. **E3b — contact-conditioned 3D chart association.** E3 local closure beats
-   persistence/axis, but cross-view dictionary lookup fails; segment observed
-   fit support into consistent planar/curved regions (normal-agreement/TSDF)
-   and associate holdout view points by contact/support instead of nearest
-   window origin, with reversed-normal/shuffled-region controls. Require
-   cross-view transfer to beat persistence and best-axis before consuming
-   charts in `dzog-gen`.
+1. **E2e — render-level structural check.** E2d continuous local-pattern
+   synthesis beats row-mean/shuffled/reversed controls but still loses
+   persistence on two configs; carry the best local-pattern arm into a
+   diagnostic planar-chart render and measure L2/L3 (`SSIM .2055` / edge
+   `.1696` baseline) before any production wiring. Keep observed-start
+   provenance and no-page-replay rules; reject if structural gates do not
+   improve.
+2. **E3c — support-plane chart integration.** E3b beats persistence, best-axis
+   and shuffled-region controls on all real holdout configs. Export the
+   deterministic support-plane regions through `rheo-dzog` bridge and test
+   `dzog-gen` 3D chart consumption with fit-only provenance, coverage/refusal
+   reporting, HSEED4 roundtrip and canonical free-roam parity (motif rendering
+   stays opt-in). Do not promote to default renderer until L2/L3 and parity
+   gates pass.
 3. **E4 — production seed rebuild and parity (completed).** Rebuilt Pac-Man and
    Q2 bundles pass HSEED4 roundtrip and free-roam 9/9 only with motif rendering
    opt-in; default-off gate preserves canonical parity. Refresh truth closure
@@ -214,7 +248,7 @@ digest, refusal causes and outcome in `tasks.md` (negative results kept).
 
 **Resume commands.**
 `cargo test --profile fast -p rheo-holomovement`; `python3 scripts/chart_closure_span_probe.py`;
-`python3 scripts/motif_chart_probe.py`; `python3 scripts/tangent_chart_holdout_probe.py`; `python3 scripts/motif_context_coupled_probe.py`;
+`python3 scripts/motif_chart_probe.py`; `python3 scripts/tangent_chart_holdout_probe.py`; `python3 scripts/motif_context_coupled_probe.py`; `python3 scripts/motif_local_pattern_probe.py`; `python3 scripts/support_plane_holdout_probe.py`;
 `python3 scripts/coherence_levels_gate.py --world pacman_30 --frames-dir <run> --manifest <manifest> --ledger /mnt/storage/opencode/coherence/pacman_30/observed_span_full/ledger.json --out <json>`;
 `python3 scripts/free_roam_gate.py --bundle <bundle> --manifest <manifest> --out <json>`.
 Warm the GPU shader cache with `demo3d --fixture` before render tests if needed.

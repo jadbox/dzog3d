@@ -471,6 +471,327 @@ pub fn evaluate_tangent_chart_transfer(
     })
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportPlane {
+    pub origin: [f64; 3],
+    pub normal: [f64; 3],
+    pub offset: f64,
+    pub inliers: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportPlaneHoldoutEvaluation {
+    pub fit_points: usize,
+    pub holdout_points: usize,
+    pub tolerance: f64,
+    pub planes: Vec<SupportPlane>,
+    pub assigned_fit_points: usize,
+    pub assigned_fit_fraction: f64,
+    pub matched_points: usize,
+    pub support_fraction: f64,
+    pub candidate_plane_rms: f64,
+    pub persistence_rms: f64,
+    pub axis_plane_rms: f64,
+    pub shuffled_region_normal_rms: f64,
+    pub improved_persistence: bool,
+    pub improved_axis_plane: bool,
+    pub improved_shuffled_region: bool,
+}
+
+struct DeterministicRng {
+    state: u64,
+}
+
+impl DeterministicRng {
+    fn new(seed: u64) -> Self {
+        Self { state: seed }
+    }
+
+    fn next(&mut self) -> u64 {
+        self.state = self.state.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.state;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    fn pick(&mut self, bound: usize) -> usize {
+        (self.next() % bound.max(1) as u64) as usize
+    }
+}
+
+fn orient_positive_vec(mut vector: [f64; 3]) -> [f64; 3] {
+    for component in vector {
+        if component.abs() > 1.0e-9 {
+            if component < 0.0 {
+                for value in &mut vector {
+                    *value = -*value;
+                }
+            }
+            break;
+        }
+    }
+    vector
+}
+
+fn plane_from_points(points: &[[f64; 3]]) -> Option<([f64; 3], [f64; 3], f64)> {
+    if points.len() < 3 {
+        return None;
+    }
+    let count = points.len() as f64;
+    let mut origin = [0.0f64; 3];
+    for point in points {
+        for axis in 0..3 {
+            origin[axis] += point[axis];
+        }
+    }
+    for value in &mut origin {
+        *value /= count;
+    }
+    let mut covariance = [[0.0f64; 3]; 3];
+    for point in points {
+        let delta = [
+            point[0] - origin[0],
+            point[1] - origin[1],
+            point[2] - origin[2],
+        ];
+        for row in 0..3 {
+            for col in 0..3 {
+                covariance[row][col] += delta[row] * delta[col];
+            }
+        }
+    }
+    let (eigenvalues, eigenvectors) = symmetric_eigen_3x3(covariance);
+    if !eigenvalues[2].is_finite() || eigenvalues[2] <= 1.0e-16 {
+        return None;
+    }
+    let normal = orient_positive_vec(normalize(eigenvectors[0])?);
+    let offset = dot(normal, origin);
+    Some((origin, normal, offset))
+}
+
+/// Extract deterministic support-plane regions from a fit point cloud. Planes
+/// are found by seeded RANSAC over at most `sample_cap` strided remaining
+/// points per iteration, refit by PCA on all inliers, and assigned in
+/// deterministic extraction order; every point receives at most one plane id
+/// (`-1` when no plane supports it).
+pub fn extract_support_planes(
+    fit_points: &[[f64; 3]],
+    tolerance: f64,
+    max_planes: usize,
+    min_inliers: usize,
+    iterations: usize,
+    sample_cap: usize,
+) -> Result<(Vec<SupportPlane>, Vec<i32>), TangentRefusal> {
+    if !tolerance.is_finite() || tolerance <= 0.0 {
+        return Err(TangentRefusal::InvalidConfig(
+            "support plane tolerance must be finite and positive".into(),
+        ));
+    }
+    if max_planes == 0 || min_inliers < 3 || iterations == 0 || sample_cap < 3 {
+        return Err(TangentRefusal::InvalidConfig(
+            "support plane extraction needs positive planes/iterations and >=3 inliers/sample".into(),
+        ));
+    }
+    if fit_points.iter().any(|point| point.iter().any(|value| !value.is_finite())) {
+        return Err(TangentRefusal::NonFiniteValue);
+    }
+    if fit_points.len() < min_inliers {
+        return Err(TangentRefusal::TooFewPoints {
+            count: fit_points.len(),
+            required: min_inliers,
+        });
+    }
+    let mut remaining: Vec<usize> = (0..fit_points.len()).collect();
+    let mut assignments = vec![-1i32; fit_points.len()];
+    let mut planes: Vec<SupportPlane> = Vec::new();
+    let mut rng = DeterministicRng::new(0xE3B0_2026_1220_0001);
+    for _ in 0..max_planes {
+        if remaining.len() < min_inliers {
+            break;
+        }
+        let step = (remaining.len() / sample_cap).max(1);
+        let subset: Vec<usize> = remaining.iter().copied().step_by(step).take(sample_cap).collect();
+        if subset.len() < 3 {
+            break;
+        }
+        let mut best: Option<([f64; 3], f64, usize)> = None;
+        for _ in 0..iterations {
+            let i0 = subset[rng.pick(subset.len())];
+            let i1 = subset[rng.pick(subset.len())];
+            let i2 = subset[rng.pick(subset.len())];
+            if i0 == i1 || i0 == i2 || i1 == i2 {
+                continue;
+            }
+            let p0 = fit_points[i0];
+            let p1 = fit_points[i1];
+            let p2 = fit_points[i2];
+            let candidate_normal = cross(
+                [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
+                [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]],
+            );
+            let Some(normal) = normalize(candidate_normal) else {
+                continue;
+            };
+            let offset = dot(normal, p0);
+            let mut count = 0usize;
+            for &index in &subset {
+                let point = fit_points[index];
+                if (dot(normal, point) - offset).abs() <= tolerance {
+                    count += 1;
+                }
+            }
+            let better = match best {
+                Some((_, _, best_count)) => count > best_count,
+                None => true,
+            };
+            if better {
+                best = Some((normal, offset, count));
+            }
+        }
+        let Some((seed_normal, seed_offset, seed_count)) = best else {
+            break;
+        };
+        if seed_count < min_inliers {
+            break;
+        }
+        let seed_inliers: Vec<usize> = remaining
+            .iter()
+            .copied()
+            .filter(|&index| {
+                (dot(seed_normal, fit_points[index]) - seed_offset).abs() <= tolerance
+            })
+            .collect();
+        if seed_inliers.len() < min_inliers {
+            break;
+        }
+        let seed_points: Vec<[f64; 3]> = seed_inliers.iter().map(|&i| fit_points[i]).collect();
+        let Some((origin, normal, offset)) = plane_from_points(&seed_points) else {
+            break;
+        };
+        let inliers: Vec<usize> = remaining
+            .iter()
+            .copied()
+            .filter(|&index| (dot(normal, fit_points[index]) - offset).abs() <= tolerance)
+            .collect();
+        if inliers.len() < min_inliers {
+            break;
+        }
+        let plane_id = planes.len() as i32;
+        for &index in &inliers {
+            assignments[index] = plane_id;
+        }
+        let inlier_set: std::collections::BTreeSet<usize> = inliers.iter().copied().collect();
+        remaining.retain(|index| !inlier_set.contains(index));
+        planes.push(SupportPlane {
+            origin,
+            normal,
+            offset,
+            inliers: inliers.len(),
+        });
+    }
+    Ok((planes, assignments))
+}
+
+/// Evaluate contact-conditioned support-plane transfer: extract planar regions
+/// from observed fit points, associate each held-out point with the plane
+/// assigned to its nearest observed fit point, and compare the candidate plane
+/// residual with nearest-fit-point persistence, the best world-axis plane
+/// through the plane origin, and a deterministically shuffled region normal.
+pub fn evaluate_support_plane_transfer(
+    fit_points: &[[f64; 3]],
+    holdout_points: &[[f64; 3]],
+    tolerance: f64,
+    max_planes: usize,
+    min_inliers: usize,
+    iterations: usize,
+    sample_cap: usize,
+) -> Result<SupportPlaneHoldoutEvaluation, TangentRefusal> {
+    if holdout_points.is_empty() {
+        return Err(TangentRefusal::EmptyHoldout);
+    }
+    if holdout_points
+        .iter()
+        .any(|point| point.iter().any(|value| !value.is_finite()))
+    {
+        return Err(TangentRefusal::NonFiniteValue);
+    }
+    let (planes, assignments) = extract_support_planes(
+        fit_points,
+        tolerance,
+        max_planes,
+        min_inliers,
+        iterations,
+        sample_cap,
+    )?;
+    let assigned_fit_points = assignments.iter().filter(|&&id| id >= 0).count();
+    let mut matched = 0usize;
+    let mut candidate_sq = 0.0f64;
+    let mut persistence_sq = 0.0f64;
+    let mut axis_sq = 0.0f64;
+    let mut shuffled_sq = 0.0f64;
+    for &point in holdout_points {
+        let mut best_index = 0usize;
+        let mut best_distance_sq = f64::INFINITY;
+        for (index, candidate) in fit_points.iter().enumerate() {
+            let delta = [
+                point[0] - candidate[0],
+                point[1] - candidate[1],
+                point[2] - candidate[2],
+            ];
+            let distance_sq = dot(delta, delta);
+            if distance_sq < best_distance_sq {
+                best_distance_sq = distance_sq;
+                best_index = index;
+            }
+        }
+        let plane_id = assignments[best_index];
+        if plane_id < 0 {
+            continue;
+        }
+        matched += 1;
+        let plane = &planes[plane_id as usize];
+        let delta = [
+            point[0] - plane.origin[0],
+            point[1] - plane.origin[1],
+            point[2] - plane.origin[2],
+        ];
+        let plane_error = dot(delta, plane.normal);
+        candidate_sq += plane_error * plane_error;
+        persistence_sq += best_distance_sq;
+        let axis = delta[0].abs().min(delta[1].abs()).min(delta[2].abs());
+        axis_sq += axis * axis;
+        let shuffled = &planes[(plane_id as usize + planes.len() / 2) % planes.len()];
+        let shuffled_error = dot(delta, shuffled.normal);
+        shuffled_sq += shuffled_error * shuffled_error;
+    }
+    if matched == 0 {
+        return Err(TangentRefusal::EmptyHoldout);
+    }
+    let count = matched as f64;
+    let candidate_plane_rms = (candidate_sq / count).sqrt();
+    let persistence_rms = (persistence_sq / count).sqrt();
+    let axis_plane_rms = (axis_sq / count).sqrt();
+    let shuffled_region_normal_rms = (shuffled_sq / count).sqrt();
+    Ok(SupportPlaneHoldoutEvaluation {
+        fit_points: fit_points.len(),
+        holdout_points: holdout_points.len(),
+        tolerance,
+        planes,
+        assigned_fit_points,
+        assigned_fit_fraction: assigned_fit_points as f64 / fit_points.len() as f64,
+        matched_points: matched,
+        support_fraction: matched as f64 / holdout_points.len() as f64,
+        candidate_plane_rms,
+        persistence_rms,
+        axis_plane_rms,
+        shuffled_region_normal_rms,
+        improved_persistence: candidate_plane_rms + 1.0e-12 < persistence_rms,
+        improved_axis_plane: candidate_plane_rms + 1.0e-12 < axis_plane_rms,
+        improved_shuffled_region: candidate_plane_rms + 1.0e-12 < shuffled_region_normal_rms,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -565,5 +886,45 @@ mod tests {
         assert!(evaluation.improved_shuffled_normal);
         assert!(evaluate_tangent_chart_transfer(&[], &fit_points, &holdout, 3.0).is_err());
         assert!(evaluate_tangent_chart_transfer(&charts, &fit_points, &holdout, 0.0).is_err());
+    }
+
+    #[test]
+    fn support_plane_transfer_recovers_regions_and_beats_controls() {
+        let mut fit_points = Vec::new();
+        for y in -3i32..=3 {
+            for x in -3i32..=3 {
+                let px = x as f64 * 0.2;
+                let py = y as f64 * 0.2;
+                fit_points.push([px, py, 1.5 + 0.5 * px - 0.25 * py]);
+            }
+        }
+        for y in -3i32..=3 {
+            for z in -3i32..=3 {
+                fit_points.push([6.0, y as f64 * 0.2, 2.0 + z as f64 * 0.2]);
+            }
+        }
+        let holdout = vec![
+            [0.1, 0.1, 1.5 + 0.5 * 0.1 - 0.25 * 0.1],
+            [-0.1, -0.1, 1.5 - 0.5 * 0.1 + 0.25 * 0.1],
+        ];
+        let evaluation = evaluate_support_plane_transfer(
+            &fit_points,
+            &holdout,
+            0.01,
+            4,
+            12,
+            128,
+            1000,
+        )
+        .unwrap();
+        assert!(evaluation.planes.len() >= 2, "{evaluation:?}");
+        assert_eq!(evaluation.matched_points, 2);
+        assert!(evaluation.support_fraction > 0.99);
+        assert!(evaluation.candidate_plane_rms < 1.0e-9, "{evaluation:?}");
+        assert!(evaluation.improved_persistence, "{evaluation:?}");
+        assert!(evaluation.improved_axis_plane, "{evaluation:?}");
+        assert!(evaluation.improved_shuffled_region, "{evaluation:?}");
+        assert!(evaluate_support_plane_transfer(&fit_points, &holdout, 0.0, 4, 12, 64, 500).is_err());
+        assert!(evaluate_support_plane_transfer(&fit_points, &[], 0.01, 4, 12, 64, 500).is_err());
     }
 }

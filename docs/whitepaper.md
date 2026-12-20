@@ -491,16 +491,25 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `temporal_stability` (handoff adjacent MAE `11.454` > `5.0`); motif chart
   attachment is therefore opt-in via `RHEO_MOTIF_CHARTS=1` (default off),
   restoring 9/9 free-roam parity on both rebuilt bundles (report sha256
-  `346fb82ff8bc`). Motif renderer remains unpromoted by default. Research-guided
-  next candidates are representation-level overlapping WFC/model synthesis or
-  graph trend/bandlimited/Prony modes with a causal shuffled-association
-  control, and contact-conditioned region/TSDF chart association for 3D.
+  `346fb82ff8bc`). Motif renderer remains unpromoted by default. **Phase E2d
+  (continuous local-pattern synthesis):** causal kNN continuation on the 48-d
+  4x4 RGB appearance vector with inner-selected context/neighbors beats
+  row-mean, linear, shuffled and reversed controls and improves persistence on
+  Pac-Man tile8/16, Raptor tile8 and SMB3 tile8 but loses persistence on Raptor
+  tile16 and SMB3 tile16 (artifact digest `508e6ce72ec7`); not renderer-wired
+  pending L2/L3. **Phase E3b (support-plane transfer):** deterministic RANSAC
+  support-plane regions from fit points with contact-conditioned association
+  by the nearest fit support point beat persistence, best-axis and
+  shuffled-region-normal controls in all 8 real configs (Q2/Wolf/Doom/Raptor,
+  tolerance 0.5×/1.0× median fit spacing; artifact digest `fed453e5362c`),
+  with support coverage `.535–.993`; integration/parity tests remain pending.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,
   persistence/control separation, motif band extraction/refusal, tangent chart
-  fit/holdout/transfer, context-coupled holdout, HSEED4 roundtrip and seed-chart
-  tamper rejection (core suite 103/103; bridge 3/3).
+  fit/holdout/transfer, support-plane transfer, context-coupled holdout,
+  local-pattern synthesis, HSEED4 roundtrip and seed-chart tamper rejection
+  (core suite 105/105; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

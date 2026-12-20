@@ -26,6 +26,7 @@ pub mod motif;
 pub mod observe;
 pub mod order;
 pub mod overlap;
+pub mod pattern;
 pub mod prespace;
 pub mod projective;
 pub mod projection;
@@ -77,6 +78,7 @@ pub use field_functional::{
     SingleQuantumMode,
 };
 pub use order::OrderHierarchy;
+pub use pattern::{LocalPatternHoldoutEvaluation, evaluate_local_pattern_holdout};
 pub use prespace::{
     BoundaryLink, ChartGeometry, ContactChart, ContactChartError, ContactEntry, ContactMatrix,
     DualTransform, PSet, PreSpaceComplex, Provenance, RegionChart, RegionId, chart_geometry,
@@ -91,8 +93,10 @@ pub use render_projection::{
 pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationCovariance, ObservationOperator};
 pub use tangent::{
-    TangentChart, TangentHoldoutEvaluation, TangentRefusal, TangentTransferEvaluation,
-    evaluate_tangent_chart_transfer, evaluate_tangent_holdout, fit_tangent_chart,
+    SupportPlane, SupportPlaneHoldoutEvaluation, TangentChart, TangentHoldoutEvaluation,
+    TangentRefusal, TangentTransferEvaluation, evaluate_support_plane_transfer,
+    evaluate_tangent_chart_transfer, evaluate_tangent_holdout, extract_support_planes,
+    fit_tangent_chart,
 };
 pub use two_qubit::{
     apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,
