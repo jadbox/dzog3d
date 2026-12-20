@@ -14,14 +14,15 @@ use rheo_holomovement::{
     ObservedChartPatch, ObservedSpanChart, SharedBeableState,
 };
 pub use rheo_holomovement::{
-    ChartClosureExtension, ChartControlKind, ChartHoldoutEvaluation, ClosureConfig,
-    ClosureRefusal, Complex, ContactMatrix, CoreAerialHazeClosure, CoreLightingCalibration,
-    CoreMaterialClosure, CoreRenderProjection, CoreSurfaceTransport,
-    HolomovementSeed as CoreSeed, InverseEvaluation, MotifChartBand, MotifChartExtraction,
-    ObservationOperator, OrderHierarchy, ObservedSpanChart as CoreObservedSpanChart, PSet,
-    PreSpaceComplex, Provenance, RegionChart, RegionId, TemporalEnfolder,
-    deterministic_kmeans, evaluate_observed_chart_holdout, extend_observed_chart,
-    extract_motif_charts, extract_observed_chart_fit, pre_space_display_observer,
+    ChartClosureExtension, ChartControlKind, ChartFieldClosure, ChartFieldLine,
+    ChartHoldoutEvaluation, ClosureConfig, ClosureRefusal, Complex, ContactMatrix,
+    CoreAerialHazeClosure, CoreLightingCalibration, CoreMaterialClosure, CoreRenderProjection,
+    CoreSurfaceTransport, HolomovementSeed as CoreSeed, InverseEvaluation, MotifChartBand,
+    MotifChartExtraction, ObservationOperator, OrderHierarchy,
+    ObservedSpanChart as CoreObservedSpanChart, PSet, PreSpaceComplex, Provenance, RegionChart,
+    RegionId, TemporalEnfolder, attach_motif_appearance_order, deterministic_kmeans,
+    evaluate_observed_chart_holdout, extend_observed_chart, extract_motif_charts,
+    extract_observed_chart_fit, pre_space_display_observer,
 };
 
 use crate::implicate::ImplicateSeed;

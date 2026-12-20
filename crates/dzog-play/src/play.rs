@@ -1408,6 +1408,340 @@ impl ObservedView {
     }
 }
 
+/// Motif-mode appearance field consumed by the planar chart carrier. Each
+/// observed motif centroid is a measured appearance p-set (palette + local
+/// field statistics); closed bands predict motif-mode p-sets beyond the fit
+/// span via the core chart field closure. Optional finer appearance-order
+/// prototypes (8x8 color p-sets) are selected by local coarse contact context.
+/// No observed source page is sampled: pixels are synthesized from measured
+/// motif order modes.
+#[derive(Clone, Debug)]
+struct MotifPlanarChart {
+    fit_width: usize,
+    height: usize,
+    world_width: usize,
+    dictionary_rgb: Vec<[f32; 3]>,
+    dictionary_quadrants: Vec<[f32; 4]>,
+    dictionary_luma: Vec<f32>,
+    unknown_color: [f32; 3],
+    coarse_world: Vec<Option<usize>>,
+    appearance_prototypes: Vec<Vec<[f32; 3]>>,
+    appearance_world: Vec<Option<usize>>,
+}
+
+fn quantize_appearance_prototype(row: &[f64]) -> Option<Vec<[f32; 3]>> {
+    if row.len() != 8 * 8 * 3 {
+        return None;
+    }
+    let samples: Vec<Vec<f64>> = row
+        .chunks_exact(3)
+        .map(|pixel| {
+            vec![
+                pixel[0].clamp(0.0, 1.0),
+                pixel[1].clamp(0.0, 1.0),
+                pixel[2].clamp(0.0, 1.0),
+            ]
+        })
+        .collect();
+    let (centers, labels) = rheo_dzog::holomovement_bridge::deterministic_kmeans(&samples, 4)
+        .ok()?;
+    Some(
+        labels
+            .iter()
+            .map(|&label| {
+                let center = centers.get(label)?;
+                Some([
+                    center[0] as f32,
+                    center[1] as f32,
+                    center[2] as f32,
+                ])
+            })
+            .collect::<Option<Vec<_>>>()?,
+    )
+}
+
+impl MotifPlanarChart {
+    fn build(charts: &[rheo_dzog::holomovement_bridge::MotifChartExtraction]) -> Option<Self> {
+        let mut best: Option<&rheo_dzog::holomovement_bridge::MotifChartExtraction> = None;
+        for chart in charts {
+            if chart.validate().is_err()
+                || chart.rank != 2
+                || chart.sweep_axis != 0
+                || chart.shape[0] == 0
+                || chart.shape[1] == 0
+                || chart.dictionary.is_empty()
+                || chart.bands.is_empty()
+            {
+                continue;
+            }
+            let score = (chart.closed_lines, chart.bands.len());
+            if best.is_none_or(|current| score > (current.closed_lines, current.bands.len()))
+            {
+                best = Some(chart);
+            }
+        }
+        let chart = best?;
+        let fit_width = chart.shape[0];
+        let height = chart.shape[1];
+        let world_width = fit_width.saturating_mul(2).max(fit_width + 1);
+        let motif_count = chart.dictionary.len();
+        let mut dictionary_rgb = Vec::with_capacity(motif_count);
+        let mut dictionary_quadrants = Vec::with_capacity(motif_count);
+        let mut dictionary_luma = Vec::with_capacity(motif_count);
+        for row in &chart.dictionary {
+            if row.len() < 8 {
+                return None;
+            }
+            let rgb = [
+                row[0].clamp(0.0, 1.0) as f32,
+                row[1].clamp(0.0, 1.0) as f32,
+                row[2].clamp(0.0, 1.0) as f32,
+            ];
+            let luma = row[3].clamp(0.0, 1.0) as f32;
+            let quads = if row.len() >= 12 {
+                [
+                    row[8].clamp(0.0, 1.0) as f32,
+                    row[9].clamp(0.0, 1.0) as f32,
+                    row[10].clamp(0.0, 1.0) as f32,
+                    row[11].clamp(0.0, 1.0) as f32,
+                ]
+            } else {
+                [luma; 4]
+            };
+            dictionary_rgb.push(rgb);
+            dictionary_quadrants.push(quads);
+            dictionary_luma.push(luma);
+        }
+        let mut sum = [0.0f32; 3];
+        for rgb in &dictionary_rgb {
+            for c in 0..3 {
+                sum[c] += rgb[c];
+            }
+        }
+        let inv = 1.0 / dictionary_rgb.len() as f32;
+        let unknown_color = [sum[0] * inv, sum[1] * inv, sum[2] * inv];
+        let mut row_bands = vec![None; height];
+        let mut fields = Vec::with_capacity(chart.bands.len());
+        for band in &chart.bands {
+            let band_index = fields.len();
+            let start = band.transverse_start;
+            let len = band.transverse_len;
+            if start + len > height || len == 0 {
+                continue;
+            }
+            for local in 0..len {
+                row_bands[start + local] = Some((band_index, local));
+            }
+            fields.push(band.extension.field.clone());
+        }
+        if fields.is_empty() {
+            return None;
+        }
+        let mut coarse_world = vec![None; height * world_width];
+        for y in 0..height {
+            for x in 0..world_width {
+                let mode = if x < fit_width {
+                    chart
+                        .cell_modes
+                        .get(y * fit_width + x)
+                        .copied()
+                        .filter(|mode| *mode < motif_count)
+                } else if let Some((band_index, local_transverse)) = row_bands[y] {
+                    let field = fields.get(band_index)?;
+                    let h = (x - fit_width + 1) as f64;
+                    field
+                        .predict([0, local_transverse as i32, 0], h)
+                        .ok()
+                        .and_then(|values| {
+                            values
+                                .iter()
+                                .enumerate()
+                                .max_by(|a, b| a.1.norm().total_cmp(&b.1.norm()))
+                                .map(|(mode, _)| mode)
+                        })
+                        .filter(|mode| *mode < motif_count)
+                } else {
+                    None
+                };
+                coarse_world[y * world_width + x] = mode;
+            }
+        }
+        let mut appearance_prototypes = Vec::new();
+        let mut appearance_world = vec![None; height * world_width];
+        let appearance_ready = !chart.appearance_dictionary.is_empty()
+            && chart.appearance_cell_modes.len() == fit_width * height;
+        if appearance_ready {
+            if let Some(prototypes) = chart
+                .appearance_dictionary
+                .iter()
+                .map(|row| quantize_appearance_prototype(row))
+                .collect::<Option<Vec<_>>>()
+            {
+                if !prototypes.is_empty()
+                    && chart
+                        .appearance_cell_modes
+                        .iter()
+                        .all(|mode| *mode < prototypes.len())
+                {
+                    appearance_prototypes = prototypes;
+                    for y in 0..height {
+                        for x in 0..fit_width {
+                            appearance_world[y * world_width + x] =
+                                Some(chart.appearance_cell_modes[y * fit_width + x]);
+                        }
+                    }
+                    let context_at = |grid: &[Option<usize>], x: usize, y: usize| -> [usize; 9] {
+                        let mut out = [usize::MAX; 9];
+                        let mut slot = 0usize;
+                        for dy in -1i32..=1 {
+                            for dx in -1i32..=1 {
+                                let xx = x as i32 + dx;
+                                let yy = y as i32 + dy;
+                                if xx >= 0
+                                    && yy >= 0
+                                    && (xx as usize) < world_width
+                                    && (yy as usize) < height
+                                {
+                                    if let Some(mode) =
+                                        grid[yy as usize * world_width + xx as usize]
+                                    {
+                                        out[slot] = mode;
+                                    }
+                                }
+                                slot += 1;
+                            }
+                        }
+                        out
+                    };
+                    let mut observed_context: Vec<(usize, [usize; 9], usize)> = Vec::new();
+                    for y in 0..height {
+                        for x in 0..fit_width {
+                            if let Some(center) = coarse_world[y * world_width + x] {
+                                let fine = chart.appearance_cell_modes[y * fit_width + x];
+                                observed_context.push((
+                                    center,
+                                    context_at(&coarse_world, x, y),
+                                    fine,
+                                ));
+                            }
+                        }
+                    }
+                    for y in 0..height {
+                        for x in fit_width..world_width {
+                            let Some(center) = coarse_world[y * world_width + x] else {
+                                continue;
+                            };
+                            let context = context_at(&coarse_world, x, y);
+                            let mut best_distance = usize::MAX;
+                            let mut candidates: Vec<usize> = Vec::new();
+                            for (observed_center, observed, fine) in &observed_context {
+                                if *observed_center != center {
+                                    continue;
+                                }
+                                let distance = observed
+                                    .iter()
+                                    .zip(&context)
+                                    .filter(|(a, b)| a != b)
+                                    .count();
+                                if distance < best_distance {
+                                    best_distance = distance;
+                                    candidates.clear();
+                                    candidates.push(*fine);
+                                } else if distance == best_distance {
+                                    candidates.push(*fine);
+                                }
+                            }
+                            candidates.sort_unstable();
+                            candidates.dedup();
+                            if !candidates.is_empty() {
+                                appearance_world[y * world_width + x] =
+                                    Some(candidates[(x + y) % candidates.len()]);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some(Self {
+            fit_width,
+            height,
+            world_width,
+            dictionary_rgb,
+            dictionary_quadrants,
+            dictionary_luma,
+            unknown_color,
+            coarse_world,
+            appearance_prototypes,
+            appearance_world,
+        })
+    }
+
+    fn color_for_quadrant(&self, mode: usize, quadrant: usize) -> [f32; 3] {
+        let base = self.dictionary_rgb[mode];
+        let luma = self.dictionary_luma[mode];
+        let q = self.dictionary_quadrants[mode][quadrant];
+        let scale = if luma > 0.02 {
+            (q / luma).clamp(0.25, 2.0)
+        } else {
+            1.0
+        };
+        [
+            (base[0] * scale).clamp(0.0, 1.0),
+            (base[1] * scale).clamp(0.0, 1.0),
+            (base[2] * scale).clamp(0.0, 1.0),
+        ]
+    }
+
+    fn render(
+        &self,
+        motion: f32,
+        rgba: &mut [u8],
+        out_w: usize,
+        out_h: usize,
+    ) -> bool {
+        if out_w == 0 || out_h == 0 || rgba.len() < out_w * out_h * 4 {
+            return false;
+        }
+        let scroll_max = self.world_width.saturating_sub(self.fit_width) as f32;
+        let scroll_x = motion.clamp(0.0, 1.0) * scroll_max;
+        for y in 0..out_h {
+            let cell_y_f = (y as f32 + 0.5) * self.height as f32 / out_h as f32;
+            let cell_y = (cell_y_f.floor() as usize).min(self.height - 1);
+            let within_y = cell_y_f.fract();
+            let sub_y = if within_y >= 0.5 { 2 } else { 0 };
+            for x in 0..out_w {
+                let world_x =
+                    scroll_x + (x as f32 + 0.5) * self.fit_width as f32 / out_w as f32;
+                let cell_x = world_x.floor().max(0.0) as usize;
+                let within_x = world_x.fract();
+                let color = if cell_x < self.world_width {
+                    let index = cell_y * self.world_width + cell_x;
+                    if let Some(fine) = self.appearance_world[index]
+                        && let Some(prototype) = self.appearance_prototypes.get(fine)
+                    {
+                        let px = ((within_x * 8.0).floor() as usize).min(7);
+                        let py = ((within_y * 8.0).floor() as usize).min(7);
+                        prototype[py * 8 + px]
+                    } else if let Some(mode) = self.coarse_world[index] {
+                        let quadrant = sub_y + if within_x >= 0.5 { 1 } else { 0 };
+                        self.color_for_quadrant(mode, quadrant)
+                    } else {
+                        self.unknown_color
+                    }
+                } else {
+                    self.unknown_color
+                };
+                let target = (y * out_w + x) * 4;
+                rgba[target] = (color[0] * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[target + 1] = (color[1] * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[target + 2] = (color[2] * 255.0).round().clamp(0.0, 255.0) as u8;
+                rgba[target + 3] = 255;
+            }
+        }
+        true
+    }
+}
+
 /// Intrinsic 2D planar-chart carrier for flat observed sheets (arcade screens,
 /// side-scrollers). A flat capture has rank 2, not a 3D room: the observed fit
 /// views form one planar chart sampled at a sequence of clocks. Learn their
@@ -1435,6 +1769,7 @@ struct PlanarChart {
     last_match_view: Option<usize>,
     novel_counter: u32,
     pose_cache: Vec<([f32; 5], usize, [f32; 2])>,
+    motif: Option<MotifPlanarChart>,
 }
 
 impl PlanarChart {
@@ -1628,7 +1963,19 @@ impl PlanarChart {
             last_match_view: None,
             novel_counter: 0,
             pose_cache: Vec::new(),
+            motif: None,
         })
+    }
+
+    fn attach_motif_charts(
+        &mut self,
+        charts: &[rheo_dzog::holomovement_bridge::MotifChartExtraction],
+    ) {
+        self.motif = MotifPlanarChart::build(charts);
+    }
+
+    fn has_motif(&self) -> bool {
+        self.motif.is_some()
     }
 
     fn ensure_start(
@@ -1694,6 +2041,21 @@ impl PlanarChart {
                 .clamp(0.0, 255.0) as u8;
         }
         out
+    }
+
+    fn render_observed_start(
+        &self,
+        views: &[ObservedView],
+        rgba: &mut [u8],
+        out_w: usize,
+        out_h: usize,
+    ) -> bool {
+        if views.is_empty() {
+            return false;
+        }
+        let base = self.base_index.unwrap_or(0).min(views.len() - 1);
+        self.render_shifted(views, base, [0.0, 0.0], rgba, out_w, out_h);
+        true
     }
 
     fn render_shifted(
@@ -1868,6 +2230,15 @@ impl PlanarChart {
             .base_index
             .unwrap_or(0)
             .min(views.len() - 1);
+        let start = self.start_position.unwrap_or(camera.position);
+        let right = [self.start_yaw.cos(), 0.0, -self.start_yaw.sin()];
+        let dx = camera.position[0] - start[0];
+        let dz = camera.position[2] - start[2];
+        let motion = dx * right[0] + dz * right[2];
+        let mv = (motion.abs() / self.motion_range.max(1.0e-3)).clamp(0.0, 1.0);
+        if let Some(motif) = self.motif.as_ref() {
+            return motif.render(mv, rgba, out_w, out_h);
+        }
         if !self.spatial_chart {
             // Static observed chart (no scroll): bounce through the observed
             // temporal sequence; every frame is a certified observed chart
@@ -1888,12 +2259,6 @@ impl PlanarChart {
             self.render_shifted(views, index, [0.0, 0.0], rgba, out_w, out_h);
             return true;
         }
-        let start = self.start_position.unwrap_or(camera.position);
-        let right = [self.start_yaw.cos(), 0.0, -self.start_yaw.sin()];
-        let dx = camera.position[0] - start[0];
-        let dz = camera.position[2] - start[2];
-        let motion = dx * right[0] + dz * right[2];
-        let mv = (motion.abs() / self.motion_range.max(1.0e-3)).clamp(0.0, 1.0);
         let base_offset = self.offsets[base];
         let width = self.width as f32;
         let height = self.height as f32;
@@ -11082,6 +11447,21 @@ fn record(
     let has_core_holomovement = std::fs::read(&options.bundle)
         .ok()
         .is_some_and(|bytes| read_section(&bytes, "holomovement").is_ok());
+    let core_motif_charts: Vec<rheo_dzog::holomovement_bridge::MotifChartExtraction> =
+        std::fs::read(&options.bundle)
+            .ok()
+            .and_then(|bytes| read_section(&bytes, "holomovement").ok())
+            .map(|raw| {
+                let seed = if raw.starts_with(b"HSEED4\x00\x01") {
+                    rheo_dzog::holomovement_bridge::CoreSeed::decode_hseed4(&raw).ok()
+                } else {
+                    std::str::from_utf8(&raw).ok().and_then(|text| {
+                        rheo_dzog::holomovement_bridge::CoreSeed::decode_json(text).ok()
+                    })
+                };
+                seed.map(|seed| seed.motif_charts).unwrap_or_default()
+            })
+            .unwrap_or_default();
     let mut core_display_target = observed_world_for_core.as_ref().and_then(|world| {
         if has_core_holomovement {
             rheo_dzog::holomovement_bridge::core_display_target_propagated_from_observed_world(
@@ -12599,6 +12979,9 @@ fn record(
     } else {
         None
     };
+    if let Some(chart) = planar_chart.as_mut() {
+        chart.attach_motif_charts(&core_motif_charts);
+    }
     // Register every carrier class into the GPU table atomically; the exact
     // architecture/object row/tile additionally takes the direct upload path
     // so it is never bootstrap-only.
@@ -15115,6 +15498,7 @@ fn record(
             }
         }
         let mut planar_chart_rendered = false;
+        let mut planar_motif_rendered = false;
         let planar_chart_allowed =
             !inferred_start && config.config.control.spawn_light.is_none();
         if planar_chart_allowed && let Some(chart) = planar_chart.as_mut() {
@@ -15136,17 +15520,34 @@ fn record(
             } else {
                 chart.ensure_start(observed_views, observed_idx, &scene.camera, &still_poses);
                 if !observed_blitted && frame >= warmup {
-                    chart.render_free_roam(
-                        observed_views,
-                        &scene.camera,
-                        frame.saturating_sub(warmup) as usize,
-                        &mut rgba,
-                        options.width as usize,
-                        options.height as usize,
-                    );
-                    planar_chart_rendered = true;
-                    if chart.temporal_cycle() {
-                        observed_blitted = true;
+                    let motif_available = chart.has_motif();
+                    let recorded_index = frame.saturating_sub(warmup) as usize;
+                    if motif_available && recorded_index == 0 {
+                        if chart.render_observed_start(
+                            observed_views,
+                            &mut rgba,
+                            options.width as usize,
+                            options.height as usize,
+                        ) {
+                            planar_chart_rendered = true;
+                        }
+                    } else {
+                        let rendered = chart.render_free_roam(
+                            observed_views,
+                            &scene.camera,
+                            recorded_index,
+                            &mut rgba,
+                            options.width as usize,
+                            options.height as usize,
+                        );
+                        if motif_available && rendered {
+                            planar_motif_rendered = true;
+                        } else if rendered {
+                            planar_chart_rendered = true;
+                            if chart.temporal_cycle() {
+                                observed_blitted = true;
+                            }
+                        }
                     }
                 }
             }
@@ -15217,6 +15618,7 @@ fn record(
         }
         if frame >= warmup {
             if !observed_field.views.is_empty()
+                && !planar_motif_rendered
                 && (observed_playback || !observed_hidden || planar_chart_rendered)
             {
                 observed_frames += 1;
@@ -18761,4 +19163,58 @@ mod typed_config_behavior_tests {
         assert!(out.iter().any(|&v| v != 0));
     }
 
+    #[test]
+    fn motif_planar_chart_synthesizes_generated_sweep() {
+        let feature = |class: usize| -> Vec<f64> {
+            let rgb = match class {
+                0 => [0.1, 0.3, 0.6],
+                1 => [0.8, 0.2, 0.1],
+                _ => [0.2, 0.8, 0.3],
+            };
+            let luma = 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+            vec![
+                rgb[0],
+                rgb[1],
+                rgb[2],
+                luma,
+                0.1,
+                0.2,
+                0.05,
+                0.05,
+                luma,
+                luma,
+                luma,
+                luma,
+            ]
+        };
+        let mut features = Vec::new();
+        for y in 0..2 {
+            for x in 0..8 {
+                let class = if y == 0 { x % 3 } else { x % 2 };
+                features.push(feature(class));
+            }
+        }
+        let config = rheo_dzog::holomovement_bridge::ClosureConfig::for_rank(2).unwrap();
+        let extraction = rheo_dzog::holomovement_bridge::extract_motif_charts(
+            2,
+            [8, 2, 1],
+            &features,
+            0,
+            4,
+            3,
+            &config,
+        )
+        .unwrap();
+        extraction.validate().unwrap();
+        assert!(!extraction.bands.is_empty());
+        let motif = MotifPlanarChart::build(&[extraction]).unwrap();
+        assert_eq!(motif.fit_width, 8);
+        assert_eq!(motif.height, 2);
+        let mut first = vec![0u8; 64 * 36 * 4];
+        let mut second = vec![0u8; 64 * 36 * 4];
+        assert!(motif.render(0.0, &mut first, 64, 36));
+        assert!(motif.render(0.5, &mut second, 64, 36));
+        assert!(first.iter().any(|&value| value != 0));
+        assert_ne!(first, second, "camera motion must unfold new motif columns");
+    }
 }

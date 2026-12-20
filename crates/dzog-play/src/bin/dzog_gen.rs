@@ -2561,6 +2561,8 @@ fn seed_build_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+const MOTIF_APPEARANCE_MODES: usize = 128;
+
 fn extract_fit_view_motif_charts(
     views: &[rheo_dzog::observed_level::ObserverView],
 ) -> Result<Vec<rheo_dzog::holomovement_bridge::MotifChartExtraction>, String> {
@@ -2568,9 +2570,11 @@ fn extract_fit_view_motif_charts(
         .map_err(|error| format!("motif chart config: {error}"))?;
     let mut best: Option<(
         (usize, usize, usize),
+        usize,
+        usize,
         rheo_dzog::holomovement_bridge::MotifChartExtraction,
     )> = None;
-    for view in views {
+    for (view_index, view) in views.iter().enumerate() {
         for tile in [8usize, 16usize] {
             let Ok((shape, features)) =
                 rheo_dzog::observed_level::tile_feature_grid(&view.frame, tile)
@@ -2598,16 +2602,26 @@ fn extract_fit_view_motif_charts(
                 );
                 if best
                     .as_ref()
-                    .is_none_or(|(best_score, _)| score > *best_score)
+                    .is_none_or(|(best_score, _, _, _)| score > *best_score)
                 {
-                    best = Some((score, extraction));
+                    best = Some((score, view_index, tile, extraction));
                 }
             }
         }
     }
-    Ok(best
-        .map(|(_, extraction)| vec![extraction])
-        .unwrap_or_default())
+    let Some((_, view_index, tile, mut extraction)) = best else {
+        return Ok(Vec::new());
+    };
+    let (_, fine_features) =
+        rheo_dzog::observed_level::tile_appearance_grid(&views[view_index].frame, tile)
+            .map_err(|error| format!("fit-view motif appearance grid: {error}"))?;
+    rheo_dzog::holomovement_bridge::attach_motif_appearance_order(
+        &mut extraction,
+        &fine_features,
+        MOTIF_APPEARANCE_MODES,
+    )
+    .map_err(|error| format!("fit-view motif appearance order: {error}"))?;
+    Ok(vec![extraction])
 }
 
 fn observe_video_world(

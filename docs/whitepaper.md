@@ -437,8 +437,25 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   2 bands, 32 cells), and SMB3 (`4/22`, 1 band, 32 cells); Q2/Wolf/Doom yield
   zero motif bands (correct refusal of non-local/unordered perspective grids).
   Artifact `/mnt/storage/opencode/chart_closure_probe/motif_chart_probe.json`
-  digest `d19f7a6da6c5`. Renderer consumption of motif bands remains open;
-  extracted bands are local world seeds, not whole-frame coherence proof.
+  digest `d19f7a6da6c5`. **Renderer consumption (2026-12-20):** `PlanarChart`
+  now consumes `HolomovementSeed.motif_charts` through `MotifPlanarChart`:
+  coarse motif bands from the closure law drive generated chart columns;
+  optional fine appearance-order prototypes (8x8 color p-sets attached by
+  `attach_motif_appearance_order` from `observed_level::tile_appearance_grid`,
+  128 modes in `dzog-gen`) are palette-quantized and selected for generated
+  cells by minimal 3x3 coarse-contact context (deterministic phase tie break).
+  Pixels are synthesized from measured motif order modes, never observed source
+  pages; the first free-roam frame remains the exact observed start and later
+  frames count as inferred. Measured on the Pac-Man test bundle
+  `chart_closure_probe/pacman_motif_test2.lvl` (view7 tile8 k4, 14/22 closed
+  lines, 4 bands, 128 fine modes): manifest `observed_frames=1`,
+  `inferred_frames=95` (`0.9896` inferred share); multi-level report
+  `ac6ca68e3b57` passes L0 `.88067`, L1, and novelty; L2 visual `.7003` just
+  below `.72` with palette `.7457`, motif `.5002`, organic `.7948`, landmark
+  `.8683` all passing; L3 fails (`best_i1 .2338`, `ssim .2055`, `edge .1696`,
+  retention `.7335` passes). Canonical Pac-Man free-roam checks remain
+  identical 9/9. Motif field synthesis is now wired, but generated spatial
+  structure remains below the coherence threshold; no visual claim.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,

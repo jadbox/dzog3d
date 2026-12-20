@@ -814,8 +814,23 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `4/22` / 1 band / 32 cells; Q2/Wolf/Doom yield zero bands (correct refusal).
   Artifact `/mnt/storage/opencode/chart_closure_probe/motif_chart_probe.json`
   digest `d19f7a6da6c5`; core suite **99/99** and bridge tests pass; `dzog-gen`
-  compiles. Renderer consumption of motif bands remains open; extracted bands
-  are local seeds, not whole-frame visual success. R1
+  compiles. **Motif renderer consumption (2026-12-20):** `PlanarChart` consumes
+  `HolomovementSeed.motif_charts` via `MotifPlanarChart`: closure-generated
+  coarse bands unfold new chart columns; optional 8x8 fine appearance-order
+  prototypes (`attach_motif_appearance_order` + `observed_level::tile_appearance_grid`,
+  128 palette-quantized modes in `dzog-gen`) are selected for generated cells
+  by minimal 3x3 coarse-contact context. Pixels synthesize from motif order
+  p-sets (no observed page sampling); first free-roam frame keeps exact
+  observed start and subsequent frames count inferred. Measured on
+  `chart_closure_probe/pacman_motif_test2.lvl` (view7 tile8 k4, 14/22 closed
+  lines, 4 bands, 128 fine modes): manifest observed/inferred frames `1/95`
+  (`inferred_share .9896`); multi-level report `ac6ca68e3b57` passes L0
+  `.88067`, L1 and novelty; L2 visual `.7003` (<.72) but palette `.7457`,
+  motif `.5002`, organic `.7948`, landmark `.8683` pass; L3 fails best_i1
+  `.2338`, SSIM `.2055`, edge `.1696` (retention `.7335` passes). Canonical
+  Pac-Man free-roam checks remain identical 9/9. Next: improve generated
+  motif-field structure/coverage and close the L2 visual/L3 structure gap;
+  no visual claim yet. R1
   assessment: the spike's `positive_gap 1.17e-15` is exact cubic symmetry
   degeneracy, not a doubler zero mode (lowest |eigen| `.4005` is the mass
   gap); Clifford-Dirac can later supply one propagator/connection/holonomy,

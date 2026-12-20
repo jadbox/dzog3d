@@ -4,7 +4,9 @@
 
 use std::io::{Read, Write};
 
-use rheo_holomovement::{ClosureConfig, extract_motif_charts};
+use rheo_holomovement::{
+    ClosureConfig, attach_motif_appearance_order, extract_motif_charts,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize)]
@@ -39,6 +41,10 @@ struct GridInput {
     steps: usize,
     motif_count: usize,
     features: Vec<Vec<f64>>,
+    #[serde(default)]
+    appearance_features: Option<Vec<Vec<f64>>>,
+    #[serde(default)]
+    appearance_motif_count: Option<usize>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -92,6 +98,8 @@ fn main() -> Result<(), String> {
         .unwrap_or_default();
     config.validate().map_err(|error| error.to_string())?;
     let mut reports = Vec::with_capacity(input.grids.len());
+    let mut full_extractions: Vec<(String, serde_json::Value)> =
+        Vec::with_capacity(input.grids.len());
     for grid in &input.grids {
         // The motif path builds its own one-hot contact grid with rank bound 2.
         let rank_config = if grid.rank == 2 {
@@ -111,7 +119,14 @@ fn main() -> Result<(), String> {
             grid.motif_count,
             &rank_config,
         ) {
-            Ok(extraction) => {
+            Ok(mut extraction) => {
+                if let (Some(appearance), Some(count)) = (
+                    grid.appearance_features.as_ref(),
+                    grid.appearance_motif_count,
+                ) {
+                    attach_motif_appearance_order(&mut extraction, appearance, count)
+                        .map_err(|error| format!("motif appearance order: {error}"))?;
+                }
                 let band_rows: Vec<BandRow> = extraction
                     .bands
                     .iter()
@@ -121,6 +136,11 @@ fn main() -> Result<(), String> {
                         generated_regions: band.extension.generated.len(),
                     })
                     .collect();
+                full_extractions.push((
+                    grid.group.clone(),
+                    serde_json::to_value(&extraction)
+                        .map_err(|error| format!("motif extraction encode: {error}"))?,
+                ));
                 reports.push(GridReport {
                     group: grid.group.clone(),
                     rank: grid.rank,
@@ -155,6 +175,22 @@ fn main() -> Result<(), String> {
                 refusal: Some(format!("{refusal:?}")),
             }),
         }
+    }
+    if let Some(path) = args.get(3) {
+        let full = serde_json::json!({
+            "extractions": full_extractions
+                .into_iter()
+                .map(|(group, extraction)| serde_json::json!({
+                    "group": group,
+                    "extraction": extraction,
+                }))
+                .collect::<Vec<_>>(),
+        });
+        std::fs::write(
+            path,
+            serde_json::to_string(&full).map_err(|error| format!("full extractions: {error}"))?,
+        )
+        .map_err(|error| format!("{path}: {error}"))?;
     }
     let output = serde_json::json!({
         "schema": "rheo-motif-probe/1",

@@ -268,6 +268,59 @@ pub fn tile_feature_grid(
     Ok(([gw, gh, 1], out))
 }
 
+/// Extract a finer 8x8 RGB appearance-order p-set per observed tile (192
+/// finite components per cell). This is a compact local motif order prototype
+/// input for the renderer, not an observed source page.
+pub fn tile_appearance_grid(
+    frame: &RoomFrame,
+    tile: usize,
+) -> Result<([usize; 3], Vec<Vec<f64>>), String> {
+    if tile < 2 {
+        return Err("tile appearance grid needs tile >= 2".into());
+    }
+    if frame.width < tile || frame.height < tile || frame.rgb.len() != frame.width * frame.height {
+        return Err("frame dimensions do not support tile appearance grid".into());
+    }
+    let gw = frame.width / tile;
+    let gh = frame.height / tile;
+    if gw == 0 || gh == 0 {
+        return Err("tile appearance grid is empty".into());
+    }
+    let mut out = Vec::with_capacity(gw * gh);
+    for ty in 0..gh {
+        for tx in 0..gw {
+            let x0 = tx * tile;
+            let y0 = ty * tile;
+            let mut cell = Vec::with_capacity(8 * 8 * 3);
+            for sy in 0..8 {
+                let ya = y0 + sy * tile / 8;
+                let yb = (y0 + (sy + 1) * tile / 8).max(ya + 1).min(y0 + tile);
+                for sx in 0..8 {
+                    let xa = x0 + sx * tile / 8;
+                    let xb = (x0 + (sx + 1) * tile / 8).max(xa + 1).min(x0 + tile);
+                    let mut sum = [0.0f64; 3];
+                    let mut count = 0usize;
+                    for y in ya..yb {
+                        for x in xa..xb {
+                            let p = frame.rgb[y * frame.width + x];
+                            for c in 0..3 {
+                                sum[c] += p[c] as f64 / 255.0;
+                            }
+                            count += 1;
+                        }
+                    }
+                    let inv = 1.0 / count.max(1) as f64;
+                    for c in 0..3 {
+                        cell.push(sum[c] * inv);
+                    }
+                }
+            }
+            out.push(cell);
+        }
+    }
+    Ok(([gw, gh, 1], out))
+}
+
 /// Ordered observed room set plus the material records it references.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ObservedRoomSet {
@@ -9550,5 +9603,10 @@ mod tests {
         assert!(bright > 0.4);
         assert!(tile_feature_grid(&frame, 1).is_err());
         assert!(tile_feature_grid(&frame, 8).is_err());
+        let (shape, appearance) = tile_appearance_grid(&frame, 2).unwrap();
+        assert_eq!(shape, [2, 2, 1]);
+        assert_eq!(appearance.len(), 4);
+        assert!(appearance.iter().all(|row| row.len() == 8 * 8 * 3));
+        assert!(appearance.iter().all(|row| row.iter().all(|value| (0.0..=1.0).contains(value))));
     }
 }

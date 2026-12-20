@@ -57,7 +57,9 @@ pub use complex::{Complex, ComplexMatrix};
 pub use density::{CliffordDensityElement, DIRAC_DIM, DiracSpinor, dirac_alpha, primitive_idempotent};
 pub use inverse::{InverseEvaluation, TemporalEnfolder};
 pub use levels::{SubtleHierarchy, SubtleLevel};
-pub use motif::{MotifChartBand, MotifChartExtraction, extract_motif_charts};
+pub use motif::{
+    MotifChartBand, MotifChartExtraction, attach_motif_appearance_order, extract_motif_charts,
+};
 pub use observe::deterministic_kmeans;
 pub use field_functional::{
     FieldMode, FieldTruncationBound, FockModeState, GaussianFieldFunctional, ModeFieldFunctional,

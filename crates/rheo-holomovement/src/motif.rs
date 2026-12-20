@@ -46,6 +46,13 @@ pub struct MotifChartExtraction {
     pub swept_lines: usize,
     pub closed_lines: usize,
     pub bands: Vec<MotifChartBand>,
+    /// Optional finer observed appearance-order prototypes (e.g. an 8x8 color
+    /// p-set per motif) and per-cell fine mode labels. Empty falls back to the
+    /// coarse dictionary appearance.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub appearance_dictionary: Vec<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub appearance_cell_modes: Vec<usize>,
 }
 
 fn cell_index(rank: u8, shape: [usize; 3], sweep_axis: usize, sweep: usize, transverse: usize) -> usize {
@@ -304,7 +311,45 @@ pub fn extract_motif_charts(
         swept_lines: transverse_len,
         closed_lines,
         bands,
+        appearance_dictionary: Vec::new(),
+        appearance_cell_modes: Vec::new(),
     })
+}
+
+/// Attach a finer measured appearance-order dictionary to an existing motif
+/// chart. Closure structure (coarse mode field/bands) is unchanged; renderer
+/// uses the fine mode prototypes and per-cell labels for appearance synthesis.
+pub fn attach_motif_appearance_order(
+    extraction: &mut MotifChartExtraction,
+    features: &[Vec<f64>],
+    motif_count: usize,
+) -> Result<(), ClosureRefusal> {
+    if motif_count == 0 || features.is_empty() || features.iter().any(|row| row.is_empty()) {
+        return Err(ClosureRefusal::InvalidChart(
+            "appearance order needs non-empty features and positive motif count".into(),
+        ));
+    }
+    let expected = if extraction.rank == 1 {
+        extraction.shape[0]
+    } else {
+        extraction.shape[0]
+            .checked_mul(extraction.shape[1])
+            .ok_or_else(|| ClosureRefusal::InvalidChart("motif shape overflows".into()))?
+    };
+    if features.len() != expected {
+        return Err(ClosureRefusal::InvalidChart(format!(
+            "appearance order expected {expected} cells, got {}",
+            features.len()
+        )));
+    }
+    let (dictionary, cell_modes) =
+        deterministic_kmeans(features, motif_count).map_err(ClosureRefusal::InvalidChart)?;
+    extraction.appearance_dictionary = dictionary;
+    extraction.appearance_cell_modes = cell_modes;
+    extraction
+        .validate()
+        .map_err(ClosureRefusal::InvalidChart)?;
+    Ok(())
 }
 
 impl MotifChartExtraction {
@@ -370,6 +415,20 @@ impl MotifChartExtraction {
         }
         if band_lines != self.closed_lines {
             return Err("motif chart band coverage disagrees with closed lines".into());
+        }
+        if !self.appearance_dictionary.is_empty() || !self.appearance_cell_modes.is_empty() {
+            if self.appearance_dictionary.is_empty()
+                || self.appearance_cell_modes.len() != expected
+                || self.appearance_dictionary.iter().any(|row| {
+                    row.is_empty() || row.iter().any(|value| !value.is_finite())
+                })
+                || self
+                    .appearance_cell_modes
+                    .iter()
+                    .any(|mode| *mode >= self.appearance_dictionary.len())
+            {
+                return Err("motif chart appearance order is invalid".into());
+            }
         }
         Ok(())
     }
@@ -467,5 +526,14 @@ mod tests {
         let mut tampered = extraction.clone();
         tampered.cell_modes[0] = 99;
         assert!(tampered.validate().is_err());
+
+        let mut with_appearance = extraction.clone();
+        let fine_features: Vec<Vec<f64>> = (0..48)
+            .map(|index| vec![(index % 7) as f64, (index % 11) as f64])
+            .collect();
+        attach_motif_appearance_order(&mut with_appearance, &fine_features, 5).unwrap();
+        with_appearance.validate().unwrap();
+        assert_eq!(with_appearance.appearance_dictionary.len(), 5);
+        assert_eq!(with_appearance.appearance_cell_modes.len(), 48);
     }
 }
