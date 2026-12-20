@@ -255,6 +255,48 @@ pub fn core_seed_summary(seed: &HolomovementSeed) -> Result<CoreSeedSummary, Str
     })
 }
 
+/// Source-video-derived display p-set target for the core projection pass.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CoreDisplayTarget {
+    pub luma_mean: f32,
+    pub luma_contrast: f32,
+}
+
+/// Project the core pre-space p-set channels (channel 3 = measured light mean,
+/// channel 4 = measured light contrast, weighted by channel 0 = temporal
+/// weight) into the display-referred p-set target of the source seed.
+pub fn core_display_target_from_observed_world(
+    world: &ObservedWorld,
+) -> Result<CoreDisplayTarget, String> {
+    let pre_space = pre_space_from_observed_world(world)?;
+    let mut weight_sum = 0.0f64;
+    let mut light = 0.0f64;
+    let mut contrast = 0.0f64;
+    for region in pre_space.region_ids() {
+        let values = pre_space
+            .p_sets
+            .values(region)
+            .ok_or_else(|| "core p-set missing region for display target".to_string())?;
+        if values.len() <= 4 {
+            return Err("core p-set has too few channels for display target".into());
+        }
+        let weight = values[0].re.max(0.0);
+        if weight <= 0.0 {
+            continue;
+        }
+        weight_sum += weight;
+        light += weight * values[3].re;
+        contrast += weight * values[4].re;
+    }
+    if weight_sum <= 1.0e-12 {
+        return Err("core p-set display target has zero weight".into());
+    }
+    Ok(CoreDisplayTarget {
+        luma_mean: ((light / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
+        luma_contrast: ((contrast / weight_sum).clamp(0.0, 1.0) * 255.0) as f32,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,6 +366,14 @@ mod tests {
             provenance: Origin::Observed,
             residual: None,
         }
+    }
+
+    #[test]
+    fn core_display_target_projects_weighted_light_channels() {
+        let world = mini_world();
+        let target = core_display_target_from_observed_world(&world).unwrap();
+        assert!((target.luma_mean - 0.4 * 255.0).abs() < 0.05);
+        assert!((target.luma_contrast - 0.2 * 255.0).abs() < 0.05);
     }
 
     #[test]

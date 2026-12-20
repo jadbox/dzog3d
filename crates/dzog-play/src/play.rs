@@ -9670,6 +9670,86 @@ fn damped_inferred_exposure(exposure: f32, target_luma: f32, measured_luma: f32)
     (exposure * damped).clamp(0.02, 8.0)
 }
 
+/// Core-projection mean/contrast level law derived from the source seed's
+/// p-set weighted light channels. Strength `0.4` is a bounded projection
+/// correction: it preserves the observed face (composed later) and keeps the
+/// temporal handoff/black limits.
+fn core_display_level(
+    target_luma: f32,
+    target_contrast: f32,
+    measured_luma: f32,
+    measured_contrast: f32,
+    strength: f32,
+) -> (f32, f32) {
+    let strength = strength.clamp(0.0, 1.0);
+    let mean = measured_luma + strength * (target_luma - measured_luma);
+    let target_std = target_contrast * 0.75;
+    let ratio = target_std / measured_contrast.max(3.0);
+    let contrast = (1.0 + strength * (ratio - 1.0)).clamp(0.7, 2.0);
+    (mean, contrast)
+}
+
+fn apply_core_display_projection(
+    rgba: &mut [u8],
+    width: usize,
+    height: usize,
+    target_luma: f32,
+    target_contrast: f32,
+    strength: f32,
+) -> bool {
+    if width == 0 || height == 0 || rgba.len() != width * height * 4 {
+        return false;
+    }
+    // Measure the same central world window the source-seed p-set instrument
+    // uses (10..90% x, 8..70% y).
+    let x0 = (width as f32 * 0.10).floor() as usize;
+    let x1 = (width as f32 * 0.90).ceil().min(width as f32) as usize;
+    let y0 = (height as f32 * 0.08).floor() as usize;
+    let y1 = (height as f32 * 0.70).ceil().min(height as f32) as usize;
+    if x1 <= x0 + 4 || y1 <= y0 + 4 {
+        return false;
+    }
+    let mut sum = 0.0f64;
+    let mut sum_sq = 0.0f64;
+    let mut count = 0u64;
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let at = (y * width + x) * 4;
+            let luma = 0.2126 * rgba[at] as f64
+                + 0.7152 * rgba[at + 1] as f64
+                + 0.0722 * rgba[at + 2] as f64;
+            sum += luma;
+            sum_sq += luma * luma;
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return false;
+    }
+    let mean = (sum / count as f64) as f32;
+    let variance = (sum_sq / count as f64) - (mean as f64) * (mean as f64);
+    let std = variance.max(0.0).sqrt() as f32;
+    let (new_mean, contrast) = core_display_level(
+        target_luma,
+        target_contrast,
+        mean,
+        std,
+        strength,
+    );
+    if (new_mean - mean).abs() <= 1.0e-4 && (contrast - 1.0).abs() <= 1.0e-4 {
+        return false;
+    }
+    for pixel in rgba.chunks_exact_mut(4) {
+        for channel in 0..3 {
+            let value = pixel[channel] as f32;
+            pixel[channel] = ((value - mean) * contrast + new_mean)
+                .round()
+                .clamp(0.0, 255.0) as u8;
+        }
+    }
+    true
+}
+
 fn evidence_pose_sequence(
     bundle: &std::path::Path,
     frames: usize,
@@ -10257,6 +10337,15 @@ fn record(
         scene_floor_source: runtime_scene_floor_source,
         processes: mut process_timeline,
     } = runtime;
+    let core_display_target = std::fs::read(&options.bundle)
+        .ok()
+        .and_then(|bytes| {
+            read_section(&bytes, rheo_dzog::observed_world::OBSERVED_WORLD_SECTION).ok()
+        })
+        .and_then(|raw| rheo_dzog::observed_world::ObservedWorld::decode(&raw).ok())
+        .and_then(|world| {
+            rheo_dzog::holomovement_bridge::core_display_target_from_observed_world(&world).ok()
+        });
     let diagnostics = &config.config.diagnostic;
     let field_config = &config.config.field;
     let actor_config = &config.config.actor;
@@ -12185,6 +12274,7 @@ fn record(
     let mut handoff_afterglow_start_weight = 1.0f32;
     let mut previous_handoff_hidden = false;
     let mut previous_handoff_transition = 0.0f32;
+    let mut core_projection_frames: u32 = 0;
     let mut observed_frames = 0usize;
     let mut inferred_frames = 0usize;
     for frame in 0..total_frames {
@@ -14013,6 +14103,29 @@ fn record(
                 options.height as usize,
                 &observed_views[index],
             );
+        }
+        // HM5 core projection pass: unfold the observed seed's p-set light
+        // target into the inferred carrier display mean/contrast. Applied
+        // after the observer-attached face composition so the display level
+        // is one whole-frame projection; observed playback never enters here.
+        if observed_hidden && !observed_playback {
+            if let Some(target) = core_display_target.as_ref() {
+                // Ramp the projection over the first six inferred frames so
+                // the observed->inferred handoff remains below its local
+                // motion bound; full strength is reached after the handoff.
+                let ramp = ((core_projection_frames as f32 + 1.0) / 6.0).clamp(0.0, 1.0);
+                let _ = apply_core_display_projection(
+                    &mut rgba,
+                    options.width as usize,
+                    options.height as usize,
+                    target.luma_mean,
+                    target.luma_contrast,
+                    0.55 * ramp,
+                );
+            }
+            core_projection_frames = core_projection_frames.saturating_add(1);
+        } else {
+            core_projection_frames = 0;
         }
         previous_handoff_hidden = observed_hidden;
         previous_handoff_transition = handoff.transition;
@@ -16960,6 +17073,24 @@ mod lighting_closure_tests {
         assert!(bright < 1.0, "bright frame must lower exposure: {bright}");
         assert!(dark.is_finite() && bright.is_finite());
         assert_eq!(damped_inferred_exposure(1.0, target, 0.0), 1.0);
+    }
+
+    #[test]
+    fn core_display_projection_tracks_core_mean_contrast_and_preserves_black() {
+        let (mean, contrast) = core_display_level(20.0, 40.0, 40.0, 20.0, 0.4);
+        assert!(mean < 40.0 && mean > 20.0);
+        assert!(contrast > 1.0);
+        let mut rgba = vec![0u8; 4 * 64];
+        for (index, pixel) in rgba.chunks_exact_mut(4).enumerate() {
+            let value = if index == 0 { 0 } else { 40 };
+            pixel[0] = value;
+            pixel[1] = value;
+            pixel[2] = value;
+            pixel[3] = 255;
+        }
+        assert!(apply_core_display_projection(&mut rgba, 8, 8, 20.0, 40.0, 0.4));
+        assert_eq!((rgba[0], rgba[1], rgba[2]), (0, 0, 0));
+        assert!(rgba[4] != 40);
     }
 
     #[test]

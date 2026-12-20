@@ -196,12 +196,19 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   default, p95 ≤16.7 ms at 1080p target, window/headless parity. *Falsifier:*
   old Cartesian pipeline writes independently; observed page leaks to inferred;
   projection is relabeled shader; cost scales with emitters/objects.
-  *Progress (2026-12-20):* `dzog-play` now reads a bundle `holomovement`
-  section when present, decodes `HolomovementSeed`, and reports its digest/
-  p-set summary in the world summary (existing canonical bundles without the
-  section are byte-identical; all four free-roam gates unchanged). GPU
-  visibility/radiance/material projection is still legacy Cartesian; next
-  migrate a real projection pass with parity gate.
+  *Progress (2026-12-20):* `dzog-play` reads a bundle `holomovement` section
+  when present, decodes `HolomovementSeed`, and reports its digest/p-set
+  summary in the world summary. **Rendered held-out projection pass landed:**
+  `core_display_target_from_observed_world` projects the core p-set channels
+  (weighted light mean/contrast) into a bounded display mean/contrast
+  correction (`play.rs`, strength `0.55`, 6-frame inferred handoff ramp,
+  observed playback untouched); `cargo test -p dzog-play` **191 tests pass**.
+  Fresh canonical free-roam reports (backup
+  `/mnt/storage/opencode/truth_closure/backup_freeroam_pre_core_projection/`)
+  all pass nine checks and improve held-out continuation p-set similarity:
+  Q2 `.7830 -> .7837`, Wolf `.8138 -> .8943`, Doom II `.8669 -> .9219`,
+  Raptor `.7443 -> .7782` (average `.8020 -> .8445`). GPU
+  visibility/radiance/material projection is still legacy Cartesian.
 - [~] **HM6 — Inverse generator (`dzog-gen` v2).** Observation operators
   (pose/mask/depth/appearance with covariance), variational envelope solver
   with `T†`/re-enfold, `HSEED4` codec, fit/holdout/controls, sparse active

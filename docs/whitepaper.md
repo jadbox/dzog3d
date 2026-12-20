@@ -177,12 +177,17 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   super-implicate modes, Fock truncation, canonical `HolomovementSeed`, and
   the HM6 inverse `TemporalEnfolder`. All four canonical worlds map to valid
   core seeds (`Q2 d2eb5d1b3b5a`, `Wolf 78643143ce32`, `Doom 9fb3f5c10260`,
-  `Raptor 9135d4d7cad6`). The new held-out p-set/contact panel passes all four
-  domains with aggregate improvement `0.03088` and controls rejected
-  (`holomovement_inverse` in the truth ledger, movement `8fb936345f81`). The
-  existing four source-seed coherence ledgers and free-roam gates remain
-  byte-identical; GPU projection replacement and rendered-pixel held-out
-  coherence improvement are still open.
+  `Raptor 9135d4d7cad6`). The held-out p-set/contact inverse panel passes all
+  four domains with aggregate improvement `0.03088` and controls rejected
+  (`holomovement_inverse` in the truth ledger). The HM5 core display
+  projection now unfolds the observed seed's p-set weighted light mean and
+  contrast into the inferred continuation display pass; fresh canonical
+  free-roam reports pass all nine checks and improve rendered held-out
+  continuation p-set similarity: Q2 `.7830 -> .7837`, Wolf `.8138 -> .8943`,
+  Doom II `.8669 -> .9219`, Raptor `.7443 -> .7782` (average
+  `.8020 -> .8445`; truth movement `a68e4d25e454`). Observed playback and
+  source-seed observed-span coherence ledgers remain unchanged/green; GPU
+  visibility/radiance/material replacement remains open.
 
 ---
 
