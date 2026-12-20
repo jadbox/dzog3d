@@ -10369,18 +10369,14 @@ fn record(
             rheo_dzog::holomovement_bridge::core_display_target_from_observed_world(world).ok()
         }
     });
-    let core_render_projection = if has_core_holomovement {
-        observed_world_for_core.as_ref().and_then(|world| {
-            rheo_dzog::holomovement_bridge::core_render_projection_from_observed_world(
-                world,
-                1.0 / options.fps.max(1.0) as f64,
-                1,
-            )
-            .ok()
-        })
-    } else {
-        None
-    };
+    let core_render_projection = observed_world_for_core.as_ref().and_then(|world| {
+        rheo_dzog::holomovement_bridge::core_render_projection_from_observed_world(
+            world,
+            1.0 / options.fps.max(1.0) as f64,
+            1,
+        )
+        .ok()
+    });
     let core_lighting_calibration = core_render_projection
         .as_ref()
         .map(|projection| projection.lighting_calibration());
@@ -11761,12 +11757,7 @@ fn record(
         local_dims,
     )?;
     renderer.set_gi_period(gi_period);
-    if let Some(projection) = core_render_projection.as_ref() {
-        renderer.set_render_calibration(
-            &queue,
-            rheo_dzog_render::room::RenderCalibration::from_core_projection(projection),
-        );
-    } else if let Some(lighting) = seed_lighting.as_ref() {
+    if let Some(lighting) = seed_lighting.as_ref() {
         renderer.set_render_calibration(
             &queue,
             rheo_dzog_render::room::RenderCalibration::from_lighting(lighting),
