@@ -528,6 +528,228 @@ impl SupportPlaneChart {
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SupportPlaneRaycastEvaluation {
+    pub rays: usize,
+    pub hits: usize,
+    pub coverage: f64,
+    pub candidate_depth_mae: f64,
+    pub persistence_depth_mae: f64,
+    pub shuffled_plane_depth_mae: f64,
+    pub normal_agreement: f64,
+    pub shuffled_normal_agreement: f64,
+    pub edge_iou: f64,
+    pub persistence_edge_iou: f64,
+    pub improved_persistence: bool,
+    pub improved_shuffled: bool,
+    pub improved_normal: bool,
+    pub improved_edges: bool,
+}
+
+fn ray_plane_depth(origin: [f64; 3], direction: [f64; 3], plane: &SupportPlane) -> Option<f64> {
+    let denom = dot(plane.normal, direction);
+    if denom.abs() <= 1.0e-9 {
+        return None;
+    }
+    let t = (plane.offset - dot(plane.normal, origin)) / denom;
+    (t.is_finite() && t > 0.05).then_some(t)
+}
+
+fn nearest_plane_hit(
+    origin: [f64; 3],
+    direction: [f64; 3],
+    planes: &[SupportPlane],
+) -> Option<(usize, f64)> {
+    let mut best: Option<(usize, f64)> = None;
+    for (index, plane) in planes.iter().enumerate() {
+        if let Some(t) = ray_plane_depth(origin, direction, plane) {
+            if best.is_none_or(|(_, best_t)| t < best_t) {
+                best = Some((index, t));
+            }
+        }
+    }
+    best
+}
+
+fn depth_edge_iou(predicted: &[f64], observed: &[f64], grid: [usize; 2]) -> f64 {
+    let width = grid[0];
+    let height = grid[1];
+    let edge = |a: f64, b: f64| -> bool {
+        let low = a.min(b).max(1.0e-6);
+        (a - b).abs() / low > 0.1
+    };
+    let mut intersection = 0usize;
+    let mut union = 0usize;
+    for y in 0..height {
+        for x in 0..width {
+            let index = y * width + x;
+            let mut neighbors = Vec::with_capacity(2);
+            if x + 1 < width {
+                neighbors.push(y * width + x + 1);
+            }
+            if y + 1 < height {
+                neighbors.push((y + 1) * width + x);
+            }
+            for neighbor in neighbors {
+                let obs = edge(observed[index], observed[neighbor]);
+                let pred = edge(predicted[index], predicted[neighbor]);
+                if obs || pred {
+                    union += 1;
+                    if obs && pred {
+                        intersection += 1;
+                    }
+                }
+            }
+        }
+    }
+    if union == 0 {
+        1.0
+    } else {
+        intersection as f64 / union as f64
+    }
+}
+
+/// Consume a support-plane chart as geometry: cast depth-parameterized rays
+/// `p(t) = origin + t * direction` against the chart planes (nearest positive
+/// hit) and score held-out axial depths, normals and depth-edge structure
+/// against persistence depths (nearest fit view), a shuffled-normal plane
+/// control and shuffled normal agreement.
+pub fn evaluate_support_plane_raycast(
+    chart: &SupportPlaneChart,
+    ray_origin: [f64; 3],
+    directions: &[[f64; 3]],
+    observed_depths: &[f64],
+    baseline_depths: &[f64],
+    observed_normals: &[[f64; 3]],
+    grid: [usize; 2],
+) -> Result<SupportPlaneRaycastEvaluation, TangentRefusal> {
+    chart.validate().map_err(TangentRefusal::InvalidConfig)?;
+    if ray_origin.iter().any(|value| !value.is_finite()) {
+        return Err(TangentRefusal::NonFiniteValue);
+    }
+    if grid[0] == 0 || grid[1] == 0 || grid[0] * grid[1] != directions.len() {
+        return Err(TangentRefusal::InvalidConfig(
+            "raycast grid does not match ray count".into(),
+        ));
+    }
+    if observed_depths.len() != directions.len()
+        || baseline_depths.len() != directions.len()
+        || observed_normals.len() != directions.len()
+    {
+        return Err(TangentRefusal::InvalidConfig(
+            "raycast input lengths mismatch".into(),
+        ));
+    }
+    if directions.iter().chain(observed_normals).any(|vector| {
+        vector.iter().any(|value| !value.is_finite())
+    }) || observed_depths
+        .iter()
+        .chain(baseline_depths)
+        .any(|value| !value.is_finite())
+    {
+        return Err(TangentRefusal::NonFiniteValue);
+    }
+    let shuffled_planes: Vec<SupportPlane> = chart
+        .planes
+        .iter()
+        .enumerate()
+        .map(|(index, plane)| {
+            let normal = chart.planes[(index + chart.planes.len() / 2) % chart.planes.len()].normal;
+            SupportPlane {
+                origin: plane.origin,
+                normal,
+                offset: dot(normal, plane.origin),
+                inliers: plane.inliers,
+            }
+        })
+        .collect();
+    let mut hits = 0usize;
+    let mut candidate_sq = 0.0f64;
+    let mut persistence_sq = 0.0f64;
+    let mut shuffled_sq = 0.0f64;
+    let mut normal_total = 0.0f64;
+    let mut shuffled_normal_total = 0.0f64;
+    let mut candidate_map = baseline_depths.to_vec();
+    let mut shuffled_map = baseline_depths.to_vec();
+    for index in 0..directions.len() {
+        let observed = observed_depths[index];
+        if !observed.is_finite() || observed <= 0.05 {
+            continue;
+        }
+        let baseline = baseline_depths[index];
+        let shuffled_hit = nearest_plane_hit(ray_origin, directions[index], &shuffled_planes);
+        if let Some((plane_index, depth)) = shuffled_hit {
+            shuffled_map[index] = depth;
+            let diff = depth - observed;
+            shuffled_sq += diff * diff;
+            let obs_normal = observed_normals[index];
+            let obs_length = dot(obs_normal, obs_normal).sqrt();
+            if obs_length > 1.0e-9 {
+                let unit = [
+                    obs_normal[0] / obs_length,
+                    obs_normal[1] / obs_length,
+                    obs_normal[2] / obs_length,
+                ];
+                shuffled_normal_total +=
+                    dot(shuffled_planes[plane_index].normal, unit).abs();
+            }
+        } else {
+            let diff = baseline - observed;
+            shuffled_sq += diff * diff;
+        }
+        if let Some((plane_index, depth)) = nearest_plane_hit(ray_origin, directions[index], &chart.planes)
+        {
+            hits += 1;
+            candidate_map[index] = depth;
+            let diff = depth - observed;
+            candidate_sq += diff * diff;
+            let base_diff = baseline - observed;
+            persistence_sq += base_diff * base_diff;
+            let obs_normal = observed_normals[index];
+            let obs_length = dot(obs_normal, obs_normal).sqrt();
+            if obs_length > 1.0e-9 {
+                let unit = [
+                    obs_normal[0] / obs_length,
+                    obs_normal[1] / obs_length,
+                    obs_normal[2] / obs_length,
+                ];
+                normal_total += dot(chart.planes[plane_index].normal, unit).abs();
+            }
+        }
+    }
+    if hits == 0 {
+        return Err(TangentRefusal::EmptyHoldout);
+    }
+    let count = hits as f64;
+    let candidate_depth_mae = (candidate_sq / count).sqrt();
+    let persistence_depth_mae = (persistence_sq / count).sqrt();
+    let shuffled_plane_depth_mae = (shuffled_sq / directions.len().max(1) as f64).sqrt();
+    let normal_agreement = normal_total / count;
+    let shuffled_normal_agreement = shuffled_normal_total / directions.len().max(1) as f64;
+    let candidate_depths: Vec<f64> = candidate_map;
+    let observed_depths: Vec<f64> = observed_depths.to_vec();
+    let baseline_depths: Vec<f64> = baseline_depths.to_vec();
+    let edge_iou = depth_edge_iou(&candidate_depths, &observed_depths, grid);
+    let persistence_edge_iou = depth_edge_iou(&baseline_depths, &observed_depths, grid);
+    let _ = shuffled_map;
+    Ok(SupportPlaneRaycastEvaluation {
+        rays: directions.len(),
+        hits,
+        coverage: hits as f64 / directions.len() as f64,
+        candidate_depth_mae,
+        persistence_depth_mae,
+        shuffled_plane_depth_mae,
+        normal_agreement,
+        shuffled_normal_agreement,
+        edge_iou,
+        persistence_edge_iou,
+        improved_persistence: candidate_depth_mae + 1.0e-9 < persistence_depth_mae,
+        improved_shuffled: candidate_depth_mae + 1.0e-9 < shuffled_plane_depth_mae,
+        improved_normal: normal_agreement > shuffled_normal_agreement + 1.0e-6,
+        improved_edges: edge_iou > persistence_edge_iou + 1.0e-6,
+    })
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct SupportPlaneHoldoutEvaluation {
     pub fit_points: usize,
     pub holdout_points: usize,
@@ -985,5 +1207,43 @@ mod tests {
         let mut tampered = chart.clone();
         tampered.planes[0].normal[0] = f64::NAN;
         assert!(tampered.validate().is_err());
+
+        let ray_chart = SupportPlaneChart {
+            rank: 3,
+            fit_views: 1,
+            tolerance: 0.01,
+            assigned_fit_fraction: 1.0,
+            planes: vec![
+                SupportPlane {
+                    origin: [0.0, 0.0, 2.0],
+                    normal: [0.0, 0.0, 1.0],
+                    offset: 2.0,
+                    inliers: 20,
+                },
+                SupportPlane {
+                    origin: [5.0, 0.0, 0.0],
+                    normal: [1.0, 0.0, 0.0],
+                    offset: 5.0,
+                    inliers: 20,
+                },
+            ],
+        };
+        let directions = vec![[0.0, 0.0, 1.0]; 4];
+        let evaluation = evaluate_support_plane_raycast(
+            &ray_chart,
+            [0.0, 0.0, 0.0],
+            &directions,
+            &[2.0; 4],
+            &[3.0; 4],
+            &[[0.0, 0.0, 1.0]; 4],
+            [2, 2],
+        )
+        .unwrap();
+        assert_eq!(evaluation.hits, 4);
+        assert!(evaluation.coverage > 0.99);
+        assert!(evaluation.candidate_depth_mae < 1.0e-9, "{evaluation:?}");
+        assert!(evaluation.improved_persistence, "{evaluation:?}");
+        assert!(evaluation.improved_shuffled, "{evaluation:?}");
+        assert!(evaluation.improved_normal, "{evaluation:?}");
     }
 }

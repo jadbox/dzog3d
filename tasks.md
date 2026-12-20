@@ -243,6 +243,31 @@ not renderer polish, threshold tuning or showreel promotion.
   digest `91e2df1c3d0f`. This is a toy law-consistency check, not a rendered
   2D/3D playable world; next sandbox expands it to raster projections with
   animated asset + roaming intervention response.
+- **Phase E3d (completed, negative for geometry consumption):**
+  `evaluate_support_plane_raycast` consumes E3c packed support-plane charts as
+  geometry by casting held-out view rays (32×18) and scoring depth/normal/edge
+  reconstruction against nearest-fit-view persistence and shuffled-normal
+  planes. Probe `scripts/support_plane_raycast_probe.py` control passes, but
+  real holdouts fail the falsifier: Q2 candidate depth MAE `30.85` vs
+  persistence `15.78`, edge IoU `.294` vs `.738`, normal agreement `.518` vs
+  shuffled `.512`; Pac-Man `.048` vs persistence `.042`, edges tie `1.0`.
+  Infinite-plane nearest-hit raycasting picks false occluding planes; support
+  regions need bounded support extent/visibility or TSDF, not infinite planes.
+  Artifact
+  `/mnt/storage/opencode/chart_closure_probe/support_plane_raycast_probe.json`
+  digest `1fd66f5cc054`. Not wired.
+- **Synthetic paired raster sandbox (completed, controlled pass):**
+  `crates/rheo-holomovement/examples/synthetic_raster_sandbox.rs` +
+  `scripts/synthetic_raster_sandbox.py` project the shared contact/order/beable
+  law into paired 48×36 orthographic-2D and 64×48 perspective-3D raster frames
+  with localized periodic level asset and roaming excitation. Model predicts
+  16 held-out frames with MAE `0.0` and edge IoU `1.0` in both projections;
+  persistence MAE `.119`/`.033`, shuffled-contact `.054`/`.016`; contact-edit
+  intervention from the shared present keeps present unchanged, diverges
+  raster MAE `.00284`, and branch prediction error `0.0`. Contact sheet
+  `/mnt/storage/opencode/chart_closure_probe/synthetic_raster_frames/contact_sheet.png`;
+  artifact digest `9ec00ad77d77`. Controlled synthetic law-consistency pass,
+  not real-video/gameplay fidelity.
 - **Perplexity research input (2026-12-20):** recommended controlled candidates:
   hierarchical WaveFunction Collapse / overlapping WFC / model synthesis and
   SNESIM local conditional templates for contact-compatible coarse structure;
@@ -282,16 +307,17 @@ explicit world-level falsifiers before any mainline HM6/HM7/HM8 promotion:
   showreel/performance, and record every sandbox loser with artifact + digest.
 
 **Next controlled experiments (in order).**
-1. **E3d — support-plane geometry consumption sandbox.** Consume E3c packed
-   support-plane charts in a sandbox geometry/projection path (fit-only
-   provenance, coverage/refusal reporting), test held-out depth/normal/
-   structural reconstruction and canonical free-roam parity; keep motif and
-   support-plane consumption opt-in until L2/L3 and parity pass.
-2. **Synthetic world raster expansion.** Extend the passing synthetic
-   contact/order/beable sandbox to paired 2D/3D raster projections with a
-   localized periodic level asset and a roaming excitation under a contact
-   intervention, measuring held-out visual/structural and process prediction
-   against persistence/shuffle controls.
+1. **E3e — bounded support-region geometry.** E3d rejects infinite-plane
+   raycasting; add support bounds/visibility or support-region labels (e.g.
+   per-plane inlier hull/bbox or TSDF cells) to the support chart and re-test
+   held-out depth/normal/edge reconstruction against persistence/shuffled
+   controls before any renderer consumption.
+2. **Synthetic raster with fitted/partial observation.** The controlled raster
+   sandbox currently predicts from exact shared state; next hide part of the
+   state (camera clipping, noisy projections, unseen region transitions) and
+   fit the contact/order field from observed frames, requiring held-out raster
+   and intervention prediction against persistence/shuffle/observed-replay
+   controls.
 3. **Planar structural representation after E2e rejection.** E2d/E2e local
    continuous pattern synthesis fails the render structural gate and controls;
    next planar candidate must be order/contact-global rather than local kNN

@@ -516,14 +516,26 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   planar-2D and perspective-3D seeds, held-out transition prediction for both
   (~`1e-17` error), shared-present beable contact-edit branch divergence after
   12 clock ticks with conserved mass/deterministic repeat, and a periodic
-  clock-driven level channel (digest `91e2df1c3d0f`).
+  clock-driven level channel (digest `91e2df1c3d0f`). **Phase E3d** consumes the
+  E3c chart via `evaluate_support_plane_raycast`; infinite-plane raycasting
+  fails held-out geometry (Q2 depth MAE `30.85` vs persistence `15.78`, edge
+  IoU `.294` vs `.738`; artifact digest `1fd66f5cc054`), so bounded support
+  regions/TSDF are required before renderer consumption. **Synthetic paired
+  raster sandbox** passes controlled checks: shared contact/order/beable law
+  projected to 2D orthographic and 3D perspective rasters with periodic level
+  asset and roaming excitation predicts 16 held-out frames at MAE `0.0`/edge
+  IoU `1.0` vs persistence `.119`/`.211` and shuffled `.054`/`.417` (2D) and
+  `.033`/`.734`, `.016`/`.827` (3D); contact-edit branch diverges raster MAE
+  `.00284` with present unchanged (digest `9ec00ad77d77`). This is a synthetic
+  law-consistency result, not real-video fidelity.
   Tests cover exact 2D/3D periodic-motif and quadratic/linear continuation,
   continuous harmonic/polynomial field synthesis, complex gauge/phase and
   field-dual transform equivariance, provenance, all refusal cases,
   persistence/control separation, motif band extraction/refusal, tangent chart
-  fit/holdout/transfer, support-plane transfer and seed charts, context-coupled
-  holdout, local-pattern synthesis, synthetic world sandbox, HSEED4 roundtrip
-  and seed-chart tamper rejection (core suite 106/106; bridge 3/3).
+  fit/holdout/transfer, support-plane transfer/seed charts/raycast,
+  context-coupled holdout, local-pattern synthesis, synthetic world/raster
+  sandboxes, HSEED4 roundtrip and seed-chart tamper rejection (core suite
+  106/106; bridge 3/3).
   R1's `positive_gap 1.17e-15` is symmetry degeneracy, not
   a doubler zero mode; a Clifford–Dirac operator can later supply one
   propagator/connection/holonomy, but it cannot replace this local

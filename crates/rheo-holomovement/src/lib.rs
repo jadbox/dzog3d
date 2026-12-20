@@ -93,10 +93,11 @@ pub use render_projection::{
 pub use propagator::{ContinuousGenerator, Propagator, inner_product};
 pub use seed::{HOLOMOVEMENT_SEED_SCHEMA, HolomovementSeed, ObservationCovariance, ObservationOperator};
 pub use tangent::{
-    SupportPlane, SupportPlaneChart, SupportPlaneHoldoutEvaluation, TangentChart,
-    TangentHoldoutEvaluation, TangentRefusal, TangentTransferEvaluation,
-    evaluate_support_plane_transfer, evaluate_tangent_chart_transfer, evaluate_tangent_holdout,
-    extract_support_planes, fit_tangent_chart,
+    SupportPlane, SupportPlaneChart, SupportPlaneHoldoutEvaluation, SupportPlaneRaycastEvaluation,
+    TangentChart, TangentHoldoutEvaluation, TangentRefusal, TangentTransferEvaluation,
+    evaluate_support_plane_raycast, evaluate_support_plane_transfer,
+    evaluate_tangent_chart_transfer, evaluate_tangent_holdout, extract_support_planes,
+    fit_tangent_chart,
 };
 pub use two_qubit::{
     apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,
