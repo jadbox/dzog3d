@@ -26,6 +26,7 @@ DEFAULT_PACKAGES = ["rheo-dzog", "dzog-seed", "dzog-play", "rheo-dzog-render"]
 STANDARD_SELF_TESTS = [
     ("ontology_sweep_gate.py", ["--self-test"]),
     ("truth_closure_gate.py", ["--self-test"]),
+    ("coherence_levels_gate.py", ["--world", "smb3_90", "--selftest"]),
 ]
 STANDARD_GATES = [
     "wholeness_channel_gate.py",

@@ -672,9 +672,52 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   `support` walk 12.5 m, 2 visited regions; render mean 14.9 vs source 12.3)
   and `out/1399_smb3_holomovement_4s.mp4` (same media spec, `support` walk
   5.0 m, 2 visited regions; render mean 167.1 vs source 146.6). Rheo advisory
-  review found Pac-Man coherent dark arcade silhouette/UI and SMB3 coherent
-  tiled/UI planar layout but flagged repetitive SMB3 wall texture and empty
-  UI slots; both remain source-seed calibration targets.
+  review initially called these dark arcade/tiled silhouettes; direct image
+  review and the multi-level gate below reject that framing.
+  *Multi-level coherence reassessment (2026-12-20):* 1397/1398/1399 show the
+  observed start then collapse into unrelated inferred geometry (Q2 stone
+  corridors and black void; Pac-Man grey block and black void; SMB3 noisy
+  beige wall) after handoff. New `scripts/coherence_levels_gate.py` measures
+  L0 observed start (I1 against the best certified observed-span source view),
+  L1 held-out observed-span ledger, L2 post-start continuation identity vs the
+  observed-span source pool (palette/field, motif/edge, organic, landmark/
+  chroma floors `.72/.58/.42/.50/.40` plus generic/rect controls and span
+  p-set similarity), and L3 continuation structure (best-source I1/SSIM/edge
+  and visual retention `>=.72`). Selftest is green; the archived clips fail:
+  - `1397_q2`: L0 `.885` pass, L1 pass; L2 visual `.632` (palette `.622`,
+    motif `.527`, organic `.684`, chroma `.797`), L3 best I1 `.291`, SSIM
+    `.345`, edge `.162`, retention `.690` -> fail; digest `a8d16c2c68a7`.
+  - `1398_pacman`: L0 `.834` pass, L1 pass (fresh `observed_span_full`
+    ledger `fbebe07bb491`, I1–I5 pass; fit views exact, 4 heldout views MAE
+    `.006`, SSIM `.980`); L2 visual `.495` (organic `.366` below floor), L3
+    best I1 `.276`, SSIM `.260`, edge `.198`, retention `.554` -> fail;
+    digest `6dd73a02a354`.
+  - `1399_smb3`: L0 `.928` pass; L1 fail (fresh `observed_span_full` ledger
+    `1fb6c5f7160c`: I1 pass, I2 heldout fails at MAE `.081 > .075`, luma
+    corr `.604 < .86`, SSIM `.616 < .62`, I1 `.485`; fit views are exact
+    blits); L2 visual `.506` (palette `.352` below floor), L3 best I1 `.208`,
+    SSIM `.399`, edge `.220`, retention `.523` -> fail; digest
+    `d73e89788599`.
+  Six canonical 320x180/96-frame walk runs fail L2/L3 despite the free-roam
+  gate reporting 9/9: Q2 visual `.629`, best I1 `.291`, retention `.649`;
+  Wolf `.651/.282/.660`; Doom II `.607/.367/.631`; Raptor `.606/.311/.618`;
+  Pac-Man `.582/.270/.605`; SMB3 `.515/.218/.522`. Measured root causes: the
+  observed carrier is hidden at first hidden frame 42/1/6/1/1/19
+  (Q2/Wolf/Doom/Raptor/Pac-Man/SMB3), after which classical closure-kit
+  geometry writes the pixels; the HM5 core projection is scalar luma/contrast/
+  saturation and cannot preserve spatial layout or motifs; planar-sheet
+  captures (Pac-Man `flat_depth`+`planar_sheet`; SMB3 `planar_sheet` by robust
+  depth spread) still walk a 3D floor/support into inferred walls; SMB3
+  heldout observed-span projection already fails I2 and both SMB3/Pac-Man
+  manifests point `source_frames_dir` at the whole-video scan. An
+  observed-carrier-retained probe (`observed_hidden=false`) improved SMB3
+  continuation identity `.471 -> .621` but left a noisy uncovered chart region
+  and still failed.
+  1397-1399 are demoted from visual milestones to failed coherence probes;
+  continuation multi-level coherence is now the blocking gate before any new
+  clip/showreel claim, and the next work is HM6/HM5 carrier replacement (core
+  pre-space chart continuation/planar chart projection, local observed-span
+  appearance), not scalar GI or performance polish.
   X6.7i capture
   throughput, multi-window/long spans, full cross-domain re-gate, showreel MP4s
   in `out/` only after gates, update whitepaper/tasks/gates/truth ledger, delete

@@ -332,9 +332,33 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   held-out genre clips followed: `out/1398_pacman30_holomovement_4s.mp4`
   (640x360 SSAA2, 24 fps, `support` walk 12.5 m, 2 regions; render mean 14.9
   vs source 12.3) and `out/1399_smb3_holomovement_4s.mp4` (same spec, 5.0 m,
-  2 regions; render mean 167.1 vs source 146.6); advisory review found dark
-  arcade structure in Pac-Man and planar tiled/UI structure in SMB3 with
-  repetitive wall texture noted as a calibration target. After
+  2 regions; render mean 167.1 vs source 146.6). **Reassessment
+  (2026-12-20):** these clips are not coherent visual milestones. The
+  nine-check free-roam gate measured capability and global p-set histograms,
+  not the spatial/identity collapse visible after the observed start. New
+  `scripts/coherence_levels_gate.py` adds separate measured levels: L0
+  observed-start I1 against the best certified source view, L1 held-out
+  observed-span ledger, L2 post-start continuation identity vs the observed
+  span pool (palette/field, motif/edge, organic, landmark/chroma floors plus
+  generic/rect controls and span p-set), and L3 continuation structure
+  (best-source I1/SSIM/edge plus visual retention). The archived clips pass
+  L0 (`.885/.834/.928`) but fail L2 (visual `.632/.495/.506`; SMB3 palette
+  `.352`, Pac-Man organic `.366`) and L3 (best I1 `.291/.276/.208`, retention
+  `.690/.554/.523`). All six canonical 96-frame walk runs also fail L2/L3
+  despite 9/9 free-roam capability checks (Q2 `.629/.291`, Wolf `.651/.282`,
+  Doom II `.607/.367`, Raptor `.606/.311`, Pac-Man `.582/.270`, SMB3
+  `.515/.218`; visual/best-I1). Root causes measured: observed carrier
+  handoff hides at frames 42/1/6/1/1/19, after which classical closure-kit
+  geometry writes pixels; the HM5 core display path is scalar luma/contrast/
+  saturation and cannot preserve spatial layout or motif; planar-sheet
+  captures still walk a 3D floor support into inferred walls; fresh observed
+  span ledgers now exist for both held-out genres (Pac-Man
+  `fbebe07bb491` passes I1–I5 with heldout MAE `.006`; SMB3 `1fb6c5f7160c`
+  passes I1 only, heldout I2 MAE `.081`, luma corr `.604`, SSIM `.616`), and
+  both manifests still point `source_frames_dir` at the whole-video scan.
+  Advisory still-image review is rejected as a promotion basis; continuation
+  multi-level coherence blocks new clip/showreel claims until the HM5/HM6
+  core carrier replaces the closure-kit inferred world. After
   caching bundle frame scale/support projection, mask-bounded rayon
   observer-face compositing, parallel core display stats and in-place GPU
   projection readback, the warm 1080p Q2 headless frame is median
