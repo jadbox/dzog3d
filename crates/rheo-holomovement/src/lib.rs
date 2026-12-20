@@ -16,6 +16,7 @@ pub mod order;
 pub mod prespace;
 pub mod projective;
 pub mod propagator;
+pub mod two_qubit;
 pub mod two_slit;
 
 pub use active::ComplexField;
@@ -34,4 +35,11 @@ pub use prespace::{
 };
 pub use projective::{canonical_ray, projective_distance};
 pub use propagator::{Propagator, inner_product};
-pub use two_slit::{advect_to_screen, fringe_contrast, guidance, quantum_potential, two_slit_psi};
+pub use two_qubit::{
+    apply_four, apply_local_on_a, conditional_on_a, expectation_four, kron, local_unitary_axis,
+    reduced_density_b, singlet_state, spin_matrix, two_qubit_observable,
+};
+pub use two_slit::{
+    advect_to_screen, fringe_contrast, guidance, quantum_potential, screen_intensity,
+    two_slit_psi, two_slit_psi_flux,
+};

@@ -102,7 +102,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   pass. Remaining for HM1: explicit projective→affine→metric hierarchy and
   contact-reduction under known enfoldment transforms (R1a connection/holonomy
   proof).
-- [ ] **HM2 — Propagator, transformation algebra, Clifford density element.**
+- [~] **HM2 — Propagator, transformation algebra, Clifford density element.**
   Implement one `T`/Green propagator, partial groupoid composition,
   noncommuting generators, complex superposition/interference over left/right
   ideals, idempotent `P_R`, `unfold`/`enfold` adjoints, `ψ_L ε ψ_R` density
@@ -119,7 +119,7 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   expectation/unitary propagation, and `DiracSpinor` timelike current/velocity;
   `clock.rs` one `HolomovementClock`. Remaining for HM2: full Cl(3,0,1)
   left/right ideal representation and continuous generator/Green integration
-  into the shared state; initial 26→32 core tests pass.
+  into the shared state; core suite now **39/39 tests pass**.
 - [~] **HM3 — Active information and quantum potential core.** Implement state-
   derived `R,S,Q`, guidance/current, continuity/equivariance, spinor/Dirac
   current, form-not-amplitude scaling, node/density-phase handling,
@@ -135,9 +135,14 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   form sensitivity, phase-gradient match, zero-density safety, diffusion
   proportionality. `two_slit.rs` ports core reference: guided beables bunch
   (contrast `>0.45`, > linear control by `>0.25`) while linear control stays
-  uniform; Q scale/phase invariant. Remaining: stochastic relaxation to
-  `P=|ψ|²`, AB-like phase topology, contextual singlet/no-signalling tests,
-  and replacing legacy `bohm.rs`/`pilot.rs` on product paths.
+  uniform; Q scale/phase invariant; AB flux is 2π-periodic and π shifts
+  fringes. **Exact HM3 laws now green in core:** loop phase winding quantized
+  (`0 / ±2π / ±4π`), stochastic finite-volume relaxation reaches `P→ρ=|ψ|²`
+  with mass conserved `<1e-9` (initial→final L1 `<0.2×`), energy ledger
+  `H = K_phase + V + Q` exact to test tolerance, two-qubit singlet contextual
+  correlations `-a·b`, CHSH `>2.8`, isotropic marginals and local
+  no-signalling `<1e-12`, conditional opposite-B context. Remaining:
+  replace legacy `bohm.rs`/`pilot.rs` on product paths (HM5/HM6 integration).
 - [ ] **HM4 — Whole configuration charts and super-implicate field functional.**
   Implement active `WholeChart` factors with coupling/separation tests and
   truncation bounds; normal-mode wave functional, `Q[φ]`, coherent/Gaussian/Fock

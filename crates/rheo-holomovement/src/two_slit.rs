@@ -4,15 +4,54 @@
 use crate::complex::Complex;
 
 pub fn two_slit_psi(z: f64, y: f64, separation: f64, k: f64, scale: f64, phase: f64) -> Complex {
+    two_slit_psi_flux(z, y, separation, k, scale, phase, 0.0)
+}
+
+/// Two-slit pilot with an Aharonov-Bohm relative phase `flux` on the second
+/// path (the closed-loop phase is `exp(i flux)`; physical 2π-periodic).
+pub fn two_slit_psi_flux(
+    z: f64,
+    y: f64,
+    separation: f64,
+    k: f64,
+    scale: f64,
+    phase: f64,
+    flux: f64,
+) -> Complex {
     let mut sum = Complex::ZERO;
-    for source_y in [-0.5 * separation, 0.5 * separation] {
+    for (index, source_y) in [-0.5 * separation, 0.5 * separation].into_iter().enumerate() {
         let dz = z;
         let dy = y - source_y;
         let r = (dz * dz + dy * dy).sqrt().max(1.0e-6);
         let amplitude = 1.0 / r.sqrt();
-        sum += Complex::from_polar(amplitude, k * r);
+        let mut term = Complex::from_polar(amplitude, k * r);
+        if index == 1 {
+            term = term * Complex::from_polar(1.0, flux);
+        }
+        sum += term;
     }
     sum * Complex::from_polar(scale, phase)
+}
+
+/// Screen intensity profile for the two-path pilot at fixed propagation `z`.
+pub fn screen_intensity(
+    z: f64,
+    y_min: f64,
+    y_max: f64,
+    count: usize,
+    separation: f64,
+    k: f64,
+    flux: f64,
+) -> Vec<f64> {
+    if count == 0 {
+        return Vec::new();
+    }
+    (0..count)
+        .map(|index| {
+            let y = y_min + (y_max - y_min) * index as f64 / (count.max(2) - 1) as f64;
+            two_slit_psi_flux(z, y, separation, k, 1.0, 0.0, flux).norm_sq()
+        })
+        .collect()
 }
 
 pub fn quantum_potential(z: f64, y: f64, separation: f64, k: f64, step: f64) -> Result<f64, String> {
@@ -156,6 +195,24 @@ mod tests {
             (amp(step, 0.0) + amp(-step, 0.0) + amp(0.0, step) + amp(0.0, -step) - 4.0 * center)
                 / (step * step);
         -0.5 * laplacian / center
+    }
+
+    #[test]
+    fn aharonov_bohm_flux_is_periodic_and_shifts_interference_fringes() {
+        let (separation, k, z) = (2.0, 3.0, 4.0);
+        let profile = |flux| screen_intensity(z, -4.0, 4.0, 401, separation, k, flux);
+        let a = profile(0.0);
+        let b = profile(std::f64::consts::TAU);
+        let half = profile(std::f64::consts::PI);
+        for (left, right) in a.iter().zip(&b) {
+            assert!((left - right).abs() < 1.0e-9, "2π flux changed the intensity");
+        }
+        let max_delta = a
+            .iter()
+            .zip(&half)
+            .map(|(left, right)| (left - right).abs())
+            .fold(0.0f64, f64::max);
+        assert!(max_delta > 0.05, "π flux did not shift fringes: {max_delta}");
     }
 
     #[test]
