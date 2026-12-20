@@ -9320,6 +9320,35 @@ fn readback_rgba(
     options: &PlayOptions,
     ssaa: u32,
 ) -> Result<Vec<u8>, String> {
+    readback_rgba_with_stats(
+        device,
+        queue,
+        texture,
+        readback,
+        render_w,
+        render_h,
+        padded,
+        options,
+        ssaa,
+        None,
+    )
+    .map(|(rgba, _)| rgba)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn readback_rgba_with_stats(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+    readback: &wgpu::Buffer,
+    render_w: u32,
+    render_h: u32,
+    padded: u32,
+    options: &PlayOptions,
+    ssaa: u32,
+    stats_buffer: Option<&wgpu::Buffer>,
+) -> Result<(Vec<u8>, Option<f32>), String> {
+            let stats_offset = u64::from(padded * render_h);
             let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("dzog-play copy"),
             });
@@ -9344,6 +9373,9 @@ fn readback_rgba(
                     depth_or_array_layers: 1,
                 },
             );
+            if let Some(stats) = stats_buffer {
+                encoder.copy_buffer_to_buffer(stats, 0, readback, stats_offset, 16);
+            }
             queue.submit(Some(encoder.finish()));
             let slice = readback.slice(..);
             let (sender, receiver) = std::sync::mpsc::channel();
@@ -9360,6 +9392,15 @@ fn readback_rgba(
             let mapped = slice
                 .get_mapped_range()
                 .map_err(|error| format!("map range: {error}"))?;
+            let unprojected_mean = stats_buffer.map(|_| {
+                let at = stats_offset as usize;
+                f32::from_le_bytes([
+                    mapped[at],
+                    mapped[at + 1],
+                    mapped[at + 2],
+                    mapped[at + 3],
+                ])
+            });
             // Box filter the supersampled image down to the recorded size. The HUD
             // and the palette quantiser run after this, so text stays crisp.
             let mut rgba = Vec::with_capacity((options.width * options.height * 4) as usize);
@@ -9418,7 +9459,7 @@ fn readback_rgba(
             }
             drop(mapped);
             readback.unmap();
-    Ok(rgba)
+    Ok((rgba, unprojected_mean))
 }
 
 /// Mean luma change between two observed world images (alpha>=128 only).
@@ -9845,7 +9886,9 @@ fn damped_inferred_exposure(exposure: f32, target_luma: f32, measured_luma: f32)
 /// Core-projection mean/contrast level law derived from the source seed's
 /// p-set weighted light channels. Strength `0.4` is a bounded projection
 /// correction: it preserves the observed face (composed later) and keeps the
-/// temporal handoff/black limits.
+/// temporal handoff/black limits. The WGSL projection shader implements the
+/// same law; this reference checks the bounded projection test.
+#[cfg(test)]
 fn core_display_level(
     target_luma: f32,
     target_contrast: f32,
@@ -9863,7 +9906,8 @@ fn core_display_level(
 
 /// Measure the central world window luma mean/std (10..90% x, 8..70% y) used
 /// by the core display projection. The pixel transform itself lives in the
-/// renderer's GPU holomovement projection pass.
+/// renderer's GPU holomovement texture projection pass.
+#[cfg(test)]
 fn measure_core_display_stats(rgba: &[u8], width: usize, height: usize) -> Option<(f32, f32)> {
     if width == 0 || height == 0 || rgba.len() != width * height * 4 {
         return None;
@@ -9921,40 +9965,6 @@ fn measure_core_display_stats(rgba: &[u8], width: usize, height: usize) -> Optio
     let mean = (sum / count as f64) as f32;
     let variance = (sum_sq / count as f64) - (mean as f64) * (mean as f64);
     Some((mean, variance.max(0.0).sqrt() as f32))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn apply_core_display_projection_gpu(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    projection: &rheo_dzog_render::holomovement_projection::HolomovementProjectionGpu,
-    rgba: &mut [u8],
-    width: u32,
-    height: u32,
-    target_luma: f32,
-    target_contrast: f32,
-    target_saturation: f32,
-    strength: f32,
-    saturation_strength: f32,
-    reset_reference: bool,
-) -> Result<(), String> {
-    let Some((mean, std)) = measure_core_display_stats(rgba, width as usize, height as usize)
-    else {
-        return Ok(());
-    };
-    let (new_mean, contrast) = core_display_level(target_luma, target_contrast, mean, std, strength);
-    projection.apply_in_place(
-        device,
-        queue,
-        rgba,
-        mean,
-        new_mean,
-        contrast,
-        target_saturation,
-        saturation_strength,
-        reset_reference,
-    )?;
-    Ok(())
 }
 
 fn evidence_pose_sequence(
@@ -12138,24 +12148,32 @@ fn record(
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: wgpu::TextureFormat::Rgba8UnormSrgb,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+            | wgpu::TextureUsages::COPY_SRC
+            | wgpu::TextureUsages::TEXTURE_BINDING,
+        view_formats: &[wgpu::TextureFormat::Rgba8Unorm],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let texture_unorm_view = texture.create_view(&wgpu::TextureViewDescriptor {
+        label: Some("dzog-play readback unorm view"),
+        format: Some(wgpu::TextureFormat::Rgba8Unorm),
+        ..Default::default()
+    });
     let padded = (render_w * 4).div_ceil(256) * 256;
     let readback = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some("dzog-play readback"),
-        size: u64::from(padded * render_h),
+        size: u64::from(padded * render_h) + 16,
         usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
         mapped_at_creation: false,
     });
     let core_projection_gpu = if core_display_target.is_some() {
         Some(
-            rheo_dzog_render::holomovement_projection::HolomovementProjectionGpu::new(
+            rheo_dzog_render::holomovement_texture_projection::HolomovementProjectionGpu::new(
                 &device,
                 &queue,
-                options.width,
-                options.height,
+                &texture_unorm_view,
+                render_w,
+                render_h,
             )?,
         )
     } else {
@@ -14104,16 +14122,64 @@ fn record(
                 report.textures_evicted
             );
         }
-        let mut rgba = readback_rgba(
+        // HM5 core display projection: unfold the observed seed's p-set light
+        // target into the inferred carrier before readback. The GPU pass runs
+        // on the rendered texture and writes its own display carrier; observed
+        // playback never enters here.
+        let projected_carrier = if observed_hidden && !observed_playback {
+            if let (Some(target), Some(projection)) =
+                (core_display_target.as_ref(), core_projection_gpu.as_ref())
+            {
+                let ramp = ((core_projection_frames as f32 + 1.0) / 6.0).clamp(0.0, 1.0);
+                let reset_reference = core_projection_frames == 0;
+                projection.apply(
+                    &device,
+                    &queue,
+                    target.luma_mean,
+                    target.luma_contrast,
+                    0.55 * ramp,
+                    target.saturation,
+                    0.55,
+                    reset_reference,
+                )?;
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
+        if observed_hidden && !observed_playback {
+            core_projection_frames = core_projection_frames.saturating_add(1);
+        } else {
+            core_projection_frames = 0;
+        }
+        let readback_texture = if projected_carrier {
+            core_projection_gpu
+                .as_ref()
+                .map(|projection| projection.output_texture())
+                .unwrap_or(&texture)
+        } else {
+            &texture
+        };
+        let projection_stats = if projected_carrier {
+            core_projection_gpu
+                .as_ref()
+                .map(|projection| projection.stats_buffer())
+        } else {
+            None
+        };
+        let (mut rgba, unprojected_mean) = readback_rgba_with_stats(
             &device,
             &queue,
-            &texture,
+            readback_texture,
             &readback,
             render_w,
             render_h,
             padded,
             options,
             ssaa,
+            projection_stats,
         )?;
         let now = std::time::Instant::now();
         stage_ms[3] = (now - stage_mark).as_secs_f64() * 1000.0;
@@ -14472,11 +14538,9 @@ fn record(
             && lighting_calibrated
             && config.config.render.exposure.is_none()
             && let Some(target) = lighting_target
-            && let Some(measured) = rgba_central_luma(
-                &rgba,
-                options.width as usize,
-                options.height as usize,
-            )
+            && let Some(measured) = unprojected_mean.or_else(|| {
+                rgba_central_luma(&rgba, options.width as usize, options.height as usize)
+            })
         {
             inferred_exposure = damped_inferred_exposure(inferred_exposure, target, measured);
         }
@@ -14553,38 +14617,6 @@ fn record(
                     observer_face_overlay = Some(overlay);
                 }
             }
-        }
-        // HM5 core projection pass: unfold the observed seed's p-set light
-        // target into the inferred carrier display mean/contrast. Applied
-        // after the observer-attached face composition so the display level
-        // is one whole-frame projection; observed playback never enters here.
-        if observed_hidden && !observed_playback {
-            if let (Some(target), Some(projection)) =
-                (core_display_target.as_ref(), core_projection_gpu.as_ref())
-            {
-                // Ramp the luma projection over the first six inferred frames
-                // so the observed->inferred handoff remains below its local
-                // motion bound; the GPU pass owns the pixel transform.
-                let ramp = ((core_projection_frames as f32 + 1.0) / 6.0).clamp(0.0, 1.0);
-                let reset_reference = core_projection_frames == 0;
-                apply_core_display_projection_gpu(
-                    &device,
-                    &queue,
-                    projection,
-                    &mut rgba,
-                    options.width,
-                    options.height,
-                    target.luma_mean,
-                    target.luma_contrast,
-                    target.saturation,
-                    0.55 * ramp,
-                    0.55,
-                    reset_reference,
-                )?;
-            }
-            core_projection_frames = core_projection_frames.saturating_add(1);
-        } else {
-            core_projection_frames = 0;
         }
         previous_handoff_hidden = observed_hidden;
         previous_handoff_transition = handoff.transition;

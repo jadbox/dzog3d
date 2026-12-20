@@ -22,7 +22,7 @@ pub mod geometry;
 pub mod gpu;
 pub mod core_transport;
 pub mod holomovement_atlas;
-pub mod holomovement_projection;
+pub mod holomovement_texture_projection;
 pub mod holon_upload;
 pub mod level;
 pub mod material;
