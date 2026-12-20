@@ -4695,17 +4695,19 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
         let w = form.bands[i] / energy_sum;
         let freq = 0.5 * exp2(f32(i));
         let keep = detail_fade(freq * fp_cells);
-        // Multi-scale irregular noise, not sine bands: periodic stripes cut
-        // across the tile/panel grid and read as banding on large walls.
-        // Two offset octaves carry the measured band energy without a
-        // repeated direction or phase.
-        let offset = vec2<f32>(
-            hash21(vec2<f32>(seed_base + f32(i) * 37.0, 11.0)) * 37.0,
-            hash21(vec2<f32>(seed_base + f32(i) * 53.0, 29.0)) * 41.0,
-        );
-        let coarse = value_noise2(s * freq + offset);
-        let fine = value_noise2(s * freq * 1.93 + offset * 1.7 + vec2<f32>(5.3, 2.1));
-        wave += w * ((coarse * 0.68 + fine * 0.32) * 2.0 - 1.0) * keep;
+        if (keep > 0.0) {
+            // Multi-scale irregular noise, not sine bands: periodic stripes cut
+            // across the tile/panel grid and read as banding on large walls.
+            // Two offset octaves carry the measured band energy without a
+            // repeated direction or phase.
+            let offset = vec2<f32>(
+                hash21(vec2<f32>(seed_base + f32(i) * 37.0, 11.0)) * 37.0,
+                hash21(vec2<f32>(seed_base + f32(i) * 53.0, 29.0)) * 41.0,
+            );
+            let coarse = value_noise2(s * freq + offset);
+            let fine = value_noise2(s * freq * 1.93 + offset * 1.7 + vec2<f32>(5.3, 2.1));
+            wave += w * ((coarse * 0.68 + fine * 0.32) * 2.0 - 1.0) * keep;
+        }
     }
     let row = floor(s.y);
     let stagger = 0.5 * clamp(form.stats.x, -1.0, 1.0);
@@ -4718,13 +4720,20 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     let joint_half = 0.012 + 0.10 * edge_d;
     let aa = clamp(fp_cells * 0.75, 0.0005, 0.35);
     let generic_joint = (1.0 - smoothstep(joint_half - aa, joint_half + aa, edge)) * period;
-    let cell_id = vec2<f32>(floor(su), row) + vec2<f32>(f32(form.seed.x % 251u), 17.0);
-    let cell_hash = hash21(cell_id);
-    let generic_tone = mix(1.0, 0.72 + 0.56 * cell_hash, period * detail_fade(fp_cells));
+    let generic_keep = period * detail_fade(fp_cells);
+    var generic_tone = 1.0;
+    if (generic_keep > 0.0) {
+        let cell_id = vec2<f32>(floor(su), row) + vec2<f32>(f32(form.seed.x % 251u), 17.0);
+        let cell_hash = hash21(cell_id);
+        generic_tone = mix(1.0, 0.72 + 0.56 * cell_hash, generic_keep);
+    }
     let mottle_freq = clamp(pitch / max(form.relief.x, 0.05), 0.05, 8.0);
     let mottle_keep = detail_fade(fp_cells * mottle_freq);
-    let mottle = (value_noise2(s * mottle_freq + vec2<f32>(f32(form.seed.x % 997u), 3.0)) - 0.5)
-        * mottle_keep;
+    var mottle = 0.0;
+    if (mottle_keep > 0.0) {
+        mottle = (value_noise2(s * mottle_freq + vec2<f32>(f32(form.seed.x % 997u), 3.0)) - 0.5)
+            * mottle_keep;
+    }
     // Form-driven plate seams, corner rivets and gravity-aligned grime. The
     // drives are the SurfaceForm's spatial statistics (edge density, contrast,
     // orientation anisotropy), never a material role.
@@ -4765,32 +4774,56 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     let pe = min(min(pfu, 1.0 - pfu), min(pfv, 1.0 - pfv));
     let plate_aa = clamp(fp_cells * plate_scale, 0.0005, 0.35);
     let plate_half = 0.008 + 0.030 * edge_d;
-    let generic_plate = (1.0 - smoothstep(plate_half - plate_aa, plate_half + plate_aa, pe))
-        * edge_gate * detail_fade(fp_cells * plate_scale);
-    let corner = floor(vec2<f32>(su / plate_aspect, s.y) * plate_scale + vec2<f32>(0.5))
-        + vec2<f32>(f32(form.seed.x % 113u), 7.0);
-    let corner_hash = hash21(corner);
-    let dot_radius = 0.045 + 0.015 * contrast;
-    let rivet_center = (corner - vec2<f32>(f32(form.seed.x % 113u), 7.0)) / plate_scale;
-    let rivet_local = vec2<f32>(su / plate_aspect, s.y) - rivet_center;
-    let generic_rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(rivet_local)))
-        * step(0.25, corner_hash) * edge_gate * detail_fade(fp_cells * plate_scale * 4.0);
-    let streak = (value_noise2(vec2<f32>(s.x * 1.6 + f32(form.seed.x % 31u), s.y * 0.22 + 3.0)) - 0.5)
-        * contrast * edge_gate * detail_fade(fp_cells * 1.6);
+    let plate_keep = edge_gate * detail_fade(fp_cells * plate_scale);
+    var generic_plate = 0.0;
+    if (plate_keep > 0.0) {
+        generic_plate = (1.0 - smoothstep(plate_half - plate_aa, plate_half + plate_aa, pe))
+            * plate_keep;
+    }
+    let rivet_keep = edge_gate * detail_fade(fp_cells * plate_scale * 4.0);
+    var generic_rivet = 0.0;
+    if (rivet_keep > 0.0) {
+        let corner = floor(vec2<f32>(su / plate_aspect, s.y) * plate_scale + vec2<f32>(0.5))
+            + vec2<f32>(f32(form.seed.x % 113u), 7.0);
+        let corner_hash = hash21(corner);
+        let dot_radius = 0.045 + 0.015 * contrast;
+        let rivet_center = (corner - vec2<f32>(f32(form.seed.x % 113u), 7.0)) / plate_scale;
+        let rivet_local = vec2<f32>(su / plate_aspect, s.y) - rivet_center;
+        generic_rivet = (1.0 - smoothstep(dot_radius, dot_radius * 1.8, length(rivet_local)))
+            * step(0.25, corner_hash) * rivet_keep;
+    }
+    let streak_keep = contrast * edge_gate * detail_fade(fp_cells * 1.6);
+    var streak = 0.0;
+    if (streak_keep > 0.0) {
+        streak = (value_noise2(vec2<f32>(s.x * 1.6 + f32(form.seed.x % 31u), s.y * 0.22 + 3.0)) - 0.5)
+            * streak_keep;
+    }
     // Fine grain octave: one scale above the measured band lattice, carried
     // only while the pixel footprint resolves it. Driven by the form's
     // contrast statistic, never a material role; restores surface micro-relief
     // after measured-luminance exposure calibration.
-    let grain_offset = vec2<f32>(
-        hash21(vec2<f32>(seed_base + 61.0, 19.0)) * 43.0,
-        hash21(vec2<f32>(seed_base + 71.0, 31.0)) * 47.0,
-    );
-    let grain_a = value_noise2(s * 32.0 + grain_offset) * 2.0 - 1.0;
-    let grain_b = value_noise2(s * 54.0 + grain_offset * 1.7 + vec2<f32>(3.1, 5.7)) * 2.0 - 1.0;
-    let grain_c = value_noise2(s * 78.0 + grain_offset * 2.3 + vec2<f32>(8.4, 1.9)) * 2.0 - 1.0;
-    let grain = grain_a * 0.35 * detail_fade(fp_cells * 32.0)
-        + grain_b * 0.40 * detail_fade(fp_cells * 54.0)
-        + grain_c * 0.25 * detail_fade(fp_cells * 78.0);
+    let grain_keep_a = detail_fade(fp_cells * 32.0);
+    let grain_keep_b = detail_fade(fp_cells * 54.0);
+    let grain_keep_c = detail_fade(fp_cells * 78.0);
+    var grain = 0.0;
+    if (grain_keep_a > 0.0 || grain_keep_b > 0.0 || grain_keep_c > 0.0) {
+        let grain_offset = vec2<f32>(
+            hash21(vec2<f32>(seed_base + 61.0, 19.0)) * 43.0,
+            hash21(vec2<f32>(seed_base + 71.0, 31.0)) * 47.0,
+        );
+        if (grain_keep_a > 0.0) {
+            let grain_a = value_noise2(s * 32.0 + grain_offset) * 2.0 - 1.0;
+            grain += grain_a * 0.35 * grain_keep_a;
+        }
+        if (grain_keep_b > 0.0) {
+            let grain_b = value_noise2(s * 54.0 + grain_offset * 1.7 + vec2<f32>(3.1, 5.7)) * 2.0 - 1.0;
+            grain += grain_b * 0.40 * grain_keep_b;
+        }
+        if (grain_keep_c > 0.0) {
+            let grain_c = value_noise2(s * 78.0 + grain_offset * 2.3 + vec2<f32>(8.4, 1.9)) * 2.0 - 1.0;
+            grain += grain_c * 0.25 * grain_keep_c;
+        }
+    }
     // Measured order owns the lattice: keep the measured brick joint, block
     // tone and texture; suppress the unmeasured square lattice, plates and
     // rivets. A flat measured order suppresses the lattice completely.
