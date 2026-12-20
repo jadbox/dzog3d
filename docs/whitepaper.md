@@ -190,8 +190,11 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `.7837 -> .7843`, Wolf `.8943 -> .8976`, Doom II `.9219 -> .9233`, Raptor
   `.7782 -> .7954` (average `.8445 -> .8502`; truth movement
   `1519a7526a0b`). Observed playback and source-seed observed-span coherence
-  ledgers remain unchanged/green; GPU visibility/radiance/material replacement
-  remains open.
+  ledgers remain unchanged/green; the local observed-level colour-cluster and
+  palette quantizers now live in core `rheo-holomovement::observe` (audit
+  legacy witnesses `13 -> 11`, digest `5a0d1a4c357f`). GPU
+  visibility/radiance/material replacement and the remaining
+  observed-world/closure production assembly remain open.
 
 ---
 

@@ -251,6 +251,15 @@ declared book level, not a claim of Planck-scale physics or consciousness.
   canonical worlds: Q2 `d2eb5d1b3b5a` (10 regions/82 directed contacts/10
   channels/275 observations), Wolf `78643143ce32`, Doom II `9fb3f5c10260`,
   Raptor `9135d4d7cad6`; all dual-transform invertible.
+  *HM6 observation-quantizer migration (2026-12-20):* the legacy local
+  colour-cluster centroid and weighted palette quantizers moved into core
+  `rheo-holomovement::observe` (`compact_cluster_centers`,
+  `weighted_palette_p_set`) with deterministic core tests; `observed_level.rs`
+  calls the core operators and no longer carries those local authorities.
+  `holomovement_audit_gate.py` witnesses drop **13 -> 11** (digest
+  `5a0d1a4c357f`, missing core laws `0`); `rheo-holomovement` **62/62 tests**
+  and `rheo-dzog observed_level` **45 tests** pass. Full observed-world
+  replacement (observation operators/inverse enfolder) remains open.
   *HM6 HSEED4 codec (2026-12-20):* `HolomovementSeed` now has a canonical
   content-addressed `HSEED4` binary envelope (magic/version, payload length,
   canonical JSON payload, embedded SHA-256 checksum) with corruption/version/

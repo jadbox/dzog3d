@@ -772,60 +772,6 @@ fn assign_place_labels(features: &[Vec<f32>], centers: &[Vec<f32>]) -> Vec<usize
         .collect()
 }
 
-/// Drop empty clusters, recompute non-empty centroids and remap labels. Keeps
-/// cluster indices in their previous relative order for deterministic ties.
-fn compact_place_clusters(
-    features: &[Vec<f32>],
-    centers: &mut Vec<Vec<f32>>,
-    labels: &mut Vec<usize>,
-) {
-    let dim = centers.first().map(Vec::len).unwrap_or(0);
-    let old_len = centers.len();
-    let mut sums = vec![vec![0.0f64; dim]; old_len];
-    let mut counts = vec![0usize; old_len];
-    for (index, &label) in labels.iter().enumerate() {
-        if label >= old_len {
-            continue;
-        }
-        counts[label] += 1;
-        let feature = &features[index];
-        for (sum, value) in sums[label].iter_mut().zip(feature) {
-            *sum += *value as f64;
-        }
-    }
-    let mut remap = vec![usize::MAX; old_len];
-    let mut next_centers = Vec::with_capacity(old_len);
-    for old in 0..old_len {
-        if counts[old] == 0 {
-            continue;
-        }
-        remap[old] = next_centers.len();
-        let inv = 1.0 / counts[old] as f64;
-        next_centers.push(
-            sums[old]
-                .iter()
-                .map(|sum| (*sum * inv) as f32)
-                .collect(),
-        );
-    }
-    if next_centers.is_empty() {
-        next_centers.push(
-            centers
-                .first()
-                .cloned()
-                .unwrap_or_else(|| vec![0.0f32; dim]),
-        );
-    }
-    for label in labels.iter_mut() {
-        *label = remap
-            .get(*label)
-            .copied()
-            .filter(|index| *index != usize::MAX)
-            .unwrap_or(0);
-    }
-    *centers = next_centers;
-}
-
 fn merge_undersized_places(
     features: &[Vec<f32>],
     centers: &mut Vec<Vec<f32>>,
@@ -860,7 +806,7 @@ fn merge_undersized_places(
             .map(|(_, center)| center.clone())
             .collect();
         let mut next_labels = assign_place_labels(features, &kept);
-        compact_place_clusters(features, &mut kept, &mut next_labels);
+        rheo_holomovement::observe::compact_cluster_centers(features, &mut kept, &mut next_labels);
         *centers = kept;
         *labels = next_labels;
     }
@@ -1042,7 +988,7 @@ fn structural_place_groups(
         }
     }
     labels = assign_place_labels(&features, &centers);
-    compact_place_clusters(&features, &mut centers, &mut labels);
+    rheo_holomovement::observe::compact_cluster_centers(&features, &mut centers, &mut labels);
     loop {
         if centers.len() <= 1 {
             break;
@@ -1071,7 +1017,7 @@ fn structural_place_groups(
             }
         }
         let mut next_centers = centers.clone();
-        compact_place_clusters(&features, &mut next_centers, &mut next_labels);
+        rheo_holomovement::observe::compact_cluster_centers(&features, &mut next_centers, &mut next_labels);
         centers = next_centers;
         labels = next_labels;
     }
@@ -1101,7 +1047,7 @@ fn structural_place_groups(
         previous = Some(best_index);
     }
     labels = assigned;
-    compact_place_clusters(&features, &mut centers, &mut labels);
+    rheo_holomovement::observe::compact_cluster_centers(&features, &mut centers, &mut labels);
     merge_undersized_places(&features, &mut centers, &mut labels, support_floor);
     let mut order: Vec<usize> = Vec::new();
     let mut seen = vec![false; centers.len()];
@@ -3636,112 +3582,6 @@ fn sorted_percentile(values: &mut [f32], fraction: f32, fallback: f32) -> f32 {
     values[index.min(values.len() - 1)]
 }
 
-/// Deterministic weighted k-means palette over a 64-bin 4x4x4 colour
-/// histogram. Returns `(weight, rgb)` entries sorted by weight descending.
-fn histogram_palette(
-    hist_count: [f64; 64],
-    hist_rgb: [[f64; 3]; 64],
-    k: usize,
-) -> Vec<(f64, [f32; 3])> {
-    let mut bins: Vec<(usize, f64, [f64; 3])> = Vec::new();
-    for (index, &count) in hist_count.iter().enumerate() {
-        if count > 0.0 {
-            let mean = [
-                hist_rgb[index][0] / count,
-                hist_rgb[index][1] / count,
-                hist_rgb[index][2] / count,
-            ];
-            bins.push((index, count, mean));
-        }
-    }
-    if bins.is_empty() {
-        return Vec::new();
-    }
-    bins.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    let mut centers: Vec<[f64; 3]> = vec![bins[0].2];
-    while centers.len() < k {
-        let mut best = None::<(f64, [f64; 3])>;
-        for &(_, count, colour) in &bins {
-            let min_d = centers
-                .iter()
-                .map(|center| {
-                    (0..3)
-                        .map(|c| (colour[c] - center[c]).powi(2))
-                        .sum::<f64>()
-                })
-                .fold(f64::INFINITY, f64::min);
-            let score = count * min_d;
-            if best.is_none_or(|(s, _)| score > s + 1.0e-9) {
-                best = Some((score, colour));
-            }
-        }
-        let Some((score, colour)) = best else { break };
-        if score <= 1.0e-9 {
-            break;
-        }
-        centers.push(colour);
-    }
-    let k = centers.len();
-    let mut assign = vec![0usize; bins.len()];
-    for _ in 0..6 {
-        for (slot, &(_, _, colour)) in bins.iter().enumerate() {
-            let mut best = 0usize;
-            let mut best_d = f64::INFINITY;
-            for (ci, center) in centers.iter().enumerate() {
-                let d: f64 = (0..3).map(|c| (colour[c] - center[c]).powi(2)).sum();
-                if d < best_d - 1.0e-9 {
-                    best_d = d;
-                    best = ci;
-                }
-            }
-            assign[slot] = best;
-        }
-        let mut sums = vec![[0.0f64; 3]; k];
-        let mut counts = vec![0.0f64; k];
-        for (slot, &(_, count, colour)) in bins.iter().enumerate() {
-            let ci = assign[slot];
-            counts[ci] += count;
-            for c in 0..3 {
-                sums[ci][c] += colour[c] * count;
-            }
-        }
-        for ci in 0..k {
-            if counts[ci] > 0.0 {
-                for c in 0..3 {
-                    centers[ci][c] = sums[ci][c] / counts[ci];
-                }
-            }
-        }
-    }
-    let mut clusters: Vec<(f64, [f64; 3])> = vec![(0.0, [0.0; 3]); k];
-    for (slot, &(_, count, colour)) in bins.iter().enumerate() {
-        let ci = assign[slot];
-        clusters[ci].0 += count;
-        for c in 0..3 {
-            clusters[ci].1[c] += colour[c] * count;
-        }
-    }
-    let mut entries: Vec<(f64, [f32; 3])> = clusters
-        .into_iter()
-        .filter(|(weight, _)| *weight > 0.0)
-        .map(|(weight, sum)| {
-            let colour = [
-                ((sum[0] / weight).clamp(0.0, 255.0) / 255.0) as f32,
-                ((sum[1] / weight).clamp(0.0, 255.0) / 255.0) as f32,
-                ((sum[2] / weight).clamp(0.0, 255.0) / 255.0) as f32,
-            ];
-            (weight, colour)
-        })
-        .collect();
-    entries.sort_by(|a, b| {
-        b.0.total_cmp(&a.0)
-            .then_with(|| a.1[0].total_cmp(&b.1[0]))
-            .then_with(|| a.1[1].total_cmp(&b.1[1]))
-            .then_with(|| a.1[2].total_cmp(&b.1[2]))
-    });
-    entries
-}
-
 const ORDER_DARK_QUANTILE: f32 = 0.18;
 const ORDER_MORTAR_MIN_SEPARATION: f32 = 0.10;
 
@@ -4147,7 +3987,7 @@ fn measure_cluster_order(
     if face_pixels <= 0.0 || total <= 0.0 {
         return AppearanceOrder::default();
     }
-    let faces = histogram_palette(face_hist_count, face_hist_rgb, 3);
+    let faces = rheo_holomovement::observe::weighted_palette_p_set(face_hist_count, face_hist_rgb, 3);
     let mut palette = AppearanceOrder::default().palette;
     let mut weights = [0.0f32; 4];
     for (slot, (weight, colour)) in faces.into_iter().take(3).enumerate() {

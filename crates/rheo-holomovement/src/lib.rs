@@ -15,6 +15,7 @@ pub mod complex;
 pub mod density;
 pub mod field_functional;
 pub mod inverse;
+pub mod observe;
 pub mod order;
 pub mod prespace;
 pub mod projective;
