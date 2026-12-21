@@ -10,9 +10,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{CursorGrabMode, Window, WindowId};
 
-use super::scene::{
-    CLOTH_MAX, CLOTH_MIN, PORTAL_MAX, PORTAL_MIN, SPHERE_CENTER, WATER_MAX, WATER_MIN, Scene,
-};
+use super::scene::{CLOTH_MAX, CLOTH_MIN, PORTAL_MAX, PORTAL_MIN, WATER_MAX, WATER_MIN, Scene};
 
 /// The windowed showcase scene: the certified room plus the scenic
 /// waterfall outside the door (hanging sheet + pool, one Shell + flow
@@ -23,10 +21,10 @@ use super::scene::{
 /// ~180 ms/frame in prepare, then ~180 ms in upload via chart rebuilds.
 fn showcase_scene() -> Result<Scene, String> {
     let mut scene = Scene::new()?;
-    scene.add_waterfall();
+    scene.enable_showcase();
     Ok(scene)
 }
-use rheo_dzog_render::room::RoomRenderer;
+use rheo_dzog_render::room::{PresentationUpload, RoomRenderer};
 
 /// The one clock (v3 P0). The window is a display cadence, not a physics
 /// clock: it accumulates wall time and steps the scene at the scene's own
@@ -153,6 +151,11 @@ struct WindowState {
     capture_every: Option<std::time::Duration>,
     capture_due: Option<Instant>,
     capture_index: u32,
+    hud_state_key: Option<u16>,
+    fps_window_start: Instant,
+    fps_window_frames: u32,
+    display_fps: f64,
+    display_frame_ms: f64,
     window: Arc<Window>,
 }
 
@@ -162,7 +165,7 @@ impl WindowState {
             event_loop
                 .create_window(
                     Window::default_attributes()
-                        .with_title("dzog demo3d — archery range")
+                        .with_title("dzog — Bohm–Hiley active information showcase")
                         .with_inner_size(LogicalSize::new(1920, 1080)),
                 )
                 .map_err(|error| format!("window: {error}"))?,
@@ -241,7 +244,7 @@ impl WindowState {
             super::scene::SCATTER_DIMS,
             super::scene::LOCAL_SCATTER_DIMS,
         )?;
-        window.set_title("dzog demo3d — archery range");
+        window.set_title("dzog — Bohm–Hiley active information showcase (SPACE toggles field)");
         Ok(Self {
             renderer,
             queue,
@@ -295,6 +298,11 @@ impl WindowState {
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(|ms| Instant::now() + std::time::Duration::from_millis(ms)),
             capture_index: 0,
+            hud_state_key: None,
+            fps_window_start: Instant::now(),
+            fps_window_frames: 0,
+            display_fps: 0.0,
+            display_frame_ms: 0.0,
             window,
         })
     }
@@ -319,29 +327,22 @@ impl WindowState {
         let mid = |a: [f32; 3], b: [f32; 3]| {
             [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5, (a[2] + b[2]) * 0.5]
         };
-        let cloth = mid(CLOTH_MIN, CLOTH_MAX);
-        let portal = mid(PORTAL_MIN, PORTAL_MAX);
-        let fall = mid(WATER_MIN, WATER_MAX);
-        let poses: [([f32; 3], [f32; 3]); 5] = [
-            ([0.0, 1.7, 2.0], [0.0, 1.8, 14.0]), // room overview
-            ([-0.5, 2.2, 13.0], SPHERE_CENTER),  // glass ball + caustic pool
-            ([cloth[0] - 1.2, cloth[1] - 0.4, cloth[2] - 7.5], cloth), // cloth target
-            ([3.2, 1.9, 15.0], portal), // terrace portal
-            // On the terrace at a three-quarter angle: sheet against the
-            // sky, pool at its foot (the dolly continues out the door).
-            // x stays inside the terrace sector (ROOM_MAX.x = 8).
-            ([7.4, 2.0, 25.5], [fall[0], fall[1] - 0.5, fall[2]]),
+        let _cloth = mid(CLOTH_MIN, CLOTH_MAX);
+        let _portal = mid(PORTAL_MIN, PORTAL_MAX);
+        let _fall = mid(WATER_MIN, WATER_MAX);
+        let poses: [([f32; 3], [f32; 3], bool); 4] = [
+            ([0.35, 1.85, 5.8], [-0.15, 2.0, 17.5], false),   // clean room overview
+            ([-0.75, 2.25, 12.2], [-2.2, 2.25, 17.4], true),  // spotlight -> emerald lens -> caustic ring
+            ([-0.85, 1.95, 11.4], [-2.6, 1.85, 14.0], false), // mirror chrome sphere close-up
+            ([2.85, 2.35, 12.8], [2.75, 2.65, 19.2], true),   // cloth target live strain field
         ];
-        const SEGMENT_S: f32 = 9.0;
+        const SEGMENT_S: f32 = 8.0;
         let t = self.attract_started.elapsed().as_secs_f32();
         let cycle = SEGMENT_S * poses.len() as f32;
         let phase = (t % cycle) / SEGMENT_S;
         let from = (phase.floor() as usize) % poses.len();
         let to = (from + 1) % poses.len();
-        // Dwell then travel: hold the vignette for the first 40% of the
-        // segment (a stable frame to actually look at), then smoothstep
-        // to the next. Without the hold the tour never rests anywhere.
-        let raw = ((phase.fract() - 0.4) / 0.6).clamp(0.0, 1.0);
+        let raw = ((phase.fract() - 0.50) / 0.50).clamp(0.0, 1.0);
         let u = raw * raw * (3.0 - 2.0 * raw);
         let lerp = |a: [f32; 3], b: [f32; 3]| {
             [
@@ -350,6 +351,7 @@ impl WindowState {
                 a[2] + (b[2] - a[2]) * u,
             ]
         };
+        self.scene.set_active_info(poses[from].2);
         self.scene.camera.position = lerp(poses[from].0, poses[to].0);
         self.scene.aim(lerp(poses[from].1, poses[to].1));
     }
@@ -528,8 +530,39 @@ impl WindowState {
         self.prepare_ms = prepare_start.elapsed().as_secs_f64() * 1000.0;
         self.prepare_samples.push(self.prepare_ms);
         let upload_start = Instant::now();
+        self.renderer.set_pulse(self.scene.showcase_pulse());
         self.renderer
             .update_with_frame(&self.queue, &scene, &frame.field)?;
+        let fps_elapsed = self.fps_window_start.elapsed().as_secs_f64();
+        let fps_due = fps_elapsed >= 0.45 && self.fps_window_frames > 0;
+        if fps_due {
+            self.display_fps = f64::from(self.fps_window_frames) / fps_elapsed;
+            self.display_frame_ms = (fps_elapsed * 1000.0) / f64::from(self.fps_window_frames);
+            self.fps_window_start = Instant::now();
+            self.fps_window_frames = 0;
+            self.window.set_title(&format!(
+                "dzog — {:4.1} FPS ({:4.1} ms) | {}x{} | SPACE Optics & Strain · Click Shoot",
+                self.display_fps, self.display_frame_ms, self.config.width, self.config.height
+            ));
+        }
+        let overlay_on = self.scene.active_info;
+        let hud_key = u16::from(overlay_on);
+        if self.hud_state_key != Some(hud_key) || fps_due {
+            let layers = super::showcase::hud_screen_layers(
+                overlay_on,
+                Some((self.display_fps, self.display_frame_ms)),
+            )?;
+            self.renderer.set_presentation(
+                &self.device,
+                &self.queue,
+                PresentationUpload {
+                    billboards: None,
+                    screen_layers: Some(&layers),
+                    process_metadata: None,
+                },
+            )?;
+            self.hud_state_key = Some(hud_key);
+        }
         self.upload_ms = upload_start.elapsed().as_secs_f64() * 1000.0;
         self.upload_samples.push(self.upload_ms);
         let render_start = Instant::now();
@@ -582,8 +615,9 @@ impl WindowState {
         self.render_ms = render_start.elapsed().as_secs_f64() * 1000.0;
         self.render_samples.push(self.render_ms);
         self.frames += 1;
-        if self.frames % 60 == 0 {
-            eprintln!("{}", self.ledger_line());
+        self.fps_window_frames += 1;
+        if self.frames == 5 || self.frames % 30 == 0 {
+            eprintln!("{} | res {}x{} fps {:.1}", self.ledger_line(), self.config.width, self.config.height, self.display_fps);
         }
         Ok(())
     }
@@ -644,7 +678,8 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::KeyS) => state.keys.back = pressed,
                     PhysicalKey::Code(KeyCode::KeyA) => state.keys.left = pressed,
                     PhysicalKey::Code(KeyCode::KeyD) => state.keys.right = pressed,
-                    PhysicalKey::Code(KeyCode::Space) if pressed => state.scene.shoot(),
+                    PhysicalKey::Code(KeyCode::Space) if pressed => state.scene.toggle_active_info(),
+                    PhysicalKey::Code(KeyCode::KeyF) if pressed => state.scene.shoot(),
                     PhysicalKey::Code(KeyCode::KeyE) if pressed => state.scene.shoot_heavy(),
                     PhysicalKey::Code(KeyCode::KeyT) if pressed => state.scene.toggle_outdoor(),
                     PhysicalKey::Code(KeyCode::KeyO) if pressed => {
@@ -660,6 +695,7 @@ impl ApplicationHandler for App {
                     PhysicalKey::Code(KeyCode::KeyR) if pressed => {
                         if let Ok(scene) = showcase_scene() {
                             state.scene = scene;
+                            state.hud_state_key = None;
                         }
                     }
                     PhysicalKey::Code(KeyCode::F9) if pressed => {

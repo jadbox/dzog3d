@@ -11,6 +11,7 @@
 mod diagnostics;
 mod light_tof;
 mod scene;
+pub mod showcase;
 mod window;
 
 use std::process::{Command, ExitCode};
@@ -30,6 +31,287 @@ use rheo_dzog_render::room::{
     gi_bounce_count,
 };
 
+fn run_showcase_shot() -> Result<(), String> {
+    use rheo_dzog_render::room::PresentationUpload;
+    let mut scene = Scene::new()?;
+    scene.enable_showcase();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let (w, h) = (1280u32, 720u32);
+    std::fs::create_dir_all("out").map_err(|e| format!("out dir: {e}"))?;
+    let shots: [(&str, [f32; 3], [f32; 3], bool); 4] = [
+        ("out/1421_demo3d_clean.png", [0.35, 1.85, 5.8], [-0.15, 2.0, 17.5], false),
+        ("out/1421_demo3d_lens_rays.png", [-0.75, 2.25, 12.2], [-2.2, 2.25, 17.4], true),
+        ("out/1421_demo3d_chrome.png", [-0.85, 1.95, 11.4], [-2.6, 1.85, 14.0], false),
+        ("out/1421_demo3d_cloth_strain.png", [2.85, 2.35, 12.8], [2.75, 2.65, 19.2], true),
+    ];
+    for (path, pos, target, overlay_on) in shots {
+        scene.set_active_info(overlay_on);
+        scene.camera.position = pos;
+        scene.aim(target);
+        for _ in 0..16 {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        renderer.set_pulse(None);
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let layers = showcase::hud_screen_layers(overlay_on, None)?;
+        renderer.set_presentation(
+            &device,
+            &queue,
+            PresentationUpload {
+                billboards: None,
+                screen_layers: Some(&layers),
+                process_metadata: None,
+            },
+        )?;
+        for _ in 0..6 {
+            render_image(&device, &queue, &mut renderer, &room, w, h)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, w, h)?;
+        image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8)
+            .map_err(|e| format!("{path}: {e}"))?;
+        println!("demo3d showcase-shot: {path} (overlay={overlay_on})");
+    }
+    Ok(())
+}
+
+fn run_showcase_bench() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.enable_showcase();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    for (w, h) in [(1280u32, 720u32), (1920u32, 1080u32)] {
+        let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
+        for active in [false, true] {
+            scene.set_active_info(active);
+            let (mut step_sum, mut prep_sum, mut upd_sum, mut ren_sum) = (0.0, 0.0, 0.0, 0.0);
+            let iters = 6u32;
+            for i in 0..iters {
+                let t0 = std::time::Instant::now();
+                scene.step(1.0 / 120.0)?;
+                let t1 = std::time::Instant::now();
+                let (room, frame) = scene.prepare_room()?;
+                let t2 = std::time::Instant::now();
+                renderer.set_pulse(scene.showcase_pulse());
+                renderer.update_with_frame(&queue, &room, &frame.field)?;
+                let t3 = std::time::Instant::now();
+                target.render(&device, &queue, &mut renderer, &room)?;
+                let t4 = std::time::Instant::now();
+                let (s, p, u, r) = (
+                    (t1 - t0).as_secs_f64() * 1e3,
+                    (t2 - t1).as_secs_f64() * 1e3,
+                    (t3 - t2).as_secs_f64() * 1e3,
+                    (t4 - t3).as_secs_f64() * 1e3,
+                );
+                println!("  [{w}x{h} active={active} f={i}] step={s:.1} prep={p:.1} upd={u:.1} ren={r:.1} ms");
+                if i >= 2 {
+                    step_sum += s;
+                    prep_sum += p;
+                    upd_sum += u;
+                    ren_sum += r;
+                }
+            }
+            let n = f64::from(iters - 2);
+            let total = (step_sum + prep_sum + upd_sum + ren_sum) / n;
+            println!(
+                "showcase-bench {w}x{h} active={active}: step={:.2}ms prep={:.2}ms upd={:.2}ms ren={:.2}ms total={:.2}ms ({:.1} FPS) [prep: mesh={:.2} complex={:.2} obs={:.2}]",
+                step_sum / n, prep_sum / n, upd_sum / n, ren_sum / n, total, 1000.0 / total,
+                scene.prepare_mesh_ms, scene.prepare_complex_ms, scene.prepare_observed_ms
+            );
+        }
+    }
+    Ok(())
+}
+
+fn run_showcase_video() -> Result<(), String> {
+    use rheo_dzog_render::room::PresentationUpload;
+    let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
+        .unwrap_or_else(|_| "out/1421_demo3d_native_optics_12s.mp4".into());
+    let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(192); // 8 s @ 24 fps
+    let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1280);
+    let height: u32 = rheo_env::var("DEMO3D_SHOWCASE_H")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(720);
+    if let Some(parent) = std::path::Path::new(&out_mp4).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("out dir: {e}"))?;
+        }
+    }
+    let mut ffmpeg = Command::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{width}x{height}"),
+            "-r",
+            "24",
+            "-i",
+            "-",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "8",
+            "-crf",
+            "26",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-shortest",
+            &out_mp4,
+        ])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ffmpeg spawn: {e}"))?;
+    let mut stdin = ffmpeg
+        .stdin
+        .take()
+        .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
+
+    let mut scene = Scene::new()?;
+    scene.enable_showcase();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    let mut last_hud: Option<bool> = None;
+    let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, width, height);
+    let lerp = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    let smooth = |t: f32| {
+        let x = t.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let dt = 1.0 / 120.0;
+    let mut shot_wood = false;
+    let mut shot_cloth = false;
+    for f in 0..total_frames {
+        let u = f as f32 / total_frames.max(1) as f32;
+        // Pure room-native showcase story:
+        //   0..20%  clean hero room
+        //  20..48%  smooth glide to mirror chrome sphere + spotlight->emerald lens refraction rays
+        //  48..80%  cloth & wood targets: FIRE a live arrow into cloth (strain flares!) & heavy cannonball into wood!
+        //  80..100% calm pull-back to hero room overview
+        let overlay_on = (0.22..0.84).contains(&u);
+        let toggled = last_hud != Some(overlay_on);
+        scene.set_active_info(overlay_on);
+        let (pos, look) = if u < 0.20 {
+            ([0.35, 1.85, 5.8], [-0.15, 2.0, 17.5])
+        } else if u < 0.48 {
+            let k = smooth((u - 0.20) / 0.28);
+            (lerp([0.35, 1.85, 5.8], [-0.75, 2.20, 11.8], k), lerp([-0.15, 2.0, 17.5], [-2.30, 2.15, 16.5], k))
+        } else if u < 0.80 {
+            let k = smooth((u - 0.48) / 0.14);
+            (lerp([-0.75, 2.20, 11.8], [1.45, 2.30, 11.6], k), lerp([-2.30, 2.15, 16.5], [1.20, 2.55, 19.3], k))
+        } else {
+            let k = smooth((u - 0.80) / 0.16);
+            (lerp([1.45, 2.30, 11.6], [0.35, 1.85, 5.8], k), lerp([1.20, 2.55, 19.3], [-0.15, 2.0, 17.5], k))
+        };
+        scene.camera.position = pos;
+        scene.aim(look);
+        // Fire live projectiles into the actual cloth and wood targets on camera!
+        if u >= 0.56 && !shot_cloth {
+            shot_cloth = true;
+            scene.aim([2.75, 2.65, 19.2]);
+            scene.shoot();
+            scene.aim(look);
+        }
+        if u >= 0.68 && !shot_wood {
+            shot_wood = true;
+            scene.aim([-2.5, 2.4, 19.5]);
+            scene.shoot_heavy();
+            scene.aim(look);
+        }
+        // 5 fixed steps per 24fps frame = real-time 1x speed (5/120 = 1/24s).
+        for _ in 0..5 {
+            scene.step(dt)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        renderer.set_pulse(None);
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        if toggled {
+            let layers = showcase::hud_screen_layers(overlay_on, None)?;
+            renderer.set_presentation(
+                &device,
+                &queue,
+                PresentationUpload {
+                    billboards: None,
+                    screen_layers: Some(&layers),
+                    process_metadata: None,
+                },
+            )?;
+            last_hud = Some(overlay_on);
+            let warmup = if f == 0 { 6 } else { 2 };
+            for _ in 0..warmup {
+                target.render(&device, &queue, &mut renderer, &room)?;
+            }
+        }
+        use std::io::Write;
+        target.render(&device, &queue, &mut renderer, &room)?;
+        let rgba = target.pixels(&device)?;
+        stdin
+            .write_all(rgba)
+            .map_err(|e| format!("ffmpeg pipe frame {f}: {e}"))?;
+        if f % 48 == 0 || f + 1 == total_frames {
+            eprintln!("demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on}", f + 1);
+        }
+    }
+    drop(stdin);
+    let status = ffmpeg.wait().map_err(|e| format!("ffmpeg wait: {e}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg failed with {status}"));
+    }
+    println!("demo3d showcase-video: {total_frames} frames ({width}x{height}) -> {out_mp4}");
+    Ok(())
+}
+
 fn print_usage() {
     println!(
         "\
@@ -39,7 +321,7 @@ Usage: demo3d [FLAG]...
 
 No flag opens the windowed demo.
 
-Visual:  --film, --outdoor, --horizon, --plate-check, --plate-controlled, --look [--performance] [--native],
+Visual:  --showcase-shot, --showcase-video, --film, --outdoor, --horizon, --plate-check, --plate-controlled, --look [--performance] [--native],
          --charts, --display, --taa, --material, --wear, --realism, --cannon-brick, --living, --legible,
          --twoslit-story, --glass-dark, --matter-light, --field-window, --light-flight
 Physics: --wood, --cloth [--heavy], --banner, --cannon, --wall, --breach,
@@ -60,6 +342,33 @@ pub fn main() -> ExitCode {
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
         print_usage();
         return ExitCode::SUCCESS;
+    }
+    if args.iter().any(|arg| arg == "--showcase-shot") {
+        return match run_showcase_shot() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d showcase-shot: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--showcase-bench") {
+        return match run_showcase_bench() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d showcase-bench: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--showcase-video") {
+        return match run_showcase_video() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d showcase-video: {error}");
+                ExitCode::from(1)
+            }
+        };
     }
     if args.iter().any(|arg| arg == "--bench") {
         return match run_bench() {

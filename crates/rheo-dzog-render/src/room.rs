@@ -14115,6 +14115,13 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     let encoded = triangle.normal[3];
                     if encoded <= -2.0 {
                         used.insert((-encoded - 2.0) as u32);
+                    } else if encoded >= 0.0
+                        && self
+                            .material_tile_base
+                            .get(encoded as usize)
+                            .is_some_and(|&tile| tile != 0xFFFF_FFFF)
+                    {
+                        used.insert(encoded as u32);
                     }
                 }
             }
@@ -14162,8 +14169,24 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     let record = material_record_bytes(material);
                     let base = slot * MATERIAL_SLOT_BYTES;
                     material_bytes[base..base + MATERIAL_SLOT_BYTES].copy_from_slice(&record);
-                    let form = compile_material_surface_form(slot, material)
+                    let mut form = compile_material_surface_form(slot, material)
                         .unwrap_or_else(|_| SurfaceFormGpu::default());
+                    // A material carrying an authored/observed atlas tile
+                    // publishes its own evidence page; preserve Observed
+                    // provenance so `hit_is_observed_support` samples it
+                    // instead of flattening the panel to base albedo.
+                    if self
+                        .material_tile_base
+                        .get(*logical as usize)
+                        .is_some_and(|&tile| tile != 0xFFFF_FFFF)
+                    {
+                        form.seed[1] = origin_form_code(
+                            rheo_dzog::provenance::Origin::Observed,
+                        );
+                        form.seed[2] = u32::from(
+                            rheo_dzog::provenance::ProducerRelation::ObservedEvidence.code(),
+                        );
+                    }
                     let _ = self.surface_form_table.set_synth(slot, form);
                 }
             }
@@ -14261,6 +14284,10 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             }
             caustic_hash ^= chart.sun_color[0].to_bits() as u64;
             caustic_hash = caustic_hash.wrapping_mul(1099511628211);
+            caustic_hash ^= chart.phase.to_bits() as u64;
+            caustic_hash = caustic_hash.wrapping_mul(1099511628211);
+            caustic_hash ^= chart.wave_frequency.to_bits() as u64;
+            caustic_hash = caustic_hash.wrapping_mul(1099511628211);
             caustic_hash ^= u64::from(chart.form_focus);
             caustic_hash ^= u64::from(chart.normal_form);
         }
@@ -14277,7 +14304,24 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         }
         if caustic_hash != self.caustic_hash {
             self.caustic_hash = caustic_hash;
-            self.caustic_charts = observed_charts;
+            let same_charts = self.caustic_charts.len() == observed_charts.len()
+                && !self.caustic_charts.is_empty()
+                && self.caustic_charts.iter().zip(&observed_charts).all(|(a, b)| {
+                    a.min == b.min
+                        && a.max == b.max
+                        && a.boundary == b.boundary
+                        && a.sun_color == b.sun_color
+                        && a.form_focus == b.form_focus
+                        && a.normal_form == b.normal_form
+                        && a.plane_y == b.plane_y
+                        && a.receiver_y == b.receiver_y
+                        && a.phase == b.phase
+                        && a.wave_amplitude == b.wave_amplitude
+                        && a.wave_frequency == b.wave_frequency
+                });
+            if !same_charts {
+                self.caustic_charts = observed_charts;
+            }
             for chart in &mut self.caustic_charts {
                 chart.set_lights(caustic_lights.clone());
             }

@@ -31,6 +31,10 @@ pub const SUN_CAUSTIC_GAIN: f32 = 0.8;
 pub enum ChartBoundary {
     Surface,
     Lens,
+    /// Precomputed 2D world-space field radiance grid (e.g. live
+    /// `rheo_holomovement` wave/interference/`Q` floor projection). Skips
+    /// boundary ray integration in `build()` and `set_lights()`.
+    FieldGrid,
 }
 
 /// A triangular heightfield prism: a ridge with two planar slopes. It is a
@@ -509,6 +513,9 @@ impl RefractiveChart {
     /// receiver patch; the scene puts it ahead of the coarse chart so the
     /// shader's containment test selects it first.
     pub fn refine(&self) -> Option<Self> {
+        if self.boundary == ChartBoundary::FieldGrid {
+            return None;
+        }
         if self.boundary != ChartBoundary::Lens {
             return None;
         }
@@ -684,10 +691,101 @@ impl RefractiveChart {
 
     /// Attach the frame's caustic-light section. Rebuilding bakes the source
     /// spectrum into every texel, so the shader samples radiance directly.
+    /// Build a precomputed floor-plane field radiance chart (e.g. `ψ`, `|ψ|²`,
+    /// `Q`, or classical mixture `|ψ₁|²+|ψ₂|²` from `rheo_holomovement`) sampled
+    /// directly by `room.wgsl`'s existing `receiver_caustic` path at zero extra
+    /// shader/register cost. `tag` changes trigger GPU re-upload.
+    pub fn from_field_grid(
+        min_xz: [f32; 2],
+        max_xz: [f32; 2],
+        plane_y: f32,
+        receiver_y: f32,
+        tag: f32,
+        caustic: Vec<[f32; 3]>,
+    ) -> Self {
+        let mut chart = Self {
+            min: [min_xz[0], plane_y, min_xz[1]],
+            max: [max_xz[0], plane_y, max_xz[1]],
+            plane_y,
+            receiver_y,
+            form_focus: false,
+            normal_form: false,
+            normal: [0.0, 1.0, 0.0],
+            material: water_section(),
+            emitter_radius: 0.0,
+            sun_direction: [0.0, 1.0, 0.0],
+            sun_color: [1.0, 1.0, 1.0],
+            source_mask: CAUSTIC_SOURCE_LIGHT,
+            wave_amplitude: 0.0,
+            wave_frequency: tag,
+            phase: tag,
+            ior_rgb: [1.0; 3],
+            prism: None,
+            boundary: ChartBoundary::FieldGrid,
+            jacobian_span: 0.0,
+            lens_center: [0.0; 3],
+            lens_radius: 0.0,
+            lens_ior: 1.0,
+            lens_absorption: [0.0; 3],
+            lens_density: 0.0,
+            lens_light: [0.0; 3],
+            lens_light_radius: 0.0,
+            lens_light_color: [0.0; 3],
+            lens_light_intensity: 0.0,
+            lights: Vec::new(),
+            caustic,
+            focus_sun: Vec::new(),
+            focus_lights: Vec::new(),
+        };
+        let expected = CAUSTIC_DIMS[0] * CAUSTIC_DIMS[1];
+        if chart.caustic.len() != expected {
+            chart.caustic.resize(expected, [0.0; 3]);
+        }
+        chart
+    }
+
     pub fn set_lights(&mut self, lights: Vec<crate::room::RoomLight>) {
+        if self.boundary == ChartBoundary::FieldGrid {
+            return;
+        }
         // Gains-only update: focus grids bake light positions/radii, so an
         // intensity/color change (lamp flicker) recombines gains instead
         // of re-integrating the boundary. Any geometry change rebuilds.
+        let same_geom = self.lights.len() == lights.len()
+            && !self.lights.is_empty()
+            && self.lights.iter().zip(&lights).all(|(a, b)| {
+                a.position == b.position
+                    && a.radius == b.radius
+                    && a.direction == b.direction
+                    && a.outer_cos == b.outer_cos
+                    && a.inner_cos == b.inner_cos
+            });
+        // Lens charts have no `focus_sun` cache; when only the single caustic
+        // light's intensity/color flickers, linearly rescale the already-built
+        // radiance grid in ~0.05 ms instead of re-tracing `build_lens()` (~1.1 s).
+        if self.boundary == ChartBoundary::Lens && same_geom && self.lights.len() == 1 {
+            let old = &self.lights[0];
+            let new = &lights[0];
+            let old_ok = old.intensity > 1.0e-6
+                && old.color.iter().all(|&c| c > 1.0e-6);
+            if old_ok && self.caustic.iter().any(|p| p[0] > 0.0 || p[1] > 0.0 || p[2] > 0.0) {
+                let scale = [
+                    (new.intensity * new.color[0]) / (old.intensity * old.color[0]),
+                    (new.intensity * new.color[1]) / (old.intensity * old.color[1]),
+                    (new.intensity * new.color[2]) / (old.intensity * old.color[2]),
+                ];
+                if scale.iter().all(|s| s.is_finite() && *s >= 0.0) {
+                    for texel in &mut self.caustic {
+                        texel[0] *= scale[0];
+                        texel[1] *= scale[1];
+                        texel[2] *= scale[2];
+                    }
+                    self.lights = lights;
+                    self.source_mask |= CAUSTIC_SOURCE_LIGHT;
+                    return;
+                }
+            }
+        }
         let gains_only = !self.focus_sun.is_empty()
             && self.focus_lights.len() == lights.len()
             && self
@@ -707,6 +805,9 @@ impl RefractiveChart {
     }
 
     pub fn build(&mut self) {
+        if self.boundary == ChartBoundary::FieldGrid {
+            return;
+        }
         if self.boundary == ChartBoundary::Lens {
             self.build_lens();
             return;

@@ -1089,6 +1089,8 @@ impl FieldComplex {
             section.pattern = if transmissive { 5 } else { 2 };
             let material = add_material(&section, None, None);
             // Small lamps and candles do not need the large-prop tessellation.
+            // Large opaque spheres (e.g. chrome mirrors) match near-optical
+            // smoothness instead of showing coarse 8×16 facets.
             let (stacks, slices) = if transmissive {
                 // Refraction reads this surface, not only its shading. A
                 // coarse mesh plus a face normal makes the interior angular.
@@ -1096,7 +1098,7 @@ impl FieldComplex {
             } else if sphere.radius < 0.2 {
                 (6usize, 8usize)
             } else {
-                (8usize, 16usize)
+                (28usize, 56usize)
             };
             let point = |stack: usize, slice: usize| {
                 let theta = std::f32::consts::PI * stack as f32 / stacks as f32;

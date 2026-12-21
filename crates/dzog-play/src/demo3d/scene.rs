@@ -311,6 +311,11 @@ pub struct Scene {
     /// Windowed auto-rebase anchor: the camera's page key at the last
     /// rebase epoch. `None` until the complex exists (first prepare).
     rebase_anchor_key: Option<[i32; 3]>,
+    /// Live Bohm–Hiley active-information visualization mode (toggled by Space).
+    pub active_info: bool,
+    /// Optional showcase apparatus/field state (only active in `./demo3d.sh`
+    /// and `--showcase-*` modes; headless certified gates leave this `None`).
+    pub showcase: Option<super::showcase::ShowcaseState>,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -964,6 +969,8 @@ impl Scene {
             performance: false,
             shadow_light_budget: 4,
             rebase_anchor_key: None,
+            active_info: false,
+            showcase: None,
         })
     }
 
@@ -1855,6 +1862,9 @@ impl Scene {
         if let Some(holons) = &mut self.holons {
             holons.advance(dt);
         }
+        if let Some(showcase) = &mut self.showcase {
+            showcase.step(dt);
+        }
         self.projections.flow = self.flow.clone();
         if let Some(water) = &mut self.water {
             water.fall.step_in_field(
@@ -2520,13 +2530,30 @@ impl Scene {
             chart.refresh_gains();
             coarse.push(chart);
         }
-        coarse.push(glass_caustic_chart(&self.spot));
+        let mut lens_chart = glass_caustic_chart(&self.spot);
+        if self.showcase.is_some() {
+            // Boost showcase floor caustic peak slightly so the real emerald
+            // focused ring reads dramatically on the tiled floor.
+            lens_chart = RefractiveChart::from_lens(
+                0.0,
+                SPHERE_CENTER,
+                SPHERE_RADIUS,
+                1.48,
+                [1.35, 0.02, 0.55],
+                0.9,
+                self.spot.position,
+                self.spot.radius.max(0.14),
+                self.spot.color,
+                280.0,
+            );
+        }
+        coarse.push(lens_chart);
         let charts_ms = chart_start.elapsed().as_secs_f64() * 1000.0;
         let refine_start = std::time::Instant::now();
         // A fine chart is the same relation on a tighter receiver patch. It
         // goes ahead of its coarse chart so the shader's containment test
         // selects it first; the coarse chart remains the fallback.
-        let mut charts = Vec::with_capacity(coarse.len() * 2);
+        let mut charts = Vec::with_capacity(coarse.len() * 2 + 1);
         if rheo_env::var("DEMO3D_NO_FINE").is_ok() {
             // Diagnostic A/B: the same frame without the fine receiver chart.
             charts = coarse;
@@ -2547,7 +2574,17 @@ impl Scene {
             );
         }
         observed.caustic = Arc::new(charts);
-        let glass = complex.transmissive_spheres().to_vec();
+        let mut glass = complex.transmissive_spheres().to_vec();
+        if self.showcase.is_some() {
+            // Pass showcase mirror spheres alongside transmissive lenses so
+            // `shade_primary_hit` resolves infinite-precision analytic sphere
+            // normals (no tessellation facets on the chrome ball).
+            for sp in &self.spheres {
+                if sp.material.metallic > 0.5 && sp.material.transmission <= 0.0 {
+                    glass.push(sp.clone());
+                }
+            }
+        }
         let mut room = authored;
         room.observed = Some(observed);
         // The complex's charts carry the registered material indices, not the
@@ -2618,6 +2655,12 @@ impl Scene {
             capsules.push(flying);
         }
         capsules.extend_from_slice(&self.pyramid_edges);
+        if let Some(showcase) = &self.showcase {
+            let cloth_energy = (self.cloth_hits as f32 * 0.35).clamp(0.0, 1.0);
+            let extra = showcase.capsules(cloth_energy);
+            let avail = MAX_CAPSULES.saturating_sub(capsules.len());
+            capsules.extend(extra.into_iter().take(avail));
+        }
         capsules
     }
 
@@ -2679,6 +2722,76 @@ impl Scene {
         self.water_chart = None;
         self.field_charts
             .retain(|chart| chart.priority != WATER_CHART_PRIORITY);
+    }
+
+    /// Enable the uncluttered native-room Active Information showcase
+    /// (`./demo3d.sh` and `--showcase-*`). Keeps the fast ~50 FPS room of
+    /// `demo3d --bot` with crisp optical crystal & mirror chrome, rich
+    /// warm-vs-cool lighting, and clean volumetric shafts.
+    pub fn enable_showcase(&mut self) {
+        self.showcase = Some(super::showcase::ShowcaseState::new());
+        // Keep optical crystal lens and mirror chrome bright and jewel-like.
+        if let Some(lens) = self.spheres.first_mut() {
+            lens.material.albedo = [0.46, 0.94, 0.62];
+            lens.material.transmission = 0.96;
+            lens.material.ior = 1.48;
+            lens.material.roughness = 0.02;
+            lens.material.absorption = [1.35, 0.02, 0.55];
+            lens.material.optical_density = 0.32;
+        }
+        if let Some(chrome) = self.spheres.get_mut(1) {
+            if chrome.material.metallic > 0.5 {
+                chrome.material.albedo = [0.92, 0.94, 0.98];
+                chrome.material.roughness = 0.025;
+            }
+        }
+        // Richer warm-vs-cool cinema lighting and crisp volumetric shafts.
+        for (i, lamp) in self.lamps.iter_mut().enumerate() {
+            let boost = match i {
+                0 | 1 => 1.45, // warm amber back corners framing targets
+                2 | 3 => 1.25, // mid-hall golden pools
+                4 | 5 => 1.30, // cool sapphire front lamps for color contrast
+                _ => 1.35,     // doorway accent spill
+            };
+            lamp.base_intensity *= boost;
+            lamp.light.intensity = lamp.base_intensity;
+        }
+        self.spot_base_intensity = 300.0;
+        self.spot.intensity = self.spot_base_intensity;
+        // Tighter haze so shafts read crisp instead of milky grey-green.
+        self.scatter.density = 0.015;
+        // Showcase hero camera: frames glass lens, chrome sphere, Chladni
+        // swarm, wood & cloth targets, and sunlit doorway terrace cleanly.
+        self.camera = RoomCamera {
+            position: [0.35, 1.85, 5.8],
+            yaw: 0.0,
+            pitch: 0.0,
+            fov_deg: 60.0,
+        };
+        self.aim([-0.15, 2.0, 17.5]);
+    }
+
+    /// Showcase uses pure room-native optics (no radial wall pulse ring).
+    pub fn showcase_pulse(&self) -> Option<rheo_dzog_render::room::PulseFrame> {
+        None
+    }
+
+    /// Toggle the room-native Snell lens rays & cloth strain overlay (**Space**).
+    pub fn toggle_active_info(&mut self) {
+        if let Some(showcase) = &mut self.showcase {
+            showcase.toggle_overlay();
+            self.active_info = showcase.overlay_on;
+        } else {
+            self.active_info = !self.active_info;
+        }
+    }
+
+    /// Explicitly set the room-native optics/strain overlay (used by tour/shots/video).
+    pub fn set_active_info(&mut self, enabled: bool) {
+        if let Some(showcase) = &mut self.showcase {
+            showcase.set_overlay(enabled);
+        }
+        self.active_info = enabled;
     }
 
     /// Author one flow chart: wind, water or fire as a state of the field.
@@ -2791,6 +2904,9 @@ impl Scene {
                     .map(|lamp| lamp.light)
                     .chain(std::iter::once(self.spot))
                     .collect();
+                if let Some(showcase) = &self.showcase {
+                    lights.extend(showcase.lights());
+                }
                 if self.performance {
                     for light in &mut lights {
                         if light.room == 1 {
@@ -2835,14 +2951,14 @@ impl Scene {
                 // until the page owns a GI boundary. Turning it off would pass
                 // p95 by deleting the mist, which is not a pass.
                 outdoor_page: self.water_page,
-                // The gust uses the cheap chart cascade; its chart-GI refinement
-                // is not the measured relation, but disabling it measured no win.
-                chart_bounces: if self.water_page || self.gust_page {
+                // Keep showcase fast at 0 extra chart bounces (matching --bot);
+                // certified water/gust gates keep FIELD_CHART_BOUNCES unchanged.
+                chart_bounces: if (self.water_page || self.gust_page) && self.showcase.is_none() {
                     rheo_dzog_render::room::FIELD_CHART_BOUNCES
                 } else {
                     0
                 },
-                chart_gi_page_only: self.water_page || self.gust_page,
+                chart_gi_page_only: (self.water_page || self.gust_page) && self.showcase.is_none(),
                 gi_threshold: if self.performance {
                     0.02
                 } else {
@@ -2855,7 +2971,21 @@ impl Scene {
                     "DEMO3D_RELIEF_REFLECTIONS",
                     RoomOptions::default().relief_reflections,
                 ),
-                exposure: demo_exposure().unwrap_or(RoomOptions::default().exposure),
+                exposure: demo_exposure().unwrap_or(if let Some(s) = &self.showcase {
+                    s.room_mood().0
+                } else {
+                    RoomOptions::default().exposure
+                }),
+                field_gain: if let Some(s) = &self.showcase {
+                    s.room_mood().1
+                } else {
+                    RoomOptions::default().field_gain
+                },
+                ambient: if let Some(s) = &self.showcase {
+                    s.room_mood().2
+                } else {
+                    RoomOptions::default().ambient
+                },
                 ..RoomOptions::default()
             },
             spheres: self.spheres.clone(),

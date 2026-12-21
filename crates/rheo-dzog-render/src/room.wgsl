@@ -2505,7 +2505,11 @@ fn trace_mode(ro: vec3<f32>, rd: vec3<f32>, primary: bool) -> Hit {
     // (rank 4). Within one rank the nearest hit wins; a stronger rank never
     // yields to a weaker rank regardless of distance.
     var hit = trace_observed(ro, rd, 1.0e6);
-    if (hit.valid && hit.carrier == CARRIER_KIND_OBSERVED_MESH_LEAF) {
+    // In `primary` mode we only reach `trace_mode` when the Z-prepass wrote
+    // `id = 0` (no mesh triangle won the pixel, or a closer capsule/sphere did),
+    // so let dynamic implicit sections compete by distance against observed
+    // walls/floors instead of discarding foreground particles & trajectories.
+    if (hit.valid && hit.carrier == CARRIER_KIND_OBSERVED_MESH_LEAF && !primary) {
         return hit;
     }
     // Rank 2: exact architecture/object carriers include the implicit object
@@ -3687,8 +3691,9 @@ fn surface_form_for_hit(hit: Hit) -> SurfaceForm {
     if (hit.kind == 9u && hit.arch_form > 0u) {
         return surface_form_at(hit.arch_form);
     }
-    if (hit.kind == 9u && hit.synth < MAX_MATERIAL_INDICES) {
-        let slot = material_slot(hit.synth);
+    let mat_idx = select(hit.tex, hit.synth, hit.synth < MAX_MATERIAL_INDICES);
+    if (hit.kind == 9u && mat_idx < MAX_MATERIAL_INDICES) {
+        let slot = material_slot(mat_idx);
         if (slot < SYNTH_SURFACE_FORM_SLOTS) {
             return surface_form_at(slot);
         }
@@ -7282,6 +7287,15 @@ fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
     return resolve_shade_out(ray.origin, ray.direction, hit, base_color, field_color);
 }
 
+fn fast_bounce_color(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
+    let hit = trace_observed(ro, rd, 64.0);
+    if (hit.valid) {
+        let split = surface_split_mode(hit, rd, true);
+        return split.base + split.field;
+    }
+    return sky_color(rd);
+}
+
 fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     var hit = hit_in;
     if (!hit.valid && holon_params.dims_counts.x > 0u) {
@@ -7301,7 +7315,139 @@ fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
         return sky_miss_out(ro, dir);
     }
     let split = surface_split(hit, dir);
-    return resolve_shade_out(ro, dir, hit, split.base, split.field);
+    var base_color = split.base;
+    var field_color = split.field;
+
+    // Fast single-bounce analytic glass lens refraction & chrome reflection
+    // (strictly loop-free inside `shade_primary_hit` to keep register pressure
+    // and occupancy fast across every pixel on NVIDIA GPUs).
+    let sphere_count = u32(camera.misc.w);
+    var is_glass = false;
+    var g_center = hit.p;
+    var g_has_sphere = false;
+    var g_trans = 0.0;
+    var g_ior = 1.45;
+    var g_density = 0.5;
+    var g_absorption = vec3<f32>(0.0);
+    var g_albedo = vec3<f32>(1.0);
+    if (hit.kind == 7u) {
+        let sp = spheres[hit.sphere];
+        if (sp.medium.x > 0.0 && clamp(sp.medium.w, 0.0, 1.0) < 0.5) {
+            is_glass = true;
+            g_center = sp.center_radius.xyz;
+            g_has_sphere = true;
+            g_trans = sp.medium.x;
+            g_ior = max(sp.medium.y, 1.0);
+            g_density = sp.medium.z;
+            g_absorption = sp.absorption.rgb;
+            g_albedo = sp.albedo_emission.rgb;
+        }
+    } else if (hit.kind == 9u) {
+        let slot = material_slot(hit.synth);
+        if (slot < SYNTH_MATERIALS && synth_materials[slot].medium.x > 0.0) {
+            let m = synth_materials[slot];
+            is_glass = true;
+            g_trans = m.medium.x;
+            g_ior = max(m.medium.y, 1.0);
+            g_density = m.medium.z;
+            g_absorption = m.absorption.rgb;
+            g_albedo = m.base.rgb;
+            if (sphere_count > 0u && spheres[0].medium.x > 0.0) {
+                let sp = spheres[0];
+                if (abs(length(hit.p - sp.center_radius.xyz) - sp.center_radius.w)
+                    < sp.center_radius.w * 0.16)
+                {
+                    g_center = sp.center_radius.xyz;
+                    g_has_sphere = true;
+                }
+            }
+        }
+    }
+    if (is_glass) {
+        let normal = select(
+            select(-hit.n, hit.n, dot(hit.n, dir) < 0.0),
+            normalize(hit.p - g_center),
+            g_has_sphere,
+        );
+        let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+        let inside = refract_dir(dir, normal, 1.0 / g_ior);
+        if (dot(inside, inside) > 0.5) {
+            let chord = select(
+                select(hit.thin, 1.4, hit.thin <= 1.0e-5),
+                max(-2.0 * dot(hit.p - g_center, inside), 0.0),
+                g_has_sphere,
+            );
+            let exit_p = hit.p + inside * chord;
+            let exit_n = select(normal, normalize(g_center - exit_p), g_has_sphere);
+            let out_dir = refract_dir(inside, exit_n, g_ior);
+            let transmitted_dir = select(inside, out_dir, dot(out_dir, out_dir) > 0.5);
+            // Physical Beer-Lambert body attenuation: crisp emerald crystal
+            // that lets the background target shine vividly through while
+            // keeping neutral white Fresnel reflections.
+            let absorb = exp(-g_absorption * g_density * chord * 0.42);
+            let transmitted = fast_bounce_color(exit_p + transmitted_dir * 0.03, transmitted_dir);
+            let r_dir = clifford_reflect(dir, normal);
+            let reflected = fast_bounce_color(hit.p + normal * 0.03, r_dir);
+            let fresnel = max(fresnel_dielectric(cosv, 1.0, g_ior), 0.05);
+            let body_tint = g_albedo
+                / max(max(g_albedo.r, g_albedo.g), max(g_albedo.b, 1.0e-3));
+            let rim = pow(1.0 - cosv, 3.5);
+            let glass_col = transmitted * mix(vec3<f32>(1.0), body_tint, 0.16) * absorb * (1.0 - fresnel)
+                + reflected * (fresnel + 0.18 * rim)
+                + body_tint * (rim * 0.28);
+            let surface = split.base + split.field;
+            field_color = split.field + (glass_col - surface) * g_trans;
+        }
+    } else if (camera.options.z > 0.5) {
+        var metal = 0.0;
+        var f0 = vec3<f32>(0.0);
+        var rough = 0.0;
+        var m_center = hit.p;
+        var m_has_sphere = false;
+        if (hit.kind == 6u || hit.kind == 7u) {
+            let sp = spheres[hit.sphere];
+            metal = clamp(sp.medium.w, 0.0, 1.0);
+            f0 = sp.albedo_emission.rgb;
+            rough = clamp(sp.absorption.w, 0.0, 1.0);
+            m_center = sp.center_radius.xyz;
+            m_has_sphere = true;
+        } else if (hit.kind == 9u) {
+            let form = surface_form_for_hit(hit);
+            metal = clamp(form.optics.x, 0.0, 1.0);
+            f0 = form.albedo.rgb;
+            rough = clamp(form.albedo.a, 0.0, 1.0);
+            if (metal > 0.5 && sphere_count > 1u && spheres[1].medium.w > 0.5) {
+                let sp = spheres[1];
+                if (abs(length(hit.p - sp.center_radius.xyz) - sp.center_radius.w)
+                    < sp.center_radius.w * 0.16)
+                {
+                    m_center = sp.center_radius.xyz;
+                    m_has_sphere = true;
+                    f0 = max(f0, sp.albedo_emission.rgb);
+                }
+            }
+        }
+        if (metal > 0.5) {
+            let normal = select(
+                select(-hit.n, hit.n, dot(hit.n, dir) < 0.0),
+                normalize(hit.p - m_center),
+                m_has_sphere,
+            );
+            let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+            let r_dir = clifford_reflect(dir, normal);
+            // Step past the tessellated sphere chord so chrome never
+            // self-intersects its adjacent triangles.
+            let refl_bias = select(SURFACE_EPSILON, 0.03, m_has_sphere);
+            let refl = fast_bounce_color(hit.p + normal * refl_bias, r_dir);
+            let fresnel = f0 + (vec3<f32>(1.0) - f0) * pow(1.0 - cosv, 5.0);
+            let rim = pow(1.0 - cosv, 4.0) * 0.12;
+            let dull = f0 * (gi_at(hit.p) * holon_params.arch7.x + vec3<f32>(0.04));
+            base_color = split.base * (1.0 - metal);
+            field_color = split.field * (1.0 - metal)
+                + (mix(refl * fresnel, dull, rough) + f0 * rim) * metal;
+        }
+    }
+    return resolve_shade_out(ro, dir, hit, base_color, field_color);
 }
 
 
