@@ -737,20 +737,41 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
    unresolved: global appearance/order structure for L2/L3 and G3 paired
    observed counterfactuals.
    **E4j–E4m coherence recovery ladder (next):**
-   - **E4j — continuation coherence decomposition:** probe labels every walk
-     frame observed/transition/inferred, reports per-class L2/L3 axes,
-     best-match source index/pose progression, and source luminance/contrast
-     gap; synthetic self-test validates observed-replay ceiling vs generic/
-     shuffled controls.
-   - **E4k — contact-field continuation:** robust observed-shell plane/outlier
-     refinement so Q2 observed shell gate passes (currently residual `.146`,
-     156/1065 residual atoms), then extend measured planes/portals/materials
-     through the contact graph and motors; remove generic room-box fallback;
-     derive the walk spine from measured camera motors.
-   - **E4l — measured global order/radiance closure:** build-time rectified
-     `AppearanceOrder` grids/harmonics/palette/field for all observed materials
-     (currently ~2/14 rich, rest flat); region radiance light-pool/exposure
-     closure (hidden mean 38/std 16 vs source ~44/27).
+   - **E4j — continuation coherence decomposition (completed):**
+     `scripts/continuation_coherence_probe.py` (report
+     `/mnt/storage/opencode/e4j_probe/e4j_report.json` digest
+     `dec2537b6597`, synthetic selftest 10/10) labels canonical walk frames
+     from the warmup-shifted trace handoff (Q2: 7 observed / 3 transition / 13
+     inferred; gate sample 5/2/9 = 56% inferred; Pac: 0 observed / 23
+     inferred). Q2 observed→inferred L2 visual `.706→.567`, L3 I1
+     `.338→.269`; matched-source mean/std ratios fall from `.819/.789`
+     observed to `.767/.389` inferred (transition `.945/.326`) — inferred
+     frames are too dark and ~2.5x too flat. Q2 inferred best-match source
+     indices stall at 0/1 (13 frames, 2 distinct). Dense manifest source pool
+     (300 frames) control arm measures L2 `.6714`, L3
+     `.3503/.4426/.1605`, retention `.959` vs sparse work-pool `.6138`,
+     `.3018/.3551/.1605`, retention `.633`; the sparse `work/frames` pool
+     understates identity/retention and must be kept distinct from dense
+     source evaluation (do not change the frozen gate without a ledger
+     control).
+   - **E4k — contact-field continuation (next):** robust observed-shell
+     plane/outlier refinement so Q2 observed shell passes (currently residual
+     `.146`, 156/1065 residual atoms), align inferred plan nodes to observed
+     atom/plane centroids so observed shell nodes can be owned, then extend
+     measured planes/portals/materials through the contact graph and motors;
+     remove generic room-box fallback; derive the walk spine from measured
+     camera motors. Probe finding: forcing `residual_ok` alone yields
+     `observed_nodes=0` (10203 quads all inferred extension; L2 `.6171`, L3
+     `.2989/.3484/.1583`) — gate bypass is useless; ownership alignment is the
+     real work.
+   - **E4l — measured global order/radiance closure (next):** build-time
+     rectified `AppearanceOrder` grids/harmonics/palette/field for all observed
+     materials (currently ~2/14 rich, rest flat); measured feature screen/
+     emissive radiance and region light pools targeting matched-source
+     mean/std ratios ~1 (not `.77/.39`); keep observed start untouched. Probe
+     finding: `RHEO_FIT_LIGHT_CONTRAST` 5/20/50 and ambient 2 do not raise
+     hidden contrast (`std 16.4→14.9` at lc5; lc20/50 refused) — contrast loss
+     is structural/emissive radiance, not an exposure knob.
    - **E4m — synthetic coherence ladder:** exact motor-transformed room
      continuation + jittered seed pass L2/L3; shuffled motor/palette/generic/
      rectangular controls fail with margin; keep 9/9 free-roam and
