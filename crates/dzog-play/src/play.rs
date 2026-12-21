@@ -10138,10 +10138,9 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
             }
             forms.push(form);
         } else {
-            let order = field
-                .and_then(|field| field.observed_pset(t.material as usize))
-                .map(|pset| pset.order)
-                .unwrap_or_default();
+            let pset = field.and_then(|field| field.observed_pset(t.material as usize));
+            let order = pset.map(|pset| pset.order).unwrap_or_default();
+            let spatial = pset.and_then(|pset| pset.spatial).or(t.spatial);
             let input = ArchitectureSurfaceInput {
                 material_form: t.form,
                 form_scale: t.form_scale,
@@ -10153,7 +10152,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
                 generation: t.provenance.generation,
                 closure,
                 field_atlas: None,
-                spatial: t.spatial,
+                spatial,
                 order: Some(order),
             };
             forms.push(
@@ -18033,7 +18032,7 @@ mod overlay_tests {
             ObservedMaterialPset,
         };
         use rheo_dzog::implicate::{ImplicateSeed, SeedBounds, SeedMaterial};
-        use rheo_dzog::observed_world::SpatialFormStats;
+        use rheo_dzog::observed_world::{AppearanceOrder, SpatialFormStats};
         use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
         use rheo_dzog::unfoldment::ArchTriangle;
 
@@ -18059,6 +18058,18 @@ mod overlay_tests {
             relief: 0.3,
             roughness: 0.5,
         };
+        let order = AppearanceOrder {
+            palette: [
+                [0.4, 0.31, 0.17],
+                [0.5, 0.4, 0.2],
+                [0.3, 0.2, 0.1],
+                [0.1, 0.1, 0.1],
+            ],
+            weights: [0.6, 0.2, 0.15, 0.05],
+            structure: [1.5, 0.5, 0.1, 0.2],
+            texture: [0.2, 0.4, 0.1, 0.2],
+            ..AppearanceOrder::default()
+        };
         let pset = ObservedMaterialPset {
             albedo: [0.42, 0.31, 0.17],
             roughness: 0.55,
@@ -18067,7 +18078,7 @@ mod overlay_tests {
             coverage: 0.6,
             confidence: 0.75,
             spatial: Some(spatial),
-            order: Default::default(),
+            order,
         };
         let field = FieldTextureUpload {
             rgba: Vec::new(),
@@ -18129,6 +18140,14 @@ mod overlay_tests {
         assert_eq!(inferred_form.provenance.origin, Origin::Inferred);
         assert_eq!(inferred_form.observed_page_slot(), None);
         assert!(inferred_form.appearance.atlas_slot >= rheo_dzog_render::room::FIELD_ATLAS_SLOTS as u16);
+        // Inferred closure carries the measured material spatial/order data,
+        // not a role prior or empty order.
+        assert_eq!(inferred_form.spatial.orientation_anisotropy, spatial.orientation_anisotropy);
+        assert_eq!(inferred_form.spatial.roughness, spatial.roughness);
+        assert!(inferred_form.spatial.relief >= spatial.relief);
+        assert_eq!(inferred_form.order.weights, order.weights);
+        assert_eq!(inferred_form.order.structure, order.structure);
+        assert_eq!(inferred_form.order.texture, order.texture);
     }
 
     #[test]

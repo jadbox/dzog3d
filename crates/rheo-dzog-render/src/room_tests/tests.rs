@@ -199,7 +199,7 @@
         for token in [
             "fn evaluate_micro_surface(",
             "fn micro_terms(",
-            "fn micro_height(",
+            "fn micro_height_terms(",
             "fn surface_page_sample(",
             "fn surface_origin_writes_evidence(form: SurfaceForm) -> bool",
             "form.bands",
@@ -215,6 +215,17 @@
         ] {
             assert!(shader.contains(token), "missing micro-surface law: {token}");
         }
+    }
+
+    #[test]
+    fn flat_measured_supports_keep_smooth_panel_microdetail() {
+        let shader = room_shader_source();
+        assert!(shader.contains(
+            "order_active && (form.order_structure.x > 0.0 || order.flat > 0.5)"
+        ));
+        assert!(shader.contains(
+            "terms.order_flat * (1.0 - 0.65 * terms.order_smooth)"
+        ));
     }
 
     #[test]
@@ -245,7 +256,7 @@
         for token in [
             "let plate =",
             "let rivet =",
-            "let streak =",
+            "var streak =",
             "let plate_mode =",
             "form.stats.x",
             "form.stats.y",

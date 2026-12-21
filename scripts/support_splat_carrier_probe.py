@@ -279,7 +279,7 @@ def main() -> int:
     report = {
         "schema": "rheo-support-splat-carrier-probe/1",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "note": "E4f/E4g/E4h project rich support FormSpec patches (geometry + appearance closure) from the same architecture quads under RHEO_SUPPORT_SPLAT_CARRIER=1 for non-planar captures; planar/refused captures keep the measured architecture carrier. Active carriers must match default frames exactly; default-off, refusal behavior and canonical L2/L3 are measured honestly.",
+        "note": "E4f/E4g/E4h/E4i project rich support FormSpec patches (geometry + appearance closure) from the same architecture quads under RHEO_SUPPORT_SPLAT_CARRIER=1 for non-planar captures; planar/refused captures keep the measured architecture carrier. E4i propagates measured material pset spatial/order data to inferred forms and adds vertical bevel relief on inferred quads; observed and horizontal supports stay exact. Active carriers must match default frames exactly; default-off, refusal behavior and canonical L2/L3 are measured honestly.",
         "worlds": worlds,
         "renderer_carrier_pass": renderer_all,
         "free_roam_parity_pass": parity_all,

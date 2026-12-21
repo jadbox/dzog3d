@@ -629,9 +629,28 @@ not renderer polish, threshold tuning or showreel promotion.
   refusal keeps architecture, free-roam **9/9**, L2/L3 `.9621` /
   `.8827/.9372/.6833` pass but novel continuation fails. Report
   `5c4bfce1a2be`; monitor `ba51d5c1b221` fails only Q2 MAE; core 112/112,
-  bridge 6/6, rich roundtrip test pass, dzog-play lib 195/195. Production
-  default-off; next **E4i** global appearance/order projection for L2/L3
-  structure beyond baseline.
+  bridge 6/6, rich roundtrip test pass, dzog-play lib 195/195.
+- **Phase E4i (completed, texture/shape enrichment):** inferred architecture
+  forms inherit measured material pset spatial/order form (the legacy
+  `SeedAppearanceBand` table indexes initial quantizer materials, not observed
+  material psets; dead seed-band packing removed). Flat single-cluster measured
+  supports keep smooth-panel microrelief (detail gain 0.65, 12% measured
+  palette/field tint) instead of flat slabs; inferred vertical quads carry
+  size-derived chamfer/bevel panels while observed/evidenced and horizontal
+  floor/ceiling/top quads stay exact so measured texture/contact planes never
+  shift. Synthetic tests: bevel controls (inferred wall/step beveled; observed
+  and horizontal quads exact; small quad skipped), inferred pset spatial/order
+  propagation, flat-support shader law, render 291/291, core 606/606 (+ bridge
+  6/6), dzog-play lib 195/195, sandbox suite `46c81ff3bbb5`. Carrier probe:
+  Q2 12223 forms (5825 observed/6398 inferred) → 13756 triangles; default and
+  carrier still/hidden frames pixel-identical (`dd5eecbca961` /
+  `7603fb6de7a3`), free-roam 9/9; L2 `.6138` (palette `.6052`, organic
+  `.6607`, landmark `.805`; honest slight dip from `.6172`, floors still red),
+  L3 `.3018/.3551/.1605`; Pac-Man planar refusal keeps architecture, free-roam
+  9/9, L2/L3 `.9621` / `.8827/.9372/.6833` pass but novel continuation fails.
+  Report `46b0376c5782`; player probe `19055d548fdd`; monitor
+  `3f91411c3084` fails only Q2 MAE. Production default-off; visual
+  `out/1414_texture_shape_enrichment_contact.png` + `_review_4s.mp4`.
 - **Concise synthetic progress dashboard:** `scripts/sandbox_suite.py` runs all
   eight synthetic controlled sandboxes + core tests and seals one digest:
   all pass, suite digest `46c81ff3bbb5`. Use this as the quick coherence check
@@ -708,8 +727,15 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
    default frame parity on still/hidden poses, free-roam 9/9 both worlds,
    L2/L3 at default baseline (floors still red). Report `5c4bfce1a2be`;
    monitor `ba51d5c1b221` fails only Q2 MAE; core 112/112, bridge 6/6,
-   dzog-play lib 195/195. Next **E4i**: global appearance/order projection for
-   L2/L3 structure; keep off.
+   dzog-play lib 195/195. **E4i (completed)** propagates measured material
+   pset spatial/order forms into inferred architecture, restores smooth-panel
+   microrelief on flat single-cluster measured supports, and adds vertical
+   inferred-quad bevel relief while keeping observed and horizontal supports
+   exact; Q2 L2 `.6138`/L3 `.3018/.3551/.1605` (honest slight L2 dip, floors
+   still fail), Pac refusal unchanged, report `46b0376c5782`, player
+   `19055d548fdd`, monitor `3f91411c3084` fails only Q2 MAE. Keep off; next
+   unresolved: global appearance/order structure for L2/L3 and G3 paired
+   observed counterfactuals.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

@@ -14537,6 +14537,112 @@ pub fn support_form_triangles(seed: &ImplicateSeed, forms: &[FormSpec]) -> Vec<A
     out
 }
 
+/// Add a chamfered raised-panel profile to inferred vertical architecture
+/// quads. Observed/evidenced and horizontal supports stay exact so measured
+/// lanes, floors and contact planes never shift or swap depth; vertical quads
+/// keep their outer boundary so adjacent quads still meet, while the interior
+/// face lifts along the normal and four bevel strips connect it back.
+fn bevel_architecture_quads(quads: Vec<ArchQuad>) -> Vec<ArchQuad> {
+    const MIN_EDGE: f32 = 0.18;
+    const MIN_AREA: f32 = 0.03;
+    const BEVEL_FRACTION: f32 = 0.055;
+    const MAX_BEVEL: f32 = 0.04;
+    const LIFT_FRACTION: f32 = 0.45;
+    let unit = |v: [f32; 3]| -> Option<[f32; 3]> {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (l.is_finite() && l > 1.0e-6).then_some([v[0] / l, v[1] / l, v[2] / l])
+    };
+    let mut out = Vec::with_capacity(quads.len());
+    for quad in quads {
+        if quad.provenance.origin.writes_evidence()
+            || quad.emission > 1.0e-4
+            || quad.normal[1].abs() > 0.5
+        {
+            out.push(quad);
+            continue;
+        }
+        let c = quad.corners;
+        let edge_u = [c[1][0] - c[0][0], c[1][1] - c[0][1], c[1][2] - c[0][2]];
+        let edge_v = [c[3][0] - c[0][0], c[3][1] - c[0][1], c[3][2] - c[0][2]];
+        let len_u = (edge_u[0] * edge_u[0] + edge_u[1] * edge_u[1] + edge_u[2] * edge_u[2]).sqrt();
+        let len_v = (edge_v[0] * edge_v[0] + edge_v[1] * edge_v[1] + edge_v[2] * edge_v[2]).sqrt();
+        let min_edge = len_u.min(len_v);
+        if !(min_edge >= MIN_EDGE && len_u * len_v >= MIN_AREA) {
+            out.push(quad);
+            continue;
+        }
+        let (Some(normal), Some(u), Some(v)) = (
+            unit(quad.normal),
+            unit(edge_u),
+            unit(edge_v),
+        ) else {
+            out.push(quad);
+            continue;
+        };
+        let bevel = (min_edge * BEVEL_FRACTION).clamp(0.006, MAX_BEVEL);
+        if bevel * 2.5 >= min_edge {
+            out.push(quad);
+            continue;
+        }
+        let lift = bevel * LIFT_FRACTION;
+        let mut center = [0.0f32; 3];
+        for corner in c {
+            for axis in 0..3 {
+                center[axis] += corner[axis] * 0.25;
+            }
+        }
+        let mut inner = [[0.0f32; 3]; 4];
+        for (index, corner) in c.iter().enumerate() {
+            let rel = [
+                corner[0] - center[0],
+                corner[1] - center[1],
+                corner[2] - center[2],
+            ];
+            let su = if rel[0] * u[0] + rel[1] * u[1] + rel[2] * u[2] >= 0.0 { 1.0 } else { -1.0 };
+            let sv = if rel[0] * v[0] + rel[1] * v[1] + rel[2] * v[2] >= 0.0 { 1.0 } else { -1.0 };
+            for axis in 0..3 {
+                inner[index][axis] = corner[axis] - u[axis] * su * bevel - v[axis] * sv * bevel
+                    + normal[axis] * lift;
+            }
+        }
+        let mut face = quad;
+        face.corners = oriented_quad(inner, normal);
+        face.normal = normal;
+        out.push(face);
+        for edge in 0..4 {
+            let next = (edge + 1) % 4;
+            let a = c[edge];
+            let b = c[next];
+            let a_in = inner[edge];
+            let b_in = inner[next];
+            let e0 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+            let e1 = [a_in[0] - a[0], a_in[1] - a[1], a_in[2] - a[2]];
+            let mut n = closure_normalize(closure_cross(e0, e1));
+            if n == [0.0; 3] {
+                continue;
+            }
+            if closure_dot(n, normal) < 0.0 {
+                n = closure_scale(n, -1.0);
+            }
+            out.push(ArchQuad {
+                corners: oriented_quad([a, b, b_in, a_in], n),
+                normal: n,
+                color: quad.color,
+                emission: 0.0,
+                role: quad.role,
+                material: quad.material,
+                roughness: (quad.roughness + 0.04).min(1.0),
+                metallic: quad.metallic,
+                form_scale: quad.form_scale,
+                form: quad.form,
+                spatial: quad.spatial,
+                provenance: quad.provenance,
+            });
+        }
+    }
+    out
+}
+
 pub fn planar_architecture_quads(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
@@ -14557,7 +14663,7 @@ pub fn planar_architecture_quads(
     if options.observed_only {
         quads.retain(|quad| quad.provenance.origin == Origin::Observed);
     }
-    (quads, plan.metrics)
+    (bevel_architecture_quads(quads), plan.metrics)
 }
 
 pub fn triangulate_architecture_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
@@ -16017,6 +16123,77 @@ mod tests {
         seed.push_motor(SeedMotor::new([0.0, 0.0, 2.0], [0.0, 0.0, 0.0, 1.0], 8.0, 2).unwrap())
             .unwrap();
         seed
+    }
+
+    #[test]
+    fn bevel_architecture_quads_preserves_outer_boundary_and_lifts_inner_face() {
+        let quad = ArchQuad {
+            corners: [
+                [0.0, 0.0, 0.0],
+                [2.0, 0.0, 0.0],
+                [2.0, 1.0, 0.0],
+                [0.0, 1.0, 0.0],
+            ],
+            normal: [0.0, 0.0, 1.0],
+            color: [0.4, 0.4, 0.4],
+            emission: 0.0,
+            role: 2,
+            material: 0,
+            roughness: 0.6,
+            metallic: 0.0,
+            form_scale: 0.4,
+            form: 1,
+            spatial: None,
+            provenance: ProvenanceRecord::inferred_closure(1),
+        };
+        let beveled = bevel_architecture_quads(vec![quad]);
+        assert_eq!(beveled.len(), 5);
+        let inner = beveled[0];
+        assert!(inner.corners.iter().all(|c| c[2] > 0.01));
+        assert!(beveled[1..]
+            .iter()
+            .all(|q| (q.normal[0] - inner.normal[0]).abs()
+                + (q.normal[1] - inner.normal[1]).abs()
+                + (q.normal[2] - inner.normal[2]).abs() > 0.01));
+        for corner in quad.corners {
+            assert!(beveled[1..]
+                .iter()
+                .any(|q| q.corners.iter().any(|c| {
+                    (c[0] - corner[0]).abs() < 1.0e-6
+                        && (c[1] - corner[1]).abs() < 1.0e-6
+                        && (c[2] - corner[2]).abs() < 1.0e-6
+                })));
+        }
+        let mut observed = quad;
+        observed.provenance = ProvenanceRecord::new(
+            Origin::Observed,
+            crate::provenance::ProducerRelation::ObservedEvidence,
+            0,
+        );
+        let observed_kept = bevel_architecture_quads(vec![observed]);
+        assert_eq!(observed_kept.len(), 1);
+        assert_eq!(observed_kept[0].corners, quad.corners);
+        let mut floor = quad;
+        floor.normal = [0.0, 1.0, 0.0];
+        let floor_kept = bevel_architecture_quads(vec![floor]);
+        assert_eq!(floor_kept.len(), 1);
+        assert_eq!(floor_kept[0].corners, quad.corners);
+        let mut step = quad;
+        step.corners = [
+            [0.0, 0.0, 0.0],
+            [0.25, 0.0, 0.0],
+            [0.25, 0.25, 0.0],
+            [0.0, 0.25, 0.0],
+        ];
+        assert_eq!(bevel_architecture_quads(vec![step]).len(), 5);
+        let mut small = quad;
+        small.corners = [
+            [0.0, 0.0, 0.0],
+            [0.1, 0.0, 0.0],
+            [0.1, 0.1, 0.0],
+            [0.0, 0.1, 0.0],
+        ];
+        assert_eq!(bevel_architecture_quads(vec![small]).len(), 1);
     }
 
     #[test]

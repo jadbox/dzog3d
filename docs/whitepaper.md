@@ -708,8 +708,27 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   free-roam 9/9; L2 `.6172`, L3 `.3005/.3518/.1614` (default baseline; floors
   still red). Pac-Man planar refusal keeps architecture, 9/9. Report
   `5c4bfce1a2be`; monitor `ba51d5c1b221` fails only Q2 MAE; core 112/112,
-  bridge 6/6, dzog-play lib 195/195. Production stays off; next E4i targets
-  global appearance/order projection for L2/L3 structure. Visual
+  bridge 6/6, dzog-play lib 195/195. **Phase E4i** enriches inferred
+  architecture appearance and shape without upgrading observed evidence:
+  inferred carriers inherit measured material pset spatial/order form (the
+  legacy `SeedAppearanceBand` table indexes initial quantizer materials, not
+  observed material psets, so dead seed-band packing was removed), flat
+  single-cluster measured supports retain smooth-panel microrelief (detail
+  gain 0.65, 12% measured palette/field tint) instead of rendering as slabs,
+  and inferred vertical quads get size-derived chamfer/bevel panels;
+  observed/evidenced and horizontal floor/ceiling/top quads stay exact so
+  measured floor texture and contact planes never shift. Q2 carrier: 12223
+  forms (5825 observed/6398 inferred) → 13756 triangles; default/carrier still
+  and hidden frames stay pixel-identical (`dd5eecbca961`/`7603fb6de7a3`),
+  free-roam 9/9; L2 `.6138` (palette `.6052`, organic `.6607`, landmark
+  `.805`; slight honest dip from `.6172`, floors still red), L3
+  `.3018/.3551/.1605`; Pac-Man planar refusal keeps architecture, free-roam
+  9/9, L2/L3 `.9621` / `.8827/.9372/.6833` pass but novel continuation fails.
+  Report `46b0376c5782`; player probe `19055d548fdd`; monitor
+  `3f91411c3084` fails only Q2 MAE; synthetic suite `46c81ff3bbb5`; core
+  606/606, render 291/291, bridge 6/6, dzog-play lib 195/195. Production
+  stays off; next unresolved remains global appearance/order L2/L3 structure
+  and G3 paired observed counterfactuals. Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
@@ -721,8 +740,10 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `out/1411_support_splat_dedup_probe_4s.mp4`,
   `out/1412_support_splat_player_integration_contact.png`,
   `out/1412_support_splat_player_integration_review_4s.mp4`,
-  `out/1413_support_form_richness_contact.png`, and
-  `out/1413_support_form_richness_review_4s.mp4`.
+  `out/1413_support_form_richness_contact.png`,
+  `out/1413_support_form_richness_review_4s.mp4`,
+  `out/1414_texture_shape_enrichment_contact.png`, and
+  `out/1414_texture_shape_enrichment_review_4s.mp4`.
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support
@@ -2409,7 +2430,12 @@ a tint over form-band microrelief (plate seams, rivets, grain, gated at the
 observed mean-gradient edge scale 0.010..0.060) instead of forcing stone/brick
 cells, so Doom II's paneled corridors read as paneled metal while saturated
 doors/painted accents and masonry worlds keep the measured motif palette and
-structure. Measured accent material is carried on wall accent panels placed
+structure. Single-cluster measured supports still take this smooth-panel
+microrelief path (0.65 detail gain, 12% palette/field tint) so measured
+floors/ceilings do not collapse to flat slabs. Inferred vertical architecture
+quads carry a size-derived chamfer/bevel (outer boundary exact, interior
+lifted, four bevel strips); observed/evidenced and horizontal supports stay
+exact so measured contact/texture planes never swap depth. Measured accent material is carried on wall accent panels placed
 on the longest portal-free solid wall span of each region: walls whose
 measured wall material is door form carry full-height accent door leaves,
 while panel/masonry/timber walls keep a smaller inset accent panel and crown

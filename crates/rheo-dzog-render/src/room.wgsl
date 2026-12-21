@@ -4771,10 +4771,12 @@ fn micro_terms(form: SurfaceForm, s: vec2<f32>, footprint: f32, order_active: bo
     // smooth panel path (painted/metal panels); saturated masonry/doors keep
     // their measured motif partition.
     let smooth_motif = (1.0 - smoothstep(0.30, 0.55, form.order_texture.x)) * low_chroma;
+    // Single-cluster measured supports still carry spatial form statistics;
+    // use the smooth-panel microrelief path rather than rendering a slab.
     let smooth_panel_mix = select(
         0.0,
         smooth_motif,
-        order_active && form.order_structure.x > 0.0,
+        order_active && (form.order_structure.x > 0.0 || order.flat > 0.5),
     );
     let plate_scale = mix(2.0, 0.75, smooth_panel_mix);
     let plate_aspect = select(1.0, max(order.aspect, 0.25), order_active);
@@ -5030,7 +5032,8 @@ fn evaluate_micro_surface(
 
     let contrast = clamp(form.stats.z, 0.0, 1.0);
     let edge_d = clamp(form.stats.y, 0.0, 1.0);
-    let detail_gain = clamp(form.uv.w, 0.0, 1.0) * (1.0 - terms.order_flat);
+    let detail_gain = clamp(form.uv.w, 0.0, 1.0)
+        * (1.0 - terms.order_flat * (1.0 - 0.65 * terms.order_smooth));
     var albedo = form.albedo.rgb * terms.tone;
     albedo *= 1.0 + contrast * (0.35 * terms.wave + 0.22 * terms.mottle) * detail_gain;
     albedo *= 1.0 + contrast * 5.2 * terms.grain * (1.0 - 0.10 * terms.lattice);
