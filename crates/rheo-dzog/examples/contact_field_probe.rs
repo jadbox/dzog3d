@@ -153,6 +153,11 @@ fn main() -> Result<(), String> {
         let mut shell_angle_max = 0.0f64;
         let mut shell_inside = 0usize;
         let mut shell_region_counts = vec![0usize; summary.regions];
+        let mut geom_matched = 0usize;
+        let mut geom_plane_sum = 0.0f64;
+        let mut geom_angle_sum = 0.0f64;
+        let mut geom_inside = 0usize;
+        let mut geom_region_counts = vec![0usize; summary.regions];
         let mut atom_min = [f32::INFINITY; 3];
         let mut atom_max = [f32::NEG_INFINITY; 3];
         for atom in &seed.atoms {
@@ -289,6 +294,40 @@ fn main() -> Result<(), String> {
                 }
                 shell_region_counts[region] += 1;
             }
+            let mut best_geom: Option<(f32, usize, bool, f32, f32)> = None;
+            for (region, frames) in field.support_frames.iter().enumerate() {
+                for frame in frames.iter().flatten() {
+                    let distance = frame.plane_distance(atom.position).abs();
+                    let dot = (atom.plane.normal[0] * frame.normal[0]
+                        + atom.plane.normal[1] * frame.normal[1]
+                        + atom.plane.normal[2] * frame.normal[2])
+                        .abs()
+                        .clamp(0.0, 1.0);
+                    let angle = dot.acos();
+                    let (tu, tv) = MeasuredSupportFrame::tangent_basis(frame.normal);
+                    let local = [
+                        atom.position[0] - frame.center[0],
+                        atom.position[1] - frame.center[1],
+                        atom.position[2] - frame.center[2],
+                    ];
+                    let u = local[0] * tu[0] + local[1] * tu[1] + local[2] * tu[2];
+                    let v = local[0] * tv[0] + local[1] * tv[1] + local[2] * tv[2];
+                    let inside = u.abs() <= frame.extent[0] && v.abs() <= frame.extent[1];
+                    let score = distance + 0.25 * angle;
+                    if best_geom.is_none_or(|(best_score, ..)| score < best_score) {
+                        best_geom = Some((score, region, inside, distance, angle));
+                    }
+                }
+            }
+            if let Some((_, region, inside, distance, angle)) = best_geom {
+                geom_matched += 1;
+                geom_plane_sum += f64::from(distance);
+                geom_angle_sum += f64::from(angle);
+                if inside {
+                    geom_inside += 1;
+                }
+                geom_region_counts[region] += 1;
+            }
         }
         worlds.insert(
             name.into(),
@@ -313,6 +352,11 @@ fn main() -> Result<(), String> {
                 "shell_best_normal_angle_max": shell_angle_max,
                 "shell_best_inside_share": if shell_matched == 0 { 0.0 } else { shell_inside as f64 / shell_matched as f64 },
                 "shell_best_region_counts": shell_region_counts,
+                "geom_best_atoms": geom_matched,
+                "geom_best_plane_distance_mean": if geom_matched == 0 { 0.0 } else { geom_plane_sum / geom_matched as f64 },
+                "geom_best_normal_angle_mean": if geom_matched == 0 { 0.0 } else { geom_angle_sum / geom_matched as f64 },
+                "geom_best_inside_share": if geom_matched == 0 { 0.0 } else { geom_inside as f64 / geom_matched as f64 },
+                "geom_best_region_counts": geom_region_counts,
                 "atom_position_min": atom_min,
                 "atom_position_max": atom_max,
                 "support_frames": frames_json,

@@ -855,7 +855,7 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      exactly (`frame_center_extent_error 0`, `frame_normal_error 0`, gauged
      center max `2.67e-7`, yaw max `2.38e-8`, cycle center max `4.92e-7`).
      **Measured support frames and scene gauge (probe digest
-     `d5afe0f97149`):** `BiomeRegionDetail.support_frames` now carries
+     `86da2884b601`):** `BiomeRegionDetail.support_frames` now carries
      measured world-space support plane frames (center/normal/extent/material
      mapped through the explicit world material map) and `BiomeFrame` carries
      the measured evidence→scene similarity `scene = scale·(R·evidence −
