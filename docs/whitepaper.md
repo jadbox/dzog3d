@@ -773,7 +773,9 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `out/1413_support_form_richness_contact.png`,
   `out/1413_support_form_richness_review_4s.mp4`,
   `out/1414_texture_shape_enrichment_contact.png`, and
-  `out/1414_texture_shape_enrichment_review_4s.mp4`.
+  `out/1414_texture_shape_enrichment_review_4s.mp4`,
+  `out/1415_contact_field_coherence_contact.png`, and
+  `out/1415_contact_field_coherence_review_4s.mp4`.
   **Harmonious path assertion:** one contact/order field, many lawful
   projections — 2D/3D geometry, appearance and beable process are projections
   of the same pre-space; explicate charts (motif tiles, tangent/support

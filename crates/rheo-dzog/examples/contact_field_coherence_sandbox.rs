@@ -667,6 +667,17 @@ fn digest(payload: &serde_json::Value) -> String {
     format!("{:x}", hasher.finalize())[..12].to_string()
 }
 
+fn write_ppm(path: &std::path::Path, pixels: &[[f64; 3]]) -> Result<(), String> {
+    let mut raw = Vec::with_capacity(W * H * 3 + 32);
+    raw.extend_from_slice(format!("P6\n{W} {H}\n255\n").as_bytes());
+    for pixel in pixels {
+        for channel in pixel {
+            raw.push((channel.clamp(0.0, 1.0) * 255.0).round() as u8);
+        }
+    }
+    std::fs::write(path, raw).map_err(|error| format!("{}: {error}", path.display()))
+}
+
 fn main() -> Result<(), String> {
     let rooms = build_rooms();
     let edges = grid_edges();
@@ -914,6 +925,38 @@ fn main() -> Result<(), String> {
         &halves,
         &free_roam_cameras,
     );
+
+    if let Ok(dir) = std::env::var("CONTACT_FIELD_RENDER_DIR") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).map_err(|error| error.to_string())?;
+        let mut manifest = Vec::new();
+        for (group, cameras) in [
+            ("recorded", recorded_cameras.as_slice()),
+            ("free_roam", free_roam_cameras.as_slice()),
+        ] {
+            for (index, camera) in cameras.iter().enumerate() {
+                let truth = render_view(&truth_poses, &truth_psets, &halves, *camera);
+                let exact = render_view(&exact_poses, &exact_psets, &halves, *camera);
+                let coherent = render_view(&coherent_poses, &coherent_psets, &halves, *camera);
+                let prefix = format!("{group}_{index}");
+                write_ppm(&dir.join(format!("{prefix}_truth.ppm")), &truth)?;
+                write_ppm(&dir.join(format!("{prefix}_field.ppm")), &exact)?;
+                write_ppm(&dir.join(format!("{prefix}_coherent.ppm")), &coherent)?;
+                manifest.push(serde_json::json!({
+                    "group": group,
+                    "index": index,
+                    "prefix": prefix,
+                    "yaw": camera.yaw
+                }));
+            }
+        }
+        let manifest_path = dir.join("manifest.json");
+        std::fs::write(
+            manifest_path,
+            serde_json::to_string_pretty(&manifest).map_err(|error| error.to_string())?,
+        )
+        .map_err(|error| error.to_string())?;
+    }
 
     let exact_roam_equal = free_exact.0 <= recorded_exact.0 + 1.0e-6
         && free_exact.2 >= recorded_exact.2 - 1.0e-6;

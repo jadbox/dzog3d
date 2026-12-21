@@ -894,6 +894,9 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      passes digest `7e6574ee4709`; `rheo-holomovement` 113/113, `rheo-dzog`
      613+11+1+1 pass, `dzog-play` check passes; keep 9/9 free-roam and
      default/carrier parity green; no threshold lowering; G3 blocked.
+     Review media: `out/1415_contact_field_coherence_contact.png`,
+     `out/1415_contact_field_coherence_review_4s.mp4` (760×230, AV1 Main
+     yuv420p + AAC stereo 44.1 kHz, 4.0 s).
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction
