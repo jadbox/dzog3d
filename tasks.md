@@ -856,35 +856,36 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      center max `2.67e-7`, yaw max `2.38e-8`, cycle center max `4.92e-7`);
      observed shell aligns to measured support frames (`32/32` atoms matched,
      plane distance max `2.18e-7`, normal angle max `0`, `4` atoms per region).
-     **Measured support frames and scene gauge (probe digest
-     `853d3fdd00eb`):** `BiomeRegionDetail.support_frames` now carries
+     **Measured support frames and scene gauge (canonical probe digest
+     `fdbc80fb3f43`):** `BiomeRegionDetail.support_frames` now carries
      measured world-space support plane frames (center/normal/extent/material
      mapped through the explicit world material map) and `BiomeFrame` carries
      the measured evidence→scene similarity `scene = scale·(R·evidence −
      origin)` on the biome, populated from the bundle's `scene.observed.frame`
      during seed build/unfold; `ContactField` transforms support frames and
      measured motor translations into scene gauge so frames, motors and
-     observed shell atoms share one frame. Rebuilt Q2 copy exposes `9` support
-     frames across `3/10` regions (`2,8,9`); Pac has `0` (planar support).
-     Found and fixed an observer camera y-axis convention bug
-     (`observer_view_pose` flips the camera y row because evidence quaternions
-     carry +y up while pixel rows grow downward), with a synthetic unit test;
-     rebuilt Q2 support frames reduced observed-shell best plane distance mean
-     `.791→.259 m` (max `1.17 m`) and in-extent share `.279→.429` at `792/1243`
-     material-matched atoms. Wall-band plane fits now constrain the wall normal
-     to the horizontal mode (`wall normal y≈0` in evidence gauge), improving
-     geometry-only normal angle `1.13→.94 rad` while plane distance moved
-     `.165→.206 m` and in-extent `.451→.431`. Production `shell_alignment`
-     applies explicit tolerances (plane `.10 m`, normal `.30 rad`, inside
-     measured extent, measured material p-set): Q2 matches only `4/1243`
-     (`region 8:1`, `region 9:3`), Pac matches `0/341`; unmatched atoms stay
-     labelled horizon. Remaining honest gap: support-plane fits cover only
-     3/10 regions and nearest-appearance material mapping collapses many atom
-     palette entries (`791` atoms map to one material), so observed-shell
-     alignment and projection from this one field remain next. Diagnostic finding:
-     forcing `residual_ok` alone yields `observed_nodes=0` (10203 quads all
-     inferred extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual
-     ontology is the blocker, not the gate.
+     observed shell atoms share one frame. Rebuilt canonical Q2/Pac bundles
+     use the fixed observer camera y-axis (`observer_view_pose` flips the
+     camera y row because evidence quaternions carry +y up while pixel rows
+     grow downward; synthetic unit test), the unified enfold reflectance law
+     (`material_from_radiance` now applies the same `2.2` chroma expansion;
+     Q2 56 materials / 38 world materials, material distance mean/max
+     `.0326/.1507`), and deterministic dominant-wall RANSAC inlier selection
+     (wall band `9` support frames across `3/10` regions `2,8,9`; Pac `0`
+     planar). Production `shell_alignment` now aligns geometry-first (plane
+     `.10 m`, normal `.30 rad`, inside measured extent) and reports material
+     agreement separately: Q2 matches `38/1243` (`region 8:1`, `region 9:37`)
+     with only `3` material-mapped matches, `1205` unmatched horizon; Pac
+     matches `0/341`. Geometry-only best plane distance mean `.218 m`, normal
+     angle `.964 rad`, in-extent `.402`. Remaining honest gap: support frames
+     cover only `3/10` regions and one dominant plane per support, while
+     material p-set correspondence still collapses atom palette entries, so
+     observed-shell alignment and projection from this one field remain next.
+     Canonical rebuild digests: Q2 observer/world `b9aa132e`, closure
+     `84bdb69a`; Pac observer/world `e3de490e`, closure `9f3ae60c`. Diagnostic
+     finding: forcing `residual_ok` alone yields `observed_nodes=0` (10203
+     quads all inferred extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the
+     dual ontology is the blocker, not the gate.
    - **E4l — measured global order/radiance closure (next):** build-time
      rectified `AppearanceOrder` grids/harmonics/palette/field for all observed
      materials (currently ~2/14 rich, rest flat); measured feature screen/
@@ -900,7 +901,7 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      observed-only, missing-motor horizon, inconsistent-cycle,
      dense-contact and support-frame/gauge controls); suite includes both and
      passes digest `ec5e1cfb9a96`; `rheo-holomovement` 113/113, `rheo-dzog`
-     613+11+1+1 pass, `dzog-play` check passes; keep 9/9 free-roam and
+     615+11+1+1 pass, `dzog-play` lib 195/195; keep 9/9 free-roam and
      default/carrier parity green; no threshold lowering; G3 blocked.
      Review media: `out/1415_contact_field_coherence_contact.png`,
      `out/1415_contact_field_coherence_review_4s.mp4` (760×230, AV1 Main

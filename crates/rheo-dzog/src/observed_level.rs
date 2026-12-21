@@ -1456,9 +1456,9 @@ fn material_from_radiance(color: [f32; 3], weight: f32) -> SeedMaterial {
     let scale = 0.42 / luminance.max(0.05);
     let mean = (c[0] + c[1] + c[2]) / 3.0;
     let albedo = [
-        ((mean + (c[0] - mean)) * scale).clamp(0.03, 0.85),
-        ((mean + (c[1] - mean)) * scale).clamp(0.03, 0.85),
-        ((mean + (c[2] - mean)) * scale).clamp(0.03, 0.85),
+        ((mean + (c[0] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+        ((mean + (c[1] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+        ((mean + (c[2] - mean) * 2.2) * scale).clamp(0.03, 0.85),
     ];
     SeedMaterial {
         albedo,
@@ -6039,6 +6039,99 @@ fn measure_rectified_motif_order(
     Some((harmonics, grid, grid_meta))
 }
 
+fn dominant_wall_inliers(samples: &[[f32; 3]]) -> Vec<usize> {
+    if samples.len() < 8 {
+        return (0..samples.len()).collect();
+    }
+    let (mut lo, mut hi) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for p in samples {
+        for axis in 0..3 {
+            lo[axis] = lo[axis].min(p[axis]);
+            hi[axis] = hi[axis].max(p[axis]);
+        }
+    }
+    let extent = ((hi[0] - lo[0]).powi(2)
+        + (hi[1] - lo[1]).powi(2)
+        + (hi[2] - lo[2]).powi(2))
+    .sqrt();
+    let tolerance = (extent * 0.02).clamp(0.05, 0.5);
+    let stride = (samples.len() / 256).max(1);
+    let reps: Vec<usize> = (0..samples.len()).step_by(stride).take(256).collect();
+    if reps.len() < 3 {
+        return (0..samples.len()).collect();
+    }
+    let mut state: u64 = 0x9e37_79b9_7f4a_7c15;
+    let mut next = |bound: usize| -> usize {
+        state = state
+            .wrapping_mul(6364136223846793005)
+            .wrapping_add(1442695040888963407);
+        ((state >> 33) as usize) % bound
+    };
+    let mut best: Option<(usize, f32, [f32; 3], f32)> = None;
+    for _ in 0..512 {
+        let i = next(reps.len());
+        let mut j = next(reps.len());
+        while j == i {
+            j = next(reps.len());
+        }
+        let mut k = next(reps.len());
+        while k == i || k == j {
+            k = next(reps.len());
+        }
+        let a = samples[reps[i]];
+        let b = samples[reps[j]];
+        let c = samples[reps[k]];
+        let u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+        let v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+        let normal = [
+            u[1] * v[2] - u[2] * v[1],
+            u[2] * v[0] - u[0] * v[2],
+            u[0] * v[1] - u[1] * v[0],
+        ];
+        let len = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+        if len <= 1.0e-4 {
+            continue;
+        }
+        let normal = [normal[0] / len, normal[1] / len, normal[2] / len];
+        if normal[1].abs() > 0.5 {
+            continue;
+        }
+        let offset = -(normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2]);
+        let mut count = 0usize;
+        let mut residual = 0.0f32;
+        for &index in &reps {
+            let p = samples[index];
+            let d = (normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2] + offset).abs();
+            if d <= tolerance {
+                count += 1;
+                residual += d;
+            }
+        }
+        if count < 3 {
+            continue;
+        }
+        let mean_residual = residual / count as f32;
+        if best.is_none_or(|(best_count, best_residual, ..)| {
+            count > best_count || (count == best_count && mean_residual < best_residual)
+        }) {
+            best = Some((count, mean_residual, normal, offset));
+        }
+    }
+    if let Some((_, _, normal, offset)) = best {
+        let inliers: Vec<usize> = (0..samples.len())
+            .filter(|&index| {
+                let p = samples[index];
+                (normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2] + offset).abs()
+                    <= tolerance * 1.5
+            })
+            .collect();
+        if inliers.len() >= 8 {
+            return inliers;
+        }
+    }
+    (0..samples.len()).collect()
+}
+
 fn attach_observer_support(
     world: &mut ObservedWorld,
     view_regions: &[usize],
@@ -6208,23 +6301,35 @@ fn attach_observer_support(
             if samples.len() < 8 {
                 continue;
             }
+            let sample_colors = &colors[region_index][support];
+            let wall_indices = (support == 1).then(|| dominant_wall_inliers(samples));
+            let plane_points: Vec<[f32; 3]> = match &wall_indices {
+                Some(indices) if indices.len() >= 8 => {
+                    indices.iter().map(|&index| samples[index]).collect()
+                }
+                _ => samples.clone(),
+            };
+            let plane_colors: Vec<[u8; 3]> = match &wall_indices {
+                Some(indices) if indices.len() >= 8 => {
+                    indices.iter().map(|&index| sample_colors[index]).collect()
+                }
+                _ => sample_colors.clone(),
+            };
             let hint = if support == 1 {
                 [0.0, 0.0, 1.0]
             } else {
                 [0.0, 1.0, 0.0]
             };
             let Some((mut normal, _, centroid)) =
-                crate::plane_fit::fit_plane_positions(samples, Some(hint))
+                crate::plane_fit::fit_plane_positions(&plane_points, Some(hint))
             else {
                 continue;
             };
             if support == 1 {
-                // A wall band can span multiple walls or a sloped view; a
-                // free 3D PCA then collapses to a vertical-normal plane.
-                // Fit the wall normal on the horizontal plane (x,z) so the
-                // measured wall stays a vertical mode.
+                // A wall band can span multiple walls; constrain the measured
+                // wall to the horizontal-normal vertical mode.
                 let (mut cxx, mut cxz, mut czz) = (0.0f64, 0.0f64, 0.0f64);
-                for p in samples {
+                for p in &plane_points {
                     let dx = p[0] as f64 - centroid[0] as f64;
                     let dz = p[2] as f64 - centroid[2] as f64;
                     cxx += dx * dx;
@@ -6261,14 +6366,14 @@ fn attach_observer_support(
             }
             let offset =
                 -(normal[0] * centroid[0] + normal[1] * centroid[1] + normal[2] * centroid[2]);
-            let rms = (samples
+            let rms = (plane_points
                 .iter()
                 .map(|p| {
                     let d = normal[0] * p[0] + normal[1] * p[1] + normal[2] * p[2] + offset;
                     d * d
                 })
                 .sum::<f32>()
-                / samples.len() as f32)
+                / plane_points.len() as f32)
                 .sqrt();
             let helper = if normal[1].abs() < 0.9 {
                 [0.0, 1.0, 0.0]
@@ -6298,7 +6403,7 @@ fn attach_observer_support(
                 f32::INFINITY,
                 f32::NEG_INFINITY,
             );
-            for p in samples {
+            for p in &plane_points {
                 let d = [p[0] - centroid[0], p[1] - centroid[1], p[2] - centroid[2]];
                 let u = d[0] * tu[0] + d[1] * tu[1] + d[2] * tu[2];
                 let v = d[0] * tv[0] + d[1] * tv[1] + d[2] * tv[2];
@@ -6311,13 +6416,13 @@ fn attach_observer_support(
                 (0.5 * (u_hi - u_lo)).abs().max(0.05),
                 (0.5 * (v_hi - v_lo)).abs().max(0.05),
             ];
-            let coverage = (samples.len() as f32 / 256.0).clamp(0.0, 1.0);
-            let confidence = ((samples.len() as f32 / (samples.len() as f32 + 32.0))
+            let coverage = (plane_points.len() as f32 / 256.0).clamp(0.0, 1.0);
+            let confidence = ((plane_points.len() as f32 / (plane_points.len() as f32 + 32.0))
                 * (1.0 / (1.0 + rms * 4.0)))
                 .clamp(0.0, 1.0);
             if let Some((harmonics, grid, grid_meta)) = measure_rectified_motif_order(
-                samples,
-                &colors[region_index][support],
+                &plane_points,
+                &plane_colors,
                 centroid,
                 tu,
                 tv,
@@ -7634,6 +7739,58 @@ mod tests {
                 .as_ref()
                 .is_some_and(|support| support.support_space == SupportSpace::Planar)
         }));
+    }
+
+    #[test]
+    fn material_from_radiance_matches_enfold_reflectance_law() {
+        let color = [200.0f32, 100.0, 50.0];
+        let material = material_from_radiance(color, 1.0);
+        let c = [
+            (color[0] / 255.0) as f32,
+            (color[1] / 255.0) as f32,
+            (color[2] / 255.0) as f32,
+        ];
+        let luminance = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let scale = 0.42 / luminance.max(0.05);
+        let mean = (c[0] + c[1] + c[2]) / 3.0;
+        let expected = [
+            ((mean + (c[0] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+            ((mean + (c[1] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+            ((mean + (c[2] - mean) * 2.2) * scale).clamp(0.03, 0.85),
+        ];
+        for axis in 0..3 {
+            assert!(
+                (material.albedo[axis] - expected[axis]).abs() < 1.0e-6,
+                "channel {axis}: {} vs {}",
+                material.albedo[axis],
+                expected[axis]
+            );
+        }
+        let spread = material.albedo[0] - material.albedo[2];
+        assert!(spread > 0.25, "chroma must follow the enfold 2.2 expansion: {spread}");
+    }
+
+    #[test]
+    fn dominant_wall_inliers_selects_largest_vertical_wall() {
+        let mut points = Vec::new();
+        for index in 0..60 {
+            let t = index as f32 / 59.0;
+            points.push([t * 4.0 - 2.0, ((index % 7) as f32 / 7.0) * 2.0 - 1.0, 4.0]);
+        }
+        for index in 0..15 {
+            points.push([2.0, (index % 5) as f32 * 0.3, index as f32 * 0.1]);
+        }
+        points.push([0.0, 0.5, 5.0]);
+        points.push([0.4, 0.3, 5.4]);
+        let inliers = dominant_wall_inliers(&points);
+        assert!(inliers.len() >= 60, "inliers {}", inliers.len());
+        let selected: Vec<[f32; 3]> = inliers.iter().map(|&index| points[index]).collect();
+        let (normal, _, centroid) =
+            crate::plane_fit::fit_plane_positions(&selected, Some([0.0, 0.0, 1.0]))
+                .expect("dominant wall plane");
+        assert!(normal[1].abs() < 0.2, "wall normal {normal:?}");
+        assert!((centroid[2] - 4.0).abs() < 0.3, "wall centroid {centroid:?}");
+        assert!(normal[2].abs() > 0.8, "wall axis normal {normal:?}");
     }
 
     #[test]

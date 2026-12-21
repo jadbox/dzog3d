@@ -71,6 +71,8 @@ pub struct ShellAlignment {
     pub atoms: usize,
     pub matched: usize,
     pub unmatched: usize,
+    /// Matched atoms whose frame material equals the appearance-mapped material.
+    pub material_matched: usize,
     pub plane_distance_mean: f32,
     pub plane_distance_max: f32,
     pub normal_angle_mean: f32,
@@ -567,6 +569,7 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
         atoms: 0,
         matched: 0,
         unmatched: 0,
+        material_matched: 0,
         plane_distance_mean: 0.0,
         plane_distance_max: 0.0,
         normal_angle_mean: 0.0,
@@ -580,16 +583,10 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
             continue;
         }
         shell_alignment.atoms += 1;
-        let Some(&mapped) = material_map.get(&atom.material) else {
-            shell_alignment.unmatched += 1;
-            continue;
-        };
-        let mut best: Option<(f32, usize, bool, f32, f32)> = None;
+        let mapped = material_map.get(&atom.material).copied();
+        let mut best: Option<(f32, usize, bool, f32, f32, u16)> = None;
         for (region, frames) in support_frames.iter().enumerate() {
             for frame in frames.iter().flatten() {
-                if frame.material != mapped {
-                    continue;
-                }
                 let distance = frame.plane_distance(atom.position).abs();
                 let dot = (atom.plane.normal[0] * frame.normal[0]
                     + atom.plane.normal[1] * frame.normal[1]
@@ -606,19 +603,23 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
                 let u = local[0] * tu[0] + local[1] * tu[1] + local[2] * tu[2];
                 let v = local[0] * tv[0] + local[1] * tv[1] + local[2] * tv[2];
                 let inside = u.abs() <= frame.extent[0] && v.abs() <= frame.extent[1];
-                let score = distance + 0.25 * angle;
+                let material_bonus = if mapped == Some(frame.material) { 0.0 } else { 1.0e-4 };
+                let score = distance + 0.25 * angle + material_bonus;
                 if best.is_none_or(|(best_score, ..)| score < best_score) {
-                    best = Some((score, region, inside, distance, angle));
+                    best = Some((score, region, inside, distance, angle, frame.material));
                 }
             }
         }
         match best {
-            Some((_, region, true, distance, angle))
+            Some((_, region, true, distance, angle, material))
                 if distance <= SHELL_ALIGNMENT_PLANE_TOLERANCE
                     && angle <= SHELL_ALIGNMENT_NORMAL_TOLERANCE =>
             {
                 shell_alignment.matched += 1;
                 shell_alignment.region_atoms[region] += 1;
+                if mapped == Some(material) {
+                    shell_alignment.material_matched += 1;
+                }
                 aligned_plane_sum += distance;
                 aligned_angle_sum += angle;
                 shell_alignment.plane_distance_max =

@@ -152,6 +152,47 @@ fn main() -> Result<(), String> {
         let mut shell_angle_sum = 0.0f64;
         let mut shell_angle_max = 0.0f64;
         let mut shell_inside = 0usize;
+        let mut atom_counts: std::collections::BTreeMap<u16, usize> =
+            std::collections::BTreeMap::new();
+        for atom in &seed.atoms {
+            *atom_counts.entry(atom.material).or_default() += 1;
+        }
+        let material_correspondence: Vec<serde_json::Value> = atom_counts
+            .iter()
+            .map(|(atom_material, count)| {
+                let source = seed.materials.get(*atom_material as usize);
+                let mapped = field.material_map.get(atom_material).copied();
+                let target = mapped.and_then(|index| seed.materials.get(index as usize));
+                serde_json::json!({
+                    "atom_material": atom_material,
+                    "atoms": count,
+                    "source_albedo": source.map(|m| m.albedo),
+                    "source_form": source.map(|m| m.form),
+                    "mapped_material": mapped,
+                    "distance": field.material_distance.get(atom_material),
+                    "target_albedo": target.map(|m| m.albedo),
+                    "target_form": target.map(|m| m.form)
+                })
+            })
+            .collect();
+        let frame_materials: Vec<serde_json::Value> = {
+            let mut seen = std::collections::BTreeSet::new();
+            for frames in &field.support_frames {
+                for frame in frames.iter().flatten() {
+                    seen.insert(frame.material);
+                }
+            }
+            seen.into_iter()
+                .map(|material| {
+                    let target = seed.materials.get(material as usize);
+                    serde_json::json!({
+                        "material": material,
+                        "albedo": target.map(|m| m.albedo),
+                        "form": target.map(|m| m.form)
+                    })
+                })
+                .collect()
+        };
         let mut shell_region_counts = vec![0usize; summary.regions];
         let mut geom_matched = 0usize;
         let mut geom_plane_sum = 0.0f64;
@@ -160,12 +201,52 @@ fn main() -> Result<(), String> {
         let mut geom_region_counts = vec![0usize; summary.regions];
         let mut atom_min = [f32::INFINITY; 3];
         let mut atom_max = [f32::NEG_INFINITY; 3];
+        let mut atom_normal_abs = [0.0f64; 3];
+        let mut atom_normal_count = 0usize;
+        let mut atom_axis_counts = [0usize; 3];
+        let mut atom_coords: [Vec<f32>; 3] = [Vec::new(), Vec::new(), Vec::new()];
         for atom in &seed.atoms {
             for axis in 0..3 {
                 atom_min[axis] = atom_min[axis].min(atom.position[axis]);
                 atom_max[axis] = atom_max[axis].max(atom.position[axis]);
+                atom_normal_abs[axis] += f64::from(atom.plane.normal[axis].abs());
+                atom_coords[axis].push(atom.position[axis]);
+            }
+            if !atom.plane.is_free_space() {
+                atom_normal_count += 1;
+                let mut dominant = 0usize;
+                for axis in 1..3 {
+                    if atom.plane.normal[axis].abs() > atom.plane.normal[dominant].abs() {
+                        dominant = axis;
+                    }
+                }
+                atom_axis_counts[dominant] += 1;
             }
         }
+        let atom_percentiles: Vec<serde_json::Value> = atom_coords
+            .iter_mut()
+            .map(|values| {
+                values.sort_by(f32::total_cmp);
+                let pick = |q: f32| -> f32 {
+                    if values.is_empty() {
+                        return 0.0;
+                    }
+                    let index = ((values.len() - 1) as f32 * q.clamp(0.0, 1.0)).round() as usize;
+                    values[index]
+                };
+                serde_json::json!([
+                    pick(0.0),
+                    pick(0.01),
+                    pick(0.05),
+                    pick(0.25),
+                    pick(0.5),
+                    pick(0.75),
+                    pick(0.95),
+                    pick(0.99),
+                    pick(1.0)
+                ])
+            })
+            .collect();
         let frames_json: Vec<serde_json::Value> = field
             .support_frames
             .iter()
@@ -359,17 +440,29 @@ fn main() -> Result<(), String> {
                 "geom_best_region_counts": geom_region_counts,
                 "atom_position_min": atom_min,
                 "atom_position_max": atom_max,
+                "atom_position_percentiles": atom_percentiles,
+                "atom_normal_abs_mean": if atom_normal_count == 0 { [0.0; 3] } else {
+                    [
+                        (atom_normal_abs[0] / atom_normal_count as f64) as f32,
+                        (atom_normal_abs[1] / atom_normal_count as f64) as f32,
+                        (atom_normal_abs[2] / atom_normal_count as f64) as f32,
+                    ]
+                },
+                "atom_normal_dominant_axis": atom_axis_counts,
                 "support_frames": frames_json,
                 "shell_alignment": {
                     "atoms": field.shell_alignment.atoms,
                     "matched": field.shell_alignment.matched,
                     "unmatched": field.shell_alignment.unmatched,
+                    "material_matched": field.shell_alignment.material_matched,
                     "plane_distance_mean": field.shell_alignment.plane_distance_mean,
                     "plane_distance_max": field.shell_alignment.plane_distance_max,
                     "normal_angle_mean": field.shell_alignment.normal_angle_mean,
                     "normal_angle_max": field.shell_alignment.normal_angle_max,
                     "region_atoms": field.shell_alignment.region_atoms
                 },
+                "material_correspondence": material_correspondence,
+                "frame_materials": frame_materials,
                 "frame_stats": frame_stats,
                 "contact_edges": nodes.len(),
                 "measured_motor_edges": measured_edges,

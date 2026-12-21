@@ -804,6 +804,7 @@ fn main() -> Result<(), String> {
     let alignment_ok = alignment.atoms == ROOMS * 4
         && alignment.matched == alignment.atoms
         && alignment.unmatched == 0
+        && alignment.material_matched == alignment.atoms
         && alignment.plane_distance_max <= 1.0e-4
         && alignment.normal_angle_max <= 1.0e-4
         && alignment.region_atoms.iter().all(|&atoms| atoms == 4);
