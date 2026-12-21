@@ -155,6 +155,26 @@ impl Default for UnfoldOptions {
     }
 }
 
+/// Optional appearance closure carried by a support patch when the source
+/// projection already determined material, emission and measured spatial form.
+/// Neutral geometry remains `FormSpec`; renderer/carrier code may consume this
+/// dual face without re-deriving it.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FormAppearance {
+    pub role: u32,
+    pub color: [f32; 3],
+    pub emission: f32,
+    pub roughness: f32,
+    pub metallic: f32,
+    pub form_scale: f32,
+    pub form: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spatial: Option<SpatialFormStats>,
+    pub provenance: ProvenanceRecord,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_corners: Option<[[f32; 3]; 4]>,
+}
+
 /// One neutral oriented plane patch. The renderer decides whether it becomes a
 /// panel, a quad or a capsule; the core owns only the geometry relation.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -168,6 +188,9 @@ pub struct FormSpec {
     pub provenance: Origin,
     /// Number of support regions merged into this patch.
     pub regions: u32,
+    /// Optional appearance closure from a richer source projection.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub appearance: Option<FormAppearance>,
 }
 
 /// One unfolded brick.
@@ -2138,6 +2161,88 @@ impl ArchTriangle {
 }
 
 impl ArchQuad {
+    /// Project this exact boundary quad into a support patch, preserving both
+    /// neutral patch geometry and its appearance closure.
+    pub fn to_form_spec(&self) -> Option<FormSpec> {
+        let unit = |v: [f32; 3]| -> Option<[f32; 3]> {
+            let length = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            (length.is_finite() && length > 1.0e-6)
+                .then_some([v[0] / length, v[1] / length, v[2] / length])
+        };
+        let normal = unit(self.normal)?;
+        let mut center = [0.0f32; 3];
+        for corner in self.corners {
+            for axis in 0..3 {
+                center[axis] += corner[axis] * 0.25;
+            }
+        }
+        let edge_u = [
+            self.corners[1][0] - self.corners[0][0],
+            self.corners[1][1] - self.corners[0][1],
+            self.corners[1][2] - self.corners[0][2],
+        ];
+        let edge_v = [
+            self.corners[3][0] - self.corners[0][0],
+            self.corners[3][1] - self.corners[0][1],
+            self.corners[3][2] - self.corners[0][2],
+        ];
+        let tangent_u = unit(edge_u)?;
+        let tangent_v = unit(edge_v)?;
+        let mut min_u = f32::INFINITY;
+        let mut max_u = f32::NEG_INFINITY;
+        let mut min_v = f32::INFINITY;
+        let mut max_v = f32::NEG_INFINITY;
+        for corner in self.corners {
+            let rel = [
+                corner[0] - center[0],
+                corner[1] - center[1],
+                corner[2] - center[2],
+            ];
+            let u = rel[0] * tangent_u[0]
+                + rel[1] * tangent_u[1]
+                + rel[2] * tangent_u[2];
+            let v = rel[0] * tangent_v[0]
+                + rel[1] * tangent_v[1]
+                + rel[2] * tangent_v[2];
+            min_u = min_u.min(u);
+            max_u = max_u.max(u);
+            min_v = min_v.min(v);
+            max_v = max_v.max(v);
+        }
+        let half_u = 0.5 * (max_u - min_u);
+        let half_v = 0.5 * (max_v - min_v);
+        if !(half_u.is_finite() && half_v.is_finite() && half_u > 1.0e-6 && half_v > 1.0e-6) {
+            return None;
+        }
+        let mid_u = 0.5 * (min_u + max_u);
+        let mid_v = 0.5 * (min_v + max_v);
+        for axis in 0..3 {
+            center[axis] += tangent_u[axis] * mid_u + tangent_v[axis] * mid_v;
+        }
+        Some(FormSpec {
+            center,
+            normal,
+            tangent_u,
+            tangent_v,
+            half_extent: [half_u, half_v],
+            material: self.material,
+            provenance: self.provenance.origin,
+            regions: 1,
+            appearance: Some(FormAppearance {
+                role: self.role,
+                color: self.color,
+                emission: self.emission,
+                roughness: self.roughness,
+                metallic: self.metallic,
+                form_scale: self.form_scale,
+                form: self.form,
+                spatial: self.spatial,
+                provenance: self.provenance,
+                source_corners: Some(self.corners),
+            }),
+        })
+    }
+
     /// Compile the unified `SurfaceForm` this carrier carries.
     pub fn surface_form(&self) -> crate::surface_form::SurfaceForm {
         let material_form = descriptor_material_form(self.form);
@@ -14305,6 +14410,38 @@ pub fn support_form_triangles(seed: &ImplicateSeed, forms: &[FormSpec]) -> Vec<A
     };
     let mut out = Vec::with_capacity(forms.len() * 2);
     for form in forms {
+        if let Some(appearance) = form.appearance {
+            let corners = appearance.source_corners.unwrap_or_else(|| {
+                let u = unit(form.tangent_u).unwrap_or([1.0, 0.0, 0.0]);
+                let v = unit(form.tangent_v).unwrap_or([0.0, 1.0, 0.0]);
+                let du = [u[0] * form.half_extent[0], u[1] * form.half_extent[0], u[2] * form.half_extent[0]];
+                let dv = [v[0] * form.half_extent[1], v[1] * form.half_extent[1], v[2] * form.half_extent[1]];
+                let corner = |su: f32, sv: f32| -> [f32; 3] {
+                    [
+                        form.center[0] + du[0] * su + dv[0] * sv,
+                        form.center[1] + du[1] * su + dv[1] * sv,
+                        form.center[2] + du[2] * su + dv[2] * sv,
+                    ]
+                };
+                [corner(-1.0, -1.0), corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)]
+            });
+            let quad = ArchQuad {
+                corners,
+                normal: unit(form.normal).unwrap_or([0.0, 0.0, 1.0]),
+                color: appearance.color,
+                emission: appearance.emission,
+                role: appearance.role,
+                material: form.material,
+                roughness: appearance.roughness,
+                metallic: appearance.metallic,
+                form_scale: appearance.form_scale,
+                form: appearance.form,
+                spatial: appearance.spatial,
+                provenance: appearance.provenance,
+            };
+            out.extend(triangulate_quads(&[quad]));
+            continue;
+        }
         let (Some(normal), Some(u), Some(v)) = (
             unit(form.normal),
             unit(form.tangent_u),
@@ -14400,10 +14537,10 @@ pub fn support_form_triangles(seed: &ImplicateSeed, forms: &[FormSpec]) -> Vec<A
     out
 }
 
-pub fn planar_architecture_triangles(
+pub fn planar_architecture_quads(
     seed: &ImplicateSeed,
     options: UnfoldOptions,
-) -> (Vec<ArchTriangle>, ArchMetrics) {
+) -> (Vec<ArchQuad>, ArchMetrics) {
     if seed.atoms.is_empty() {
         return (Vec::new(), ArchMetrics::default());
     }
@@ -14416,11 +14553,29 @@ pub fn planar_architecture_triangles(
         origin[2] + dims[2] as f32 * cell,
     ];
     let plan = architecture_plan(seed, options, origin, high, 12);
-    let mut triangles = triangulate_quads(&plan.quads);
+    let mut quads = plan.quads;
     if options.observed_only {
-        triangles.retain(|triangle| triangle.provenance.origin == Origin::Observed);
+        quads.retain(|quad| quad.provenance.origin == Origin::Observed);
     }
-    (triangles, plan.metrics)
+    (quads, plan.metrics)
+}
+
+pub fn triangulate_architecture_quads(quads: &[ArchQuad]) -> Vec<ArchTriangle> {
+    triangulate_quads(quads)
+}
+
+/// Rich support patches projected from the same exact boundary quads the
+/// renderer consumes. Geometry and appearance closure ride together.
+pub fn support_forms_from_quads(quads: &[ArchQuad]) -> Vec<FormSpec> {
+    quads.iter().filter_map(ArchQuad::to_form_spec).collect()
+}
+
+pub fn planar_architecture_triangles(
+    seed: &ImplicateSeed,
+    options: UnfoldOptions,
+) -> (Vec<ArchTriangle>, ArchMetrics) {
+    let (quads, metrics) = planar_architecture_quads(seed, options);
+    (triangulate_architecture_quads(&quads), metrics)
 }
 
 /// Periodic contact-matrix tiling: repeat the observed seed's own Holon
@@ -15720,6 +15875,7 @@ fn build_forms(complex: &HolonComplex, options: UnfoldOptions) -> Vec<FormSpec> 
                     material,
                     provenance,
                     regions: (width * height) as u32,
+                    appearance: None,
                 });
             }
         }
@@ -15876,6 +16032,7 @@ mod tests {
             material: 0,
             provenance,
             regions: 1,
+            appearance: None,
         };
         let forms = vec![
             form([0.0, 0.0, 2.0], [0.0, 0.0, 1.0], Origin::Observed),
@@ -15904,6 +16061,38 @@ mod tests {
                 ],
             );
             assert!(cross_normal[2] > 0.0);
+        }
+    }
+
+    #[test]
+    fn architecture_quad_support_form_roundtrip_preserves_appearance() {
+        let quad = ArchQuad {
+            corners: [
+                [0.0, -1.0, 1.0],
+                [2.0, -1.0, 1.0],
+                [2.0, 1.0, 1.0],
+                [0.0, 1.0, 1.0],
+            ],
+            normal: [0.0, 0.0, 1.0],
+            color: [0.25, 0.5, 0.75],
+            emission: 0.4,
+            role: 8,
+            material: 0,
+            roughness: 0.42,
+            metallic: 0.3,
+            form_scale: 0.25,
+            form: 123,
+            spatial: None,
+            provenance: ProvenanceRecord::inferred_closure(0),
+        };
+        let form = quad.to_form_spec().expect("support form");
+        assert!(form.appearance.is_some());
+        let seed = test_seed();
+        let tris = support_form_triangles(&seed, &[form]);
+        let expected = triangulate_quads(&[quad]);
+        assert_eq!(tris.len(), expected.len());
+        for (actual, expected) in tris.iter().zip(&expected) {
+            assert_eq!(actual, expected);
         }
     }
 
@@ -16240,6 +16429,7 @@ mod tests {
             material: 0,
             provenance: Origin::Observed,
             regions: 1,
+            appearance: None,
         };
         let mesh = mesh_from_forms(&[form], &seed.materials);
         assert_eq!(mesh.positions.len(), 8, "two sides of one quad");

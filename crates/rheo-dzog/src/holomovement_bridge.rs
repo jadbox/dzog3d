@@ -1627,6 +1627,7 @@ mod tests {
                 material: 0,
                 provenance: Origin::Observed,
                 regions: 1,
+                appearance: None,
             },
             crate::unfoldment::FormSpec {
                 center: [0.0, 0.0, 4.0],
@@ -1637,6 +1638,7 @@ mod tests {
                 material: 0,
                 provenance: Origin::Inferred,
                 regions: 1,
+                appearance: None,
             },
         ];
         let generated = support_splat_chart_from_forms(&forms, 0.2)

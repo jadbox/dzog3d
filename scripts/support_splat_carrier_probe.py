@@ -189,11 +189,10 @@ def main() -> int:
             and carrier.get("forms", 0) == 0
             and carrier.get("triangles", 0) == 0
         )
-        render_behavior_ok = (
-            active and (not still_same or not hidden_same)
-        ) or (
-            refused and still_same and hidden_same
-        )
+        # Rich support forms are projected from the same architecture quads,
+        # so an active carrier must match default frames exactly; refusal must
+        # also keep default frames.
+        render_behavior_ok = (active or refused) and still_same and hidden_same
         checks = {
             "default_off": default_off,
             "manifest_present": bool(carrier),
@@ -280,7 +279,7 @@ def main() -> int:
     report = {
         "schema": "rheo-support-splat-carrier-probe/1",
         "created": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        "note": "E4f/E4g project generated support FormSpecs into exact renderer ArchTriangles via support_form_triangles under RHEO_SUPPORT_SPLAT_CARRIER=1 for non-planar captures; planar/refused captures keep the measured architecture carrier. Default-off remains untouched; renderer consumption, refusal behavior and canonical L2/L3 are measured honestly.",
+        "note": "E4f/E4g/E4h project rich support FormSpec patches (geometry + appearance closure) from the same architecture quads under RHEO_SUPPORT_SPLAT_CARRIER=1 for non-planar captures; planar/refused captures keep the measured architecture carrier. Active carriers must match default frames exactly; default-off, refusal behavior and canonical L2/L3 are measured honestly.",
         "worlds": worlds,
         "renderer_carrier_pass": renderer_all,
         "free_roam_parity_pass": parity_all,

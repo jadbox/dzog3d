@@ -1848,19 +1848,16 @@ impl SceneRuntime {
             .views
             .first()
             .map(|view| [view.position[0], view.position[2]]);
-        let (triangles, metrics) =
-            rheo_dzog::unfoldment::planar_architecture_triangles(seed, options);
+        let (quads, metrics) =
+            rheo_dzog::unfoldment::planar_architecture_quads(seed, options);
         let carrier = self.effective_carrier();
+        let triangles = rheo_dzog::unfoldment::triangulate_architecture_quads(&quads);
         let triangles = if self.config.config.carrier.support_splat_carrier == Some(true)
             && !carrier.planar_sheet
             && !carrier.flat_depth
         {
-            let brick = rheo_dzog::unfoldment::unfold_brick(
-                seed,
-                rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
-                options,
-            )?;
-            rheo_dzog::unfoldment::support_form_triangles(seed, &brick.forms)
+            let forms = rheo_dzog::unfoldment::support_forms_from_quads(&quads);
+            rheo_dzog::unfoldment::support_form_triangles(seed, &forms)
         } else {
             triangles
         };

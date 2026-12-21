@@ -1705,10 +1705,12 @@ impl WindowState {
                                 rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
                                 opts,
                             ),
-                            rheo_dzog::unfoldment::planar_architecture_triangles(&seed, opts),
+                            rheo_dzog::unfoldment::planar_architecture_quads(&seed, opts),
                         ) {
-                            (Ok(brick), (arch, metrics)) => {
+                            (Ok(brick), (quads, metrics)) => {
                                 let next_pack = Arc::new(brick.complex.pack());
+                                let arch =
+                                    rheo_dzog::unfoldment::triangulate_architecture_quads(&quads);
                                 let arch = if self
                                     .resolved_config
                                     .config
@@ -1718,9 +1720,11 @@ impl WindowState {
                                     && !self.carrier.planar_sheet
                                     && !self.carrier.flat_depth
                                 {
+                                    let forms =
+                                        rheo_dzog::unfoldment::support_forms_from_quads(&quads);
                                     rheo_dzog::unfoldment::support_form_triangles(
                                         &seed,
-                                        &brick.forms,
+                                        &forms,
                                     )
                                 } else {
                                     arch

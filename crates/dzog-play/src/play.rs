@@ -10177,7 +10177,7 @@ pub(crate) fn architecture_triangles_to_surface_form_carriers(
     Ok((forms, carriers))
 }
 
-fn support_carrier_from_brick(
+fn support_carrier_from_forms(
     seed: &ImplicateSeed,
     forms: &[rheo_dzog::unfoldment::FormSpec],
 ) -> (Vec<rheo_dzog::unfoldment::ArchTriangle>, serde_json::Value) {
@@ -11937,20 +11937,27 @@ fn record(
             pack.region_count
         );
         let phase = std::time::Instant::now();
-        let (arch, arch_metrics) =
-            rheo_dzog::unfoldment::planar_architecture_triangles(&seed, win_options);
-        profile("planar_architecture_triangles", phase);
+        let (arch_quads, arch_metrics) =
+            rheo_dzog::unfoldment::planar_architecture_quads(&seed, win_options);
+        profile("planar_architecture_quads", phase);
+        let arch = rheo_dzog::unfoldment::triangulate_architecture_quads(&arch_quads);
         let support_carrier_requested =
             config.config.carrier.support_splat_carrier == Some(true);
         let support_carrier_allowed =
             support_carrier_requested && support_carrier_capture_allowed(&win_options);
         let arch = if support_carrier_allowed {
-            let brick = rheo_dzog::unfoldment::unfold_brick(
-                &seed,
-                rheo_dzog::unfoldment::BrickKey::new(0, 0, 0),
-                win_options,
-            )?;
-            let (triangles, summary) = support_carrier_from_brick(&seed, &brick.forms);
+            let forms = rheo_dzog::unfoldment::support_forms_from_quads(&arch_quads);
+            let (mut triangles, mut summary) = support_carrier_from_forms(&seed, &forms);
+            triangles = cull_remote_observed_decals(triangles, &seed);
+            ground_inferred_materials_in_observed_start(&mut triangles, &seed);
+            let observed_triangles = triangles
+                .iter()
+                .filter(|triangle| triangle.provenance.origin.writes_evidence())
+                .count();
+            summary["triangles"] = serde_json::json!(triangles.len());
+            summary["observed_triangles"] = serde_json::json!(observed_triangles);
+            summary["inferred_triangles"] =
+                serde_json::json!(triangles.len().saturating_sub(observed_triangles));
             eprintln!(
                 "support carrier: {} forms ({} observed), {} triangles",
                 summary["forms"], summary["observed_forms"], summary["triangles"]
@@ -14141,16 +14148,34 @@ fn record(
                             stream.pack.dims,
                             stream.pack.support_cell,
                         );
-                        let (arch, metrics) =
-                            rheo_dzog::unfoldment::planar_architecture_triangles(
+                        let (quads, metrics) =
+                            rheo_dzog::unfoldment::planar_architecture_quads(
                                 &stream.seed,
                                 opts,
                             );
+                        let arch =
+                            rheo_dzog::unfoldment::triangulate_architecture_quads(&quads);
                         let arch = if config.config.carrier.support_splat_carrier == Some(true)
                             && support_carrier_capture_allowed(&opts)
                         {
-                            let (triangles, summary) =
-                                support_carrier_from_brick(&stream.seed, &brick.forms);
+                            let forms =
+                                rheo_dzog::unfoldment::support_forms_from_quads(&quads);
+                            let (mut triangles, mut summary) =
+                                support_carrier_from_forms(&stream.seed, &forms);
+                            triangles = cull_remote_observed_decals(triangles, &stream.seed);
+                            ground_inferred_materials_in_observed_start(
+                                &mut triangles,
+                                &stream.seed,
+                            );
+                            let observed_triangles = triangles
+                                .iter()
+                                .filter(|triangle| triangle.provenance.origin.writes_evidence())
+                                .count();
+                            summary["triangles"] = serde_json::json!(triangles.len());
+                            summary["observed_triangles"] = serde_json::json!(observed_triangles);
+                            summary["inferred_triangles"] = serde_json::json!(
+                                triangles.len().saturating_sub(observed_triangles)
+                            );
                             support_carrier_summary = Some(summary);
                             triangles
                         } else {

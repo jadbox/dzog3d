@@ -163,6 +163,7 @@ mod tests {
                 material: 0,
                 provenance: Origin::Observed,
                 regions: 1,
+                appearance: None,
             }],
             stats: UnfoldStats::default(),
         };
