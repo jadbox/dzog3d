@@ -1002,12 +1002,14 @@ fn unfold_field_scene(
             &dzog_seed::observer::ObserverOptions::default(),
         )
         .map_err(|error| format!("unfold observer record: {error}"))?;
-        let (binding, wholeness) = rheo_dzog::wholeness::bind_observed_world_seed(
-            &mut seed,
-            &world,
-            &record,
-            rheo_dzog::wholeness::ChannelAblation::None,
-        )?;
+        let (binding, wholeness) =
+            rheo_dzog::wholeness::bind_observed_world_seed_in_frame(
+                &mut seed,
+                &world,
+                &record,
+                rheo_dzog::wholeness::ChannelAblation::None,
+                scene_frame_from_bundle(&bundle_bytes),
+            )?;
         let hex = |d: &[u8; 32]| -> String {
             d[..4].iter().map(|b| format!("{b:02x}")).collect()
         };
@@ -2522,6 +2524,43 @@ fn holomovement_cli(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+fn scene_frame_from_bundle(bytes: &[u8]) -> Option<rheo_dzog::implicate::BiomeFrame> {
+    let scene_raw = rheo_bundle::read_section(bytes, "scene").ok()?;
+    let scene: serde_json::Value = serde_json::from_slice(&scene_raw).ok()?;
+    let frame = scene.get("observed")?.get("frame")?;
+    let scale = frame.get("scale")?.as_f64()?;
+    let origin_src = frame.get("origin")?.as_array()?;
+    if origin_src.len() != 3 {
+        return None;
+    }
+    let origin = [
+        origin_src[0].as_f64()?,
+        origin_src[1].as_f64()?,
+        origin_src[2].as_f64()?,
+    ];
+    let rotation_src = frame.get("rotation")?.as_array()?;
+    if rotation_src.len() != 3 {
+        return None;
+    }
+    let mut rotation = [[0.0f64; 3]; 3];
+    for (row, values) in rotation_src.iter().enumerate() {
+        let cols = values.as_array()?;
+        if cols.len() != 3 {
+            return None;
+        }
+        for (col, value) in cols.iter().enumerate() {
+            rotation[row][col] = value.as_f64()?;
+        }
+    }
+    let frame = rheo_dzog::implicate::BiomeFrame {
+        origin,
+        rotation,
+        scale,
+    };
+    frame.validate().ok()?;
+    Some(frame)
+}
+
 fn seed_build_cli(args: &[String]) -> Result<(), String> {
     let mut positional: Vec<&str> = Vec::new();
     for arg in args {
@@ -2555,11 +2594,12 @@ fn seed_build_cli(args: &[String]) -> Result<(), String> {
         &dzog_seed::observer::ObserverOptions::default(),
     )
     .map_err(|error| format!("seed build observer record: {error}"))?;
-    let (binding, wholeness) = rheo_dzog::wholeness::bind_observed_world_seed(
+    let (binding, wholeness) = rheo_dzog::wholeness::bind_observed_world_seed_in_frame(
         &mut seed,
         &world,
         &record,
         rheo_dzog::wholeness::ChannelAblation::None,
+        scene_frame_from_bundle(&bundle_bytes),
     )?;
     seed.biome = Some(wholeness.seed_biome);
     let bytes = seed.encode()?;
@@ -2783,7 +2823,7 @@ fn scan_observer_masks(
 /// Load pose/depth/observer-layer evidence views from the work directory,
 /// downsampled to the scan resolution (320x180) for the one observed pass.
 fn load_observer_views(work: &Path) -> Vec<rheo_dzog::observed_level::ObserverView> {
-    use rheo_dzog::observed_level::{ObserverView, ObserverViewPose, RoomFrame};
+    use rheo_dzog::observed_level::{ObserverView, RoomFrame};
     let evidence_path = [
         work.join("evidence.json"),
         work.join("evidence_native.json"),
@@ -2883,14 +2923,14 @@ fn load_observer_views(work: &Path) -> Vec<rheo_dzog::observed_level::ObserverVi
         } else {
             None
         };
-        let pose = ObserverViewPose {
-            center: camera.center,
-            world_to_camera: camera.rotation(),
-            fx: intrinsics.fx * sx,
-            fy: intrinsics.fy * sy,
-            cx: intrinsics.cx * sx,
-            cy: intrinsics.cy * sy,
-        };
+        let pose = rheo_dzog::observed_level::observer_view_pose(
+            camera.center,
+            camera.rotation(),
+            intrinsics.fx * sx,
+            intrinsics.fy * sy,
+            intrinsics.cx * sx,
+            intrinsics.cy * sy,
+        );
         views.push(ObserverView {
             frame,
             mask,

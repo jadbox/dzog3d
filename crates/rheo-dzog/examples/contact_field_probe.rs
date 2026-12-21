@@ -1,16 +1,23 @@
+#![recursion_limit = "512"]
 //! Contact-field measurement probe: compile canonical Q2/Pac-Man seeds into one
 //! p-set/contact field and report topology, channel and chart metrics.
 
 use rheo_dzog::contact_field::compile_contact_field;
 use rheo_dzog::implicate::ImplicateSeed;
+use rheo_dzog::observed_world::MeasuredSupportFrame;
+use rheo_dzog::provenance::Origin;
 use rheo_holomovement::{RegionId, chart_geometry, local_chart};
 use sha2::{Digest, Sha256};
 
 fn main() -> Result<(), String> {
+    let q2_path = std::env::var("E4K_Q2_SEED")
+        .unwrap_or_else(|_| "/mnt/storage/opencode/e3t_rebuild/q2_clean3/seed.seed".into());
+    let pac_path = std::env::var("E4K_PAC_SEED")
+        .unwrap_or_else(|_| "/mnt/storage/opencode/e3t_rebuild/pacman_30/seed.seed".into());
     let mut worlds = serde_json::Map::new();
     for (name, path) in [
-        ("q2_clean3", "/mnt/storage/opencode/e3t_rebuild/q2_clean3/seed.seed"),
-        ("pacman_30", "/mnt/storage/opencode/e3t_rebuild/pacman_30/seed.seed"),
+        ("q2_clean3", q2_path.as_str()),
+        ("pacman_30", pac_path.as_str()),
     ] {
         let Ok(bytes) = std::fs::read(path) else {
             continue;
@@ -128,6 +135,161 @@ fn main() -> Result<(), String> {
                 })
             })
             .collect();
+        let support_frame_total: usize = field
+            .support_frames
+            .iter()
+            .map(|frames| frames.iter().flatten().count())
+            .sum();
+        let support_frame_regions = field
+            .support_frames
+            .iter()
+            .filter(|frames| frames.iter().any(Option::is_some))
+            .count();
+        let mut shell_atoms = 0usize;
+        let mut shell_matched = 0usize;
+        let mut shell_plane_sum = 0.0f64;
+        let mut shell_plane_max = 0.0f64;
+        let mut shell_angle_sum = 0.0f64;
+        let mut shell_angle_max = 0.0f64;
+        let mut shell_inside = 0usize;
+        let mut shell_region_counts = vec![0usize; summary.regions];
+        let mut atom_min = [f32::INFINITY; 3];
+        let mut atom_max = [f32::NEG_INFINITY; 3];
+        for atom in &seed.atoms {
+            for axis in 0..3 {
+                atom_min[axis] = atom_min[axis].min(atom.position[axis]);
+                atom_max[axis] = atom_max[axis].max(atom.position[axis]);
+            }
+        }
+        let frames_json: Vec<serde_json::Value> = field
+            .support_frames
+            .iter()
+            .enumerate()
+            .flat_map(|(region, frames)| {
+                frames
+                    .iter()
+                    .enumerate()
+                    .filter_map(move |(slot, frame)| {
+                        frame.map(|frame| {
+                            serde_json::json!({
+                                "region": region,
+                                "slot": slot,
+                                "center": frame.center,
+                                "normal": frame.normal,
+                                "extent": frame.extent,
+                                "material": frame.material
+                            })
+                        })
+                    })
+            })
+            .collect();
+        let mut frame_stats = Vec::new();
+        for (region, frames) in field.support_frames.iter().enumerate() {
+            for (slot, frame) in frames.iter().enumerate() {
+                let Some(frame) = frame else {
+                    continue;
+                };
+                let (mut atoms, mut dsum, mut asum, mut inside, mut near_plane, mut aligned) =
+                    (0usize, 0.0f64, 0.0f64, 0usize, 0usize, 0usize);
+                for atom in &seed.atoms {
+                    if atom.provenance != Origin::Observed || atom.plane.is_free_space() {
+                        continue;
+                    }
+                    let Some(&mapped) = field.material_map.get(&atom.material) else {
+                        continue;
+                    };
+                    if mapped != frame.material {
+                        continue;
+                    }
+                    atoms += 1;
+                    let distance = frame.plane_distance(atom.position).abs();
+                    let dot = (atom.plane.normal[0] * frame.normal[0]
+                        + atom.plane.normal[1] * frame.normal[1]
+                        + atom.plane.normal[2] * frame.normal[2])
+                        .abs()
+                        .clamp(0.0, 1.0);
+                    let angle = dot.acos();
+                    if distance <= 0.1 {
+                        near_plane += 1;
+                    }
+                    if angle <= 0.3 {
+                        aligned += 1;
+                    }
+                    let (tu, tv) = MeasuredSupportFrame::tangent_basis(frame.normal);
+                    let local = [
+                        atom.position[0] - frame.center[0],
+                        atom.position[1] - frame.center[1],
+                        atom.position[2] - frame.center[2],
+                    ];
+                    let u = local[0] * tu[0] + local[1] * tu[1] + local[2] * tu[2];
+                    let v = local[0] * tv[0] + local[1] * tv[1] + local[2] * tv[2];
+                    if u.abs() <= frame.extent[0] && v.abs() <= frame.extent[1] {
+                        inside += 1;
+                    }
+                    dsum += f64::from(distance);
+                    asum += f64::from(angle);
+                }
+                frame_stats.push(serde_json::json!({
+                    "region": region,
+                    "slot": slot,
+                    "material": frame.material,
+                    "atoms": atoms,
+                    "distance_mean": if atoms == 0 { 0.0 } else { dsum / atoms as f64 },
+                    "angle_mean": if atoms == 0 { 0.0 } else { asum / atoms as f64 },
+                    "near_plane_0_1": near_plane,
+                    "normal_aligned_0_3": aligned,
+                    "inside": inside
+                }));
+            }
+        }
+        for atom in &seed.atoms {
+            if atom.provenance != Origin::Observed || atom.plane.is_free_space() {
+                continue;
+            }
+            shell_atoms += 1;
+            let Some(&mapped) = field.material_map.get(&atom.material) else {
+                continue;
+            };
+            let mut best: Option<(f32, usize, bool, f32, f32)> = None;
+            for (region, frames) in field.support_frames.iter().enumerate() {
+                for frame in frames.iter().flatten() {
+                    if frame.material != mapped {
+                        continue;
+                    }
+                    let distance = frame.plane_distance(atom.position).abs();
+                    let dot = (atom.plane.normal[0] * frame.normal[0]
+                        + atom.plane.normal[1] * frame.normal[1]
+                        + atom.plane.normal[2] * frame.normal[2])
+                        .abs()
+                        .clamp(0.0, 1.0);
+                    let angle = dot.acos();
+                    let (tu, tv) = MeasuredSupportFrame::tangent_basis(frame.normal);
+                    let local = [
+                        atom.position[0] - frame.center[0],
+                        atom.position[1] - frame.center[1],
+                        atom.position[2] - frame.center[2],
+                    ];
+                    let u = local[0] * tu[0] + local[1] * tu[1] + local[2] * tu[2];
+                    let v = local[0] * tv[0] + local[1] * tv[1] + local[2] * tv[2];
+                    let inside = u.abs() <= frame.extent[0] && v.abs() <= frame.extent[1];
+                    let score = distance + 0.25 * angle;
+                    if best.is_none_or(|(best_score, ..)| score < best_score) {
+                        best = Some((score, region, inside, distance, angle));
+                    }
+                }
+            }
+            if let Some((_, region, inside, distance, angle)) = best {
+                shell_matched += 1;
+                shell_plane_sum += f64::from(distance);
+                shell_plane_max = shell_plane_max.max(f64::from(distance));
+                shell_angle_sum += f64::from(angle);
+                shell_angle_max = shell_angle_max.max(f64::from(angle));
+                if inside {
+                    shell_inside += 1;
+                }
+                shell_region_counts[region] += 1;
+            }
+        }
         worlds.insert(
             name.into(),
             serde_json::json!({
@@ -141,6 +303,20 @@ fn main() -> Result<(), String> {
                 "atoms_ambiguous": field.atoms_ambiguous,
                 "atoms_unassigned": field.atoms_unassigned,
                 "observed_support": support,
+                "support_frame_total": support_frame_total,
+                "support_frame_regions": support_frame_regions,
+                "shell_atoms": shell_atoms,
+                "shell_material_frame_matched": shell_matched,
+                "shell_best_plane_distance_mean": if shell_matched == 0 { 0.0 } else { shell_plane_sum / shell_matched as f64 },
+                "shell_best_plane_distance_max": shell_plane_max,
+                "shell_best_normal_angle_mean": if shell_matched == 0 { 0.0 } else { shell_angle_sum / shell_matched as f64 },
+                "shell_best_normal_angle_max": shell_angle_max,
+                "shell_best_inside_share": if shell_matched == 0 { 0.0 } else { shell_inside as f64 / shell_matched as f64 },
+                "shell_best_region_counts": shell_region_counts,
+                "atom_position_min": atom_min,
+                "atom_position_max": atom_max,
+                "support_frames": frames_json,
+                "frame_stats": frame_stats,
                 "contact_edges": nodes.len(),
                 "measured_motor_edges": measured_edges,
                 "contact_transform_coverage": if nodes.is_empty() { 0.0 } else { measured_edges as f64 / nodes.len() as f64 },
@@ -176,6 +352,10 @@ fn main() -> Result<(), String> {
     }
     let report = serde_json::json!({
         "schema": "rheo-contact-field-probe/1",
+        "seed_paths": {
+            "q2_clean3": q2_path,
+            "pacman_30": pac_path
+        },
         "worlds": worlds
     });
     println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);

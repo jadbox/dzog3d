@@ -3606,6 +3606,31 @@ pub struct ObserverViewPose {
     pub cy: f32,
 }
 
+/// Build an observer view pose from an evidence world-to-camera rotation.
+/// Evidence quaternions keep camera +y up while image pixels grow downward;
+/// flipping the camera y row puts both in the same y-down convention so depth
+/// rays `(xc, yc, 1)` lift into the scene frame instead of mirroring vertically.
+pub fn observer_view_pose(
+    center: [f32; 3],
+    mut world_to_camera: [[f32; 3]; 3],
+    fx: f32,
+    fy: f32,
+    cx: f32,
+    cy: f32,
+) -> ObserverViewPose {
+    for value in &mut world_to_camera[1] {
+        *value = -*value;
+    }
+    ObserverViewPose {
+        center,
+        world_to_camera,
+        fx,
+        fy,
+        cx,
+        cy,
+    }
+}
+
 /// One observed observer/evidence view that can lift world-space support.
 /// Frames without pose/depth remain planar-labelled; masked pixels are
 /// excluded exactly like scan-frame masks.
@@ -7591,6 +7616,53 @@ mod tests {
                 .as_ref()
                 .is_some_and(|support| support.support_space == SupportSpace::Planar)
         }));
+    }
+
+    #[test]
+    fn observer_view_pose_aligns_evidence_y_up_with_pixel_y_down() {
+        // Evidence rotation is identity with camera +y up; pixel y grows down.
+        let pose = observer_view_pose(
+            [0.0, 1.5, 0.0],
+            [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+            160.0,
+            160.0,
+            80.0,
+            45.0,
+        );
+        // A floor point below the camera: delta = (0, -1.5, 3) in world.
+        let delta = [0.0f32, -1.5, 3.0];
+        let p = [
+            pose.world_to_camera[0][0] * delta[0]
+                + pose.world_to_camera[0][1] * delta[1]
+                + pose.world_to_camera[0][2] * delta[2],
+            pose.world_to_camera[1][0] * delta[0]
+                + pose.world_to_camera[1][1] * delta[1]
+                + pose.world_to_camera[1][2] * delta[2],
+            pose.world_to_camera[2][0] * delta[0]
+                + pose.world_to_camera[2][1] * delta[1]
+                + pose.world_to_camera[2][2] * delta[2],
+        ];
+        // Image y is positive below centre for a floor point.
+        assert!(p[1] / p[2] > 0.0, "floor point must project below centre");
+        // Inverse lift used by the observer support pass.
+        let pc = [p[0] / p[2] * 3.0, p[1] / p[2] * 3.0, 3.0];
+        let world = [
+            pose.center[0]
+                + pose.world_to_camera[0][0] * pc[0]
+                + pose.world_to_camera[1][0] * pc[1]
+                + pose.world_to_camera[2][0] * pc[2],
+            pose.center[1]
+                + pose.world_to_camera[0][1] * pc[0]
+                + pose.world_to_camera[1][1] * pc[1]
+                + pose.world_to_camera[2][1] * pc[2],
+            pose.center[2]
+                + pose.world_to_camera[0][2] * pc[0]
+                + pose.world_to_camera[1][2] * pc[1]
+                + pose.world_to_camera[2][2] * pc[2],
+        ];
+        assert!((world[0]).abs() < 1e-6);
+        assert!((world[1]).abs() < 1e-6, "floor point y {}", world[1]);
+        assert!((world[2] - 3.0).abs() < 1e-6);
     }
 
     #[test]

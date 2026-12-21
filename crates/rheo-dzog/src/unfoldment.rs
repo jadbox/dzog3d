@@ -18058,6 +18058,7 @@ mod tests {
             motors: Vec::new(),
             objects: vec![object, observer, free],
             world_merge: None,
+            frame: None,
         });
         let frame = derive_seed_frame(&seed, default_options(), [-2.0; 3], [2.0, 5.0, 3.0]);
         let quads = observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap();
@@ -18408,6 +18409,7 @@ mod tests {
                 ceiling_observer,
             ],
             world_merge: None,
+            frame: None,
         });
         let frame = derive_seed_frame(&seed, default_options(), [-2.0; 3], [2.0, 5.0, 3.0]);
         let quads = observed_feature_projection_plan_in_frame(&seed, Some(&frame)).unwrap();
@@ -18669,6 +18671,7 @@ mod tests {
                 ),
             ],
             world_merge: None,
+            frame: None,
         });
         let options = UnfoldOptions {
             observed_projection: false,
@@ -20479,6 +20482,7 @@ mod tests {
                 provenance: observed,
                 support_radiance: [None; 3],
                 support_spatial: [None; 3],
+                support_frames: [None; 3],
             }
         };
         let biome = seed.biome.as_mut().unwrap();
@@ -20574,6 +20578,7 @@ mod tests {
                     provenance: observed,
                     support_radiance: [Some(measured), Some(measured), Some(measured)],
                     support_spatial: [Some(measured_spatial); 3],
+                    support_frames: [None; 3],
                 });
             }
         }
@@ -20922,6 +20927,7 @@ mod tests {
                 provenance: observed,
                 support_radiance: [None; 3],
                 support_spatial: [None; 3],
+                support_frames: [None; 3],
             }
         };
         let region = |id: u16,
@@ -21043,6 +21049,7 @@ mod tests {
                 silhouette: None,
             }],
             world_merge: None,
+            frame: None,
         });
         let contacts = [[1u16, 2, max, max], [0, 3, 2, max], [1, 4, 0, max], [1, max, max, max], [2, max, max, max]];
         for (index, region) in seed.biome.as_ref().unwrap().regions.iter().enumerate() {
@@ -22249,6 +22256,7 @@ mod tests {
             ),
             support_radiance: [None; 3],
             support_spatial: [None; 3],
+            support_frames: [None; 3],
         };
         let region = |id: u16, weight: f32, sky_openness: Option<f32>| BiomeRegion {
             id,
@@ -22275,6 +22283,7 @@ mod tests {
             motors: Vec::new(),
             objects: Vec::new(),
             world_merge: None,
+            frame: None,
         });
         let share = measured_open_sky_share(&seed).expect("measured share");
         assert!((share - 0.6).abs() < 1.0e-6, "weighted share {share}");

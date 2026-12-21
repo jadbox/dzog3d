@@ -1762,6 +1762,7 @@ mod tests {
                 silhouette: None,
             }],
             world_merge: None,
+            frame: None,
         };
         let with_materials =
             ProcessSet::from_seed_biome_with_materials(&biome, &seed.materials, clock).unwrap();

@@ -13,9 +13,10 @@ use std::collections::BTreeMap;
 
 use rheo_dzog::contact_field::{CONTACT_FIELD_CHANNELS, ContactField, compile_contact_field};
 use rheo_dzog::implicate::{
-    BiomeContact, BiomeContactDetail, BiomeRegion, BiomeTransitionMotor, ImplicateSeed,
-    SeedBiome, SeedBounds, SeedMaterial,
+    BiomeContact, BiomeContactDetail, BiomeFrame, BiomeRegion, BiomeRegionDetail,
+    BiomeTransitionMotor, ImplicateSeed, SeedBiome, SeedBounds, SeedMaterial,
 };
+use rheo_dzog::observed_world::MeasuredSupportFrame;
 use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 use rheo_holomovement::{
     Complex, ContactChartError, ContactMatrix, RegionId, chart_geometry, local_chart,
@@ -132,10 +133,42 @@ fn provenance() -> ProvenanceRecord {
     ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObservedEvidence, 0)
 }
 
+fn region_detail(
+    materials: [u16; 4],
+    support_frames: [Option<MeasuredSupportFrame>; 3],
+    feature_emission: f32,
+) -> BiomeRegionDetail {
+    BiomeRegionDetail {
+        openness: 0.2,
+        ceiling_openness: 0.0,
+        sky_openness: 0.0,
+        portal_width: 0.2,
+        portal_height: 0.3,
+        portal_offset: 0.0,
+        aspect: 1.0,
+        confidence: 0.9,
+        support_count: 4,
+        contact_weights: [0.25; 4],
+        forms: [0; 4],
+        support_materials: [materials[2], materials[0], materials[3]],
+        floor_level: None,
+        ceiling_level: None,
+        measured_light: [feature_emission, 1.0],
+        features_by_support: [0; 3],
+        max_feature_emission: feature_emission,
+        plane_family: [0.0, 0.0, 1.0],
+        provenance: provenance(),
+        support_radiance: [None; 3],
+        support_spatial: [None; 3],
+        support_frames,
+    }
+}
+
 fn build_seed(
     rooms: &[Room],
     edges: &[(usize, usize)],
     mode: MotorMode,
+    frame: Option<BiomeFrame>,
 ) -> Result<ImplicateSeed, String> {
     let mut seed = ImplicateSeed::new(
         0.25,
@@ -188,10 +221,43 @@ fn build_seed(
             }
         }
         let normal = rotate_y(room.yaw, [0.0, 0.0, 1.0]);
+        let wall_normal = [normal[0] as f32, normal[1] as f32, normal[2] as f32];
+        let support_frames = [
+            Some(MeasuredSupportFrame {
+                center: [
+                    room.center[0] as f32,
+                    (room.center[1] - room.half[1]) as f32,
+                    room.center[2] as f32,
+                ],
+                normal: [0.0, 1.0, 0.0],
+                extent: [room.half[0] as f32, room.half[2] as f32],
+                material: region_materials[index][2],
+            }),
+            Some(MeasuredSupportFrame {
+                center: [
+                    (room.center[0] + normal[0] * room.half[2]) as f32,
+                    room.center[1] as f32,
+                    (room.center[2] + normal[2] * room.half[2]) as f32,
+                ],
+                normal: wall_normal,
+                extent: [room.half[0] as f32, room.half[1] as f32],
+                material: region_materials[index][0],
+            }),
+            Some(MeasuredSupportFrame {
+                center: [
+                    room.center[0] as f32,
+                    (room.center[1] + room.half[1]) as f32,
+                    room.center[2] as f32,
+                ],
+                normal: [0.0, -1.0, 0.0],
+                extent: [room.half[0] as f32, room.half[2] as f32],
+                material: region_materials[index][2],
+            }),
+        ];
         regions.push(BiomeRegion {
             id: index as u16,
             materials: region_materials[index],
-            plane_family: [normal[0] as f32, normal[1] as f32, normal[2] as f32],
+            plane_family: wall_normal,
             extent: [
                 (2.0 * room.half[0]) as f32,
                 (2.0 * room.half[1]) as f32,
@@ -207,7 +273,11 @@ fn build_seed(
             } else {
                 Origin::Inferred
             },
-            detail: None,
+            detail: Some(region_detail(
+                region_materials[index],
+                support_frames,
+                room.pset[3] as f32,
+            )),
         });
     }
     let mut contacts = Vec::with_capacity(edges.len());
@@ -281,6 +351,7 @@ fn build_seed(
         motors: Vec::new(),
         objects: Vec::new(),
         world_merge: None,
+        frame,
     };
     seed.biome = Some(biome);
     seed.validate()?;
@@ -291,8 +362,9 @@ fn compile(
     rooms: &[Room],
     edges: &[(usize, usize)],
     mode: MotorMode,
+    frame: Option<BiomeFrame>,
 ) -> Result<ContactField, String> {
-    let seed = build_seed(rooms, edges, mode)?;
+    let seed = build_seed(rooms, edges, mode, frame)?;
     compile_contact_field(&seed)
 }
 
@@ -602,7 +674,8 @@ fn main() -> Result<(), String> {
     let truth_psets = truth_pset_map(&rooms);
     let halves = half_map(&rooms);
 
-    let field = compile(&rooms, &edges, MotorMode::Measured)?;
+    let field = compile(&rooms, &edges, MotorMode::Measured, None)?;
+    let base_frame_count = field.support_frames.iter().flatten().count();
     let summary = field.summary();
     let ids: Vec<RegionId> = (0..ROOMS as u64).map(RegionId).collect();
     let chart = local_chart(&field.complex.contact, &ids, MAX_NEIGHBORS)
@@ -615,13 +688,83 @@ fn main() -> Result<(), String> {
     let exact_psets = field_pset_map(&field)?;
     let exact_pset_error = pset_error(&rooms, &exact_psets);
 
-    let jitter = compile(&rooms, &edges, MotorMode::Jitter { amount: 0.02 })?;
+    let gauge = BiomeFrame {
+        origin: [0.25, -0.5, 0.75],
+        rotation: [[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]],
+        scale: 0.5,
+    };
+    let gauged = compile(&rooms, &edges, MotorMode::Measured, Some(gauge))?;
+    let (gauged_poses, gauged_unfold) = pose_map(&gauged);
+    let mut gauged_center_max = 0.0f64;
+    let mut gauged_yaw_max = 0.0f64;
+    for (index, room) in rooms.iter().enumerate() {
+        let relative = [
+            (room.center[0] - rooms[0].center[0]) as f32,
+            (room.center[1] - rooms[0].center[1]) as f32,
+            (room.center[2] - rooms[0].center[2]) as f32,
+        ];
+        let expected = gauge.to_scene_translation(relative);
+        let Some((center, yaw)) = gauged_poses.get(&(index as u64)) else {
+            gauged_center_max = f64::INFINITY;
+            continue;
+        };
+        let error = ((center[0] - f64::from(expected[0])).powi(2)
+            + (center[1] - f64::from(expected[1])).powi(2)
+            + (center[2] - f64::from(expected[2])).powi(2))
+        .sqrt();
+        gauged_center_max = gauged_center_max.max(error);
+        let expected_yaw = wrap_angle(room.yaw - rooms[0].yaw);
+        gauged_yaw_max = gauged_yaw_max.max(wrap_angle(*yaw - expected_yaw).abs());
+    }
+    let mut gauged_frame_center_error = 0.0f64;
+    let mut gauged_frame_normal_error = 0.0f64;
+    let mut gauged_frame_material_ok = true;
+    for (index, frames) in field.support_frames.iter().enumerate() {
+        for (slot, raw) in frames.iter().enumerate() {
+            let Some(raw) = raw else {
+                continue;
+            };
+            let Some(transformed) = gauged
+                .support_frames
+                .get(index)
+                .and_then(|region_frames| region_frames[slot])
+            else {
+                gauged_frame_center_error = f64::INFINITY;
+                continue;
+            };
+            let expected_center = gauge.to_scene_point(raw.center);
+            let expected_normal = gauge.to_scene_direction(raw.normal);
+            let expected_extent = gauge.to_scene_extent(raw.extent);
+            for axis in 0..3 {
+                gauged_frame_center_error = gauged_frame_center_error
+                    .max((transformed.center[axis] - expected_center[axis]).abs() as f64);
+                gauged_frame_normal_error = gauged_frame_normal_error
+                    .max((transformed.normal[axis] - expected_normal[axis]).abs() as f64);
+            }
+            for axis in 0..2 {
+                gauged_frame_center_error = gauged_frame_center_error
+                    .max((transformed.extent[axis] - expected_extent[axis]).abs() as f64);
+            }
+            gauged_frame_material_ok &= transformed.material == raw.material;
+        }
+    }
+    let gauge_ok = base_frame_count == ROOMS * 3
+        && gauged_unfold.reached_regions == ROOMS
+        && gauged_unfold.horizon_edges == 0
+        && gauged_unfold.cycle_center_error_max <= 1.0e-5
+        && gauged_center_max <= 1.0e-4
+        && gauged_yaw_max <= 1.0e-5
+        && gauged_frame_center_error <= 1.0e-4
+        && gauged_frame_normal_error <= 1.0e-3
+        && gauged_frame_material_ok;
+
+    let jitter = compile(&rooms, &edges, MotorMode::Jitter { amount: 0.02 }, None)?;
     let (jitter_poses, _) = pose_map(&jitter);
     let (jitter_rmse, jitter_max, jitter_yaw) = pose_errors(&rooms, &jitter_poses);
     let jitter_ok = jitter_rmse <= 0.08 && jitter_max <= 0.20 && jitter_yaw <= 0.08;
 
     let noisy_rooms = coherent_noise_rooms(&rooms, 0.01);
-    let coherent = compile(&noisy_rooms, &edges, MotorMode::Measured)?;
+    let coherent = compile(&noisy_rooms, &edges, MotorMode::Measured, None)?;
     let (coherent_poses, coherent_unfold) = pose_map(&coherent);
     let (coherent_rmse, coherent_max, coherent_yaw) =
         pose_errors(&rooms, &coherent_poses);
@@ -629,13 +772,13 @@ fn main() -> Result<(), String> {
     let coherent_coherence_ok =
         coherent_rmse <= 0.08 && coherent_max <= 0.20 && coherent_yaw <= 0.08;
 
-    let observed_only = compile(&rooms, &edges, MotorMode::Missing)?;
+    let observed_only = compile(&rooms, &edges, MotorMode::Missing, None)?;
     let (observed_only_poses, observed_only_unfold) = pose_map(&observed_only);
     let observed_only_psets = field_pset_map(&observed_only)?;
     let observed_only_horizon =
         observed_only_unfold.reached_regions == 1 && observed_only_unfold.horizon_edges >= 3;
 
-    let dropped = compile(&rooms, &edges, MotorMode::DropIncident(5))?;
+    let dropped = compile(&rooms, &edges, MotorMode::DropIncident(5), None)?;
     let (dropped_poses, dropped_unfold) = pose_map(&dropped);
     let dropped_horizon = dropped_unfold.reached_regions == ROOMS - 1
         && dropped_unfold.horizon_edges >= 3
@@ -649,6 +792,7 @@ fn main() -> Result<(), String> {
             b: 1,
             delta: [0.0, 0.0, 0.5],
         },
+        None,
     )?;
     let (inconsistent_poses, inconsistent_unfold) = pose_map(&inconsistent);
     let inconsistent_cycle_ok = inconsistent_unfold.cycle_edges >= 1
@@ -805,6 +949,21 @@ fn main() -> Result<(), String> {
                 "geometry_dimension": geometry.dimension,
                 "observed_regions": summary.observed_regions,
                 "inferred_regions": summary.inferred_regions
+            }
+        }),
+        serde_json::json!({
+            "label": "measured support frames and scene gauge carry coherently through production",
+            "ok": gauge_ok,
+            "metrics": {
+                "support_frames": base_frame_count,
+                "reached_regions": gauged_unfold.reached_regions,
+                "horizon_edges": gauged_unfold.horizon_edges,
+                "cycle_center_error_max": gauged_unfold.cycle_center_error_max,
+                "center_max": gauged_center_max,
+                "yaw_max": gauged_yaw_max,
+                "frame_center_extent_error": gauged_frame_center_error,
+                "frame_normal_error": gauged_frame_normal_error,
+                "frame_material_ok": gauged_frame_material_ok
             }
         }),
         serde_json::json!({

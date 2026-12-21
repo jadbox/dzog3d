@@ -745,6 +745,7 @@ mod tests {
             }],
             objects: Vec::new(),
             world_merge: None,
+            frame: None,
         });
         seed
     }

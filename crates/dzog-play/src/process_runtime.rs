@@ -745,6 +745,7 @@ mod tests {
             contacts: Vec::new(),
             motors: Vec::new(),
             world_merge: None,
+            frame: None,
             objects: vec![
                 object(
                     ObjectAttachment::Surface,

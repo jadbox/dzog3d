@@ -18907,6 +18907,7 @@ mod lighting_closure_tests {
                 provenance: observed,
                 support_radiance: [None; 3],
                 support_spatial: [None; 3],
+                support_frames: [None; 3],
             }
         };
         biome.regions[0].weight = 0.75;

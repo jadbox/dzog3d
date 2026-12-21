@@ -463,6 +463,73 @@ impl SurfacePatch {
     }
 }
 
+/// One measured region support plane frame preserved in the compact biome:
+/// world-space center, unit normal, half extents and material p-set. This is a
+/// measured spatial frame of the region, not a room box.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MeasuredSupportFrame {
+    pub center: [f32; 3],
+    pub normal: [f32; 3],
+    pub extent: [f32; 2],
+    pub material: u16,
+}
+
+impl MeasuredSupportFrame {
+    pub fn validate(&self) -> Result<(), String> {
+        let len = (self.normal[0] * self.normal[0]
+            + self.normal[1] * self.normal[1]
+            + self.normal[2] * self.normal[2])
+            .sqrt();
+        if self
+            .center
+            .iter()
+            .chain(self.normal.iter())
+            .chain(self.extent.iter())
+            .any(|v| !v.is_finite())
+            || (len - 1.0).abs() > 1.0e-2
+            || self.extent.iter().any(|v| *v < 0.0)
+        {
+            return Err("measured support frame is invalid".into());
+        }
+        Ok(())
+    }
+
+    /// Deterministic in-plane tangent basis matching the observer support patch
+    /// construction.
+    pub fn tangent_basis(normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+        let helper = if normal[1].abs() < 0.9 {
+            [0.0, 1.0, 0.0]
+        } else {
+            [1.0, 0.0, 0.0]
+        };
+        let cross = |a: [f32; 3], b: [f32; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let normalize = |v: [f32; 3]| {
+            let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+            if len > 1.0e-6 {
+                [v[0] / len, v[1] / len, v[2] / len]
+            } else {
+                [1.0, 0.0, 0.0]
+            }
+        };
+        let tu = normalize(cross(normal, helper));
+        let tv = normalize(cross(normal, tu));
+        (tu, tv)
+    }
+
+    /// Signed distance from a world point to this measured support plane.
+    pub fn plane_distance(&self, point: [f32; 3]) -> f32 {
+        self.normal[0] * (point[0] - self.center[0])
+            + self.normal[1] * (point[1] - self.center[1])
+            + self.normal[2] * (point[2] - self.center[2])
+    }
+}
+
 /// Regional portal/aperture evidence. Shares are normalized observer-band
 /// measurements in v2; later contact-graph extraction adds world-space
 /// geometry while keeping the same fields.
@@ -3370,5 +3437,69 @@ mod tests {
         let encoded = serde_json::to_string(&detail).unwrap();
         let decoded: ObjectDetail = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, detail);
+    }
+
+    #[test]
+    fn biome_support_frames_preserve_measured_region_planes() {
+        let mut world = world();
+        let patch = SurfacePatch {
+            support: 1,
+            normal: [0.0, 0.0, 1.0],
+            center: Some([1.0, 2.0, 3.0]),
+            extent: [2.0, 1.5],
+            material: 0,
+            coverage: 1.0,
+            confidence: 0.8,
+            measured_radiance: None,
+        };
+        world.regions[0]
+            .support
+            .as_mut()
+            .unwrap()
+            .surface_patches
+            .push(patch);
+        world.validate().unwrap();
+        let mut seed = ImplicateSeed::new(
+            0.25,
+            SeedBounds::new([-4.0; 3], [4.0; 3]).unwrap(),
+            2,
+            [0u8; 32],
+        )
+        .unwrap();
+        for material in &world.materials {
+            seed.push_material(material.to_seed()).unwrap();
+        }
+        let binding = append_observed_world(&mut seed, &world).unwrap();
+        let biome = crate::implicate::SeedBiome::from_observed_world(
+            &seed,
+            &world,
+            &binding.material_map,
+            [1u8; 32],
+        )
+        .unwrap();
+        let frame = biome.regions[0]
+            .detail
+            .unwrap()
+            .support_frames[1]
+            .expect("wall support frame");
+        assert_eq!(frame.center, [1.0, 2.0, 3.0]);
+        assert_eq!(frame.normal, [0.0, 0.0, 1.0]);
+        assert_eq!(frame.extent, [2.0, 1.5]);
+        assert_eq!(frame.material, binding.material_map[0]);
+        assert!(biome.regions[1].detail.unwrap().support_frames[0].is_none());
+        frame.validate().unwrap();
+        assert!(frame.plane_distance([1.0, 2.0, 3.0]).abs() < 1e-6);
+        assert!((frame.plane_distance([1.0, 2.0, 3.5]) - 0.5).abs() < 1e-6);
+        let (tu, tv) = MeasuredSupportFrame::tangent_basis(frame.normal);
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        assert!(dot(tu, tv).abs() < 1e-6);
+        assert!(dot(tu, frame.normal).abs() < 1e-6);
+        assert!(dot(tv, frame.normal).abs() < 1e-6);
+        let mut bad = frame;
+        bad.normal = [0.0; 3];
+        assert!(bad.validate().is_err());
+        bad = frame;
+        bad.extent = [-1.0, 1.0];
+        assert!(bad.validate().is_err());
     }
 }

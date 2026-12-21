@@ -15,10 +15,12 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::observed_world::{
-    FeatureSilhouette, MeasuredRadiance, ObjectAttachment, SpatialFormStats, TemporalMode,
+    FeatureSilhouette, MeasuredRadiance, MeasuredSupportFrame, ObjectAttachment, SpatialFormStats,
+    TemporalMode,
 };
 use crate::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 pub use rheo_holomovement::atom::{SeedAtom, SeedHeat, SeedPlane};
+pub use rheo_holomovement::biome::BiomeFrame;
 
 /// Seed container magic.
 pub const SEED_MAGIC: [u8; 4] = *b"SEED";
@@ -375,6 +377,18 @@ pub struct BiomeRegionDetail {
     /// materials (order matches `support_materials`). Absent on legacy records.
     #[serde(default, skip_serializing_if = "support_spatial_absent")]
     pub support_spatial: [Option<SpatialFormStats>; 3],
+    /// Measured world-space support plane frames (floor/wall/ceiling order).
+    /// Absent on legacy or planar records without centered surface patches.
+    #[serde(default = "default_support_frames", skip_serializing_if = "support_frames_absent")]
+    pub support_frames: [Option<MeasuredSupportFrame>; 3],
+}
+
+fn default_support_frames() -> [Option<MeasuredSupportFrame>; 3] {
+    [None; 3]
+}
+
+fn support_frames_absent(value: &[Option<MeasuredSupportFrame>; 3]) -> bool {
+    value.iter().all(Option::is_none)
 }
 
 fn support_radiance_absent(value: &[Option<MeasuredRadiance>; 3]) -> bool {
@@ -392,6 +406,12 @@ impl BiomeRegionDetail {
         }
         for spatial in self.support_spatial.iter().flatten() {
             spatial.validate()?;
+        }
+        for frame in self.support_frames.iter().flatten() {
+            frame.validate()?;
+            if frame.material as usize >= materials {
+                return Err("measured support frame material is outside materials".into());
+            }
         }
         if [
             self.openness,
@@ -836,6 +856,9 @@ impl SeedBiomeMethods for SeedBiome {
         {
             return Err("seed biome exceeds one of its record bounds".into());
         }
+        if let Some(frame) = &self.frame {
+            frame.validate()?;
+        }
         for (index, region) in self.regions.iter().enumerate() {
             if region.id as usize != index {
                 return Err("seed biome region ids must be sequential".into());
@@ -984,6 +1007,29 @@ impl SeedBiomeMethods for SeedBiome {
                     }
                 }
             }
+            let mut support_frames: [Option<MeasuredSupportFrame>; 3] = [None; 3];
+            let mut support_frame_score = [0.0f32; 3];
+            if let Some(s) = support {
+                for patch in &s.surface_patches {
+                    let slot = patch.support as usize;
+                    if slot >= 3 {
+                        continue;
+                    }
+                    let Some(center) = patch.center else {
+                        continue;
+                    };
+                    let score = patch.coverage * patch.confidence;
+                    if support_frames[slot].is_none() || score > support_frame_score[slot] {
+                        support_frames[slot] = Some(MeasuredSupportFrame {
+                            center,
+                            normal: patch.normal,
+                            extent: patch.extent,
+                            material: map_mat(patch.material)?,
+                        });
+                        support_frame_score[slot] = score;
+                    }
+                }
+            }
             let detail = BiomeRegionDetail {
                 openness: region.openness,
                 ceiling_openness: region.ceiling_openness,
@@ -1008,6 +1054,7 @@ impl SeedBiomeMethods for SeedBiome {
                     .unwrap_or_else(crate::observed_world::observed_evidence_provenance),
                 support_radiance,
                 support_spatial,
+                support_frames,
             };
             regions.push(BiomeRegion {
                 id: index as u16,
@@ -1197,6 +1244,7 @@ impl SeedBiomeMethods for SeedBiome {
                 strategy: world.merge_policy.strategy.clone(),
                 process_tracks,
             }),
+            frame: None,
         };
         biome.validate(seed.materials.len(), seed.levels)?;
         Ok(biome)
@@ -1325,6 +1373,7 @@ impl SeedBiomeMethods for SeedBiome {
             motors,
             objects: Vec::new(),
             world_merge: None,
+            frame: None,
         };
         biome.validate(seed.materials.len(), seed.levels)?;
         Ok(biome)

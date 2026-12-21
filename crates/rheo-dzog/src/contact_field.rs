@@ -9,8 +9,10 @@ use rheo_holomovement::{
     BoundaryLink, Complex, ContactMatrix, OrderHierarchy, PSet, PreSpaceComplex, Provenance,
     RegionChart, RegionId,
 };
+use rheo_holomovement::biome::BiomeFrame;
 
 use crate::implicate::{BiomeContact, BiomeRegion, ImplicateSeed};
+use crate::observed_world::MeasuredSupportFrame;
 use crate::provenance::Origin;
 
 pub const CONTACT_FIELD_CHANNELS: usize = 16;
@@ -29,6 +31,11 @@ pub struct ContactField {
     pub material_distance: std::collections::BTreeMap<u16, f32>,
     /// Observed shell atom support per region (unique material assignment).
     pub observed_support: Vec<ObservedAtomSupport>,
+    /// Measured world-space support plane frames per region (floor/wall/ceiling)
+    /// in the field's scene gauge.
+    pub support_frames: Vec<[Option<MeasuredSupportFrame>; 3]>,
+    /// Measured evidence-to-scene gauge similarity carried by the biome.
+    pub frame: Option<BiomeFrame>,
     pub atoms_assigned: usize,
     pub atoms_ambiguous: usize,
     pub atoms_unassigned: usize,
@@ -279,6 +286,7 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
     if count > 4096 {
         return Err("contact field region count exceeds bound".into());
     }
+    let frame = biome.frame;
     let mut charts = Vec::with_capacity(count);
     let mut p_sets = PSet::new(CONTACT_FIELD_CHANNELS)?;
     let mut contacts = ContactMatrix::new();
@@ -398,8 +406,15 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
         let (s, c) = yaw.sin_cos();
         let t = motor.translation;
         let inverse = [-c * t[0] + s * t[2], -t[1], -s * t[0] - c * t[2]];
-        measured_motors.push((contact.a, contact.b, t, yaw, motor.scale));
-        measured_motors.push((contact.b, contact.a, inverse, -yaw, motor.scale));
+        let (forward, backward) = match frame {
+            Some(frame) => (
+                frame.to_scene_translation(t),
+                frame.to_scene_translation(inverse),
+            ),
+            None => (t, inverse),
+        };
+        measured_motors.push((contact.a, contact.b, forward, yaw, motor.scale));
+        measured_motors.push((contact.b, contact.a, backward, -yaw, motor.scale));
     }
 
     // Unify material identity through measured appearance p-sets instead of
@@ -487,6 +502,27 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
         }
     }
     let mut observed_support = Vec::new();
+    let support_frames: Vec<[Option<MeasuredSupportFrame>; 3]> = biome
+        .regions
+        .iter()
+        .map(|region| {
+            region
+                .detail
+                .map(|detail| detail.support_frames)
+                .unwrap_or([None; 3])
+                .map(|slot| {
+                    slot.map(|frame_slot| match frame {
+                        Some(frame) => MeasuredSupportFrame {
+                            center: frame.to_scene_point(frame_slot.center),
+                            normal: frame.to_scene_direction(frame_slot.normal),
+                            extent: frame.to_scene_extent(frame_slot.extent),
+                            material: frame_slot.material,
+                        },
+                        None => frame_slot,
+                    })
+                })
+        })
+        .collect();
     for (index, &(n, sum, normal_sum, residual_sum, square_sum)) in accum.iter().enumerate() {
         if n == 0 {
             continue;
@@ -512,6 +548,8 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
         material_map,
         material_distance,
         observed_support,
+        support_frames,
+        frame,
         atoms_assigned,
         atoms_ambiguous,
         atoms_unassigned,

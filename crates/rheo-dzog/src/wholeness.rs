@@ -14,6 +14,7 @@ use crate::observed_world::{ObservedWorld, ObservedWorldBinding, append_observed
 use crate::observer::ObserverRecord;
 use crate::provenance::Origin;
 use crate::implicate::SeedBiomeMethods as _;
+use rheo_holomovement::biome::BiomeFrame;
 
 pub const WHOLENESS_SCHEMA: &str = "dzog.wholeness/1";
 
@@ -873,6 +874,7 @@ pub fn extract_biome_from_observer(
         motors,
         objects: Vec::new(),
         world_merge: None,
+        frame: None,
     };
     biome.validate(seed.materials.len(), seed.levels)?;
     Ok(biome)
@@ -908,14 +910,28 @@ pub fn fuse_wholeness_observed_world(
     record: &ObserverRecord,
     ablation: ChannelAblation,
 ) -> Result<WholenessBiome, String> {
+    fuse_wholeness_observed_world_in_frame(seed, world, record, ablation, None)
+}
+
+/// As [`fuse_wholeness_observed_world`] with the measured evidence-to-scene
+/// gauge similarity carried on the biome so frames/motors/atoms share one
+/// scene gauge.
+pub fn fuse_wholeness_observed_world_in_frame(
+    seed: &ImplicateSeed,
+    world: &ObservedWorld,
+    record: &ObserverRecord,
+    ablation: ChannelAblation,
+    frame: Option<BiomeFrame>,
+) -> Result<WholenessBiome, String> {
     validate_causal_record(record)?;
     let digest = world.digest()?;
-    let biome = match crate::observed_world::bound_material_map(seed, world) {
+    let mut biome = match crate::observed_world::bound_material_map(seed, world) {
         Ok(material_map) => {
             SeedBiome::from_observed_world(seed, world, &material_map, digest)?
         }
         Err(_) => SeedBiome::from_implicate(seed, digest)?,
     };
+    biome.frame = frame;
     let channels = extract_observed_world_channels(record, seed, world, &biome)?;
     finish_wholeness_biome(seed, biome, channels, digest, ablation)
 }
@@ -929,9 +945,21 @@ pub fn bind_observed_world_seed(
     record: &ObserverRecord,
     ablation: ChannelAblation,
 ) -> Result<(ObservedWorldBinding, WholenessBiome), String> {
+    bind_observed_world_seed_in_frame(seed, world, record, ablation, None)
+}
+
+/// As [`bind_observed_world_seed`] with the measured evidence-to-scene frame.
+pub fn bind_observed_world_seed_in_frame(
+    seed: &mut ImplicateSeed,
+    world: &ObservedWorld,
+    record: &ObserverRecord,
+    ablation: ChannelAblation,
+    frame: Option<BiomeFrame>,
+) -> Result<(ObservedWorldBinding, WholenessBiome), String> {
     validate_causal_record(record)?;
     let binding = append_observed_world(seed, world)?;
-    let wholeness = fuse_wholeness_observed_world(seed, world, record, ablation)?;
+    let wholeness =
+        fuse_wholeness_observed_world_in_frame(seed, world, record, ablation, frame)?;
     Ok((binding, wholeness))
 }
 

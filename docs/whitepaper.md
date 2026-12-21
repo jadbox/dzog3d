@@ -749,7 +749,15 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   horizon, inconsistent-cycle and dense-contact controls fail/refuse as
   labelled. Real Q2's video-theme graph (41 pairs / 10 regions, max degree
   9) is over-connected horizon; measured motors on `{2,8,9}` cycle-close at
-  `0` error, leaving 7/10 regions horizon.
+  `0` error, leaving 7/10 regions horizon. Regions also carry measured
+  support plane frames (center/normal/half-extents/material from observed
+  surface patches), and the biome carries the measured evidence→scene gauge
+  similarity `scene = scale·(R·evidence − origin)` (`BiomeFrame`) so
+  frames, measured motors and shell atoms share one scene gauge; evidence
+  camera +y-up quaternions are converted to the y-down pixel convention
+  when loading observer views. Production sandbox now 11/11 digest
+  `9eada10289aa` with support-frame/gauge carry exact (`24` frames, zero
+  center/extent/normal error, gauged center max `2.67e-7`).
   Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,

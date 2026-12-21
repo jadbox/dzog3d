@@ -838,8 +838,8 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      error; Pac still reaches `1/3` with `1` horizon edge. Real seed motor
      coverage remains `3/41` Q2, `0/1` Pac.
      **Production synthetic sandbox (verified):**
-     `contact_field_coherence_sandbox` passes **10/10**, digest
-     `901cdfda4428`, through the actual production
+     `contact_field_coherence_sandbox` passes **11/11**, digest
+     `9eada10289aa`, through the actual production
      `compile_contact_field`/`unfold_measured_geometry` path with `4`
      recorded + `6` free-roam camera positions: exact center RMSE
      `2.83e-7`/max `4.60e-7`, yaw RMSE `1.21e-8`, pset error `1.24e-8`, `17`
@@ -850,12 +850,33 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      `.0238`; observed-only replay reaches `1/8` with horizon `3`, free MAE
      `.276`/IoU `0`; missing incident motors reach `7/8` with horizon `3`;
      perturbed motor cycle measures center error `.500`; dense max degree 7
-     refuses the local chart at bound 3. Next: measured region/contact
-     spatial frames from camera/depth evidence, observed-shell alignment and
-     projection from this one field. Diagnostic finding: forcing
-     `residual_ok` alone yields `observed_nodes=0` (10203 quads all inferred
-     extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual ontology is the
-     blocker, not the gate.
+     refuses the local chart at bound 3; support frames (`24`) and a
+     non-identity `BiomeFrame` (scale `.5`, 90° yaw, nonzero origin) carry
+     exactly (`frame_center_extent_error 0`, `frame_normal_error 0`, gauged
+     center max `2.67e-7`, yaw max `2.38e-8`, cycle center max `4.92e-7`).
+     **Measured support frames and scene gauge (probe digest
+     `d5afe0f97149`):** `BiomeRegionDetail.support_frames` now carries
+     measured world-space support plane frames (center/normal/extent/material
+     mapped through the explicit world material map) and `BiomeFrame` carries
+     the measured evidence→scene similarity `scene = scale·(R·evidence −
+     origin)` on the biome, populated from the bundle's `scene.observed.frame`
+     during seed build/unfold; `ContactField` transforms support frames and
+     measured motor translations into scene gauge so frames, motors and
+     observed shell atoms share one frame. Rebuilt Q2 copy exposes `9` support
+     frames across `3/10` regions (`2,8,9`); Pac has `0` (planar support).
+     Found and fixed an observer camera y-axis convention bug
+     (`observer_view_pose` flips the camera y row because evidence quaternions
+     carry +y up while pixel rows grow downward), with a synthetic unit test;
+     rebuilt Q2 support frames reduced observed-shell best plane distance mean
+     `.791→.259 m` (max `1.17 m`) and in-extent share `.279→.429` at `792/1243`
+     material-matched atoms. Remaining honest gap: wall/ceiling support-plane
+     fits are still ill-conditioned (wall normals vertical; confidence `.18`)
+     and nearest-appearance material mapping collapses many atom palette
+     entries (`791` atoms map to one material), so observed-shell alignment
+     and projection from this one field remain next. Diagnostic finding:
+     forcing `residual_ok` alone yields `observed_nodes=0` (10203 quads all
+     inferred extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual
+     ontology is the blocker, not the gate.
    - **E4l — measured global order/radiance closure (next):** build-time
      rectified `AppearanceOrder` grids/harmonics/palette/field for all observed
      materials (currently ~2/14 rich, rest flat); measured feature screen/
@@ -866,12 +887,13 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      is structural/emissive radiance, not an exposure knob.
    - **E4m — synthetic coherence ladder (contact-field free-roam verified):**
      `contact_field_unfold_sandbox` 9/9 digest `d7b109249198`; production-path
-     `contact_field_coherence_sandbox` 10/10 digest `901cdfda4428` (4
+     `contact_field_coherence_sandbox` 11/11 digest `9eada10289aa` (4
      recorded + 6 free-roam cameras; exact, coherent-noise, generic,
-     observed-only, missing-motor horizon, inconsistent-cycle and
-     dense-contact controls); suite includes both and passes digest
-     `c08aeb03f5ad`; `rheo-dzog` tests 611+11+1+1 pass; keep 9/9 free-roam
-     and default/carrier parity green; no threshold lowering; G3 blocked.
+     observed-only, missing-motor horizon, inconsistent-cycle,
+     dense-contact and support-frame/gauge controls); suite includes both and
+     passes digest `7e6574ee4709`; `rheo-holomovement` 113/113, `rheo-dzog`
+     613+11+1+1 pass, `dzog-play` check passes; keep 9/9 free-roam and
+     default/carrier parity green; no threshold lowering; G3 blocked.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction
