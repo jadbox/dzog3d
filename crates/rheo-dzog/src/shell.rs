@@ -609,6 +609,307 @@ impl Shell {
         cleared
     }
 
+    /// Inject a smooth Gaussian momentum wave into unclamped samples of a
+    /// membrane through Verlet inertia, letting the shell's own constraint
+    /// solver and damage law propagate ripples, folds, and secondary strain.
+    pub fn impulse_wave(
+        &mut self,
+        center: [f32; 3],
+        direction: [f32; 3],
+        radius: f32,
+        speed_impulse: f32,
+        dt: f32,
+    ) -> usize {
+        if radius <= 1.0e-6 || dt <= 0.0 || speed_impulse <= 0.0 {
+            return 0;
+        }
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-9);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+        let inv_r2 = 1.0 / (radius * radius);
+        let max_step = 0.48 * self.spacing.max(1.0e-4);
+        let mut touched = 0usize;
+        for index in 0..self.positions.len() {
+            if self.clamped[index] {
+                continue;
+            }
+            let p = self.positions[index];
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dz = p[2] - center[2];
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 >= radius * radius {
+                continue;
+            }
+            let w = (1.0 - d2 * inv_r2).max(0.0);
+            let gaussian = w * w * (-2.2 * d2 * inv_r2).exp();
+            let step = (speed_impulse * dt * gaussian).min(max_step);
+            // Smooth Verlet momentum pulse (no position teleporting).
+            let rlen = d2.sqrt().max(1.0e-4);
+            let radial = step * 0.14;
+            for axis in 0..3 {
+                let rad_comp = match axis {
+                    0 => dx / rlen,
+                    1 => dy / rlen,
+                    _ => dz / rlen,
+                };
+                self.previous[index][axis] -= dir[axis] * step + rad_comp * radial;
+            }
+            touched += 1;
+        }
+        // Deposit purely elastic strain onto links inside the wave front so
+        // the Active Information needles and shader strain form track the real
+        // ripple without shattering the entire sheet into a ring.
+        let elastic_cap = (self.material.damage.yield_strain * 0.82).max(0.01);
+        for link in &mut self.links {
+            if link.failed || link.kind == LinkKind::Bending {
+                continue;
+            }
+            let mx = (self.positions[link.a][0] + self.positions[link.b][0]) * 0.5 - center[0];
+            let my = (self.positions[link.a][1] + self.positions[link.b][1]) * 0.5 - center[1];
+            let mz = (self.positions[link.a][2] + self.positions[link.b][2]) * 0.5 - center[2];
+            let d2 = mx * mx + my * my + mz * mz;
+            if d2 >= radius * radius {
+                continue;
+            }
+            let w = (1.0 - d2 * inv_r2).max(0.0);
+            let pulse_strain = ((speed_impulse * dt / self.spacing.max(1.0e-4)) * w * w * 0.25)
+                .min(elastic_cap);
+            link.state.strain = link.state.strain.max(pulse_strain);
+        }
+        touched
+    }
+
+    /// Nucleate a jagged stress rip across a tensioned membrane centered at
+    /// `center`, oriented along `axis` in the shell plane, parting the lips
+    /// slightly so the rip reads as an open tear with curling flaps.
+    pub fn nucleate_tear(
+        &mut self,
+        center: [f32; 3],
+        direction: [f32; 3],
+        axis: [f32; 3],
+        slit_half_len: f32,
+        seed: u32,
+        dt: f32,
+    ) -> usize {
+        if slit_half_len <= 1.0e-6 {
+            return 0;
+        }
+        let alen = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
+            .sqrt()
+            .max(1.0e-9);
+        let ax = [axis[0] / alen, axis[1] / alen, axis[2] / alen];
+        let n = self.rest_normal();
+        let perp = [
+            n[1] * ax[2] - n[2] * ax[1],
+            n[2] * ax[0] - n[0] * ax[2],
+            n[0] * ax[1] - n[1] * ax[0],
+        ];
+        let plen = (perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2])
+            .sqrt()
+            .max(1.0e-9);
+        let perp = [perp[0] / plen, perp[1] / plen, perp[2] / plen];
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-9);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+
+        let side_of = |p: [f32; 3]| -> (f32, f32) {
+            let rx = p[0] - center[0];
+            let ry = p[1] - center[1];
+            let rz = p[2] - center[2];
+            let along = rx * ax[0] + ry * ax[1] + rz * ax[2];
+            let phase = (along * 7.5 + (seed as f32) * 0.73).sin() * self.spacing * 0.65;
+            let across = rx * perp[0] + ry * perp[1] + rz * perp[2] - phase;
+            (along, across)
+        };
+
+        let mut failed = 0usize;
+        let width_band = self.spacing * 1.1;
+        for link in &mut self.links {
+            if link.failed || link.kind == LinkKind::Bending {
+                continue;
+            }
+            let (sa, ca) = side_of(self.positions[link.a]);
+            let (sb, cb) = side_of(self.positions[link.b]);
+            let mid_along = (sa + sb) * 0.5;
+            if mid_along.abs() > slit_half_len {
+                continue;
+            }
+            let crosses = ca * cb <= 0.0;
+            let close_mid = (ca.abs().min(cb.abs()) < width_band * 0.35)
+                && (mid_along.abs() < slit_half_len * 0.45);
+            if crosses || close_mid {
+                link.failed = true;
+                link.state.failed = true;
+                link.state.damage = 1.0;
+                failed += 1;
+            }
+        }
+        // Part the torn lips and give them a slight curling impulse so the
+        // rip opens cleanly and flutters under gravity and solver tension.
+        let part_cap = 0.42 * self.spacing.max(1.0e-4);
+        for index in 0..self.positions.len() {
+            if self.clamped[index] {
+                continue;
+            }
+            let (along, across) = side_of(self.positions[index]);
+            if along.abs() > slit_half_len * 1.35 || across.abs() > self.spacing * 4.5 {
+                continue;
+            }
+            let along_w = (1.0 - (along.abs() / (slit_half_len * 1.35)).min(1.0)).max(0.0);
+            let across_w = (1.0 - (across.abs() / (self.spacing * 4.5)).min(1.0)).max(0.0);
+            let sign = if across >= 0.0 { 1.0 } else { -1.0 };
+            let sep = part_cap * along_w * across_w;
+            let curl = 1.6 * dt * along_w * across_w;
+            for axis_i in 0..3 {
+                self.positions[index][axis_i] += perp[axis_i] * sign * sep * 0.7;
+                self.previous[index][axis_i] -=
+                    perp[axis_i] * sign * (sep * 0.45) + dir[axis_i] * curl;
+            }
+        }
+        if failed > 0 {
+            *self.connectivity_cache.borrow_mut() = None;
+        }
+        failed
+    }
+
+    /// Brittle wall spall fracture: clears a jagged inner breach aperture and
+    /// splits the surrounding fracture ring along radial & concentric crack
+    /// lines into connected shards that detach and carry Verlet momentum out
+    /// of the wall through the one support law.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fracture_spall(
+        &mut self,
+        center: [f32; 3],
+        direction: [f32; 3],
+        hole_radius: f32,
+        spall_radius: f32,
+        push: [f32; 3],
+        eject_speed: f32,
+        seed: u32,
+        dt: f32,
+    ) -> usize {
+        let count = self.positions.len();
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-9);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+        let mut inside_hole = vec![false; count];
+        let mut cleared = 0usize;
+        let radial_mod = |dx: f32, dy: f32| -> f32 {
+            let ang = dy.atan2(dx);
+            let s = seed as f32 * 0.17;
+            1.0 + 0.18 * (ang * 5.0 + s).sin() + 0.11 * (ang * 9.0 - s * 1.4).cos()
+        };
+        for index in 0..count {
+            let p = self.positions[index];
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dz = p[2] - center[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let rmod = radial_mod(dx, dy);
+            if dist <= hole_radius * rmod {
+                inside_hole[index] = true;
+                cleared += 1;
+                self.clamped[index] = false;
+                for axis in 0..3 {
+                    self.positions[index][axis] += push[axis];
+                    self.previous[index][axis] += push[axis];
+                }
+            } else if dist <= spall_radius * rmod {
+                // Spall zone breaks free of the clamped frame so its connected
+                // radial/ring sectors detach into falling masonry shards.
+                self.clamped[index] = false;
+            }
+        }
+        // Fail links entering the inner aperture AND radial/concentric crack
+        // seams across the spall ring so intact multi-triangle masonry chunks
+        // cleanly break loose around the jagged rim instead of turning to dust.
+        let sectors = 7.0f32;
+        let spall_mid = (hole_radius + spall_radius) * 0.5;
+        let crack_sector = |p: [f32; 3]| -> (i32, i32) {
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dist = (dx * dx + dy * dy).sqrt();
+            let ang = dy.atan2(dx) + std::f32::consts::PI;
+            let s = (ang / std::f32::consts::TAU * sectors + (seed as f32 * 0.031)).floor() as i32;
+            let ring = if dist < spall_mid * radial_mod(dx, dy) {
+                0
+            } else if dist < spall_radius * radial_mod(dx, dy) {
+                1
+            } else {
+                2
+            };
+            (s, ring)
+        };
+        for link in &mut self.links {
+            if link.failed {
+                continue;
+            }
+            if inside_hole[link.a] || inside_hole[link.b] {
+                link.failed = true;
+                link.state.failed = true;
+                link.state.damage = 1.0;
+                continue;
+            }
+            let (sa, ra) = crack_sector(self.positions[link.a]);
+            let (sb, rb) = crack_sector(self.positions[link.b]);
+            if (ra < 2 || rb < 2) && (sa != sb || ra != rb) {
+                link.failed = true;
+                link.state.failed = true;
+                link.state.damage = 1.0;
+            }
+        }
+        *self.connectivity_cache.borrow_mut() = None;
+        self.release_detached_components();
+        // Seed outward/forward ejection inertia on detached spall chunks so
+        // they physically burst away from the impact along the shot momentum.
+        if dt > 0.0 && eject_speed > 0.0 {
+            let connectivity = self.connectivity();
+            for (component, held) in connectivity.components.iter().zip(&connectivity.held) {
+                if *held || component.len() < 2 {
+                    continue;
+                }
+                let mut com = [0.0f32; 3];
+                for &idx in component {
+                    for axis in 0..3 {
+                        com[axis] += self.positions[idx][axis];
+                    }
+                }
+                let inv = 1.0 / component.len() as f32;
+                for axis in 0..3 {
+                    com[axis] *= inv;
+                }
+                let rdx = com[0] - center[0];
+                let rdy = com[1] - center[1];
+                let rlen = (rdx * rdx + rdy * rdy).sqrt().max(1.0e-3);
+                let hash = ((component[0] as u32).wrapping_mul(2654435761) ^ seed) as f32
+                    / u32::MAX as f32;
+                let side_sign = if hash > 0.35 { 1.0 } else { -0.45 };
+                let speed = eject_speed * (0.55 + 0.65 * hash);
+                let vel = [
+                    dir[0] * speed * side_sign + (rdx / rlen) * (1.2 + 0.8 * hash),
+                    dir[1] * speed * side_sign + (rdy / rlen) * (0.8 + 0.6 * hash) + 0.8,
+                    dir[2] * speed * side_sign,
+                ];
+                for &idx in component {
+                    for axis in 0..3 {
+                        self.previous[idx][axis] = self.positions[idx][axis] - vel[axis] * dt;
+                    }
+                }
+            }
+        }
+        cleared
+    }
+
     /// Sever every structural link that crosses a plane. A cut divides the
     /// section; it does not erase the cut line. The plane is the cut's
     /// geometry, not a material or a game event.
@@ -2615,5 +2916,44 @@ mod tests {
         println!("density normals: mean cos vs mesh {mean_dot:.4} over {compared} cells");
         assert!(compared > 100, "too few comparable cells: {compared}");
         assert!(mean_dot > 0.85, "density normal mean cos {mean_dot:.4}");
+    }
+
+    #[test]
+    fn impulse_wave_and_nucleate_tear_disturb_and_open_membrane() {
+        let mut sheet = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let center = [1.5, 1.25, 0.0];
+        let touched = sheet.impulse_wave(center, [0.0, 0.0, 1.0], 0.85, 14.0, 1.0 / 120.0);
+        assert!(touched > 20, "expected wave to couple many samples, got {touched}");
+        let failed = sheet.nucleate_tear(center, [0.0, 0.0, 1.0], [0.15, 1.0, 0.0], 0.45, 7, 1.0 / 120.0);
+        assert!(failed > 4, "expected jagged rip links to fail, got {failed}");
+        for _ in 0..30 {
+            sheet.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
+        }
+        assert!(sheet.max_displacement(2) > 0.05, "membrane should visibly billow");
+        assert!(sheet.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
+    fn fracture_spall_opens_jagged_hole_and_detaches_chunks() {
+        let mut wall = Shell::hanging_rect(cloth(), [24, 16], [6.0, 4.0]);
+        wall.clamped.fill(true);
+        let center = [3.0, 2.0, 0.0];
+        let cleared = wall.fracture_spall(
+            center,
+            [0.0, 0.0, 1.0],
+            0.55,
+            1.25,
+            [0.0, 0.0, 0.6],
+            4.5,
+            42,
+            1.0 / 120.0,
+        );
+        assert!(cleared > 4, "expected breach aperture vertices cleared, got {cleared}");
+        let released = wall.released_components();
+        let multi_vertex = released.iter().filter(|c| c.len() >= 3).count();
+        assert!(
+            multi_vertex >= 4,
+            "expected multiple connected masonry chunks detached, got {multi_vertex}"
+        );
     }
 }

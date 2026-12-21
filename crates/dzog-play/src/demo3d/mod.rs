@@ -80,6 +80,55 @@ fn run_showcase_shot() -> Result<(), String> {
             .map_err(|e| format!("{path}: {e}"))?;
         println!("demo3d showcase-shot: {path} (overlay={overlay_on})");
     }
+    // Live action stills: arrow rips right-hand cloth; cannonball breaks brick wall.
+    let staged: [(&str, [f32; 3], [f32; 3], bool, bool, u32); 2] = [
+        (
+            "out/1422_demo3d_cloth_rip.png",
+            [2.85, 2.35, 12.8],
+            [2.75, 2.65, 19.2],
+            true,
+            false,
+            78,
+        ),
+        (
+            "out/1422_demo3d_wall_breach.png",
+            [-4.55, 2.15, 12.6],
+            [-5.55, 2.05, 19.96],
+            false,
+            true,
+            132,
+        ),
+    ];
+    for (path, pos, target, overlay_on, heavy, steps) in staged {
+        scene.set_active_info(overlay_on);
+        scene.camera.position = pos;
+        scene.aim(target);
+        scene.shoot_immediate(heavy);
+        scene.aim(target);
+        for _ in 0..steps {
+            scene.step(1.0 / 120.0)?;
+        }
+        let (room, frame) = scene.prepare_room()?;
+        renderer.set_pulse(None);
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        let layers = showcase::hud_screen_layers(overlay_on, None)?;
+        renderer.set_presentation(
+            &device,
+            &queue,
+            PresentationUpload {
+                billboards: None,
+                screen_layers: Some(&layers),
+                process_metadata: None,
+            },
+        )?;
+        for _ in 0..6 {
+            render_image(&device, &queue, &mut renderer, &room, w, h)?;
+        }
+        let rgba = render_image(&device, &queue, &mut renderer, &room, w, h)?;
+        image::save_buffer(path, &rgba, w, h, image::ColorType::Rgba8)
+            .map_err(|e| format!("{path}: {e}"))?;
+        println!("demo3d showcase-shot: {path} (overlay={overlay_on})");
+    }
     Ok(())
 }
 
@@ -141,11 +190,11 @@ fn run_showcase_bench() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1421_demo3d_native_optics_12s.mp4".into());
+        .unwrap_or_else(|_| "out/1422_demo3d_cloth_rip_wall_breach_12s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(192); // 8 s @ 24 fps
+        .unwrap_or(288); // 12 s @ 24 fps
     let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -230,43 +279,60 @@ fn run_showcase_video() -> Result<(), String> {
         x * x * (3.0 - 2.0 * x)
     };
     let dt = 1.0 / 120.0;
-    let mut shot_wood = false;
-    let mut shot_cloth = false;
+    let mut shot_cloth_1 = false;
+    let mut shot_cloth_2 = false;
+    let mut shot_wall = false;
     for f in 0..total_frames {
         let u = f as f32 / total_frames.max(1) as f32;
         // Pure room-native showcase story:
-        //   0..20%  clean hero room
-        //  20..48%  smooth glide to mirror chrome sphere + spotlight->emerald lens refraction rays
-        //  48..80%  cloth & wood targets: FIRE a live arrow into cloth (strain flares!) & heavy cannonball into wood!
-        //  80..100% calm pull-back to hero room overview
-        let overlay_on = (0.22..0.84).contains(&u);
+        //   0..15%  clean hero room
+        //  15..32%  mirror chrome + spotlight->emerald lens Snell refraction rays
+        //  32..66%  RIGHT-hand cloth target: two arrows billow, ripple, and rip the woven fabric!
+        //  66..100% open brick wall: cannonball shatters & breaks straight through the wall!
+        let overlay_on = (0.15..0.68).contains(&u);
         let toggled = last_hud != Some(overlay_on);
         scene.set_active_info(overlay_on);
-        let (pos, look) = if u < 0.20 {
+        let (pos, look) = if u < 0.15 {
             ([0.35, 1.85, 5.8], [-0.15, 2.0, 17.5])
-        } else if u < 0.48 {
-            let k = smooth((u - 0.20) / 0.28);
-            (lerp([0.35, 1.85, 5.8], [-0.75, 2.20, 11.8], k), lerp([-0.15, 2.0, 17.5], [-2.30, 2.15, 16.5], k))
-        } else if u < 0.80 {
-            let k = smooth((u - 0.48) / 0.14);
-            (lerp([-0.75, 2.20, 11.8], [1.45, 2.30, 11.6], k), lerp([-2.30, 2.15, 16.5], [1.20, 2.55, 19.3], k))
+        } else if u < 0.32 {
+            let k = smooth((u - 0.15) / 0.17);
+            (
+                lerp([0.35, 1.85, 5.8], [-0.65, 2.18, 11.8], k),
+                lerp([-0.15, 2.0, 17.5], [-2.25, 2.25, 17.2], k),
+            )
+        } else if u < 0.66 {
+            let k = smooth((u - 0.32) / 0.10);
+            (
+                lerp([-0.65, 2.18, 11.8], [2.25, 2.45, 13.0], k),
+                lerp([-2.25, 2.25, 17.2], [2.75, 2.60, 19.2], k),
+            )
         } else {
-            let k = smooth((u - 0.80) / 0.16);
-            (lerp([1.45, 2.30, 11.6], [0.35, 1.85, 5.8], k), lerp([1.20, 2.55, 19.3], [-0.15, 2.0, 17.5], k))
+            let k = smooth((u - 0.66) / 0.11);
+            (
+                lerp([2.25, 2.45, 13.0], [-4.55, 2.15, 12.6], k),
+                lerp([2.75, 2.60, 19.2], [-5.55, 2.05, 19.96], k),
+            )
         };
         scene.camera.position = pos;
         scene.aim(look);
-        // Fire live projectiles into the actual cloth and wood targets on camera!
-        if u >= 0.56 && !shot_cloth {
-            shot_cloth = true;
-            scene.aim([2.75, 2.65, 19.2]);
-            scene.shoot();
+        // Shoot the RIGHT-hand blue cloth target twice to billow & rip it open!
+        if u >= 0.42 && !shot_cloth_1 {
+            shot_cloth_1 = true;
+            scene.aim([2.90, 2.75, 19.2]);
+            scene.shoot_immediate(false);
             scene.aim(look);
         }
-        if u >= 0.68 && !shot_wood {
-            shot_wood = true;
-            scene.aim([-2.5, 2.4, 19.5]);
-            scene.shoot_heavy();
+        if u >= 0.54 && !shot_cloth_2 {
+            shot_cloth_2 = true;
+            scene.aim([2.40, 2.38, 19.2]);
+            scene.shoot_immediate(false);
+            scene.aim(look);
+        }
+        // Final act: blast a heavy cannonball straight through the brick wall!
+        if u >= 0.77 && !shot_wall {
+            shot_wall = true;
+            scene.aim([-5.55, 2.05, 19.96]);
+            scene.shoot_immediate(true);
             scene.aim(look);
         }
         // 5 fixed steps per 24fps frame = real-time 1x speed (5/120 = 1/24s).
@@ -299,8 +365,16 @@ fn run_showcase_video() -> Result<(), String> {
         stdin
             .write_all(rgba)
             .map_err(|e| format!("ffmpeg pipe frame {f}: {e}"))?;
-        if f % 48 == 0 || f + 1 == total_frames {
-            eprintln!("demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on}", f + 1);
+        if f % 48 == 0 || f + 1 == total_frames || f == 241 || f == 271 {
+            let (bf_n, bf_rel, bf_cur) = scene.brick_collapse();
+            let high: Vec<_> = scene.brick_falls_state().into_iter().filter(|x| x.1 > 1.2).collect();
+            eprintln!(
+                "demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on} brick_hits={} brick_hole={:?} falls=({bf_n} rel={bf_rel:.2} cur={bf_cur:.2}) high={}",
+                f + 1,
+                scene.brick_hits,
+                scene.brick_hole(),
+                high.len(),
+            );
         }
     }
     drop(stdin);

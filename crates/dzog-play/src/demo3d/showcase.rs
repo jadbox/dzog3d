@@ -17,9 +17,18 @@ use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
 use rheo_dzog_render::presentation_transport::{PresentationRecord, presentation_form_placeholder};
 use rheo_dzog_render::room::{Capsule, RoomLight};
 
-use super::scene::{CLOTH_MAX, CLOTH_MIN, SPHERE_CENTER, SPHERE_RADIUS};
+use super::scene::{SPHERE_CENTER, SPHERE_RADIUS};
 
 const GLASS_IOR: f32 = 1.48;
+
+/// One real sample read directly from the implicate cloth `Shell` projection.
+#[derive(Clone, Copy, Debug)]
+pub struct ClothFieldSample {
+    pub position: [f32; 3],
+    pub displacement: f32,
+    pub strain: f32,
+    pub failed: bool,
+}
 
 fn normalize3(v: [f32; 3]) -> [f32; 3] {
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt().max(1.0e-6);
@@ -171,13 +180,14 @@ impl ShowcaseState {
     /// Clean, self-explanatory physical overlays ONLY when **Space** is ON:
     /// 1. Snell refraction cone from the actual spotlight bulb -> emerald lens
     ///    -> floor caustic focus ring.
-    /// 2. Live strain needles across the actual blue cloth target (flaring
-    ///    magenta-amber when struck by arrows).
-    pub fn capsules(&self, cloth_energy: f32) -> Vec<Capsule> {
+    /// 2. Live strain & tear needles anchored directly on the real cloth
+    ///    `Shell` sample vertices (riding the wave, flaring amber/magenta on
+    ///    real strain and torn links — zero fake animation).
+    pub fn capsules(&self, cloth_samples: &[ClothFieldSample]) -> Vec<Capsule> {
         if !self.overlay_on {
             return Vec::new();
         }
-        let mut out = Vec::with_capacity(80);
+        let mut out = Vec::with_capacity(50 + cloth_samples.len());
         let pulse = 0.88 + 0.12 * (self.time * 2.4).sin();
 
         // 1. Real spotlight -> emerald crystal lens -> floor caustic pool
@@ -226,34 +236,30 @@ impl ShowcaseState {
             ));
         }
 
-        // 2. Live cloth target strain needles (flares magenta-amber when shot!)
-        let cols = 7usize;
-        let rows = 5usize;
-        let energy = cloth_energy.clamp(0.0, 1.0);
-        for r in 0..rows {
-            let fy = (r as f32 + 0.5) / rows as f32;
-            let y = CLOTH_MIN[1] + fy * (CLOTH_MAX[1] - CLOTH_MIN[1]);
-            for c in 0..cols {
-                let fx = (c as f32 + 0.5) / cols as f32;
-                let x = CLOTH_MIN[0] + fx * (CLOTH_MAX[0] - CLOTH_MIN[0]);
-                let ripple = 0.5 + 0.5 * (self.time * 3.0 + fx * 5.2 + fy * 4.0).sin();
-                let dist_center = ((fx - 0.5).powi(2) + (fy - 0.5).powi(2)).sqrt();
-                let local = ((0.68 - dist_center).max(0.0) * (0.28 + 0.85 * energy))
-                    .clamp(0.08, 0.72);
-                let len = 0.14 + 0.54 * local * (0.72 + 0.28 * ripple);
-                let col = if energy > 0.18 {
-                    [1.0, 0.26 + 0.45 * (1.0 - energy), 0.74]
-                } else {
-                    [0.24, 0.90, 1.0]
-                };
-                out.push(Capsule::new(
-                    [x, y, CLOTH_MIN[2] - 0.04],
-                    [x, y, CLOTH_MIN[2] - 0.04 - len],
-                    0.010,
-                    col,
-                    1.45 + 0.95 * energy,
-                ));
-            }
+        // 2. Real cloth Shell field needles (displacement + strain + rip state)
+        for sample in cloth_samples {
+            let act = (sample.strain * 14.0 + sample.displacement * 1.4).clamp(0.0, 1.0);
+            let len = if sample.failed {
+                0.56
+            } else {
+                0.14 + 0.48 * act
+            };
+            let (col, rad, glow) = if sample.failed {
+                ([1.0, 0.16, 0.52], 0.015, 2.8)
+            } else if act > 0.35 {
+                let k = ((act - 0.35) / 0.65).clamp(0.0, 1.0);
+                ([1.0, 0.78 - 0.50 * k, 0.22 + 0.50 * k], 0.012, 1.9 + 0.7 * k)
+            } else {
+                ([0.22, 0.88, 1.0], 0.009, 1.35)
+            };
+            let p = sample.position;
+            out.push(Capsule::new(
+                [p[0], p[1], p[2] - 0.03],
+                [p[0], p[1], p[2] - 0.03 - len],
+                rad,
+                col,
+                glow,
+            ));
         }
 
         out
@@ -464,13 +470,27 @@ mod tests {
     #[test]
     fn showcase_off_leaves_room_clean_and_on_shows_only_lens_and_cloth() {
         let mut state = ShowcaseState::new();
-        assert!(state.capsules(0.0).is_empty());
+        assert!(state.capsules(&[]).is_empty());
         assert!(state.lights().is_empty());
         state.toggle_overlay();
         assert!(state.overlay_on);
         assert_eq!(state.lights().len(), 1);
-        // 9*3 lens rays + 16 ring segments + 7*5 cloth needles = 78 capsules
-        assert_eq!(state.capsules(0.0).len(), 78);
+        let samples = vec![
+            ClothFieldSample {
+                position: [2.0, 2.5, 19.2],
+                displacement: 0.0,
+                strain: 0.0,
+                failed: false,
+            },
+            ClothFieldSample {
+                position: [2.7, 2.5, 19.6],
+                displacement: 0.4,
+                strain: 0.08,
+                failed: true,
+            },
+        ];
+        // 9*3 lens rays + 16 ring segments + 2 real cloth samples = 45 capsules
+        assert_eq!(state.capsules(&samples).len(), 45);
         assert_eq!(hud_screen_layers(false, None).unwrap().len(), 2);
         assert_eq!(hud_screen_layers(true, None).unwrap().len(), 2);
     }

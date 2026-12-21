@@ -331,7 +331,7 @@ impl WindowState {
         let _portal = mid(PORTAL_MIN, PORTAL_MAX);
         let _fall = mid(WATER_MIN, WATER_MAX);
         let poses: [([f32; 3], [f32; 3], bool); 4] = [
-            ([0.35, 1.85, 5.8], [-0.15, 2.0, 17.5], false),   // clean room overview
+            ([1.05, 1.98, 8.4], [2.75, 2.55, 19.2], false),  // right-hand cloth target overview
             ([-0.75, 2.25, 12.2], [-2.2, 2.25, 17.4], true),  // spotlight -> emerald lens -> caustic ring
             ([-0.85, 1.95, 11.4], [-2.6, 1.85, 14.0], false), // mirror chrome sphere close-up
             ([2.85, 2.35, 12.8], [2.75, 2.65, 19.2], true),   // cloth target live strain field

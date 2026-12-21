@@ -9097,6 +9097,12 @@ move: 31.64 s, 720p, AV1/AAC, labels only. The film's last frame (lake terrace)
 and the bay share the layout: lake/grass left, open paving, heavy posts, tables,
 glazing right. The bay remains low-poly; P5 retell pending.
 
+**Implicate shell field operations for fabric disturbance and brittle breach (2026-12-21).** Three general field relations were added to `Shell` so matter deformation and failure stay projective rather than scripted:
+- `impulse_wave(center, direction, radius, speed_impulse, dt)` injects a smooth Gaussian momentum pulse into unclamped samples through Verlet inertia (no position teleporting) and deposits elastic strain onto links inside the wave front, letting the shell constraint solver and `UniaxialState` damage law propagate billows, folds, and secondary strain.
+- `nucleate_tear(center, direction, axis, slit_half_len, seed, dt)` fails structural/shear links along a seeded jagged line in the sheet's own plane and parts the lips with curling inertia; the tear then evolves through gravity, flow, and the existing support.
+- `fracture_spall(center, direction, hole_radius, spall_radius, push, eject_speed, seed, dt)` clears a radial-modulated jagged inner aperture, fails radial/concentric seams across the spall ring, unclamps those connected components, and seeds their Verlet momentum; `step_falls` then carries each rigid masonry chunk through the one support and floor law. `matter_mesh` skips phantom gap-spanning triangles and includes fall offsets in `DynamicPiece::generation` so GPU carriers update with the falling chunks.
+This keeps geometry, damage, and presentation on one shell record: the showcase only supplies impact position/energy, never authored tear shapes or wall holes.
+
 **Full-journey observed field (2026-12-13).** The 96-view all-views bundle
 hangs in the current renderer (density-only carrier, first frame never
 returns). Packing the solvefield mesh into it

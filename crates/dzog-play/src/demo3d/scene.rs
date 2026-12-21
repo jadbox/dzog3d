@@ -983,6 +983,12 @@ impl Scene {
         self.fire(true);
     }
 
+    /// Replace any current projectile so scripted demo beats fire cleanly on cue.
+    pub fn shoot_immediate(&mut self, heavy: bool) {
+        self.flying = None;
+        self.fire(heavy);
+    }
+
     fn fire(&mut self, heavy: bool) {
         if self.flying.is_some() {
             return;
@@ -1240,18 +1246,28 @@ impl Scene {
             }
             let (min, max) = shell.piece_bounds(component);
             let mut center = [0.0f32; 3];
+            let mut vel = [0.0f32; 3];
+            let inv_n = 1.0 / component.len().max(1) as f32;
+            let inv_dt = 1.0 / dt;
             for &index in component {
                 for axis in 0..3 {
-                    center[axis] += shell.positions[index][axis] / component.len().max(1) as f32;
+                    center[axis] += shell.positions[index][axis] * inv_n;
+                    vel[axis] += (shell.positions[index][axis] - shell.previous[index][axis])
+                        * inv_dt
+                        * inv_n;
                 }
+            }
+            let has_vel = vel[0] * vel[0] + vel[1] * vel[1] + vel[2] * vel[2] > 1.0e-3;
+            for v in &mut vel {
+                *v = v.clamp(-9.0, 9.0);
             }
             falls.push(ComponentFall {
                 key,
                 min,
                 max,
                 center,
-                offset: initial,
-                velocity: [0.0; 3],
+                offset: if has_vel { [0.0; 3] } else { initial },
+                velocity: if has_vel { vel } else { [0.0; 3] },
             });
         }
         let cell = support.cell;
@@ -1895,12 +1911,17 @@ impl Scene {
                 &self.flow,
                 Some(&self.projections.support),
             );
-            self.brick.step_in_field(
-                dt,
-                self.projections.gravity,
-                &self.flow,
-                Some(&self.projections.support),
-            );
+            // In showcase mode, `self.brick` shards translate rigidly via
+            // `brick_falls` from Verlet momentum; free-vertex integration on
+            // unclamped spall edges stretches wall triangles into slivers.
+            if self.showcase.is_none() {
+                self.brick.step_in_field(
+                    dt,
+                    self.projections.gravity,
+                    &self.flow,
+                    Some(&self.projections.support),
+                );
+            }
             self.step_wood(dt);
             self.step_brick(dt)?;
             return Ok(());
@@ -1979,6 +2000,8 @@ impl Scene {
                         _ => None,
                     })
                     .expect("the scene carries one shell projection");
+                let showcase_on = self.showcase.is_some();
+                let first_cloth_contact = !flying.contacted;
                 strike_shell(
                     cloth,
                     &mut projections.support,
@@ -1991,6 +2014,24 @@ impl Scene {
                     false,
                     dt,
                 );
+                if showcase_on {
+                    // Drive realistic fabric billowing and tearing purely through
+                    // the implicate Shell solver and Verlet inertia.
+                    let wave_r = if flying.heavy { 1.45 } else { 1.20 };
+                    let wave_v = if first_cloth_contact {
+                        if flying.heavy { 12.0 } else { 8.5 }
+                    } else if flying.heavy {
+                        4.5
+                    } else {
+                        3.2
+                    };
+                    cloth.impulse_wave(hit, flying.direction, wave_r, wave_v, dt);
+                    if first_cloth_contact {
+                        let slit = if flying.heavy { 0.72 } else { 0.42 };
+                        let seed = self.cloth_hits.wrapping_mul(17) + 3;
+                        cloth.nucleate_tear(hit, flying.direction, [0.18, 1.0, 0.0], slit, seed, dt);
+                    }
+                }
                 if !flying.contacted {
                     flying.contacted = true;
                     self.cloth_hits += 1;
@@ -2103,18 +2144,32 @@ impl Scene {
                     )
                 };
                 let first_breach = self.brick.failed_links() == 0;
-                strike_shell(
-                    &mut self.brick,
-                    &mut self.projections.support,
-                    energy,
-                    radius,
-                    previous,
-                    position,
-                    [0.0; 3],
-                    Some(BRICK_FRAME.push),
-                    true,
-                    dt,
-                );
+                if self.showcase.is_some() && first_breach {
+                    self.brick.fracture_spall(
+                        position,
+                        flying.direction,
+                        0.58,
+                        1.18,
+                        [0.0, 0.0, 0.72],
+                        4.8,
+                        0x51A7 ^ self.brick_hits.wrapping_mul(31),
+                        dt,
+                    );
+                    release_failed_cells(&mut self.projections.support, &self.brick);
+                } else {
+                    strike_shell(
+                        &mut self.brick,
+                        &mut self.projections.support,
+                        energy,
+                        radius,
+                        previous,
+                        position,
+                        [0.0; 3],
+                        Some(BRICK_FRAME.push),
+                        true,
+                        dt,
+                    );
+                }
                 // A cannonball through brick keeps its coherent mode: the
                 // breach opens the support before the stop, so the ball
                 // continues into the hole instead of plugging it.
@@ -2656,12 +2711,67 @@ impl Scene {
         }
         capsules.extend_from_slice(&self.pyramid_edges);
         if let Some(showcase) = &self.showcase {
-            let cloth_energy = (self.cloth_hits as f32 * 0.35).clamp(0.0, 1.0);
-            let extra = showcase.capsules(cloth_energy);
+            let samples = self.cloth_showcase_samples();
+            let extra = showcase.capsules(&samples);
             let avail = MAX_CAPSULES.saturating_sub(capsules.len());
             capsules.extend(extra.into_iter().take(avail));
         }
         capsules
+    }
+
+    /// Sample the real implicate cloth `Shell` state on a clean 7×5 grid so
+    /// Active Information needles ride the billowing fabric and blaze strictly
+    /// along the true stress wave and rip edge.
+    fn cloth_showcase_samples(&self) -> Vec<super::showcase::ClothFieldSample> {
+        let cloth = self.cloth();
+        let cols = cloth.cols;
+        let rows = cloth.rows;
+        if cols < 2 || rows < 2 || cloth.positions.is_empty() {
+            return Vec::new();
+        }
+        let n = cloth.positions.len();
+        let mut strain = vec![0.0f32; n];
+        let mut failed = vec![false; n];
+        for link in &cloth.links {
+            if link.kind == rheo_dzog::shell::LinkKind::Bending {
+                continue;
+            }
+            let s = link.state.strain.abs();
+            if link.a < n {
+                strain[link.a] = strain[link.a].max(s);
+                if link.failed {
+                    failed[link.a] = true;
+                }
+            }
+            if link.b < n {
+                strain[link.b] = strain[link.b].max(s);
+                if link.failed {
+                    failed[link.b] = true;
+                }
+            }
+        }
+        let gx = 7usize;
+        let gy = 5usize;
+        let mut out = Vec::with_capacity(gx * gy);
+        for r in 0..gy {
+            let row = ((r as f32 + 0.5) / gy as f32 * (rows - 1) as f32).round() as usize;
+            for c in 0..gx {
+                let col = ((c as f32 + 0.5) / gx as f32 * (cols - 1) as f32).round() as usize;
+                let idx = row.min(rows - 1) * cols + col.min(cols - 1);
+                let p = cloth.positions[idx];
+                let q = cloth.rest[idx];
+                let dx = p[0] - q[0];
+                let dy = p[1] - q[1];
+                let dz = p[2] - q[2];
+                out.push(super::showcase::ClothFieldSample {
+                    position: p,
+                    displacement: (dx * dx + dy * dy + dz * dz).sqrt(),
+                    strain: strain[idx],
+                    failed: failed[idx],
+                });
+            }
+        }
+        out
     }
 
     pub fn flow_charts(&self) -> usize {
@@ -2758,17 +2868,38 @@ impl Scene {
         }
         self.spot_base_intensity = 300.0;
         self.spot.intensity = self.spot_base_intensity;
+        // Showcase keeps the gravity-stable cloth & masonry strength laws so
+        // nothing self-tears under gravity; lower cloth damping lets impact
+        // waves billow smoothly, and a finer brick grid yields crisp chunks.
+        // `Scene::new()` and certified headless gates stay pixel-identical.
+        for projection in &mut self.projections.projections {
+            if let Projection::Shell(shell) = projection {
+                shell.damping = 0.35;
+                shell.material.damping = 0.35;
+                shell.material.friction = 2.6;
+            }
+        }
+        let fine_brick = brick_section();
+        self.brick = matter_shell(fine_brick, &BRICK_FRAME, [56, 26], BRICK_FRAME.uv_extent, 0.12);
+        self.brick_mesh_cache = None;
+        // Brighten the warm amber chamber behind the back brick wall so a
+        // cannonball breach visibly pours golden light through the hole.
+        for candle in &mut self.candles {
+            candle.base_intensity *= 2.8;
+            candle.light.intensity = candle.base_intensity;
+        }
         // Tighter haze so shafts read crisp instead of milky grey-green.
         self.scatter.density = 0.015;
-        // Showcase hero camera: frames glass lens, chrome sphere, Chladni
-        // swarm, wood & cloth targets, and sunlit doorway terrace cleanly.
+        // Showcase hero camera: frames glass lens, chrome sphere, wood & cloth
+        // targets, and the sunlit doorway terrace, aimed squarely at the
+        // right-hand blue cloth target so Click/F/Arrow & E/RMB fire on it.
         self.camera = RoomCamera {
-            position: [0.35, 1.85, 5.8],
+            position: [1.05, 1.98, 8.4],
             yaw: 0.0,
             pitch: 0.0,
             fov_deg: 60.0,
         };
-        self.aim([-0.15, 2.0, 17.5]);
+        self.aim([2.75, 2.55, 19.2]);
     }
 
     /// Showcase uses pure room-native optics (no radial wall pulse ring).
@@ -3759,8 +3890,23 @@ impl Scene {
                     .find(|fall| fall.key == key)
                     .map(|fall| fall.offset)
                     .unwrap_or([0.0; 3]);
+                let max_edge_sq = (shell.spacing * 2.1).powi(2);
                 let mut emitted = Vec::with_capacity(triangles.len());
                 for raw in triangles {
+                    // Skip phantom bridge triangles spanning across a breached gap
+                    // (e.g. from a pushed-back hole vertex to the intact wall rim).
+                    let spans_gap = |a: [f32; 3], b: [f32; 3]| {
+                        let dx = a[0] - b[0];
+                        let dy = a[1] - b[1];
+                        let dz = a[2] - b[2];
+                        dx * dx + dy * dy + dz * dz > max_edge_sq
+                    };
+                    if spans_gap(raw[0], raw[1])
+                        || spans_gap(raw[1], raw[2])
+                        || spans_gap(raw[2], raw[0])
+                    {
+                        continue;
+                    }
                     let corner_form = raw.map(form_for);
                     let p = raw.map(|point| {
                         let chipped = chip_boundary(point, frame);
@@ -3828,6 +3974,7 @@ impl Scene {
                         corner_normals: [[0.0; 4]; 3],
                     });
                 }
+                let generation = Self::matter_cache_key(shell, material_index, falls);
                 Some(rheo_dzog_render::field_scene::DynamicPiece {
                     // One body per intact wood component, minted here.
                     body: 0x2000_0000_0000_0000 | ((material_index as u64) << 32) | key as u64,
@@ -3843,7 +3990,7 @@ impl Scene {
                         bounds_max[1] + offset[1],
                         bounds_max[2] + offset[2],
                     ],
-                    generation: shell.content_generation(),
+                    generation,
                 })
             })
             .collect()
