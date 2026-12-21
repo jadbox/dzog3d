@@ -34,6 +34,9 @@ pub struct ContactField {
     /// Measured world-space support plane frames per region (floor/wall/ceiling)
     /// in the field's scene gauge.
     pub support_frames: Vec<[Option<MeasuredSupportFrame>; 3]>,
+    /// Observed shell atoms aligned to measured support frames; unmatched
+    /// atoms remain labelled horizon.
+    pub shell_alignment: ShellAlignment,
     /// Measured evidence-to-scene gauge similarity carried by the biome.
     pub frame: Option<BiomeFrame>,
     pub atoms_assigned: usize,
@@ -53,6 +56,26 @@ pub struct ObservedAtomSupport {
     pub rms_radius: f32,
     pub normal_agreement: f32,
     pub residual_mean: f32,
+}
+
+/// Observed shell alignment against measured support frame planes. A match
+/// requires the frame's measured material p-set, plane distance within
+/// `SHELL_ALIGNMENT_PLANE_TOLERANCE`, normal angle within
+/// `SHELL_ALIGNMENT_NORMAL_TOLERANCE`, and in-plane position within the
+/// frame's measured half-extents; everything else is labelled horizon.
+pub const SHELL_ALIGNMENT_PLANE_TOLERANCE: f32 = 0.10;
+pub const SHELL_ALIGNMENT_NORMAL_TOLERANCE: f32 = 0.30;
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellAlignment {
+    pub atoms: usize,
+    pub matched: usize,
+    pub unmatched: usize,
+    pub plane_distance_mean: f32,
+    pub plane_distance_max: f32,
+    pub normal_angle_mean: f32,
+    pub normal_angle_max: f32,
+    pub region_atoms: Vec<usize>,
 }
 
 fn albedo_sq_distance(a: [f32; 3], b: [f32; 3]) -> f32 {
@@ -540,6 +563,78 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
             residual_mean: (residual_sum / n as f64) as f32,
         });
     }
+    let mut shell_alignment = ShellAlignment {
+        atoms: 0,
+        matched: 0,
+        unmatched: 0,
+        plane_distance_mean: 0.0,
+        plane_distance_max: 0.0,
+        normal_angle_mean: 0.0,
+        normal_angle_max: 0.0,
+        region_atoms: vec![0; count],
+    };
+    let mut aligned_plane_sum = 0.0f32;
+    let mut aligned_angle_sum = 0.0f32;
+    for atom in &seed.atoms {
+        if atom.provenance != Origin::Observed || atom.plane.is_free_space() {
+            continue;
+        }
+        shell_alignment.atoms += 1;
+        let Some(&mapped) = material_map.get(&atom.material) else {
+            shell_alignment.unmatched += 1;
+            continue;
+        };
+        let mut best: Option<(f32, usize, bool, f32, f32)> = None;
+        for (region, frames) in support_frames.iter().enumerate() {
+            for frame in frames.iter().flatten() {
+                if frame.material != mapped {
+                    continue;
+                }
+                let distance = frame.plane_distance(atom.position).abs();
+                let dot = (atom.plane.normal[0] * frame.normal[0]
+                    + atom.plane.normal[1] * frame.normal[1]
+                    + atom.plane.normal[2] * frame.normal[2])
+                    .abs()
+                    .clamp(0.0, 1.0);
+                let angle = dot.acos();
+                let (tu, tv) = MeasuredSupportFrame::tangent_basis(frame.normal);
+                let local = [
+                    atom.position[0] - frame.center[0],
+                    atom.position[1] - frame.center[1],
+                    atom.position[2] - frame.center[2],
+                ];
+                let u = local[0] * tu[0] + local[1] * tu[1] + local[2] * tu[2];
+                let v = local[0] * tv[0] + local[1] * tv[1] + local[2] * tv[2];
+                let inside = u.abs() <= frame.extent[0] && v.abs() <= frame.extent[1];
+                let score = distance + 0.25 * angle;
+                if best.is_none_or(|(best_score, ..)| score < best_score) {
+                    best = Some((score, region, inside, distance, angle));
+                }
+            }
+        }
+        match best {
+            Some((_, region, true, distance, angle))
+                if distance <= SHELL_ALIGNMENT_PLANE_TOLERANCE
+                    && angle <= SHELL_ALIGNMENT_NORMAL_TOLERANCE =>
+            {
+                shell_alignment.matched += 1;
+                shell_alignment.region_atoms[region] += 1;
+                aligned_plane_sum += distance;
+                aligned_angle_sum += angle;
+                shell_alignment.plane_distance_max =
+                    shell_alignment.plane_distance_max.max(distance);
+                shell_alignment.normal_angle_max =
+                    shell_alignment.normal_angle_max.max(angle);
+            }
+            _ => shell_alignment.unmatched += 1,
+        }
+    }
+    if shell_alignment.matched > 0 {
+        shell_alignment.plane_distance_mean =
+            aligned_plane_sum / shell_alignment.matched as f32;
+        shell_alignment.normal_angle_mean =
+            aligned_angle_sum / shell_alignment.matched as f32;
+    }
     Ok(ContactField {
         complex,
         regions: biome.regions.clone(),
@@ -549,6 +644,7 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
         material_distance,
         observed_support,
         support_frames,
+        shell_alignment,
         frame,
         atoms_assigned,
         atoms_ambiguous,

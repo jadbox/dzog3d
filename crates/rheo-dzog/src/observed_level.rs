@@ -6218,6 +6218,24 @@ fn attach_observer_support(
             else {
                 continue;
             };
+            if support == 1 {
+                // A wall band can span multiple walls or a sloped view; a
+                // free 3D PCA then collapses to a vertical-normal plane.
+                // Fit the wall normal on the horizontal plane (x,z) so the
+                // measured wall stays a vertical mode.
+                let (mut cxx, mut cxz, mut czz) = (0.0f64, 0.0f64, 0.0f64);
+                for p in samples {
+                    let dx = p[0] as f64 - centroid[0] as f64;
+                    let dz = p[2] as f64 - centroid[2] as f64;
+                    cxx += dx * dx;
+                    cxz += dx * dz;
+                    czz += dz * dz;
+                }
+                if cxx + czz > 1.0e-6 {
+                    let theta = 0.5 * (2.0 * cxz).atan2(cxx - czz);
+                    normal = [-(theta.sin() as f32), 0.0, theta.cos() as f32];
+                }
+            }
             if support == 0 && normal[1] < 0.0 {
                 normal = [-normal[0], -normal[1], -normal[2]];
             }
@@ -7737,6 +7755,16 @@ mod tests {
                 .surface_patches
                 .iter()
                 .any(|patch| patch.support == 1)
+        );
+        let wall_patch = support
+            .surface_patches
+            .iter()
+            .find(|patch| patch.support == 1)
+            .expect("wall patch");
+        assert!(
+            wall_patch.normal[1].abs() < 1.0e-3,
+            "wall support plane must be vertical: {:?}",
+            wall_patch.normal
         );
         let floor_level = support.floor_level.expect("floor level");
         let ceiling_level = support.ceiling_level.expect("ceiling level");

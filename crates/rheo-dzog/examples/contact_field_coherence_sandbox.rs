@@ -14,7 +14,8 @@ use std::collections::BTreeMap;
 use rheo_dzog::contact_field::{CONTACT_FIELD_CHANNELS, ContactField, compile_contact_field};
 use rheo_dzog::implicate::{
     BiomeContact, BiomeContactDetail, BiomeFrame, BiomeRegion, BiomeRegionDetail,
-    BiomeTransitionMotor, ImplicateSeed, SeedBiome, SeedBounds, SeedMaterial,
+    BiomeTransitionMotor, ImplicateSeed, SeedAtom, SeedBiome, SeedBounds, SeedHeat, SeedMaterial,
+    SeedPlane,
 };
 use rheo_dzog::observed_world::MeasuredSupportFrame;
 use rheo_dzog::provenance::{Origin, ProducerRelation, ProvenanceRecord};
@@ -183,19 +184,19 @@ fn build_seed(
         let wall = seed.push_material(SeedMaterial {
             albedo: [room.pset[0] as f32; 3],
             roughness: 0.6,
-            form: 0,
+            form: 1,
             weight: 1.0,
         })?;
         let accent = seed.push_material(SeedMaterial {
             albedo: [1.0, (1.0 - room.pset[2]) as f32, (1.0 - room.pset[2]) as f32],
             roughness: 0.6,
-            form: 0,
+            form: 2,
             weight: 1.0,
         })?;
         let floor = seed.push_material(SeedMaterial {
             albedo: [room.pset[1] as f32; 3],
             roughness: 0.6,
-            form: 0,
+            form: 3,
             weight: 1.0,
         })?;
         region_materials.push([wall, accent, floor, floor]);
@@ -353,6 +354,37 @@ fn build_seed(
         world_merge: None,
         frame,
     };
+    for (index, room) in rooms.iter().enumerate() {
+        let normal = rotate_y(room.yaw, [0.0, 0.0, 1.0]);
+        let wall_normal = [normal[0] as f32, normal[1] as f32, normal[2] as f32];
+        let wall_center = [
+            (room.center[0] + normal[0] * room.half[2]) as f32,
+            room.center[1] as f32,
+            (room.center[2] + normal[2] * room.half[2]) as f32,
+        ];
+        let offset = -(wall_normal[0] * wall_center[0]
+            + wall_normal[1] * wall_center[1]
+            + wall_normal[2] * wall_center[2]);
+        let (tu, tv) = MeasuredSupportFrame::tangent_basis(wall_normal);
+        for (u, v) in [(-0.25f32, 0.2f32), (0.3, -0.15), (0.0, 0.3), (-0.1, -0.25)] {
+            let position = [
+                wall_center[0] + tu[0] * u + tv[0] * v,
+                wall_center[1] + tu[1] * u + tv[1] * v,
+                wall_center[2] + tu[2] * u + tv[2] * v,
+            ];
+            seed.push_atom(SeedAtom {
+                position,
+                plane: SeedPlane::new(wall_normal, offset, 1.0, 0.0)?,
+                distinction: [1.0, 1.0, 0.0, 1.0],
+                heat: SeedHeat::new(0.1, 0.1, 0.1, 0.1)?,
+                scale: 0,
+                material: region_materials[index][0],
+                provenance: Origin::Observed,
+                observations: 1,
+                residual: 0.01,
+            })?;
+        }
+    }
     seed.biome = Some(biome);
     seed.validate()?;
     Ok(seed)
@@ -768,6 +800,13 @@ fn main() -> Result<(), String> {
         && gauged_frame_center_error <= 1.0e-4
         && gauged_frame_normal_error <= 1.0e-3
         && gauged_frame_material_ok;
+    let alignment = &field.shell_alignment;
+    let alignment_ok = alignment.atoms == ROOMS * 4
+        && alignment.matched == alignment.atoms
+        && alignment.unmatched == 0
+        && alignment.plane_distance_max <= 1.0e-4
+        && alignment.normal_angle_max <= 1.0e-4
+        && alignment.region_atoms.iter().all(|&atoms| atoms == 4);
 
     let jitter = compile(&rooms, &edges, MotorMode::Jitter { amount: 0.02 }, None)?;
     let (jitter_poses, _) = pose_map(&jitter);
@@ -1007,6 +1046,18 @@ fn main() -> Result<(), String> {
                 "frame_center_extent_error": gauged_frame_center_error,
                 "frame_normal_error": gauged_frame_normal_error,
                 "frame_material_ok": gauged_frame_material_ok
+            }
+        }),
+        serde_json::json!({
+            "label": "observed shell aligns to measured support frames",
+            "ok": alignment_ok,
+            "metrics": {
+                "atoms": alignment.atoms,
+                "matched": alignment.matched,
+                "unmatched": alignment.unmatched,
+                "plane_distance_max": alignment.plane_distance_max,
+                "normal_angle_max": alignment.normal_angle_max,
+                "region_atoms": alignment.region_atoms
             }
         }),
         serde_json::json!({

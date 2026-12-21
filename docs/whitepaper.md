@@ -740,7 +740,7 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   it. Voxel-atom to biome material identity is a measured appearance
   correspondence, not index equality, and alone does not localize atoms to
   video-theme regions. Production synthetic sandbox
-  `contact_field_coherence_sandbox` 10/10 digest `901cdfda4428` verifies 4
+  `contact_field_coherence_sandbox` 12/12 digest `2c589c291201` verifies 4
   recorded + 6 free-roam cameras through the production compiler/unfolder:
   exact center RMSE `2.83e-7`, yaw `1.21e-8`, pset `1.24e-8`, cycle closure
   `9.83e-7`; recorded/free view MAE `8.06e-9`/`1.53e-8`, edge IoU `1/1`;
@@ -755,9 +755,15 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   similarity `scene = scale·(R·evidence − origin)` (`BiomeFrame`) so
   frames, measured motors and shell atoms share one scene gauge; evidence
   camera +y-up quaternions are converted to the y-down pixel convention
-  when loading observer views. Production sandbox now 11/11 digest
-  `9eada10289aa` with support-frame/gauge carry exact (`24` frames, zero
-  center/extent/normal error, gauged center max `2.67e-7`).
+  when loading observer views. Production sandbox now 12/12 digest
+  `2c589c291201` with support-frame/gauge carry exact (`24` frames, zero
+  center/extent/normal error, gauged center max `2.67e-7`) and synthetic
+  observed-shell alignment (`32/32` matched, plane residual `2.18e-7`,
+  zero normal error). Real Q2 support frames remain partial: `9` frames on
+  `3/10` regions, wall-band fits constrained to horizontal normals, and
+  production alignment matches only `4/1243` Q2 atoms (`0/341` Pac)—the rest
+  stay labelled horizon until support frames and material p-sets cover the
+  observed shell.
   Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,

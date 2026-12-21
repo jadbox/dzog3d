@@ -360,6 +360,16 @@ fn main() -> Result<(), String> {
                 "atom_position_min": atom_min,
                 "atom_position_max": atom_max,
                 "support_frames": frames_json,
+                "shell_alignment": {
+                    "atoms": field.shell_alignment.atoms,
+                    "matched": field.shell_alignment.matched,
+                    "unmatched": field.shell_alignment.unmatched,
+                    "plane_distance_mean": field.shell_alignment.plane_distance_mean,
+                    "plane_distance_max": field.shell_alignment.plane_distance_max,
+                    "normal_angle_mean": field.shell_alignment.normal_angle_mean,
+                    "normal_angle_max": field.shell_alignment.normal_angle_max,
+                    "region_atoms": field.shell_alignment.region_atoms
+                },
                 "frame_stats": frame_stats,
                 "contact_edges": nodes.len(),
                 "measured_motor_edges": measured_edges,

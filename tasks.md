@@ -838,8 +838,8 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      error; Pac still reaches `1/3` with `1` horizon edge. Real seed motor
      coverage remains `3/41` Q2, `0/1` Pac.
      **Production synthetic sandbox (verified):**
-     `contact_field_coherence_sandbox` passes **11/11**, digest
-     `9eada10289aa`, through the actual production
+     `contact_field_coherence_sandbox` passes **12/12**, digest
+     `2c589c291201`, through the actual production
      `compile_contact_field`/`unfold_measured_geometry` path with `4`
      recorded + `6` free-roam camera positions: exact center RMSE
      `2.83e-7`/max `4.60e-7`, yaw RMSE `1.21e-8`, pset error `1.24e-8`, `17`
@@ -853,9 +853,11 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      refuses the local chart at bound 3; support frames (`24`) and a
      non-identity `BiomeFrame` (scale `.5`, 90° yaw, nonzero origin) carry
      exactly (`frame_center_extent_error 0`, `frame_normal_error 0`, gauged
-     center max `2.67e-7`, yaw max `2.38e-8`, cycle center max `4.92e-7`).
+     center max `2.67e-7`, yaw max `2.38e-8`, cycle center max `4.92e-7`);
+     observed shell aligns to measured support frames (`32/32` atoms matched,
+     plane distance max `2.18e-7`, normal angle max `0`, `4` atoms per region).
      **Measured support frames and scene gauge (probe digest
-     `86da2884b601`):** `BiomeRegionDetail.support_frames` now carries
+     `853d3fdd00eb`):** `BiomeRegionDetail.support_frames` now carries
      measured world-space support plane frames (center/normal/extent/material
      mapped through the explicit world material map) and `BiomeFrame` carries
      the measured evidence→scene similarity `scene = scale·(R·evidence −
@@ -869,11 +871,17 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      carry +y up while pixel rows grow downward), with a synthetic unit test;
      rebuilt Q2 support frames reduced observed-shell best plane distance mean
      `.791→.259 m` (max `1.17 m`) and in-extent share `.279→.429` at `792/1243`
-     material-matched atoms. Remaining honest gap: wall/ceiling support-plane
-     fits are still ill-conditioned (wall normals vertical; confidence `.18`)
-     and nearest-appearance material mapping collapses many atom palette
-     entries (`791` atoms map to one material), so observed-shell alignment
-     and projection from this one field remain next. Diagnostic finding:
+     material-matched atoms. Wall-band plane fits now constrain the wall normal
+     to the horizontal mode (`wall normal y≈0` in evidence gauge), improving
+     geometry-only normal angle `1.13→.94 rad` while plane distance moved
+     `.165→.206 m` and in-extent `.451→.431`. Production `shell_alignment`
+     applies explicit tolerances (plane `.10 m`, normal `.30 rad`, inside
+     measured extent, measured material p-set): Q2 matches only `4/1243`
+     (`region 8:1`, `region 9:3`), Pac matches `0/341`; unmatched atoms stay
+     labelled horizon. Remaining honest gap: support-plane fits cover only
+     3/10 regions and nearest-appearance material mapping collapses many atom
+     palette entries (`791` atoms map to one material), so observed-shell
+     alignment and projection from this one field remain next. Diagnostic finding:
      forcing `residual_ok` alone yields `observed_nodes=0` (10203 quads all
      inferred extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual
      ontology is the blocker, not the gate.
@@ -887,11 +895,11 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      is structural/emissive radiance, not an exposure knob.
    - **E4m — synthetic coherence ladder (contact-field free-roam verified):**
      `contact_field_unfold_sandbox` 9/9 digest `d7b109249198`; production-path
-     `contact_field_coherence_sandbox` 11/11 digest `9eada10289aa` (4
+     `contact_field_coherence_sandbox` 12/12 digest `2c589c291201` (4
      recorded + 6 free-roam cameras; exact, coherent-noise, generic,
      observed-only, missing-motor horizon, inconsistent-cycle,
      dense-contact and support-frame/gauge controls); suite includes both and
-     passes digest `7e6574ee4709`; `rheo-holomovement` 113/113, `rheo-dzog`
+     passes digest `ec5e1cfb9a96`; `rheo-holomovement` 113/113, `rheo-dzog`
      613+11+1+1 pass, `dzog-play` check passes; keep 9/9 free-roam and
      default/carrier parity green; no threshold lowering; G3 blocked.
      Review media: `out/1415_contact_field_coherence_contact.png`,
