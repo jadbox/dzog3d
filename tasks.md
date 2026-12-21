@@ -736,6 +736,25 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
    `19055d548fdd`, monitor `3f91411c3084` fails only Q2 MAE. Keep off; next
    unresolved: global appearance/order structure for L2/L3 and G3 paired
    observed counterfactuals.
+   **E4j–E4m coherence recovery ladder (next):**
+   - **E4j — continuation coherence decomposition:** probe labels every walk
+     frame observed/transition/inferred, reports per-class L2/L3 axes,
+     best-match source index/pose progression, and source luminance/contrast
+     gap; synthetic self-test validates observed-replay ceiling vs generic/
+     shuffled controls.
+   - **E4k — contact-field continuation:** robust observed-shell plane/outlier
+     refinement so Q2 observed shell gate passes (currently residual `.146`,
+     156/1065 residual atoms), then extend measured planes/portals/materials
+     through the contact graph and motors; remove generic room-box fallback;
+     derive the walk spine from measured camera motors.
+   - **E4l — measured global order/radiance closure:** build-time rectified
+     `AppearanceOrder` grids/harmonics/palette/field for all observed materials
+     (currently ~2/14 rich, rest flat); region radiance light-pool/exposure
+     closure (hidden mean 38/std 16 vs source ~44/27).
+   - **E4m — synthetic coherence ladder:** exact motor-transformed room
+     continuation + jittered seed pass L2/L3; shuffled motor/palette/generic/
+     rectangular controls fail with margin; keep 9/9 free-roam and
+     default/carrier parity green; no threshold lowering; G3 blocked.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction
