@@ -1661,6 +1661,221 @@ pub fn build_gi_support_mask(support: &[u8], dims: [usize; 3]) -> Vec<u32> {
     mask
 }
 
+fn point_triangle_dist_sq(p: [f32; 3], a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> f32 {
+    let sub = |x: [f32; 3], y: [f32; 3]| [x[0] - y[0], x[1] - y[1], x[2] - y[2]];
+    let dot = |x: [f32; 3], y: [f32; 3]| x[0] * y[0] + x[1] * y[1] + x[2] * y[2];
+    let ab = sub(b, a);
+    let ac = sub(c, a);
+    let ap = sub(p, a);
+    let d1 = dot(ab, ap);
+    let d2 = dot(ac, ap);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return dot(ap, ap);
+    }
+    let bp = sub(p, b);
+    let d3 = dot(ab, bp);
+    let d4 = dot(ac, bp);
+    if d3 >= 0.0 && d4 <= d3 {
+        return dot(bp, bp);
+    }
+    let vc = d1 * d4 - d3 * d2;
+    if vc <= 0.0 && d1 >= 0.0 && d3 <= 0.0 {
+        let v = d1 / (d1 - d3);
+        let q = [a[0] + ab[0] * v, a[1] + ab[1] * v, a[2] + ab[2] * v];
+        let d = sub(p, q);
+        return dot(d, d);
+    }
+    let cp = sub(p, c);
+    let d5 = dot(ab, cp);
+    let d6 = dot(ac, cp);
+    if d6 >= 0.0 && d5 <= d6 {
+        return dot(cp, cp);
+    }
+    let vb = d5 * d2 - d1 * d6;
+    if vb <= 0.0 && d2 >= 0.0 && d6 <= 0.0 {
+        let w = d2 / (d2 - d6);
+        let q = [a[0] + ac[0] * w, a[1] + ac[1] * w, a[2] + ac[2] * w];
+        let d = sub(p, q);
+        return dot(d, d);
+    }
+    let va = d3 * d6 - d5 * d4;
+    if va <= 0.0 && (d4 - d3) >= 0.0 && (d5 - d6) >= 0.0 {
+        let w = (d4 - d3) / ((d4 - d3) + (d5 - d6));
+        let bc = sub(c, b);
+        let q = [b[0] + bc[0] * w, b[1] + bc[1] * w, b[2] + bc[2] * w];
+        let d = sub(p, q);
+        return dot(d, d);
+    }
+    let denom = 1.0 / (va + vb + vc);
+    let v = vb * denom;
+    let w = vc * denom;
+    let q = [
+        a[0] + ab[0] * v + ac[0] * w,
+        a[1] + ab[1] * v + ac[1] * w,
+        a[2] + ab[2] * v + ac[2] * w,
+    ];
+    let d = sub(p, q);
+    dot(d, d)
+}
+
+fn point_segment_dist_sq(p: [f32; 3], a: [f32; 3], b: [f32; 3]) -> f32 {
+    let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    let denom = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    if denom <= 1.0e-12 {
+        return ap[0] * ap[0] + ap[1] * ap[1] + ap[2] * ap[2];
+    }
+    let t = ((ap[0] * ab[0] + ap[1] * ab[1] + ap[2] * ab[2]) / denom).clamp(0.0, 1.0);
+    let q = [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t];
+    let d = [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2]
+}
+
+/// Stamp opaque, non-emissive dynamic triangles (`DynamicPiece` — doors, oak
+/// beams, pilasters, crates, masonry, debris, cloth, actors) and solid capsules
+/// into the single `APERTURE_SUB^3` `gi_aperture` sub-grid. Both `gi_cascade`
+/// propagation and `ambient_field` cone occlusion read this one volume, so
+/// every dynamic object automatically blocks GI flux and casts grounded
+/// shadows with zero shadow rays and zero per-object registries.
+pub fn stamp_dynamic_aperture_sub(
+    aperture_sub: &mut [f32],
+    sub_dims: [usize; 3],
+    room_min: [f32; 3],
+    room_max: [f32; 3],
+    pieces: &[crate::field_scene::DynamicPiece],
+    capsules: &[Capsule],
+) {
+    let total = sub_dims[0] * sub_dims[1] * sub_dims[2];
+    if total == 0 || aperture_sub.len() != total {
+        return;
+    }
+    let ext = [
+        (room_max[0] - room_min[0]).max(1.0e-5),
+        (room_max[1] - room_min[1]).max(1.0e-5),
+        (room_max[2] - room_min[2]).max(1.0e-5),
+    ];
+    let step = [
+        ext[0] / sub_dims[0] as f32,
+        ext[1] / sub_dims[1] as f32,
+        ext[2] / sub_dims[2] as f32,
+    ];
+    let min_step = step[0].min(step[1]).min(step[2]).max(1.0e-4);
+    let tri_margin = 0.55 * min_step;
+    let tri_margin_sq = tri_margin * tri_margin;
+    let cap_margin = 0.35 * min_step;
+
+    let idx_range = |lo: [f32; 3], hi: [f32; 3]| -> Option<([usize; 3], [usize; 3])> {
+        let mut a = [0usize; 3];
+        let mut b = [0usize; 3];
+        for axis in 0..3 {
+            let i0 = ((lo[axis] - room_min[axis]) / step[axis]).floor() as i64;
+            let i1 = ((hi[axis] - room_min[axis]) / step[axis]).floor() as i64;
+            if i1 < 0 || i0 >= sub_dims[axis] as i64 {
+                return None;
+            }
+            a[axis] = i0.max(0) as usize;
+            b[axis] = i1.min(sub_dims[axis] as i64 - 1) as usize;
+            if a[axis] > b[axis] {
+                return None;
+            }
+        }
+        Some((a, b))
+    };
+
+    for piece in pieces {
+        for tri in &piece.triangles {
+            // Skip emissive sources and transmissive glass.
+            if tri.albedo[3] > 0.0 || tri.p2[3] <= -1.5 {
+                continue;
+            }
+            let p0 = [tri.p0[0], tri.p0[1], tri.p0[2]];
+            let p1 = [tri.p1[0], tri.p1[1], tri.p1[2]];
+            let p2 = [tri.p2[0], tri.p2[1], tri.p2[2]];
+            let lo = [
+                p0[0].min(p1[0]).min(p2[0]) - tri_margin,
+                p0[1].min(p1[1]).min(p2[1]) - tri_margin,
+                p0[2].min(p1[2]).min(p2[2]) - tri_margin,
+            ];
+            let hi = [
+                p0[0].max(p1[0]).max(p2[0]) + tri_margin,
+                p0[1].max(p1[1]).max(p2[1]) + tri_margin,
+                p0[2].max(p1[2]).max(p2[2]) + tri_margin,
+            ];
+            let Some((ia, ib)) = idx_range(lo, hi) else {
+                continue;
+            };
+            // Fast plane-distance reject before closest-point test.
+            let e1 = [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]];
+            let e2 = [p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]];
+            let n = [
+                e1[1] * e2[2] - e1[2] * e2[1],
+                e1[2] * e2[0] - e1[0] * e2[2],
+                e1[0] * e2[1] - e1[1] * e2[0],
+            ];
+            let n_len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            if n_len <= 1.0e-10 {
+                continue;
+            }
+            let plane_d = (n[0] * p0[0] + n[1] * p0[1] + n[2] * p0[2]) / n_len;
+            for iz in ia[2]..=ib[2] {
+                let cz = room_min[2] + (iz as f32 + 0.5) * step[2];
+                for iy in ia[1]..=ib[1] {
+                    let cy = room_min[1] + (iy as f32 + 0.5) * step[1];
+                    for ix in ia[0]..=ib[0] {
+                        let cx = room_min[0] + (ix as f32 + 0.5) * step[0];
+                        let plane_dist = ((n[0] * cx + n[1] * cy + n[2] * cz) / n_len - plane_d).abs();
+                        if plane_dist > tri_margin {
+                            continue;
+                        }
+                        let center = [cx, cy, cz];
+                        if point_triangle_dist_sq(center, p0, p1, p2) <= tri_margin_sq {
+                            let idx = (iz * sub_dims[1] + iy) * sub_dims[0] + ix;
+                            aperture_sub[idx] = 0.0;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    for cap in capsules {
+        if cap.material.emission > 0.0 || cap.radius < 0.035 {
+            continue;
+        }
+        let r = cap.radius + cap_margin;
+        let r_sq = r * r;
+        let lo = [
+            cap.a[0].min(cap.b[0]) - r,
+            cap.a[1].min(cap.b[1]) - r,
+            cap.a[2].min(cap.b[2]) - r,
+        ];
+        let hi = [
+            cap.a[0].max(cap.b[0]) + r,
+            cap.a[1].max(cap.b[1]) + r,
+            cap.a[2].max(cap.b[2]) + r,
+        ];
+        let Some((ia, ib)) = idx_range(lo, hi) else {
+            continue;
+        };
+        let open_floor = if cap.radius >= 0.08 { 0.0 } else { 0.30 };
+        for iz in ia[2]..=ib[2] {
+            let cz = room_min[2] + (iz as f32 + 0.5) * step[2];
+            for iy in ia[1]..=ib[1] {
+                let cy = room_min[1] + (iy as f32 + 0.5) * step[1];
+                for ix in ia[0]..=ib[0] {
+                    let cx = room_min[0] + (ix as f32 + 0.5) * step[0];
+                    if point_segment_dist_sq([cx, cy, cz], cap.a, cap.b) <= r_sq {
+                        let idx = (iz * sub_dims[1] + iy) * sub_dims[0] + ix;
+                        if open_floor < aperture_sub[idx] {
+                            aperture_sub[idx] = open_floor;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// A chart belongs to the page when its support overlaps a page sector. The
 /// room is the first sector; the page is the rest (the terrace, the side room).
 /// The sun bit is a source relation, not a membership token. A scene with no
@@ -5263,6 +5478,8 @@ pub struct ClassicalLimitProjection {
     caustic_hash: u64,
     gi_support_mask: wgpu::Texture,
     gi_aperture: wgpu::Texture,
+    dynamic_aperture_gen: u64,
+    dynamic_aperture_scratch: Vec<f32>,
     gi_support_counts: [usize; 3],
     active_light_count: usize,
     active_lights: Vec<RoomLight>,
@@ -9995,6 +10212,8 @@ impl ClassicalLimitProjection {
             caustic_hash: 0,
             gi_support_mask,
             gi_aperture,
+            dynamic_aperture_gen: 0,
+            dynamic_aperture_scratch: Vec::new(),
             gi_support_counts: [0; 3],
             active_light_count: 0,
             active_lights: Vec::new(),
@@ -13076,6 +13295,80 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 &support_aperture,
                 &support_aperture_sub,
             );
+        }
+        // When the unified grade-1 directional field is active (`gi_moment`),
+        // stamp all opaque non-emissive dynamic triangles and capsules into
+        // the one `gi_aperture` sub-grid so doors, props, beams, pedestals,
+        // masonry, and actors cast grounded one-field shadows automatically.
+        if scene.options.gi_moment {
+            let mut dyn_gen = 1469598103934665603u64;
+            if let Some(frame) = frame
+                && let Some(mesh) = &frame.dynamic_mesh
+            {
+                for piece in &mesh.pieces {
+                    dyn_gen ^= piece.generation;
+                    dyn_gen = dyn_gen.wrapping_mul(1099511628211);
+                    dyn_gen ^= piece.triangles.len() as u64;
+                    dyn_gen = dyn_gen.wrapping_mul(1099511628211);
+                }
+            }
+            for cap in &scene.capsules {
+                if cap.material.emission > 0.0 || cap.radius < 0.035 {
+                    continue;
+                }
+                for value in cap.a.iter().chain(cap.b.iter()).chain([cap.radius].iter()) {
+                    hash_f32(&mut dyn_gen, *value);
+                }
+            }
+            if !pack_cache_hit || dyn_gen != self.dynamic_aperture_gen {
+                let sub_dims = [
+                    self.gi_dims[0] * APERTURE_SUB,
+                    self.gi_dims[1] * APERTURE_SUB,
+                    self.gi_dims[2] * APERTURE_SUB,
+                ];
+                let expected = sub_dims[0] * sub_dims[1] * sub_dims[2];
+                let base_sub: &[f32] = if support_aperture_sub.len() == expected {
+                    &support_aperture_sub
+                } else {
+                    &self.base_aperture_sub
+                };
+                if base_sub.len() == expected {
+                    self.dynamic_aperture_scratch.clear();
+                    self.dynamic_aperture_scratch.extend_from_slice(base_sub);
+                    let pieces: &[crate::field_scene::DynamicPiece] = frame
+                        .and_then(|f| f.dynamic_mesh.as_ref())
+                        .map_or(&[], |m| m.pieces.as_slice());
+                    stamp_dynamic_aperture_sub(
+                        &mut self.dynamic_aperture_scratch,
+                        sub_dims,
+                        scene.room_min,
+                        scene.room_max,
+                        pieces,
+                        &scene.capsules,
+                    );
+                    queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &self.gi_aperture,
+                            mip_level: 0,
+                            origin: wgpu::Origin3d::ZERO,
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        bytemuck::cast_slice(&self.dynamic_aperture_scratch),
+                        wgpu::TexelCopyBufferLayout {
+                            offset: 0,
+                            bytes_per_row: Some(sub_dims[0] as u32 * 4),
+                            rows_per_image: Some(sub_dims[1] as u32),
+                        },
+                        wgpu::Extent3d {
+                            width: sub_dims[0] as u32,
+                            height: sub_dims[1] as u32,
+                            depth_or_array_layers: sub_dims[2] as u32,
+                        },
+                    );
+                    self.dynamic_aperture_gen = dyn_gen;
+                    self.gi_support_dirty = true;
+                }
+            }
         }
         let up_t3 = std::time::Instant::now();
         // The support texture is a static relation of the room and the portal

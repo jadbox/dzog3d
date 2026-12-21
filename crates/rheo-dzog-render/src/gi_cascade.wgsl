@@ -149,7 +149,7 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
     let center = textureLoad(previous, id, 0).rgb * scale;
     var sum = vec3<f32>(0.0);
     var moment = vec3<f32>(0.0);
-    var chroma_sq = 0.0;
+    var lum_sum = 0.0;
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -171,34 +171,29 @@ fn gi_cascade(@builtin(global_invocation_id) id: vec3<u32>) {
                 }
                 let radiance = textureLoad(previous, neighbor, 0).rgb * scale * transmission;
                 sum += radiance;
-                // The grade-1 colour moment: the direction of the chromatic
-                // flux, not the dominant white key. The chroma spread is the
-                // scale-invariant normalizer: a uniform offset cancels.
-                let chroma = radiance
-                    - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
-                chroma_sq += dot(chroma, chroma);
+                // Grade-1 radiance flux moment (Poynting/Eddington vector):
+                // points straight toward the dominant incoming radiance
+                // (lamps, doorways, sky), completely scale-invariant under
+                // uniform emission scaling (`|J| / E` in [0, 1]).
+                let lum = dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
+                lum_sum += lum;
                 let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
                 let length_sq = dot(offset, offset);
                 if (length_sq > 0.0) {
-                    moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                    moment += (offset * inverseSqrt(length_sq)) * lum;
                 }
                 weight += 1.0;
             }
         }
     }
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
-    // Grade-1 moment: direction of the brighter hemisphere and its relative
-    // magnitude. Stored as RGB direction [-1,1] and A magnitude [0,1].
+    // Grade-1 moment: direction of total incoming flux and normalized
+    // Eddington concentration `|J| / E` in [0, 1]. Stored as RGB [-1,1], A [0,1].
     let m = moment / max(weight, 1.0);
     let m_len = length(m);
+    let mean_lum = lum_sum / max(weight, 1.0);
     let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
-    let mean = sum / max(weight, 1.0);
-    let chroma_mean =
-        mean - vec3<f32>(dot(mean, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let variance =
-        chroma_sq / max(weight, 1.0) - dot(chroma_mean, chroma_mean);
-    let spread = sqrt(max(variance, 0.0));
-    let mag = clamp(m_len / max(spread, 1.0e-5), 0.0, 1.0);
+    let mag = clamp(m_len / max(mean_lum, 1.0e-5), 0.0, 1.0);
     textureStore(
         moment_storage,
         id,
@@ -307,7 +302,7 @@ fn gi_cascade_sparse(
     let direct_rgb = textureLoad(direct, sparse_atlas_coord(slot, local), 0).rgb * scale;
     var sum = vec3<f32>(0.0);
     var moment = vec3<f32>(0.0);
-    var chroma_sq = 0.0;
+    var lum_sum = 0.0;
     var weight = 0.0;
     for (var dz = -1; dz <= 1; dz = dz + 1) {
         for (var dy = -1; dy <= 1; dy = dy + 1) {
@@ -347,13 +342,12 @@ fn gi_cascade_sparse(
                     let radiance =
                         textureLoad(coarse_tex, cc, 0).rgb * scale * transmission;
                     sum += radiance;
-                    let chroma = radiance
-                        - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
-                    chroma_sq += dot(chroma, chroma);
+                    let lum = dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
+                    lum_sum += lum;
                     let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
                     let length_sq = dot(offset, offset);
                     if (length_sq > 0.0) {
-                        moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                        moment += (offset * inverseSqrt(length_sq)) * lum;
                     }
                     weight += 1.0;
                     continue;
@@ -364,13 +358,12 @@ fn gi_cascade_sparse(
                         * scale
                         * transmission;
                 sum += radiance;
-                let chroma = radiance
-                    - vec3<f32>(dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722)));
-                chroma_sq += dot(chroma, chroma);
+                let lum = dot(radiance, vec3<f32>(0.2126, 0.7152, 0.0722));
+                lum_sum += lum;
                 let offset = vec3<f32>(f32(dx), f32(dy), f32(dz));
                 let length_sq = dot(offset, offset);
                 if (length_sq > 0.0) {
-                    moment += (offset * inverseSqrt(length_sq)) * length(chroma);
+                    moment += (offset * inverseSqrt(length_sq)) * lum;
                 }
                 weight += 1.0;
             }
@@ -379,14 +372,9 @@ fn gi_cascade_sparse(
     let gather = center * 0.55 + (sum / max(weight, 1.0)) * 0.45;
     let m = moment / max(weight, 1.0);
     let m_len = length(m);
+    let mean_lum = lum_sum / max(weight, 1.0);
     let dir = select(vec3<f32>(0.0), m / max(m_len, 1.0e-5), m_len > 1.0e-5);
-    let mean = sum / max(weight, 1.0);
-    let chroma_mean =
-        mean - vec3<f32>(dot(mean, vec3<f32>(0.2126, 0.7152, 0.0722)));
-    let variance =
-        chroma_sq / max(weight, 1.0) - dot(chroma_mean, chroma_mean);
-    let spread = sqrt(max(variance, 0.0));
-    let mag = clamp(m_len / max(spread, 1.0e-5), 0.0, 1.0);
+    let mag = clamp(m_len / max(mean_lum, 1.0e-5), 0.0, 1.0);
     textureStore(
         moment_storage,
         sparse_atlas_coord(slot, local),

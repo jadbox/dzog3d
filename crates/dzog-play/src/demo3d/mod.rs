@@ -8,6 +8,7 @@
 //! Frozen fixture: `-- --fixture`; cuttable wall: `--fixture --cut`.
 //! Pass partition: `-- --partition`.
 
+mod architecture;
 mod diagnostics;
 mod door;
 mod light_tof;
@@ -47,6 +48,7 @@ fn run_showcase_shot() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
     let (w, h) = (1280u32, 720u32);
     std::fs::create_dir_all("out").map_err(|e| format!("out dir: {e}"))?;
     let shots: [(&str, [f32; 3], [f32; 3], bool); 4] = [
@@ -147,6 +149,7 @@ fn run_showcase_bench() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
     for (w, h) in [(1280u32, 720u32), (1920u32, 1080u32)] {
         let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
         for active in [false, true] {
@@ -193,11 +196,11 @@ fn run_showcase_bench() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1425_demo3d_enfold_door_unfold_12s.mp4".into());
+        .unwrap_or_else(|_| "out/1426_demo3d_phase1_grand_hall_14s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(288); // 12 s @ 24 fps
+        .unwrap_or(336); // 14 s @ 24 fps
     let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -268,6 +271,7 @@ fn run_showcase_video() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
+    renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
     let mut last_hud: Option<(bool, usize, u64)> = None;
     let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, width, height);
     let lerp = |a: [f32; 3], b: [f32; 3], t: f32| {
@@ -283,35 +287,47 @@ fn run_showcase_video() -> Result<(), String> {
     };
     let dt = 1.0 / 120.0;
     let mut toggled_door = false;
+    let mut hit_props = false;
     let mut shot_wall = false;
     for f in 0..total_frames {
         let u = f as f32 / total_frames.max(1) as f32;
-        // Phase 1 Undivided Universe showcase:
-        //   0..16%  warm room at rest (paneled double oak door closed, UNFOLDED 0)
-        //  16..50%  door unfolds smoothly on T, golden light sweeps floor, re-enfolds (UNFOLDED 0)
-        //  50..70%  glide across optics & zero-seam brick wall (Space ON)
-        //  70..100% cannonball unfolds seamless 3D brick wall -> rubble settles & re-enfolds
-        let overlay_on = (0.50..0.70).contains(&u);
+        // Phase 1 Grand Hall showcase (14 s):
+        //   0..18%  Grand Hall reveal (oak beams, pilasters, lanterns, runner, pedestals, oak door)
+        //  18..44%  Double oak door unfolds on T, golden light floods runner, re-enfolds (0->1->0)
+        //  44..66%  Stacked crates & brass urn cascade awake via FieldSupport, tumble & re-enfold
+        //  66..80%  Optics rays (Space ON) & seamless brick wall inspection
+        //  80..100% Cannonball breaches seamless 3D brick wall -> rubble settles & re-enfolds
+        let overlay_on = (0.66..0.80).contains(&u);
         scene.set_active_info(overlay_on);
-        let (pos, look) = if u < 0.16 {
-            ([1.20, 1.92, 8.2], [3.60, 1.85, 19.6])
-        } else if u < 0.50 {
-            let k = smooth((u - 0.16) / 0.12);
+        let (pos, look) = if u < 0.18 {
+            let k = smooth(u / 0.18);
             (
-                lerp([1.20, 1.92, 8.2], [4.35, 1.72, 13.8], k),
-                lerp([3.60, 1.85, 19.6], [5.95, 1.45, 20.2], k),
+                lerp([0.15, 2.05, 5.2], [1.45, 2.02, 8.6], k),
+                lerp([0.65, 2.20, 18.8], [3.55, 1.85, 19.6], k),
             )
-        } else if u < 0.70 {
-            let k = smooth((u - 0.50) / 0.14);
+        } else if u < 0.44 {
+            let k = smooth((u - 0.18) / 0.10);
             (
-                lerp([4.35, 1.72, 13.8], [-2.05, 2.08, 12.6], k),
-                lerp([5.95, 1.45, 20.2], [-4.85, 1.95, 19.8], k),
+                lerp([1.45, 2.02, 8.6], [4.35, 1.72, 13.6], k),
+                lerp([3.55, 1.85, 19.6], [5.95, 1.45, 20.2], k),
+            )
+        } else if u < 0.66 {
+            let k = smooth((u - 0.44) / 0.08);
+            (
+                lerp([4.35, 1.72, 13.6], [2.45, 1.55, 12.1], k),
+                lerp([5.95, 1.45, 20.2], [4.25, 0.82, 15.9], k),
+            )
+        } else if u < 0.80 {
+            let k = smooth((u - 0.66) / 0.10);
+            (
+                lerp([2.45, 1.55, 12.1], [-1.35, 2.20, 11.8], k),
+                lerp([4.25, 0.82, 15.9], [-2.95, 2.15, 17.8], k),
             )
         } else {
-            let k = smooth((u - 0.70) / 0.10);
+            let k = smooth((u - 0.80) / 0.07);
             (
-                lerp([-2.05, 2.08, 12.6], [-4.35, 2.02, 12.9], k),
-                lerp([-4.85, 1.95, 19.8], [-6.05, 1.88, 20.0], k),
+                lerp([-1.35, 2.20, 11.8], [-4.35, 2.02, 12.9], k),
+                lerp([-2.95, 2.15, 17.8], [-6.05, 1.88, 20.0], k),
             )
         };
         scene.camera.position = pos;
@@ -320,7 +336,13 @@ fn run_showcase_video() -> Result<(), String> {
             toggled_door = true;
             scene.toggle_outdoor();
         }
-        if u >= 0.78 && !shot_wall {
+        if u >= 0.50 && !hit_props {
+            hit_props = true;
+            scene.aim([4.08, 0.28, 15.85]);
+            scene.shoot_immediate(false);
+            scene.aim(look);
+        }
+        if u >= 0.85 && !shot_wall {
             shot_wall = true;
             scene.aim([-5.95, 1.92, 20.0]);
             scene.shoot_immediate(true);

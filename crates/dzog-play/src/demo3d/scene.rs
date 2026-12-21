@@ -325,6 +325,8 @@ pub struct Scene {
     pub door: Option<super::door::ArticulatedDoor>,
     /// Warm oak synthetic slot used by rest-anchored door leaves/frame.
     door_wood_material: usize,
+    /// Enfolded Grand Hall architectural trim, lanterns, target frames & prop stack.
+    pub grand_hall: Option<super::architecture::GrandHall>,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -984,6 +986,7 @@ impl Scene {
             masonry_material: usize::MAX,
             door: None,
             door_wood_material: usize::MAX,
+            grand_hall: None,
         })
     }
 
@@ -1902,6 +1905,9 @@ impl Scene {
                 self.sync_door_support();
             }
         }
+        if let Some(hall) = &mut self.grand_hall {
+            hall.step(dt);
+        }
         self.projections.flow = self.flow.clone();
         if let Some(water) = &mut self.water {
             water.fall.step_in_field(
@@ -2064,6 +2070,14 @@ impl Scene {
                     }
                     stopped = true;
                 }
+            }
+        }
+        // Check cascading `FieldSupport` prop stack impact before wall/support tests.
+        if let Some(hall) = &mut self.grand_hall
+            && hall.strike_props(position, flying.direction, flying.speed) > 0
+        {
+            if !flying.heavy {
+                stopped = true;
             }
         }
         // The projectile reads the one support: a blocked cell embeds it.
@@ -2417,6 +2431,11 @@ impl Scene {
             t.wakes += masonry.lifecycle.wakes;
             t.refolds += masonry.lifecycle.refolds;
         }
+        if let Some(hall) = &self.grand_hall {
+            t.unfolded += usize::from(hall.lifecycle.is_unfolded());
+            t.wakes += hall.lifecycle.wakes;
+            t.refolds += hall.lifecycle.refolds;
+        }
         t
     }
 
@@ -2672,6 +2691,14 @@ impl Scene {
                 let dmat =
                     (self.door_wood_material != usize::MAX).then_some(self.door_wood_material);
                 all_pieces.push(door.dynamic_piece(dmat));
+            }
+            if let Some(hall) = &mut self.grand_hall {
+                let dmat =
+                    (self.door_wood_material != usize::MAX).then_some(self.door_wood_material);
+                let lamp_pts: Vec<[f32; 2]> = self.lamps.iter().map(|l| l.post).collect();
+                let candle_pts: Vec<[f32; 2]> = self.candles.iter().map(|c| c.post).collect();
+                all_pieces.push(hall.static_piece(dmat, &lamp_pts, &candle_pts));
+                all_pieces.push(hall.props_piece(dmat));
             }
             level_frame.field.set_dynamic_pieces(all_pieces)?;
         } else if let Some(door) = &mut self.door {
@@ -3018,6 +3045,7 @@ impl Scene {
         }
         self.masonry = Some(super::masonry::MasonryBay::new());
         self.door = Some(super::door::ArticulatedDoor::new());
+        self.grand_hall = Some(super::architecture::GrandHall::new());
         self.outdoor_open = false;
         self.sync_door_support();
         // Brighten the warm amber chamber behind the back brick wall so a
@@ -3261,6 +3289,7 @@ impl Scene {
                 } else {
                     RoomOptions::default().gi_threshold
                 },
+                gi_moment: self.showcase.is_some(),
                 chart_gi: !self.performance,
                 apertures: Vec::new(),
                 sky_emitter: demo_flag("DEMO3D_SKY_EMITTER", false),

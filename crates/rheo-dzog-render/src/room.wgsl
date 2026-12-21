@@ -3152,6 +3152,15 @@ fn aperture_fraction_at(p: vec3<f32>) -> f32 {
     return textureLoad(gi_aperture_tex, cell, 0).r;
 }
 
+fn aperture_open_safe(p: vec3<f32>) -> f32 {
+    let uv = (p - camera.room_min.xyz)
+        / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
+    if (any(uv < vec3<f32>(0.0)) || any(uv > vec3<f32>(1.0))) {
+        return 1.0;
+    }
+    return aperture_fraction_at(p);
+}
+
 // V2.2 contact AO constants are generated from renderer_constants.rs.
 
 /// The one Field–Region Complex's boundary transmission along a shadow ray.
@@ -6096,6 +6105,76 @@ fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
     let span = (camera.room_max.xyz - camera.room_min.xyz)
         / max(camera.gi_dims.xyz, vec3<f32>(1.0));
     var flux = gi_global_at(p + n * span * 1.5) * holon_params.arch7.x;
+    if (camera.moment_params.x > 0.5) {
+        // Unified grade-0 + grade-1 Clifford radiance resolve: combine
+        // `gi_moment_tex` flux vector with the continuous trilinear fluence
+        // gradient `∇E` of the same GI field (zero voxel stepping, zero shadow
+        // rays, zero separate AO pass), plus `gi_aperture_tex` cone occlusion.
+        let q_near = p + n * span * 0.40;
+        let near_flux = gi_global_at(q_near) * holon_params.arch7.x;
+        let q = p + n * span * 0.90;
+        let lum_w = vec3<f32>(0.2126, 0.7152, 0.0722);
+        // Continuous fluence gradient `∇E` via 3-axis finite difference on
+        // the exact same trilinear GI field.
+        let h = span * 0.55;
+        let gx = dot(gi_global_at(q + vec3<f32>(h.x, 0.0, 0.0)) - gi_global_at(q - vec3<f32>(h.x, 0.0, 0.0)), lum_w);
+        let gy = dot(gi_global_at(q + vec3<f32>(0.0, h.y, 0.0)) - gi_global_at(q - vec3<f32>(0.0, h.y, 0.0)), lum_w);
+        let gz = dot(gi_global_at(q + vec3<f32>(0.0, 0.0, h.z)) - gi_global_at(q - vec3<f32>(0.0, 0.0, h.z)), lum_w);
+        let grad = vec3<f32>(gx, gy, gz);
+        let grad_len = length(grad);
+        let grad_dir = select(vec3<f32>(0.0), grad / max(grad_len, 1.0e-5), grad_len > 1.0e-5);
+        let far_lum = dot(flux, lum_w);
+        let grad_conc = clamp(grad_len / max(far_lum * 0.45, 1.0e-4), 0.0, 1.0);
+
+        let dims = max(camera.gi_dims.xyz, vec3<f32>(1.0));
+        let uv = clamp(
+            (q - camera.room_min.xyz)
+                / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5)),
+            vec3<f32>(0.0),
+            vec3<f32>(1.0),
+        );
+        let c = clamp(vec3<i32>(uv * dims), vec3<i32>(0), vec3<i32>(dims) - vec3<i32>(1));
+        let m = gi_moment_cell(c);
+        let m_dir = m.rgb * 2.0 - 1.0;
+        // Blend discrete Eddington moment `J` with continuous `∇E`.
+        let raw_dir = m_dir * m.a + grad_dir * grad_conc;
+        let raw_len = length(raw_dir);
+        let dir = select(vec3<f32>(0.0), raw_dir / max(raw_len, 1.0e-5), raw_len > 1.0e-5);
+        let dir_weight = clamp(max(m.a * 2.0, grad_conc * 1.15), 0.0, 1.0);
+        let facing = clamp(dot(n, dir), -1.0, 1.0);
+        // Facing into rising flux catches bright warm light; facing away drops
+        // naturally into deep directional field shadow.
+        let dir_gain = mix(1.0, 0.24 + 1.48 * pow(0.5 + 0.5 * facing, 1.25), dir_weight);
+
+        // Zero-ray soft contact ring + multi-scale directional cast occlusion
+        // straight from the one `gi_aperture_tex` sub-grid (populated with all
+        // static and dynamic opaque geometry — zero BVH shadow rays, zero
+        // separate AO pass).
+        let ref_up = select(
+            vec3<f32>(1.0, 0.0, 0.0),
+            vec3<f32>(0.0, 0.0, 1.0),
+            abs(n.x) > 0.9,
+        );
+        let t_ax = normalize(cross(ref_up, n));
+        let b_ax = cross(n, t_ax);
+        let c_base = p + n * 0.20;
+        let contact_open = 0.25 * aperture_fraction_at(c_base + t_ax * 0.26)
+            + 0.25 * aperture_fraction_at(c_base - t_ax * 0.26)
+            + 0.25 * aperture_fraction_at(c_base + b_ax * 0.26)
+            + 0.25 * aperture_fraction_at(c_base - b_ax * 0.26);
+        var dir_open = 1.0;
+        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 0.36));
+        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 0.82));
+        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 1.65));
+        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 3.10));
+        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 4.80));
+        let ap_open = 0.45 * contact_open + 0.55 * dir_open;
+        let cone_ao = mix(0.25, 1.0, clamp(ap_open, 0.0, 1.0));
+
+        let near_lum = dot(near_flux, lum_w);
+        let pocket = clamp((near_lum + 0.002) / (far_lum + 0.002), 0.28, 1.32);
+        flux = mix(flux, near_flux, 0.50) * dir_gain * cone_ao * mix(1.0, pocket, 0.48);
+    }
     flux += albedo * receiver_caustic(p);
     return flux;
 }

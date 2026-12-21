@@ -408,6 +408,53 @@
     }
 
     #[test]
+    fn stamp_dynamic_aperture_sub_blocks_opaque_and_skips_emissive_or_glass() {
+        let sub_dims = [8usize, 8, 8];
+        let mut sub = vec![1.0f32; 8 * 8 * 8];
+        let opaque_tri = ObservedTriangle {
+            p0: [0.2, 0.2, 0.5, 0.0],
+            p1: [0.8, 0.2, 0.5, 0.0],
+            p2: [0.5, 0.8, 0.5, -1.0],
+            normal: [0.0, 0.0, -1.0, -1.0],
+            albedo: [0.4, 0.2, 0.1, 0.0],
+            ..Default::default()
+        };
+        let glass_tri = ObservedTriangle {
+            p0: [0.2, 0.2, 0.1, 0.0],
+            p1: [0.8, 0.2, 0.1, 0.0],
+            p2: [0.5, 0.8, 0.1, -2.1],
+            normal: [0.0, 0.0, -1.0, -1.0],
+            albedo: [0.4, 0.9, 0.5, 0.0],
+            ..Default::default()
+        };
+        let emissive_tri = ObservedTriangle {
+            p0: [0.2, 0.2, 0.9, 0.0],
+            p1: [0.8, 0.2, 0.9, 0.0],
+            p2: [0.5, 0.8, 0.9, -1.0],
+            normal: [0.0, 0.0, -1.0, -1.0],
+            albedo: [1.0, 0.8, 0.4, 1.5],
+            ..Default::default()
+        };
+        let piece = crate::field_scene::DynamicPiece {
+            body: 1,
+            key: 1,
+            triangles: vec![opaque_tri, glass_tri, emissive_tri],
+            bounds_min: [0.0; 3],
+            bounds_max: [1.0; 3],
+            generation: 1,
+        };
+        let solid_cap = Capsule::new([0.1, 0.1, 0.2], [0.1, 0.7, 0.2], 0.1, [0.2; 3], 0.0);
+        let glow_cap = Capsule::new([0.9, 0.1, 0.8], [0.9, 0.7, 0.8], 0.1, [1.0; 3], 2.0);
+        stamp_dynamic_aperture_sub(&mut sub, sub_dims, [0.0; 3], [1.0; 3], &[piece], &[solid_cap, glow_cap]);
+        let at = |x: usize, y: usize, z: usize| sub[(z * 8 + y) * 8 + x];
+        assert_eq!(at(4, 3, 4), 0.0, "opaque dynamic triangle should block sub-voxel");
+        assert_eq!(at(4, 3, 0), 1.0, "glass triangle must stay open");
+        assert_eq!(at(4, 3, 7), 1.0, "emissive triangle must stay open");
+        assert_eq!(at(0, 3, 1), 0.0, "solid opaque capsule should block sub-voxel");
+        assert_eq!(at(7, 3, 6), 1.0, "emissive capsule must stay open");
+    }
+
+    #[test]
     fn material_record_carries_the_form() {
         let section = crate::material::MaterialSection {
             form: crate::material::MaterialForm {

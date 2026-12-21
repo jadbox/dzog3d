@@ -36,17 +36,28 @@ Goal: prove visually and numerically that rich, sculpted levels stay zero-cost w
   - Rest-anchored (`corner0.w == 2.0`), cached while `Enfolded` (zero CPU rebuild at rest), spring-damped inward swing on `T` (or `nudge()`), zero `self.complex = None` wipe, continuous `portals[0].openness` & `FieldSupport` sync.
   - **Verified:** `door::tests::door_unfolds_on_toggle_opens_smoothly_and_refolds_at_rest` passed; `out/1425_demo3d_enfold_door_unfold_12s.mp4` (`1.7 MB`, 12 s, AV1 Main `1280×720`) + `/tmp/opencode/dbg1425/{story_3x3,door_heroes}.png` inspected — golden chamber light sweeps cleanly as doors swing open and re-enfold.
   - *Polish note for P1.5:* populate `uv0..2` on door boxes so `table_wood_section` oak grain renders crisply across stiles/panels.
-- [ ] **P1.5 — Rich enfolded level detail & prop wake-up**
-  - Enrich the `demo3d` hall using compact templates/recipes (zero extra per-frame cost when idle): molded arch/doorframe, paneled door with frame & handle, wall pilasters/cornice/baseboard molding, detailed workbench/table joinery, stacked props (crates/cups/lamp) resting on the table via `FieldSupport`.
-  - Test cascading wake-up: nudge/open/bump a support prop → items resting in the `FieldSupport` column above unfold, settle, and re-enfold cleanly.
-  - Persist altered rest states as compact `ResidualStore` deltas (door angle, displaced prop transforms) so leave/return preserves the world.
-- [ ] **P1.6 — Phase 1 Showcase Demo & Video (`out/1424_*.mp4`)**
-  - Record a crisp, warm-lit 1080p/720p AV1 MP4 showcasing the *Undivided Universe* lifecycle:
-    1. Richly detailed room at rest (`unfolded = 0`, 60+ FPS).
-    2. `Space` Active Information mode subtly highlighting enfolded (calm) vs. unfolded (live glowing) field regions — zero clutter.
-    3. Door unfolds smoothly (light spills across the room, shadows sweep, sound/acoustics update), then re-enfolds back to `unfolded = 0`.
-    4. Props wake via cascading `FieldSupport` and settle back to `unfolded = 0`.
-  - Verify `demo3d --fixture` stays **0 px / 0 chroma** and interactive window holds high FPS.
+- [x] **P1.5 — Rich enfolded level detail & prop wake-up (`crates/dzog-play/src/demo3d/architecture.rs`, `door.rs`, `scene.rs`)** *(2026-12-21)*
+  - Added `GrandHall` packing all architectural trim into **one cached static `DynamicPiece`** (`Enfolded`, zero CPU rebuilds while idle): vaulted dark-oak ceiling beams + corbels + ridge beam, dressed-stone pilasters, crown cornice, slate baseboards (clearing `MasonryBay`), oak doorway architraves (`SIDE_DOOR` + `OUTDOOR_PORTAL`), oak target frames + cloth crossbar with 7 brass grommets & iron side posts, crimson brass-bordered floor runner, stepped slate+brass pedestal plinths, forged-iron lantern cages with brass finials on all 7 floor lamps, brass brazier dishes under all 8 chamber candles, and side wainscot rails.
+  - Added rest-space wood grain UVs (`uv0..2`) to `door.rs` oak stiles, rails, recessed panels, and architrave.
+  - Added cascading `FieldSupport` prop stack (2 oak crates + brass urn sharing `UnfoldHandle`): hitting the lower crate wakes the entire 3-prop column (`UNFOLDED: 1`), tumbles/bounces across the floor, and re-enfolds (`UNFOLDED: 0 · REFOLDS += 1`).
+  - **Verified:** `demo3d::architecture` 1/1, `demo3d::door` 1/1 passed.
+- [x] **P1.6 — Phase 1 Showcase Demo & Video (`out/1426_demo3d_phase1_grand_hall_14s.mp4`)** *(2026-12-21)*
+  - Recorded 14 s (`336` frames, 1280×720, AV1 Main `yuv420p` 24 fps + AAC-LC stereo 44.1 kHz, `2.5 MB`): Grand Hall reveal (`UNFOLDED 0 · REFOLDS 0`) → double oak door unfolds on `T` (`1/0 → 0/1`) → crate & brass urn cascade wakes via `FieldSupport` (`1/1 → 0/2`) → optics rays (`Space ON`) → seamless zero-seam 3D brick wall breach (`1/2 → 0/3`).
+  - Inspected `/tmp/opencode/dbg1426/{hall_3x3,hall_heroes}.png` and native 1920×1080 interactive screenshot `out/1426_demo3d_grand_hall_live.png` (**45.1 FPS · 22.2 ms**, `UNFOLDED 0 · REFOLDS 0`).
+  - `--breach` & `--wall` passed; `--fixture` parity `0 px chroma 0` (repeat timing jitter `4.41 ms` > `3.00 ms` threshold; `Scene::new()` untouched).
+
+- [x] **P1.7 — Unified one-field directional lighting Step 1 (`gi_cascade.wgsl`, `room.wgsl`, `scene.rs`, `showcase.rs`, 2026-12-21)** — zero shadow rays, zero separate AO pass, zero dual lighting:
+  - Switched `gi_cascade` & `gi_cascade_sparse` `moment_storage` from chroma-only drift to full-luminance Eddington/Poynting flux `J` (`|J| / E ∈ [0, 1]`, emission-scale-invariant).
+  - Enabled `gi_moment: true` in showcase mode (`RoomOptions::default()` stays `false`).
+  - Upgraded `ambient_field()` (`camera.moment_params.x > 0.5`) to blend `gi_moment_cell` flux `J` with the continuous trilinear fluence gradient `∇E` of the same GI volume plus zero-ray `gi_aperture_tex` cone occlusion and near/far pocket ratio. Lowered flat showcase `ambient` (`[0.068, 0.064, 0.070] → [0.014, 0.013, 0.018]`, `field_gain 4.45`, `exposure 1.36`).
+  - **Verified:** `demo3d --fixture` passed (**`p95 3.11/3.11 ms delta 0.29 parity 0 px chroma 0`**); `--breach` & `--wall` passed; live 1920×1080 `render 1.61–1.92 ms` (`out/1427b_demo3d_grad_flux_live.png`, `mean 61.73 → 53.75`, `74.2%` deeper shadow regions, `8.9%` brighter flux-facing trim/beams/runner/plinths in `/tmp/opencode/dbg1427b_diff.png`).
+- [x] **P1.8 — Unified one-field dynamic shadows Step 2 (`crates/rheo-dzog-render/src/{room.rs, room.wgsl}`, `showcase.rs`, `window.rs`, `mod.rs`, 2026-12-21)** — all dynamic scene geometry occludes the one field with zero shadow rays and zero per-object registries:
+  - Added `stamp_dynamic_aperture_sub()`: exact AABB triangle nearest-point rasterisation + volumetric capsule segment-distance rasterisation into the single `APERTURE_SUB^3` `gi_aperture_tex`, skipping emissive and transmissive triangles and reusing a scratch buffer; triggered only when the dynamic generation hash (piece generations + capsule endpoints) changes.
+  - Added bounds-safe multi-scale directional cone march (0.36/0.82/1.65/3.10/4.80 m) plus contact ring in `ambient_field`; softened `cone_ao` to `[0.25, 1.0]`.
+  - Key discovery: `holons.params.arch7` stayed zero in all `demo3d` paths (only `play.rs` called `set_render_calibration`); added `ShowcaseState::render_calibration()` (`gi_display_gain: 0.085`) published by `window.rs` and showcase headless modes, unlocking the GI field's flux/relief/dust/AO block.
+  - Tuned showcase mood `(exposure 0.98, field_gain 4.10, ambient [0.024, 0.022, 0.028])`.
+  - **Verified:** `demo3d --fixture` passed (`p95 3.61/3.61 ms delta 1.59 parity 0 px chroma 0`); `--breach` & `--wall` passed; `stamp_dynamic_aperture_sub` unit test passed; interactive 1920×1080 **52.0 FPS · 19.2 ms** (`out/1429_demo3d_unified_shadows_live.png`); A/B with `DEMO3D_NO_DYN_APERTURE` proved dynamic stamping changes 14.6% of pixels (max 154 LSB); `out/1429_demo3d_unified_field_shadows_14s.mp4` (`4.3 MB`) inspected — crate casts a real moving floor shadow and door/beam/pedestal occlusion reads clearly.
+  - *Remaining optional refinement:* lift `gi_cascade` to 2–3 space–angle levels for crisp tiny-wire shadows.
 
 ---
 

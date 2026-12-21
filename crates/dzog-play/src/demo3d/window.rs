@@ -235,7 +235,7 @@ impl WindowState {
                 "window dt {DT} disagrees with scene clock {scene_dt}: one clock or none"
             ));
         }
-        let renderer = RoomRenderer::new_reference(
+        let mut renderer = RoomRenderer::new_reference(
             &device,
             &queue,
             format,
@@ -244,6 +244,10 @@ impl WindowState {
             super::scene::SCATTER_DIMS,
             super::scene::LOCAL_SCATTER_DIMS,
         )?;
+        // Publish the default display/GI calibration block (arch7/arch8):
+        // `holons.params` starts zeroed, so without this the one GI field's
+        // flux and relief/dust gains are multiplied by zero in showcase.
+        renderer.set_render_calibration(&queue, super::showcase::ShowcaseState::render_calibration());
         window.set_title("dzog — Bohm–Hiley active information showcase (SPACE toggles field)");
         Ok(Self {
             renderer,

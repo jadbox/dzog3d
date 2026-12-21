@@ -172,9 +172,20 @@ impl ShowcaseState {
         self.time += dt;
     }
 
-    /// Always warm, rich, readable gallery lighting — zero jarring dimming.
+    /// Always warm, rich, readable gallery lighting with real field-driven
+    /// directional/contact shadow contrast (lower flat ambient floor).
     pub fn room_mood(&self) -> (f32, f32, [f32; 3]) {
-        (1.28, 2.85, [0.068, 0.064, 0.070])
+        (0.98, 4.10, [0.024, 0.022, 0.028])
+    }
+
+    /// Showcase field calibration: enables the one GI field's flux/relief/AO
+    /// block (`holon_params.arch7`) at a balanced gain so dynamic aperture
+    /// shadows read without washing out the warm hall.
+    pub fn render_calibration() -> rheo_dzog_render::room::RenderCalibration {
+        rheo_dzog_render::room::RenderCalibration {
+            gi_display_gain: 0.085,
+            ..rheo_dzog_render::room::RenderCalibration::default()
+        }
     }
 
     /// Clean, self-explanatory physical overlays ONLY when **Space** is ON:

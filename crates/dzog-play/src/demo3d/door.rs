@@ -261,15 +261,15 @@ fn push_box(
     } else {
         -1.0
     };
-    let faces: [([usize; 4], usize, f32, f32); 6] = [
-        ([0, 3, 2, 1], 2, -1.0, 1.00),
-        ([4, 5, 6, 7], 2, 1.0, 0.96),
-        ([0, 4, 7, 3], 0, -1.0, 0.86),
-        ([1, 2, 6, 5], 0, 1.0, 0.86),
-        ([3, 7, 6, 2], 1, 1.0, 0.92),
-        ([0, 1, 5, 4], 1, -1.0, 0.74),
+    let faces: [([usize; 4], usize, f32, f32, [usize; 2]); 6] = [
+        ([0, 3, 2, 1], 2, -1.0, 1.00, [0, 1]),
+        ([4, 5, 6, 7], 2, 1.0, 0.96, [0, 1]),
+        ([0, 4, 7, 3], 0, -1.0, 0.86, [2, 1]),
+        ([1, 2, 6, 5], 0, 1.0, 0.86, [2, 1]),
+        ([3, 7, 6, 2], 1, 1.0, 0.92, [0, 2]),
+        ([0, 1, 5, 4], 1, -1.0, 0.74, [0, 2]),
     ];
-    for (idx, axis, sign, shade) in faces {
+    for (idx, axis, sign, shade, uv_axes) in faces {
         let n = [
             basis[axis][0] * sign,
             basis[axis][1] * sign,
@@ -280,14 +280,27 @@ fn push_box(
             bx.color[1] * shade,
             bx.color[2] * shade,
         ];
+        let local_uv = |r: [f32; 3]| -> [f32; 2] {
+            let ext = [2.0 * bx.hx, 2.0 * bx.hy, 2.0 * bx.hz];
+            let ctr = [hinge[0] + bx.cx, hinge[1] + bx.cy, hinge[2] + bx.cz];
+            [
+                ((r[uv_axes[0]] - ctr[uv_axes[0]]) / ext[uv_axes[0]].max(0.05) + 0.5)
+                    .clamp(0.0, 1.0),
+                ((r[uv_axes[1]] - ctr[uv_axes[1]]) / ext[uv_axes[1]].max(0.05) + 0.5)
+                    .clamp(0.0, 1.0),
+            ]
+        };
         for tri in [[idx[0], idx[1], idx[2]], [idx[0], idx[2], idx[3]]] {
             let p0 = v[tri[0]];
             let p1 = v[tri[1]];
             let p2 = v[tri[2]];
+            let r0 = rv[tri[0]];
+            let r1 = rv[tri[1]];
+            let r2 = rv[tri[2]];
+            let u0 = local_uv(r0);
+            let u1 = local_uv(r1);
+            let u2 = local_uv(r2);
             let corner_normals = if use_synth {
-                let r0 = rv[tri[0]];
-                let r1 = rv[tri[1]];
-                let r2 = rv[tri[2]];
                 [
                     [r0[0], r0[1], r0[2], 2.0],
                     [r1[0], r1[1], r1[2], 0.0],
@@ -302,9 +315,9 @@ fn push_box(
                 p2: [p2[0], p2[1], p2[2], -1.0],
                 normal: [n[0], n[1], n[2], normal_w],
                 albedo: [col[0], col[1], col[2], bx.emission],
-                uv0: [0.0; 4],
-                uv1: [0.0; 4],
-                uv2: [0.0; 4],
+                uv0: [0.0, 0.0, u0[0], u0[1]],
+                uv1: [0.0, 0.0, u1[0], u1[1]],
+                uv2: [0.0, 0.0, u2[0], u2[1]],
                 corner_normals,
             });
         }
