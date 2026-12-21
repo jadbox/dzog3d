@@ -20,6 +20,7 @@ EXAMPLES = [
     ("splat_projection", "support_splat_projection_sandbox"),
     ("splat_infinite", "support_splat_infinite_sandbox"),
     ("splat_biome", "support_splat_biome_sandbox"),
+    ("contact_field_unfold", "contact_field_unfold_sandbox"),
 ]
 
 

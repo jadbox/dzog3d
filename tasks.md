@@ -736,6 +736,32 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
    `19055d548fdd`, monitor `3f91411c3084` fails only Q2 MAE. Keep off; next
    unresolved: global appearance/order structure for L2/L3 and G3 paired
    observed counterfactuals.
+   **Plan adjustment (Bohm–Hiley §15.10 contact-matrix ontology, next):**
+   Stop patching two Cartesian ontologies (observed shell vs generated room
+   nodes). Compile one **ContactField** from seed/observed biome: extended
+   regions carrying measured p-set invariants (plane geometry, materials,
+   order, feature/radiance measures), sparse contact matrix `C_ij` with
+   portal/extent/dihedral/level/motor transforms. Observed and inferred are
+   projections/unfoldments of that one field: locally connected observed
+   regions project measured shell; continuation unfolds connected regions
+   through measured motors; incomplete/over-connected contacts become a
+   labelled implicate horizon, never fabricated room boxes. Observer walk spine
+   derives from the same field. Box-node centroid alignment is deprecated as
+   primary fix (diagnostic only). Verification first: core contact-field
+   unfold sandbox must pass exact irregular contact matrix/unfold, jitter
+   within tolerance, and reject generic-room, shuffled-contact and dense
+   enfolded-contact controls; dual field/region transform must roundtrip.
+   **Verified direction (contact-field coherence sandbox, 2026-12-20):**
+   `contact_field_unfold_sandbox` passes **9/9**, digest `d7b109249198`:
+   exact irregular unfold center RMSE `4.4e-16`, yaw RMSE `1.6e-16`, p-set
+   error `0`; coherent measured-noise field free-roam view MAE `.00115` vs
+   recorded `.00076`, edge IoU `.769` vs `.889`; generic room-box fallback
+   center RMSE `.553`, yaw `.314`, p-set `.178`, free-roam view MAE `.0733`,
+   edge IoU `.024` (fails); observed-only replay free-roam MAE `.276`, edge
+   IoU `0` (fails); shuffled motors refuse cyclic closure; dense/enfolded
+   contact (`max_degree 7`) refuses chart/horizon; dual field/region transform
+   round-trips contact/p-set at `~1e-15`. Synthetic suite `78d2d47270a1`
+   (9 sandboxes); monitor `a1ad12e7550c` fails only Q2 MAE.
    **E4j–E4m coherence recovery ladder (next):**
    - **E4j — continuation coherence decomposition (completed):**
      `scripts/continuation_coherence_probe.py` (report
@@ -754,16 +780,16 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      understates identity/retention and must be kept distinct from dense
      source evaluation (do not change the frozen gate without a ledger
      control).
-   - **E4k — contact-field continuation (next):** robust observed-shell
-     plane/outlier refinement so Q2 observed shell passes (currently residual
-     `.146`, 156/1065 residual atoms), align inferred plan nodes to observed
-     atom/plane centroids so observed shell nodes can be owned, then extend
-     measured planes/portals/materials through the contact graph and motors;
-     remove generic room-box fallback; derive the walk spine from measured
-     camera motors. Probe finding: forcing `residual_ok` alone yields
+   - **E4k — contact-field continuation (next, supersedes box-node alignment):**
+     compile one ContactField from regions/p-sets/contact matrix/measured
+     motors; locally connected observed regions project measured shell (fix
+     Q2 residual `.146` by robust plane/outlier extraction within the field),
+     while continuation unfolds connected regions through measured motors;
+     incomplete/over-connected contacts become labelled implicate horizon;
+     remove generic room-box fallback; derive walk spine from measured camera
+     motors. Probe finding: forcing `residual_ok` alone yields
      `observed_nodes=0` (10203 quads all inferred extension; L2 `.6171`, L3
-     `.2989/.3484/.1583`) — gate bypass is useless; ownership alignment is the
-     real work.
+     `.2989/.3484/.1583`) — the dual ontology is the blocker, not the gate.
    - **E4l — measured global order/radiance closure (next):** build-time
      rectified `AppearanceOrder` grids/harmonics/palette/field for all observed
      materials (currently ~2/14 rich, rest flat); measured feature screen/
@@ -772,9 +798,13 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      finding: `RHEO_FIT_LIGHT_CONTRAST` 5/20/50 and ambient 2 do not raise
      hidden contrast (`std 16.4→14.9` at lc5; lc20/50 refused) — contrast loss
      is structural/emissive radiance, not an exposure knob.
-   - **E4m — synthetic coherence ladder:** exact motor-transformed room
-     continuation + jittered seed pass L2/L3; shuffled motor/palette/generic/
-     rectangular controls fail with margin; keep 9/9 free-roam and
+   - **E4m — synthetic coherence ladder (contact-field free-roam verified):**
+     `contact_field_unfold_sandbox` 9/9 digest `d7b109249198`, suite
+     `78d2d47270a1`; exact motor-transformed room continuation + coherent
+     measured-noise field pass free-roam coherence equal to recorded views;
+     generic room-box, observed-only replay, shuffled motors, dense/enfolded
+     contact controls fail/refuse; dual transform round-trips; keep 9/9
+     free-roam and
      default/carrier parity green; no threshold lowering; G3 blocked.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
