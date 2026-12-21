@@ -12,15 +12,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES = [
-    ("synthetic_world", "synthetic_world_sandbox"),
-    ("synthetic_raster", "synthetic_raster_sandbox"),
-    ("synthetic_partial", "synthetic_partial_raster_sandbox"),
-    ("synthetic_multi_entity", "synthetic_multi_entity_sandbox"),
-    ("synthetic_multi_entity_partial", "synthetic_multi_entity_partial_sandbox"),
-    ("splat_projection", "support_splat_projection_sandbox"),
-    ("splat_infinite", "support_splat_infinite_sandbox"),
-    ("splat_biome", "support_splat_biome_sandbox"),
-    ("contact_field_unfold", "contact_field_unfold_sandbox"),
+    ("synthetic_world", "rheo-holomovement", "synthetic_world_sandbox"),
+    ("synthetic_raster", "rheo-holomovement", "synthetic_raster_sandbox"),
+    ("synthetic_partial", "rheo-holomovement", "synthetic_partial_raster_sandbox"),
+    ("synthetic_multi_entity", "rheo-holomovement", "synthetic_multi_entity_sandbox"),
+    ("synthetic_multi_entity_partial", "rheo-holomovement", "synthetic_multi_entity_partial_sandbox"),
+    ("splat_projection", "rheo-holomovement", "support_splat_projection_sandbox"),
+    ("splat_infinite", "rheo-holomovement", "support_splat_infinite_sandbox"),
+    ("splat_biome", "rheo-holomovement", "support_splat_biome_sandbox"),
+    ("contact_field_unfold", "rheo-holomovement", "contact_field_unfold_sandbox"),
+    ("contact_field_production", "rheo-dzog", "contact_field_coherence_sandbox"),
 ]
 
 
@@ -34,10 +35,10 @@ def canonical_digest(payload: dict) -> str:
 def main() -> int:
     results = {}
     all_pass = True
-    for label, example in EXAMPLES:
+    for label, package, example in EXAMPLES:
         proc = subprocess.run(
             ["cargo", "run", "--profile", "fast", "--quiet",
-             "-p", "rheo-holomovement", "--example", example],
+             "-p", package, "--example", example],
             cwd=ROOT, capture_output=True, text=True, timeout=300,
         )
         if proc.returncode != 0:

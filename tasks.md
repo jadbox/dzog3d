@@ -813,11 +813,46 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      disjoint (`atom_biome_material_overlap=0`; Q2 atoms 18 materials vs biome
      14, Pac 10 vs 10); Q2 measured motor edge coverage is only `3/31 =
      0.0968` (Pac `0/1`), so observed shell atoms cannot yet be assigned to
-     ContactField regions or contact frames. Prerequisite before geometry
-     projection: unify material identity at seed build (map voxel-quantizer
-     atoms to the measured observed material table, or carry explicit link)
-     and store measured region/contact spatial frames from observed planes/
-     camera/depth. Diagnostic finding: forcing
+     ContactField regions or contact frames. **Material identity / atom
+     support (probe digest `5aabe8eda570`):** measured appearance
+     correspondence now maps every atom palette material to a measured biome
+     material (Q2 18 mapped, squared albedo+form distance mean/max
+     `.0286/.2243`; Pac 10, `.0181/.0553`), but material p-sets alone cannot
+     localize shell atoms to video-theme regions: Q2 assigns `15` atoms /
+     `1218` ambiguous / `10` unassigned; Pac assigns all `341` by unique
+     material yet region centroids intermix (`rms 1.66–2.25` m within `~1` m
+     of each other). Atom→region assignment therefore needs measured spatial
+     frames, not material equality.
+     **Contact graph, inverse law and cycle coherence (probe digest
+     `5aabe8eda570`):** all measured biome contacts now enter the contact
+     matrix symmetrically (legacy top-4 region slots no longer truncate the
+     graph): Q2 has 41 measured pairs → 82 directed entries, max degree 9,
+     which exceeds the local bound 8 and is honestly refused as an
+     over-connected horizon (the earlier max-degree-7 result was a slot
+     truncation artifact). Pac has 1 contact relation → 2 entries, max degree
+     1, region 2 isolated/horizon. Fixed measured-motor inversion to
+     `t_inv = -R(-yaw)t` (old sign error broke nonzero-yaw roundtrips) and
+     added cycle-closure reporting (center/yaw error over already-posed
+     edges). Q2 measured unfold from region 2 reaches `3/10` regions `{2,8,9}`
+     with `18` horizon edges and `4` cycle checks at `0` center/yaw closure
+     error; Pac still reaches `1/3` with `1` horizon edge. Real seed motor
+     coverage remains `3/41` Q2, `0/1` Pac.
+     **Production synthetic sandbox (verified):**
+     `contact_field_coherence_sandbox` passes **10/10**, digest
+     `901cdfda4428`, through the actual production
+     `compile_contact_field`/`unfold_measured_geometry` path with `4`
+     recorded + `6` free-roam camera positions: exact center RMSE
+     `2.83e-7`/max `4.60e-7`, yaw RMSE `1.21e-8`, pset error `1.24e-8`, `17`
+     cycle checks max `9.83e-7`, horizon `0`; exact recorded/free view MAE
+     `8.06e-9`/`1.53e-8`, edge IoU `1.0/1.0`; coherent measured noise
+     recorded MAE `.000765`/IoU `.889` vs free `.001148`/`.769`; generic
+     room-box center RMSE `.553`/yaw `.314`/pset `.178`, free MAE `.0733`/IoU
+     `.0238`; observed-only replay reaches `1/8` with horizon `3`, free MAE
+     `.276`/IoU `0`; missing incident motors reach `7/8` with horizon `3`;
+     perturbed motor cycle measures center error `.500`; dense max degree 7
+     refuses the local chart at bound 3. Next: measured region/contact
+     spatial frames from camera/depth evidence, observed-shell alignment and
+     projection from this one field. Diagnostic finding: forcing
      `residual_ok` alone yields `observed_nodes=0` (10203 quads all inferred
      extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual ontology is the
      blocker, not the gate.
@@ -830,13 +865,13 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      hidden contrast (`std 16.4→14.9` at lc5; lc20/50 refused) — contrast loss
      is structural/emissive radiance, not an exposure knob.
    - **E4m — synthetic coherence ladder (contact-field free-roam verified):**
-     `contact_field_unfold_sandbox` 9/9 digest `d7b109249198`, suite
-     `78d2d47270a1`; exact motor-transformed room continuation + coherent
-     measured-noise field pass free-roam coherence equal to recorded views;
-     generic room-box, observed-only replay, shuffled motors, dense/enfolded
-     contact controls fail/refuse; dual transform round-trips; keep 9/9
-     free-roam and
-     default/carrier parity green; no threshold lowering; G3 blocked.
+     `contact_field_unfold_sandbox` 9/9 digest `d7b109249198`; production-path
+     `contact_field_coherence_sandbox` 10/10 digest `901cdfda4428` (4
+     recorded + 6 free-roam cameras; exact, coherent-noise, generic,
+     observed-only, missing-motor horizon, inconsistent-cycle and
+     dense-contact controls); suite includes both and passes digest
+     `c08aeb03f5ad`; `rheo-dzog` tests 611+11+1+1 pass; keep 9/9 free-roam
+     and default/carrier parity green; no threshold lowering; G3 blocked.
 2. **Partial-observation multi-entity/occlusion (completed).** Exact paired
    2D/3D controlled pass + video `1405`; partial/noisy/occluded 10-region
    fitted sandbox pass (`74bf07aead10`). Next add hostile/asset interaction

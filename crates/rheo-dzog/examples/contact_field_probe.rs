@@ -64,6 +64,31 @@ fn main() -> Result<(), String> {
         }
         let p_set_digest = format!("{:x}", pset_hasher.finalize())[..12].to_string();
         let unfolded = field.unfold_measured_geometry(0);
+        let mut measured_unfolds = serde_json::Map::new();
+        for start in 0..summary.regions as u16 {
+            let reach = field.unfold_measured_geometry(start);
+            if reach.reached_regions <= 1 && start != 0 {
+                continue;
+            }
+            measured_unfolds.insert(
+                start.to_string(),
+                serde_json::json!({
+                    "reached_regions": reach.reached_regions,
+                    "total_regions": reach.total_regions,
+                    "horizon_edges": reach.horizon_edges,
+                    "cycle_edges": reach.cycle_edges,
+                    "cycle_center_error_max": reach.cycle_center_error_max,
+                    "cycle_yaw_error_max": reach.cycle_yaw_error_max,
+                    "poses": reach.poses.iter().map(|(region, (center, yaw))| {
+                        serde_json::json!({
+                            "region": region,
+                            "center": center,
+                            "yaw": yaw
+                        })
+                    }).collect::<Vec<_>>()
+                }),
+            );
+        }
         let atom_materials: std::collections::BTreeSet<u16> =
             seed.atoms.iter().map(|atom| atom.material).collect();
         let biome_materials: std::collections::BTreeSet<u16> = seed
@@ -79,12 +104,43 @@ fn main() -> Result<(), String> {
             nodes.insert((entry.from.0.min(entry.to.0), entry.from.0.max(entry.to.0)));
         }
         let measured_edges = field.measured_motors.len() / 2;
+        let material_mean = if field.material_distance.is_empty() {
+            0.0
+        } else {
+            field.material_distance.values().sum::<f32>() / field.material_distance.len() as f32
+        };
+        let material_max = field
+            .material_distance
+            .values()
+            .copied()
+            .fold(0.0f32, f32::max);
+        let support: Vec<serde_json::Value> = field
+            .observed_support
+            .iter()
+            .map(|support| {
+                serde_json::json!({
+                    "region": support.region,
+                    "atoms": support.atoms,
+                    "centroid": support.centroid,
+                    "rms_radius": support.rms_radius,
+                    "normal_agreement": support.normal_agreement,
+                    "residual_mean": support.residual_mean
+                })
+            })
+            .collect();
         worlds.insert(
             name.into(),
             serde_json::json!({
                 "atom_material_count": atom_materials.len(),
                 "biome_material_count": biome_materials.len(),
                 "atom_biome_material_overlap": overlap,
+                "material_map_entries": field.material_map.len(),
+                "material_distance_mean": material_mean,
+                "material_distance_max": material_max,
+                "atoms_assigned": field.atoms_assigned,
+                "atoms_ambiguous": field.atoms_ambiguous,
+                "atoms_unassigned": field.atoms_unassigned,
+                "observed_support": support,
                 "contact_edges": nodes.len(),
                 "measured_motor_edges": measured_edges,
                 "contact_transform_coverage": if nodes.is_empty() { 0.0 } else { measured_edges as f64 / nodes.len() as f64 },
@@ -92,8 +148,12 @@ fn main() -> Result<(), String> {
                     "reached_regions": unfolded.reached_regions,
                     "total_regions": unfolded.total_regions,
                     "horizon_edges": unfolded.horizon_edges,
+                    "cycle_edges": unfolded.cycle_edges,
+                    "cycle_center_error_max": unfolded.cycle_center_error_max,
+                    "cycle_yaw_error_max": unfolded.cycle_yaw_error_max,
                     "poses": unfolded.poses.len()
                 },
+                "measured_unfolds": measured_unfolds,
                 "seed_atoms": seed.atoms.len(),
                 "seed_materials": seed.materials.len(),
                 "seed_motors": seed.motors.len(),

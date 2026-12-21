@@ -728,7 +728,29 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `3f91411c3084` fails only Q2 MAE; synthetic suite `46c81ff3bbb5`; core
   606/606, render 291/291, bridge 6/6, dzog-play lib 195/195. Production
   stays off; next unresolved remains global appearance/order L2/L3 structure
-  and G3 paired observed counterfactuals. Visual
+  and G3 paired observed counterfactuals.
+  **Contact-field law (E4k, synthetic-verified):** one `ContactField`
+  compiled from the measured biome is the shared pre-space for observed and
+  free-roam projections. Regions carry 16 measured p-set channels; the
+  contact matrix `C_ij` contains every measured biome contact symmetrically
+  (legacy top-4 slots never truncate the graph; dense/over-connected graphs
+  are refused as implicate horizon); unfold composes only measured motors
+  with exact inverse `t_inv = -R(-yaw)t`, labels every unmeasured edge as
+  horizon, and measures cycle closure (center/yaw error) instead of hiding
+  it. Voxel-atom to biome material identity is a measured appearance
+  correspondence, not index equality, and alone does not localize atoms to
+  video-theme regions. Production synthetic sandbox
+  `contact_field_coherence_sandbox` 10/10 digest `901cdfda4428` verifies 4
+  recorded + 6 free-roam cameras through the production compiler/unfolder:
+  exact center RMSE `2.83e-7`, yaw `1.21e-8`, pset `1.24e-8`, cycle closure
+  `9.83e-7`; recorded/free view MAE `8.06e-9`/`1.53e-8`, edge IoU `1/1`;
+  coherent measured noise free MAE `.00115`/IoU `.769` vs recorded
+  `.00076`/`.889`; generic room-box, observed-only replay, missing-motor
+  horizon, inconsistent-cycle and dense-contact controls fail/refuse as
+  labelled. Real Q2's video-theme graph (41 pairs / 10 regions, max degree
+  9) is over-connected horizon; measured motors on `{2,8,9}` cycle-close at
+  `0` error, leaving 7/10 regions horizon.
+  Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
   `out/1405_synthetic_multi_entity_world_4s.mp4`,
