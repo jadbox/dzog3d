@@ -22,6 +22,7 @@ pub mod bulk;
 pub mod burn;
 pub mod calibrate;
 pub mod capture;
+pub mod contact_field;
 pub mod continuum;
 pub mod corpus;
 pub mod coupling;

@@ -1,0 +1,95 @@
+//! Contact-field measurement probe: compile canonical Q2/Pac-Man seeds into one
+//! p-set/contact field and report topology, channel and chart metrics.
+
+use rheo_dzog::contact_field::compile_contact_field;
+use rheo_dzog::implicate::ImplicateSeed;
+use rheo_holomovement::{RegionId, chart_geometry, local_chart};
+use sha2::{Digest, Sha256};
+
+fn main() -> Result<(), String> {
+    let mut worlds = serde_json::Map::new();
+    for (name, path) in [
+        ("q2_clean3", "/mnt/storage/opencode/e3t_rebuild/q2_clean3/seed.seed"),
+        ("pacman_30", "/mnt/storage/opencode/e3t_rebuild/pacman_30/seed.seed"),
+    ] {
+        let Ok(bytes) = std::fs::read(path) else {
+            continue;
+        };
+        let seed = ImplicateSeed::decode(&bytes)?;
+        let field = compile_contact_field(&seed)?;
+        let summary = field.summary();
+        let ids: Vec<RegionId> = field.complex.regions.keys().copied().collect();
+        let chart = match local_chart(&field.complex.contact, &ids, 8) {
+            Ok(chart) => serde_json::json!({
+                "status": "ok",
+                "dimension": chart.dimension,
+                "neighbor_distance_cv": chart.neighbor_distance_cv
+            }),
+            Err(error) => serde_json::json!({"status": "refused", "error": format!("{error:?}")}),
+        };
+        let geometry = match chart_geometry(&field.complex.contact, &ids, 8) {
+            Ok(geometry) => serde_json::json!({
+                "status": "ok",
+                "dimension": geometry.dimension,
+                "projective_rank": geometry.projective_rank,
+                "affine_dimension": geometry.affine_dimension,
+                "metric_positive_definite": geometry.metric_positive_definite,
+                "neighbor_distance_cv": geometry.neighbor_distance_cv
+            }),
+            Err(error) => serde_json::json!({"status": "refused", "error": format!("{error:?}")}),
+        };
+        let observed_channels = field
+            .complex
+            .p_sets
+            .values
+            .values()
+            .flatten()
+            .filter(|value| value.im.abs() > 1.0e-9)
+            .count();
+        let mut graph_hasher = Sha256::new();
+        for entry in field.complex.contact.entries() {
+            graph_hasher.update(entry.from.0.to_le_bytes());
+            graph_hasher.update(entry.to.0.to_le_bytes());
+            graph_hasher.update(entry.weight.re.to_le_bytes());
+            graph_hasher.update(entry.weight.im.to_le_bytes());
+        }
+        let contact_graph_digest = format!("{:x}", graph_hasher.finalize())[..12].to_string();
+        let mut pset_hasher = Sha256::new();
+        for (region, values) in &field.complex.p_sets.values {
+            pset_hasher.update(region.0.to_le_bytes());
+            for value in values {
+                pset_hasher.update(value.re.to_le_bytes());
+                pset_hasher.update(value.im.to_le_bytes());
+            }
+        }
+        let p_set_digest = format!("{:x}", pset_hasher.finalize())[..12].to_string();
+        worlds.insert(
+            name.into(),
+            serde_json::json!({
+                "seed_atoms": seed.atoms.len(),
+                "seed_materials": seed.materials.len(),
+                "seed_motors": seed.motors.len(),
+                "regions": summary.regions,
+                "contacts": summary.contacts,
+                "contact_matrix_entries": field.complex.contact.entries().len(),
+                "max_degree": summary.max_degree,
+                "locally_connected_8": summary.locally_connected,
+                "observed_regions": summary.observed_regions,
+                "inferred_regions": summary.inferred_regions,
+                "channels": summary.channels,
+                "contact_motors": summary.contact_motors,
+                "imaginary_channel_entries": observed_channels,
+                "contact_graph_digest": contact_graph_digest,
+                "chart": chart,
+                "geometry": geometry,
+                "p_set_digest": p_set_digest
+            }),
+        );
+    }
+    let report = serde_json::json!({
+        "schema": "rheo-contact-field-probe/1",
+        "worlds": worlds
+    });
+    println!("{}", serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?);
+    Ok(())
+}

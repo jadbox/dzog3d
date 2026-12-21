@@ -780,16 +780,29 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      understates identity/retention and must be kept distinct from dense
      source evaluation (do not change the frozen gate without a ledger
      control).
-   - **E4k — contact-field continuation (next, supersedes box-node alignment):**
-     compile one ContactField from regions/p-sets/contact matrix/measured
-     motors; locally connected observed regions project measured shell (fix
-     Q2 residual `.146` by robust plane/outlier extraction within the field),
-     while continuation unfolds connected regions through measured motors;
-     incomplete/over-connected contacts become labelled implicate horizon;
-     remove generic room-box fallback; derive walk spine from measured camera
-     motors. Probe finding: forcing `residual_ok` alone yields
-     `observed_nodes=0` (10203 quads all inferred extension; L2 `.6171`, L3
-     `.2989/.3484/.1583`) — the dual ontology is the blocker, not the gate.
+   - **E4k — contact-field continuation (in progress, supersedes box-node alignment):**
+     `rheo_dzog::contact_field::compile_contact_field` now compiles the measured
+     seed biome into one `PreSpaceComplex` with 16 measured p-set channels
+     (extents/aperture/openness/portals/light/material luma+chroma/emission)
+     and the measured adjacency/portal contact matrix; 2 unit tests pass
+     (synthetic exact channels/contacts and canonical seed roundtrip). Probe
+     `/mnt/storage/opencode/e4k_probe/contact_field_probe.json` digest
+     `cd1ca46239b2`: Q2 10 regions / 40 directed entries (41 measured contact
+     records), max degree 7, locally connected(8), 3 contact motors, 182 seed
+     motors; Pac 3 regions / 1 contact relation (2 entries), degree 1,
+     disconnected region 2 honestly refused as horizon. Critical finding:
+     the existing spectral `local_chart` on the compiled Q2 contact graph
+     returns dimension 1 (first nonzero Laplacian eigenvalue simple), not a
+     3D spatial unfolding — spectral degeneracy is not a sufficient spatial
+     unfold law; next must compose the measured transition motors/portal/
+     dihedral transforms and region extents into the contact field rather
+     than relying on Laplacian degeneracy. Then align observed shell atoms to
+     ContactField regions and project continuation geometry/appearance from
+     the same field; incomplete/over-connected contacts stay labelled horizon;
+     remove generic room-box fallback. Diagnostic finding: forcing
+     `residual_ok` alone yields `observed_nodes=0` (10203 quads all inferred
+     extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual ontology is the
+     blocker, not the gate.
    - **E4l — measured global order/radiance closure (next):** build-time
      rectified `AppearanceOrder` grids/harmonics/palette/field for all observed
      materials (currently ~2/14 rich, rest flat); measured feature screen/
