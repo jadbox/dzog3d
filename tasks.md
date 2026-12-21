@@ -808,7 +808,16 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      Then align observed shell atoms to ContactField regions and project
      continuation geometry/appearance from the same field;
      incomplete/over-connected contacts stay labelled horizon; remove generic
-     room-box fallback. Diagnostic finding: forcing
+     room-box fallback. **Root measurement finding** (probe digest
+     `b3718e48bd9e`): seed atom materials and biome/feature materials are
+     disjoint (`atom_biome_material_overlap=0`; Q2 atoms 18 materials vs biome
+     14, Pac 10 vs 10); Q2 measured motor edge coverage is only `3/31 =
+     0.0968` (Pac `0/1`), so observed shell atoms cannot yet be assigned to
+     ContactField regions or contact frames. Prerequisite before geometry
+     projection: unify material identity at seed build (map voxel-quantizer
+     atoms to the measured observed material table, or carry explicit link)
+     and store measured region/contact spatial frames from observed planes/
+     camera/depth. Diagnostic finding: forcing
      `residual_ok` alone yields `observed_nodes=0` (10203 quads all inferred
      extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual ontology is the
      blocker, not the gate.

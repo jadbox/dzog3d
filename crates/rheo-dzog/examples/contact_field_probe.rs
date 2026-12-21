@@ -64,9 +64,30 @@ fn main() -> Result<(), String> {
         }
         let p_set_digest = format!("{:x}", pset_hasher.finalize())[..12].to_string();
         let unfolded = field.unfold_measured_geometry(0);
+        let atom_materials: std::collections::BTreeSet<u16> =
+            seed.atoms.iter().map(|atom| atom.material).collect();
+        let biome_materials: std::collections::BTreeSet<u16> = seed
+            .biome
+            .as_ref()
+            .into_iter()
+            .flat_map(|biome| biome.regions.iter())
+            .flat_map(|region| region.materials)
+            .collect();
+        let overlap = atom_materials.intersection(&biome_materials).count();
+        let mut nodes = std::collections::BTreeSet::new();
+        for entry in field.complex.contact.entries() {
+            nodes.insert((entry.from.0.min(entry.to.0), entry.from.0.max(entry.to.0)));
+        }
+        let measured_edges = field.measured_motors.len() / 2;
         worlds.insert(
             name.into(),
             serde_json::json!({
+                "atom_material_count": atom_materials.len(),
+                "biome_material_count": biome_materials.len(),
+                "atom_biome_material_overlap": overlap,
+                "contact_edges": nodes.len(),
+                "measured_motor_edges": measured_edges,
+                "contact_transform_coverage": if nodes.is_empty() { 0.0 } else { measured_edges as f64 / nodes.len() as f64 },
                 "measured_unfold": {
                     "reached_regions": unfolded.reached_regions,
                     "total_regions": unfolded.total_regions,
