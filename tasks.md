@@ -796,10 +796,19 @@ free-roam parity and real paired observed counterfactuals (G3) pass.
      3D spatial unfolding — spectral degeneracy is not a sufficient spatial
      unfold law; next must compose the measured transition motors/portal/
      dihedral transforms and region extents into the contact field rather
-     than relying on Laplacian degeneracy. Then align observed shell atoms to
-     ContactField regions and project continuation geometry/appearance from
-     the same field; incomplete/over-connected contacts stay labelled horizon;
-     remove generic room-box fallback. Diagnostic finding: forcing
+     than relying on Laplacian degeneracy. **Measured-unfold probe** (digest
+     `bb6ac49fc7f9`, unit test synthetic motor unfolds 2 regions exactly and
+     missing motor yields horizon): Q2 has only 3 measured contact motors,
+     none incident to region 0, so measured-only unfold reaches 1/10 regions
+     with 4 immediate horizon edges; Pac reaches 1/3 with 1 horizon edge
+     (0 contact motors). This is the honest measurement gap: seed biome
+     contacts lack spatial frame transforms for most edges; next extract
+     measured region/contact frames (plane-normal/portal/extent/observer
+     motion) at seed build, not synthesize them from Laplacian degeneracy.
+     Then align observed shell atoms to ContactField regions and project
+     continuation geometry/appearance from the same field;
+     incomplete/over-connected contacts stay labelled horizon; remove generic
+     room-box fallback. Diagnostic finding: forcing
      `residual_ok` alone yields `observed_nodes=0` (10203 quads all inferred
      extension; L2 `.6171`, L3 `.2989/.3484/.1583`) — the dual ontology is the
      blocker, not the gate.

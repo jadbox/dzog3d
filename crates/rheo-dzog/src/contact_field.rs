@@ -21,10 +21,81 @@ pub struct ContactField {
     pub complex: PreSpaceComplex,
     pub regions: Vec<BiomeRegion>,
     pub contacts: Vec<BiomeContact>,
+    /// Directed measured contact motors `(from, to, translation, yaw, scale)`.
+    pub measured_motors: Vec<(u16, u16, [f32; 3], f32, f32)>,
     /// Measured region-level recurrent motors carried by the seed.
     pub seed_motors: usize,
     /// Contacts carrying a measured transition motor (if any).
     pub contact_motors: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct MeasuredUnfold {
+    pub poses: std::collections::BTreeMap<u16, ([f32; 3], f32)>,
+    pub horizon_edges: usize,
+    pub reached_regions: usize,
+    pub total_regions: usize,
+}
+
+fn rotor_yaw(rotor: [f32; 4]) -> f32 {
+    let (x, y, z, w) = (rotor[0], rotor[1], rotor[2], rotor[3]);
+    (2.0 * (w * y + x * z)).atan2(1.0 - 2.0 * (y * y + z * z))
+}
+
+impl ContactField {
+    /// Unfold only through measured contact motors; every unmeasured edge is a
+    /// labelled implicate horizon, never an invented room transform.
+    pub fn unfold_measured_geometry(&self, start: u16) -> MeasuredUnfold {
+        let total_regions = self.regions.len();
+        let mut poses = std::collections::BTreeMap::new();
+        if start as usize >= total_regions {
+            return MeasuredUnfold { poses, horizon_edges: 0, reached_regions: 0, total_regions };
+        }
+        let mut motors = std::collections::BTreeMap::new();
+        for &(from, to, translation, yaw, scale) in &self.measured_motors {
+            motors.insert((from, to), (translation, yaw, scale));
+        }
+        poses.insert(start, ([0.0; 3], 0.0));
+        let mut queue = std::collections::VecDeque::from([start]);
+        let mut horizon_edges = 0usize;
+        let mut visited_edges = std::collections::BTreeSet::new();
+        while let Some(region) = queue.pop_front() {
+            let (center, yaw) = poses[&region];
+            if let Some(entry) = self.regions.get(region as usize) {
+                for &neighbor in &entry.contact {
+                    if neighbor == u16::MAX || neighbor as usize >= total_regions || neighbor == region {
+                        continue;
+                    }
+                    if !visited_edges.insert((region, neighbor)) {
+                        continue;
+                    }
+                    let Some(&(translation, motor_yaw, scale)) = motors.get(&(region, neighbor)) else {
+                        horizon_edges += 1;
+                        continue;
+                    };
+                    let (s, c) = yaw.sin_cos();
+                    let tx = translation[0] * scale;
+                    let ty = translation[1] * scale;
+                    let tz = translation[2] * scale;
+                    let delta = [c * tx + s * tz, ty, -s * tx + c * tz];
+                    let next_yaw = yaw + motor_yaw;
+                    if !poses.contains_key(&neighbor) {
+                        poses.insert(
+                            neighbor,
+                            ([center[0] + delta[0], center[1] + delta[1], center[2] + delta[2]], next_yaw),
+                        );
+                        queue.push_back(neighbor);
+                    }
+                }
+            }
+        }
+        MeasuredUnfold {
+            reached_regions: poses.len(),
+            poses,
+            horizon_edges,
+            total_regions,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,6 +203,8 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
     let mut charts = Vec::with_capacity(count);
     let mut p_sets = PSet::new(CONTACT_FIELD_CHANNELS)?;
     let mut contacts = ContactMatrix::new();
+    let mut measured_motors = Vec::new();
+    let mut seen_measured = std::collections::BTreeSet::new();
     let mut seen_pairs = std::collections::BTreeSet::new();
     let measured_contact = |a: u16, b: u16| -> Option<BiomeContact> {
         biome
@@ -165,12 +238,20 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
             if !seen_pairs.insert((index, *neighbor as usize)) {
                 continue;
             }
-            if measured_contact(pair.0, pair.1)
-                .and_then(|contact| contact.detail)
-                .and_then(|detail| detail.motor)
-                .is_some()
-            {
-                contact_motors += 1;
+            let measured = measured_contact(pair.0, pair.1);
+            if let Some(detail) = measured.and_then(|contact| contact.detail) {
+                if let Some(motor) = detail.motor {
+                    let key = if pair.0 < pair.1 { (pair.0, pair.1) } else { (pair.1, pair.0) };
+                    if seen_measured.insert(key) {
+                        contact_motors += 1;
+                        let yaw = rotor_yaw(motor.rotor);
+                        let (s, c) = yaw.sin_cos();
+                        let t = motor.translation;
+                        let inverse = [-c * t[0] - s * t[2], -t[1], s * t[0] - c * t[2]];
+                        measured_motors.push((pair.0, pair.1, t, yaw, motor.scale));
+                        measured_motors.push((pair.1, pair.0, inverse, -yaw, motor.scale));
+                    }
+                }
             }
             let measured = measured_contact(pair.0, pair.1);
             let transmission = measured
@@ -210,6 +291,7 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
         complex,
         regions: biome.regions.clone(),
         contacts: biome.contacts.clone(),
+        measured_motors,
         seed_motors: seed.motors.len(),
         contact_motors,
     })
@@ -219,7 +301,8 @@ pub fn compile_contact_field(seed: &ImplicateSeed) -> Result<ContactField, Strin
 mod tests {
     use super::*;
     use crate::implicate::{
-        BiomeContact, SeedBiome, SeedBiomeMethods, SeedBounds, SeedMaterial, SeedMotor, SeedRoom,
+        BiomeContact, BiomeContactDetail, BiomeTransitionMotor, SeedBiome, SeedBiomeMethods,
+        SeedBounds, SeedMaterial, SeedMotor, SeedRoom,
     };
 
     fn synthetic_seed() -> ImplicateSeed {
@@ -259,7 +342,27 @@ mod tests {
             transmission: 0.8,
             weight: 1.0,
             provenance: Origin::Observed,
-            detail: None,
+            detail: Some(BiomeContactDetail {
+                transitions: 1,
+                measured_weight: 1.0,
+                confidence: 1.0,
+                portal_width: 0.3,
+                portal_height: 0.4,
+                portal_offset: 0.0,
+                open_sky_share: 0.0,
+                dihedral: Some(0.0),
+                level_delta: Some(0.0),
+                motor: Some(BiomeTransitionMotor {
+                    rotor: [0.0, 0.0, 0.0, 1.0],
+                    translation: [2.0, 0.0, 0.0],
+                    scale: 1.0,
+                }),
+                provenance: crate::provenance::ProvenanceRecord::new(
+                    Origin::Observed,
+                    crate::provenance::ProducerRelation::ObservedEvidence,
+                    0,
+                ),
+            }),
         }];
         seed.biome = Some(biome);
         seed.push_motor(SeedMotor::new([1.0, 0.0, 0.0], [0.0, 0.0, 0.0, 1.0], 1.0, 1).unwrap())
@@ -285,6 +388,16 @@ mod tests {
         assert_eq!(region0[1], Complex::new(1.25, 0.0));
         assert_eq!(region0[2], Complex::new(2.0, 0.0));
         assert!(field.complex.contact.get(RegionId(0), RegionId(1)).norm() > 0.0);
+        assert_eq!(summary.contact_motors, 1);
+        let unfolded = field.unfold_measured_geometry(0);
+        assert_eq!(unfolded.reached_regions, 2);
+        assert_eq!(unfolded.horizon_edges, 0);
+        assert_eq!(unfolded.poses[&1].0, [2.0, 0.0, 0.0]);
+        let mut missing = field.clone();
+        missing.measured_motors.clear();
+        let horizon = missing.unfold_measured_geometry(0);
+        assert_eq!(horizon.reached_regions, 1);
+        assert!(horizon.horizon_edges > 0);
         assert!(compile_contact_field(&ImplicateSeed::new(
             0.25,
             SeedBounds::new([-1.0; 3], [1.0; 3]).unwrap(),

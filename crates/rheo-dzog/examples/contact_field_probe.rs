@@ -63,9 +63,16 @@ fn main() -> Result<(), String> {
             }
         }
         let p_set_digest = format!("{:x}", pset_hasher.finalize())[..12].to_string();
+        let unfolded = field.unfold_measured_geometry(0);
         worlds.insert(
             name.into(),
             serde_json::json!({
+                "measured_unfold": {
+                    "reached_regions": unfolded.reached_regions,
+                    "total_regions": unfolded.total_regions,
+                    "horizon_edges": unfolded.horizon_edges,
+                    "poses": unfolded.poses.len()
+                },
                 "seed_atoms": seed.atoms.len(),
                 "seed_materials": seed.materials.len(),
                 "seed_motors": seed.motors.len(),
