@@ -759,11 +759,17 @@ no scalar score promotes a phase. Seeded mutants must fail every gate.
   `2c589c291201` with support-frame/gauge carry exact (`24` frames, zero
   center/extent/normal error, gauged center max `2.67e-7`) and synthetic
   observed-shell alignment (`32/32` matched, plane residual `2.18e-7`,
-  zero normal error). Real Q2 support frames remain partial: `9` frames on
-  `3/10` regions, wall-band fits constrained to horizontal normals, and
-  production alignment matches only `4/1243` Q2 atoms (`0/341` Pac)—the rest
-  stay labelled horizon until support frames and material p-sets cover the
-  observed shell.
+  zero normal error). Observed material reflectance uses the same `2.2`
+  chroma-expansion law as enfold (previously omitted, causing p-set collapse),
+  and wall-band support frames select deterministic dominant vertical-wall
+  inliers before horizontal normal fitting. Production shell alignment is
+  geometry-first (plane `.10 m`, normal `.30 rad`, measured extent) with
+  material agreement reported separately. Rebuilt canonical Q2/Pac bundles
+  (observer y-axis fix, unified material law, dominant walls, `BiomeFrame`)
+  give Q2 `9` frames on `3/10` regions, `38/1243` aligned atoms (`region 8:1`,
+  `region 9:37`, only `3` material-mapped), `1205` horizon; Pac `0/341` and
+  `0` planar frames. Real Q2/Pac alignment remains partial until support
+  frames and material p-sets cover the observed shell.
   Visual
   milestones (diagnostic, not renderer claims):
   `out/1404_synthetic_paired_world_4s.mp4`,
