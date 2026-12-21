@@ -720,7 +720,7 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     }
     let w = 1.0 - u - v;
     var normal = tri.normal.xyz;
-    if (tri.corner0.w != 0.0) {
+    if (tri.corner0.w == 1.0) {
         let blended = w * tri.corner0.xyz
             + u * tri.corner1.xyz
             + v * tri.corner2.xyz;
@@ -1545,6 +1545,7 @@ fn trace_observed_leaf(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                         let before = hit.t;
                         observed_intersect(&hit, observed_tris[index], ro, rd);
                         if (hit.t < before) {
+                            hit.panel = index + 1u;
                             hit.base = select(0u, 1u, paged && slot == 0u && page_bvh.base > 0u);
                         }
                     }
@@ -1607,7 +1608,11 @@ fn trace_observed_arch(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
                 if (index >= triangle_count) {
                     break;
                 }
+                let before = hit.t;
                 observed_intersect(&hit, observed_tris[index], ro, rd);
+                if (hit.t < before) {
+                    hit.panel = index + 1u;
+                }
             }
         } else {
             if (top + 2u > 31u) {
@@ -5154,7 +5159,45 @@ fn evaluate_micro_surface(
         let synth_slot = material_slot(hit.synth);
         if (synth_slot < SYNTH_MATERIALS) {
             let material = synth_materials[synth_slot];
-            albedo = clamp(material_pattern_color(material, hit.tex_uv, p, n), vec3<f32>(0.0), vec3<f32>(1.5));
+            var pat_p = p;
+            var pat_n = n;
+            if (hit.panel > 0u) {
+                let tri_idx = hit.panel - 1u;
+                if (tri_idx < u32(camera.level_params.y)) {
+                    let tri = observed_tris[tri_idx];
+                    if (tri.corner0.w == 2.0) {
+                        // Rest-anchored shading: evaluate pattern in the
+                        // triangle's rest frame so unfolded/moving holons match
+                        // their static host with zero wake-up seam or swim.
+                        let v0 = tri.p1.xyz - tri.p0.xyz;
+                        let v1 = tri.p2.xyz - tri.p0.xyz;
+                        let v2 = hit.p - tri.p0.xyz;
+                        let d00 = dot(v0, v0);
+                        let d01 = dot(v0, v1);
+                        let d11 = dot(v1, v1);
+                        let d20 = dot(v2, v0);
+                        let d21 = dot(v2, v1);
+                        let denom = d00 * d11 - d01 * d01;
+                        if (abs(denom) > 1.0e-12) {
+                            let inv = 1.0 / denom;
+                            let bu = (d11 * d20 - d01 * d21) * inv;
+                            let bv = (d00 * d21 - d01 * d20) * inv;
+                            let bw = 1.0 - bu - bv;
+                            pat_p = bw * tri.corner0.xyz
+                                + bu * tri.corner1.xyz
+                                + bv * tri.corner2.xyz;
+                            let rn = cross(
+                                tri.corner1.xyz - tri.corner0.xyz,
+                                tri.corner2.xyz - tri.corner0.xyz,
+                            );
+                            if (dot(rn, rn) > 1.0e-12) {
+                                pat_n = normalize(rn);
+                            }
+                        }
+                    }
+                }
+            }
+            albedo = clamp(material_pattern_color(material, hit.tex_uv, pat_p, pat_n), vec3<f32>(0.0), vec3<f32>(1.5));
             // The authored material pattern owns its own mortar/relief shading;
             // do not stack the generic band-lattice normal on top of it.
             normal = n;
@@ -8412,6 +8455,7 @@ fn primary_ray(frag: vec4<f32>) -> PrimaryRay {
     var hit = empty_hit(1.0e4);
     if (id != 0u) {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+        hit.panel = id;
         // Observed mesh/leaf outranks exact architecture/object even when the
         // raster visibility prepass returned an arch triangle.
         if (hit.valid
@@ -8461,6 +8505,7 @@ fn mask_ray(frag: vec4<f32>) -> Hit {
     var hit = empty_hit(1.0e4);
     if (id != 0u) {
         observed_intersect(&hit, observed_tris[id - 1u], ro, dir);
+        hit.panel = id;
         return hit;
     }
     let glass = trace_glass(ro, dir, hit.t);

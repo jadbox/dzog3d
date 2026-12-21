@@ -630,7 +630,7 @@ impl Shell {
             .max(1.0e-9);
         let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
         let inv_r2 = 1.0 / (radius * radius);
-        let max_step = 0.48 * self.spacing.max(1.0e-4);
+        let max_step = 0.24 * self.spacing.max(1.0e-4);
         let mut touched = 0usize;
         for index in 0..self.positions.len() {
             if self.clamped[index] {
@@ -645,25 +645,18 @@ impl Shell {
                 continue;
             }
             let w = (1.0 - d2 * inv_r2).max(0.0);
-            let gaussian = w * w * (-2.2 * d2 * inv_r2).exp();
+            let gaussian = w * w * (-2.6 * d2 * inv_r2).exp();
             let step = (speed_impulse * dt * gaussian).min(max_step);
-            // Smooth Verlet momentum pulse (no position teleporting).
-            let rlen = d2.sqrt().max(1.0e-4);
-            let radial = step * 0.14;
+            // Pure forward Verlet wave pulse (no radial blow-out or position teleport).
             for axis in 0..3 {
-                let rad_comp = match axis {
-                    0 => dx / rlen,
-                    1 => dy / rlen,
-                    _ => dz / rlen,
-                };
-                self.previous[index][axis] -= dir[axis] * step + rad_comp * radial;
+                self.previous[index][axis] -= dir[axis] * step;
             }
             touched += 1;
         }
         // Deposit purely elastic strain onto links inside the wave front so
         // the Active Information needles and shader strain form track the real
         // ripple without shattering the entire sheet into a ring.
-        let elastic_cap = (self.material.damage.yield_strain * 0.82).max(0.01);
+        let elastic_cap = (self.material.damage.yield_strain * 0.72).max(0.008);
         for link in &mut self.links {
             if link.failed || link.kind == LinkKind::Bending {
                 continue;
@@ -724,13 +717,12 @@ impl Shell {
             let ry = p[1] - center[1];
             let rz = p[2] - center[2];
             let along = rx * ax[0] + ry * ax[1] + rz * ax[2];
-            let phase = (along * 7.5 + (seed as f32) * 0.73).sin() * self.spacing * 0.65;
+            let phase = (along * 6.5 + (seed as f32) * 0.73).sin() * self.spacing * 0.35;
             let across = rx * perp[0] + ry * perp[1] + rz * perp[2] - phase;
             (along, across)
         };
 
         let mut failed = 0usize;
-        let width_band = self.spacing * 1.1;
         for link in &mut self.links {
             if link.failed || link.kind == LinkKind::Bending {
                 continue;
@@ -741,36 +733,35 @@ impl Shell {
             if mid_along.abs() > slit_half_len {
                 continue;
             }
-            let crosses = ca * cb <= 0.0;
-            let close_mid = (ca.abs().min(cb.abs()) < width_band * 0.35)
-                && (mid_along.abs() < slit_half_len * 0.45);
-            if crosses || close_mid {
+            // Sever only links actually crossing the jagged slit line so no
+            // wide comb of orphan vertices forms or stretches into ribbons.
+            if ca * cb <= 0.0 && (ca.abs() + cb.abs()) <= self.spacing * 2.2 {
                 link.failed = true;
                 link.state.failed = true;
                 link.state.damage = 1.0;
                 failed += 1;
             }
         }
-        // Part the torn lips and give them a slight curling impulse so the
-        // rip opens cleanly and flutters under gravity and solver tension.
-        let part_cap = 0.42 * self.spacing.max(1.0e-4);
+        // Gentle lip separation purely through Verlet inertia — the taut
+        // membrane's own constraint solver pulls the slit smoothly open into
+        // an almond-shaped rip without stretching any strip to the floor.
+        let lip_cap = 0.14 * self.spacing.max(1.0e-4);
         for index in 0..self.positions.len() {
             if self.clamped[index] {
                 continue;
             }
             let (along, across) = side_of(self.positions[index]);
-            if along.abs() > slit_half_len * 1.35 || across.abs() > self.spacing * 4.5 {
+            if along.abs() > slit_half_len * 1.15 || across.abs() > self.spacing * 3.0 {
                 continue;
             }
-            let along_w = (1.0 - (along.abs() / (slit_half_len * 1.35)).min(1.0)).max(0.0);
-            let across_w = (1.0 - (across.abs() / (self.spacing * 4.5)).min(1.0)).max(0.0);
+            let along_w = (1.0 - (along.abs() / (slit_half_len * 1.15)).min(1.0)).max(0.0);
+            let across_w = (1.0 - (across.abs() / (self.spacing * 3.0)).min(1.0)).max(0.0);
             let sign = if across >= 0.0 { 1.0 } else { -1.0 };
-            let sep = part_cap * along_w * across_w;
-            let curl = 1.6 * dt * along_w * across_w;
+            let sep = lip_cap * along_w * along_w * across_w;
+            let billow = (1.1 * dt * along_w * across_w).min(0.18 * self.spacing);
             for axis_i in 0..3 {
-                self.positions[index][axis_i] += perp[axis_i] * sign * sep * 0.7;
                 self.previous[index][axis_i] -=
-                    perp[axis_i] * sign * (sep * 0.45) + dir[axis_i] * curl;
+                    perp[axis_i] * sign * sep + dir[axis_i] * billow;
             }
         }
         if failed > 0 {

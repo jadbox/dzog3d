@@ -9,9 +9,12 @@
 //! Pass partition: `-- --partition`.
 
 mod diagnostics;
+mod door;
 mod light_tof;
+mod masonry;
 mod scene;
 pub mod showcase;
+mod unfold;
 mod window;
 
 use std::process::{Command, ExitCode};
@@ -190,7 +193,7 @@ fn run_showcase_bench() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1422_demo3d_cloth_rip_wall_breach_12s.mp4".into());
+        .unwrap_or_else(|_| "out/1425_demo3d_enfold_door_unfold_12s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -265,7 +268,7 @@ fn run_showcase_video() -> Result<(), String> {
         SCATTER_DIMS,
         LOCAL_SCATTER_DIMS,
     )?;
-    let mut last_hud: Option<bool> = None;
+    let mut last_hud: Option<(bool, usize, u64)> = None;
     let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, width, height);
     let lerp = |a: [f32; 3], b: [f32; 3], t: f32| {
         [
@@ -279,59 +282,47 @@ fn run_showcase_video() -> Result<(), String> {
         x * x * (3.0 - 2.0 * x)
     };
     let dt = 1.0 / 120.0;
-    let mut shot_cloth_1 = false;
-    let mut shot_cloth_2 = false;
+    let mut toggled_door = false;
     let mut shot_wall = false;
     for f in 0..total_frames {
         let u = f as f32 / total_frames.max(1) as f32;
-        // Pure room-native showcase story:
-        //   0..15%  clean hero room
-        //  15..32%  mirror chrome + spotlight->emerald lens Snell refraction rays
-        //  32..66%  RIGHT-hand cloth target: two arrows billow, ripple, and rip the woven fabric!
-        //  66..100% open brick wall: cannonball shatters & breaks straight through the wall!
-        let overlay_on = (0.15..0.68).contains(&u);
-        let toggled = last_hud != Some(overlay_on);
+        // Phase 1 Undivided Universe showcase:
+        //   0..16%  warm room at rest (paneled double oak door closed, UNFOLDED 0)
+        //  16..50%  door unfolds smoothly on T, golden light sweeps floor, re-enfolds (UNFOLDED 0)
+        //  50..70%  glide across optics & zero-seam brick wall (Space ON)
+        //  70..100% cannonball unfolds seamless 3D brick wall -> rubble settles & re-enfolds
+        let overlay_on = (0.50..0.70).contains(&u);
         scene.set_active_info(overlay_on);
-        let (pos, look) = if u < 0.15 {
-            ([0.35, 1.85, 5.8], [-0.15, 2.0, 17.5])
-        } else if u < 0.32 {
-            let k = smooth((u - 0.15) / 0.17);
+        let (pos, look) = if u < 0.16 {
+            ([1.20, 1.92, 8.2], [3.60, 1.85, 19.6])
+        } else if u < 0.50 {
+            let k = smooth((u - 0.16) / 0.12);
             (
-                lerp([0.35, 1.85, 5.8], [-0.65, 2.18, 11.8], k),
-                lerp([-0.15, 2.0, 17.5], [-2.25, 2.25, 17.2], k),
+                lerp([1.20, 1.92, 8.2], [4.35, 1.72, 13.8], k),
+                lerp([3.60, 1.85, 19.6], [5.95, 1.45, 20.2], k),
             )
-        } else if u < 0.66 {
-            let k = smooth((u - 0.32) / 0.10);
+        } else if u < 0.70 {
+            let k = smooth((u - 0.50) / 0.14);
             (
-                lerp([-0.65, 2.18, 11.8], [2.25, 2.45, 13.0], k),
-                lerp([-2.25, 2.25, 17.2], [2.75, 2.60, 19.2], k),
+                lerp([4.35, 1.72, 13.8], [-2.05, 2.08, 12.6], k),
+                lerp([5.95, 1.45, 20.2], [-4.85, 1.95, 19.8], k),
             )
         } else {
-            let k = smooth((u - 0.66) / 0.11);
+            let k = smooth((u - 0.70) / 0.10);
             (
-                lerp([2.25, 2.45, 13.0], [-4.55, 2.15, 12.6], k),
-                lerp([2.75, 2.60, 19.2], [-5.55, 2.05, 19.96], k),
+                lerp([-2.05, 2.08, 12.6], [-4.35, 2.02, 12.9], k),
+                lerp([-4.85, 1.95, 19.8], [-6.05, 1.88, 20.0], k),
             )
         };
         scene.camera.position = pos;
         scene.aim(look);
-        // Shoot the RIGHT-hand blue cloth target twice to billow & rip it open!
-        if u >= 0.42 && !shot_cloth_1 {
-            shot_cloth_1 = true;
-            scene.aim([2.90, 2.75, 19.2]);
-            scene.shoot_immediate(false);
-            scene.aim(look);
+        if u >= 0.24 && !toggled_door {
+            toggled_door = true;
+            scene.toggle_outdoor();
         }
-        if u >= 0.54 && !shot_cloth_2 {
-            shot_cloth_2 = true;
-            scene.aim([2.40, 2.38, 19.2]);
-            scene.shoot_immediate(false);
-            scene.aim(look);
-        }
-        // Final act: blast a heavy cannonball straight through the brick wall!
-        if u >= 0.77 && !shot_wall {
+        if u >= 0.78 && !shot_wall {
             shot_wall = true;
-            scene.aim([-5.55, 2.05, 19.96]);
+            scene.aim([-5.95, 1.92, 20.0]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
@@ -339,11 +330,18 @@ fn run_showcase_video() -> Result<(), String> {
         for _ in 0..5 {
             scene.step(dt)?;
         }
+        let ut = scene.unfold_telemetry();
+        let hud_key = (overlay_on, ut.unfolded, ut.refolds);
+        let toggled = last_hud != Some(hud_key);
         let (room, frame) = scene.prepare_room()?;
         renderer.set_pulse(None);
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         if toggled {
-            let layers = showcase::hud_screen_layers(overlay_on, None)?;
+            let layers = showcase::hud_screen_layers_with_unfold(
+                overlay_on,
+                None,
+                Some((ut.unfolded, ut.refolds)),
+            )?;
             renderer.set_presentation(
                 &device,
                 &queue,
@@ -353,7 +351,7 @@ fn run_showcase_video() -> Result<(), String> {
                     process_metadata: None,
                 },
             )?;
-            last_hud = Some(overlay_on);
+            last_hud = Some(hud_key);
             let warmup = if f == 0 { 6 } else { 2 };
             for _ in 0..warmup {
                 target.render(&device, &queue, &mut renderer, &room)?;
@@ -365,16 +363,18 @@ fn run_showcase_video() -> Result<(), String> {
         stdin
             .write_all(rgba)
             .map_err(|e| format!("ffmpeg pipe frame {f}: {e}"))?;
-        if f % 48 == 0 || f + 1 == total_frames || f == 241 || f == 271 {
-            let (bf_n, bf_rel, bf_cur) = scene.brick_collapse();
-            let high: Vec<_> = scene.brick_falls_state().into_iter().filter(|x| x.1 > 1.2).collect();
-            eprintln!(
-                "demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on} brick_hits={} brick_hole={:?} falls=({bf_n} rel={bf_rel:.2} cur={bf_cur:.2}) high={}",
-                f + 1,
-                scene.brick_hits,
-                scene.brick_hole(),
-                high.len(),
-            );
+        if f % 48 == 0 || f + 1 == total_frames {
+            if let Some(m) = &scene.masonry {
+                eprintln!(
+                    "demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on} bricks(bound={} free={} settled={})",
+                    f + 1,
+                    m.bound_count(),
+                    m.free_count(),
+                    m.settled_count(),
+                );
+            } else {
+                eprintln!("demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on}", f + 1);
+            }
         }
     }
     drop(stdin);

@@ -546,11 +546,15 @@ impl WindowState {
             ));
         }
         let overlay_on = self.scene.active_info;
-        let hud_key = u16::from(overlay_on);
+        let ut = self.scene.unfold_telemetry();
+        let hud_key = u16::from(overlay_on)
+            | ((ut.unfolded.min(15) as u16) << 1)
+            | (((ut.refolds & 0x7ff) as u16) << 5);
         if self.hud_state_key != Some(hud_key) || fps_due {
-            let layers = super::showcase::hud_screen_layers(
+            let layers = super::showcase::hud_screen_layers_with_unfold(
                 overlay_on,
                 Some((self.display_fps, self.display_frame_ms)),
+                Some((ut.unfolded, ut.refolds)),
             )?;
             self.renderer.set_presentation(
                 &self.device,

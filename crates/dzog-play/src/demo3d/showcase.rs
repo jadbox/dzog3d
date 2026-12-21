@@ -378,6 +378,15 @@ pub fn hud_screen_layers(
     overlay_on: bool,
     fps: Option<(f64, f64)>,
 ) -> Result<Vec<PresentationRecord>, String> {
+    hud_screen_layers_with_unfold(overlay_on, fps, None)
+}
+
+/// Build the minimal HUD with optional live `Enfolded ⇄ Unfolded` telemetry.
+pub fn hud_screen_layers_with_unfold(
+    overlay_on: bool,
+    fps: Option<(f64, f64)>,
+    unfold: Option<(usize, u64)>,
+) -> Result<Vec<PresentationRecord>, String> {
     let prov = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
     let form = presentation_form_placeholder(prov, 0, 0.0)?;
     let (title_text, accent, top_w, top_x1) = if overlay_on {
@@ -445,6 +454,39 @@ pub fn hud_screen_layers(
             36,
             fps_rgba,
             0.95,
+            CompositionRelation::Blend,
+            prov,
+            form.clone(),
+        )?);
+    }
+    if let Some((unfolded, refolds)) = unfold {
+        let state_text = format!("UNFOLDED {unfolded}  ·  REFOLDS {refolds}");
+        let state_accent = if unfolded > 0 {
+            [40u8, 232, 184]
+        } else {
+            [242u8, 178, 72]
+        };
+        let state_y0 = if fps.is_some() { 0.078 } else { 0.022 };
+        let state_y1 = state_y0 + 0.042;
+        let state_rgba = draw_hud_strip(
+            232,
+            30,
+            &state_text,
+            12.0,
+            if unfolded > 0 {
+                [198, 255, 236]
+            } else {
+                [240, 232, 212]
+            },
+            state_accent,
+            true,
+        );
+        layers.push(PresentationRecord::screen(
+            [0.800, state_y0, 0.982, state_y1],
+            232,
+            30,
+            state_rgba,
+            0.93,
             CompositionRelation::Blend,
             prov,
             form,

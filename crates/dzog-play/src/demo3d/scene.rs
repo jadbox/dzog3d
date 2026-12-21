@@ -316,6 +316,15 @@ pub struct Scene {
     /// Optional showcase apparatus/field state (only active in `./demo3d.sh`
     /// and `--showcase-*` modes; headless certified gates leave this `None`).
     pub showcase: Option<super::showcase::ShowcaseState>,
+    /// Live 3D running-bond brick bay driven by a single expanding fracture wave
+    /// (showcase mode only; `Scene::new()` keeps certified gates unchanged).
+    pub masonry: Option<super::masonry::MasonryBay>,
+    /// Synthetic material slot matching `PanelKind::Brick` exactly (zero seam).
+    masonry_material: usize,
+    /// Articulated paneled oak double door in `PORTAL_MIN..PORTAL_MAX` (showcase).
+    pub door: Option<super::door::ArticulatedDoor>,
+    /// Warm oak synthetic slot used by rest-anchored door leaves/frame.
+    door_wood_material: usize,
 }
 
 /// One clamped membrane record. Bulk, shell, and contact read the same fields;
@@ -971,6 +980,10 @@ impl Scene {
             rebase_anchor_key: None,
             active_info: false,
             showcase: None,
+            masonry: None,
+            masonry_material: usize::MAX,
+            door: None,
+            door_wood_material: usize::MAX,
         })
     }
 
@@ -1881,6 +1894,14 @@ impl Scene {
         if let Some(showcase) = &mut self.showcase {
             showcase.step(dt);
         }
+        if let Some(masonry) = &mut self.masonry {
+            masonry.step(dt);
+        }
+        if let Some(door) = &mut self.door {
+            if door.step(dt) {
+                self.sync_door_support();
+            }
+        }
         self.projections.flow = self.flow.clone();
         if let Some(water) = &mut self.water {
             water.fall.step_in_field(
@@ -2014,23 +2035,15 @@ impl Scene {
                     false,
                     dt,
                 );
-                if showcase_on {
-                    // Drive realistic fabric billowing and tearing purely through
-                    // the implicate Shell solver and Verlet inertia.
-                    let wave_r = if flying.heavy { 1.45 } else { 1.20 };
-                    let wave_v = if first_cloth_contact {
-                        if flying.heavy { 12.0 } else { 8.5 }
-                    } else if flying.heavy {
-                        4.5
-                    } else {
-                        3.2
-                    };
+                if showcase_on && first_cloth_contact {
+                    // One clean elastic Verlet wave pulse + compact slit rip on
+                    // crossing (no repeated hammering across substeps).
+                    let wave_r = if flying.heavy { 1.35 } else { 1.08 };
+                    let wave_v = if flying.heavy { 15.0 } else { 12.5 };
                     cloth.impulse_wave(hit, flying.direction, wave_r, wave_v, dt);
-                    if first_cloth_contact {
-                        let slit = if flying.heavy { 0.72 } else { 0.42 };
-                        let seed = self.cloth_hits.wrapping_mul(17) + 3;
-                        cloth.nucleate_tear(hit, flying.direction, [0.18, 1.0, 0.0], slit, seed, dt);
-                    }
+                    let slit = if flying.heavy { 0.58 } else { 0.38 };
+                    let seed = self.cloth_hits.wrapping_mul(17) + 3;
+                    cloth.nucleate_tear(hit, flying.direction, [0.18, 1.0, 0.0], slit, seed, dt);
                 }
                 if !flying.contacted {
                     flying.contacted = true;
@@ -2144,18 +2157,37 @@ impl Scene {
                     )
                 };
                 let first_breach = self.brick.failed_links() == 0;
-                if self.showcase.is_some() && first_breach {
-                    self.brick.fracture_spall(
-                        position,
-                        flying.direction,
-                        0.58,
-                        1.18,
-                        [0.0, 0.0, 0.72],
-                        4.8,
-                        0x51A7 ^ self.brick_hits.wrapping_mul(31),
-                        dt,
-                    );
-                    release_failed_cells(&mut self.projections.support, &self.brick);
+                if let Some(masonry) = &mut self.masonry
+                    && super::masonry::MasonryBay::in_bay(position, 0.25)
+                {
+                    if crossing(previous[2], position[2], super::masonry::BAY_CENTER_Z)
+                        || masonry.hits() == 0
+                    {
+                        masonry.strike(position, flying.direction, flying.speed);
+                        self.brick_hits += 1;
+                        // Open the one support around the breached masonry bay core.
+                        let support = &mut self.projections.support;
+                        let r = 0.85f32;
+                        for z in 0..support.dims[2] {
+                            let wz = support.origin[2] + (z as f32 + 0.5) * support.cell;
+                            if (wz - super::masonry::BAY_CENTER_Z).abs() > 0.45 {
+                                continue;
+                            }
+                            for y in 0..support.dims[1] {
+                                let wy = support.origin[1] + (y as f32 + 0.5) * support.cell;
+                                if (wy - position[1]).abs() > r {
+                                    continue;
+                                }
+                                for x in 0..support.dims[0] {
+                                    let wx = support.origin[0] + (x as f32 + 0.5) * support.cell;
+                                    if (wx - position[0]).abs() <= r {
+                                        support.set_aperture([x, y, z], true);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    punched = true;
                 } else {
                     strike_shell(
                         &mut self.brick,
@@ -2169,14 +2201,14 @@ impl Scene {
                         true,
                         dt,
                     );
+                    if first_breach {
+                        self.brick_hits += 1;
+                    }
+                    punched = true;
                 }
                 // A cannonball through brick keeps its coherent mode: the
                 // breach opens the support before the stop, so the ball
                 // continues into the hole instead of plugging it.
-                punched = true;
-                if first_breach {
-                    self.brick_hits += 1;
-                }
             }
             if punched {
                 self.projectile_at_mut(true).set_speed(flying.speed);
@@ -2334,9 +2366,58 @@ impl Scene {
     }
 
     pub fn toggle_outdoor(&mut self) {
+        if let Some(door) = &mut self.door {
+            door.toggle();
+            self.outdoor_open = door.is_open_target;
+            return;
+        }
         self.complex = None;
         self.stale_door = true;
         self.outdoor_open = !self.outdoor_open;
+    }
+
+    /// Sync the doorway cells in the single `FieldSupport` volume to match the
+    /// articulated door's openness (closed blocks rays/projectiles/walk).
+    fn sync_door_support(&mut self) {
+        let Some(door) = &self.door else {
+            return;
+        };
+        let open = door.openness() >= 0.35;
+        let support = &mut self.projections.support;
+        for z in 0..support.dims[2] {
+            let wz = support.origin[2] + (z as f32 + 0.5) * support.cell;
+            if (wz - PORTAL_MIN[2]).abs() > 0.25 {
+                continue;
+            }
+            for y in 0..support.dims[1] {
+                let wy = support.origin[1] + (y as f32 + 0.5) * support.cell;
+                if wy < PORTAL_MIN[1] || wy > PORTAL_MAX[1] {
+                    continue;
+                }
+                for x in 0..support.dims[0] {
+                    let wx = support.origin[0] + (x as f32 + 0.5) * support.cell;
+                    if wx >= PORTAL_MIN[0] + 0.1 && wx <= PORTAL_MAX[0] - 0.1 {
+                        support.set_aperture([x, y, z], open);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Aggregated `Enfolded ⇄ Unfolded` telemetry across all showcase subsystems.
+    pub fn unfold_telemetry(&self) -> super::unfold::UnfoldTelemetry {
+        let mut t = super::unfold::UnfoldTelemetry::default();
+        if let Some(door) = &self.door {
+            t.unfolded += usize::from(door.lifecycle.is_unfolded());
+            t.wakes += door.lifecycle.wakes;
+            t.refolds += door.lifecycle.refolds;
+        }
+        if let Some(masonry) = &self.masonry {
+            t.unfolded += usize::from(masonry.lifecycle.is_unfolded());
+            t.wakes += masonry.lifecycle.wakes;
+            t.refolds += masonry.lifecycle.refolds;
+        }
+        t
     }
 
     /// Build or reuse the one structural complex, advance its active set, and
@@ -2422,6 +2503,23 @@ impl Scene {
                 .push_synthetic_material(SyntheticMaterial::from_section(&self.ceiling.material));
             self.brick_material = complex
                 .push_synthetic_material(SyntheticMaterial::from_section(&self.brick.material));
+            // Exact match to `Panel::new(..., PanelKind::Brick, ...)` so
+            // rest-anchored `MasonryBay` bricks blend seamlessly (0 px seam).
+            let panel_brick = Panel::new(
+                [0.0; 3],
+                [0.0; 3],
+                PanelKind::Brick,
+                [0.42, 0.24, 0.16],
+                [0.42, 0.24, 0.16],
+                0.0,
+            );
+            self.masonry_material =
+                complex.push_synthetic_material(SyntheticMaterial::from_section(&panel_brick.material));
+            let mut oak = table_wood_section();
+            oak.albedo = [0.34, 0.20, 0.10];
+            oak.accent = [0.22, 0.12, 0.06];
+            self.door_wood_material =
+                complex.push_synthetic_material(SyntheticMaterial::from_section(&oak));
             if let Some(water) = &mut self.water {
                 water.material = complex
                     .push_synthetic_material(SyntheticMaterial::from_section(&water.fall.material));
@@ -2560,6 +2658,32 @@ impl Scene {
         }
         if !pieces.is_empty() {
             level_frame.field.set_dynamic_pieces(pieces)?;
+        }
+        if let Some(masonry) = &mut self.masonry {
+            let mut all_pieces = level_frame
+                .field
+                .dynamic_mesh
+                .as_ref()
+                .map(|m| m.pieces.clone())
+                .unwrap_or_default();
+            let mat = (self.masonry_material != usize::MAX).then_some(self.masonry_material);
+            all_pieces.push(masonry.dynamic_piece(mat));
+            if let Some(door) = &mut self.door {
+                let dmat =
+                    (self.door_wood_material != usize::MAX).then_some(self.door_wood_material);
+                all_pieces.push(door.dynamic_piece(dmat));
+            }
+            level_frame.field.set_dynamic_pieces(all_pieces)?;
+        } else if let Some(door) = &mut self.door {
+            let mut all_pieces = level_frame
+                .field
+                .dynamic_mesh
+                .as_ref()
+                .map(|m| m.pieces.clone())
+                .unwrap_or_default();
+            let dmat = (self.door_wood_material != usize::MAX).then_some(self.door_wood_material);
+            all_pieces.push(door.dynamic_piece(dmat));
+            level_frame.field.set_dynamic_pieces(all_pieces)?;
         }
         self.prepare_complex_ms = complex_start.elapsed().as_secs_f64() * 1000.0;
         let observed_start = std::time::Instant::now();
@@ -2716,6 +2840,11 @@ impl Scene {
             let avail = MAX_CAPSULES.saturating_sub(capsules.len());
             capsules.extend(extra.into_iter().take(avail));
         }
+        if let Some(masonry) = &self.masonry {
+            let dust = masonry.dust_capsules();
+            let avail = MAX_CAPSULES.saturating_sub(capsules.len());
+            capsules.extend(dust.into_iter().take(avail));
+        }
         capsules
     }
 
@@ -2868,20 +2997,29 @@ impl Scene {
         }
         self.spot_base_intensity = 300.0;
         self.spot.intensity = self.spot_base_intensity;
-        // Showcase keeps the gravity-stable cloth & masonry strength laws so
-        // nothing self-tears under gravity; lower cloth damping lets impact
-        // waves billow smoothly, and a finer brick grid yields crisp chunks.
-        // `Scene::new()` and certified headless gates stay pixel-identical.
+        // Showcase keeps the gravity-stable cloth strength law so nothing
+        // self-tears under gravity. Pin top edge + spaced side/corner grommets
+        // so arrow shots ripple like a taut archery banner without collapsing
+        // into stretched hanging ribbons. `Scene::new()` gates stay identical.
         for projection in &mut self.projections.projections {
             if let Projection::Shell(shell) = projection {
-                shell.damping = 0.35;
-                shell.material.damping = 0.35;
-                shell.material.friction = 2.6;
+                shell.damping = 0.38;
+                shell.material.damping = 0.38;
+                shell.material.friction = 2.4;
+                let cols = shell.cols;
+                let rows = shell.rows;
+                for row in 0..rows {
+                    if row % 6 == 0 || row == 0 {
+                        shell.clamped[row * cols] = true;
+                        shell.clamped[row * cols + (cols - 1)] = true;
+                    }
+                }
             }
         }
-        let fine_brick = brick_section();
-        self.brick = matter_shell(fine_brick, &BRICK_FRAME, [56, 26], BRICK_FRAME.uv_extent, 0.12);
-        self.brick_mesh_cache = None;
+        self.masonry = Some(super::masonry::MasonryBay::new());
+        self.door = Some(super::door::ArticulatedDoor::new());
+        self.outdoor_open = false;
+        self.sync_door_support();
         // Brighten the warm amber chamber behind the back brick wall so a
         // cannonball breach visibly pours golden light through the hole.
         for candle in &mut self.candles {
@@ -3049,10 +3187,38 @@ impl Scene {
             },
             panels: {
                 let mut panels = panels();
-                // The wood is the dynamic section; the back brick wall becomes
-                // the dynamic section only after its first breach.
+                // The wood is the dynamic section; in showcase mode replace the
+                // left brick wall bay with 3 flush surrounding panels around the
+                // live 3D running-bond `MasonryBay`.
                 panels.remove(0);
-                if self.brick_is_boundary() {
+                if self.masonry.is_some() {
+                    let brick = [0.42, 0.24, 0.16];
+                    panels.remove(0);
+                    panels.push(Panel::new(
+                        [-8.0, 0.0, 19.96],
+                        [super::masonry::BAY_MIN_X, 5.0, 20.04],
+                        PanelKind::Brick,
+                        brick,
+                        brick,
+                        0.0,
+                    ));
+                    panels.push(Panel::new(
+                        [super::masonry::BAY_MAX_X, 0.0, 19.96],
+                        [4.8, 5.0, 20.04],
+                        PanelKind::Brick,
+                        brick,
+                        brick,
+                        0.0,
+                    ));
+                    panels.push(Panel::new(
+                        [super::masonry::BAY_MIN_X, super::masonry::BAY_MAX_Y, 19.96],
+                        [super::masonry::BAY_MAX_X, 5.0, 20.04],
+                        PanelKind::Brick,
+                        brick,
+                        brick,
+                        0.0,
+                    ));
+                } else if self.brick_is_boundary() {
                     panels.remove(0);
                 }
                 // Settled spans are authored support, not dynamic bodies.
@@ -3141,7 +3307,7 @@ impl Scene {
                 Portal {
                     min: PORTAL_MIN,
                     max: PORTAL_MAX,
-                    openness: 1.0,
+                    openness: self.door.as_ref().map_or(1.0, |d| d.openness()),
                     axis: PortalAxis::Z,
                 },
                 Portal {

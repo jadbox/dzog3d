@@ -2877,8 +2877,11 @@ pub struct ObservedTriangle {
     pub uv0: [f32; 4],
     pub uv1: [f32; 4],
     pub uv2: [f32; 4],
-    /// Per-corner boundary normals; `[0].w = 1` when the triangle carries a
-    /// smoothed boundary normal. `0` keeps the face normal exact.
+    /// Per-corner boundary data:
+    /// - `[0].w == 0`: exact face normal (default).
+    /// - `[0].w == 1`: smoothed per-corner boundary normals in `[i].xyz`.
+    /// - `[0].w == 2`: rest-space vertex positions in `[i].xyz` for zero-seam
+    ///   rest-anchored procedural shading on unfolded/moving triangles.
     pub corner_normals: [[f32; 4]; 3],
 }
 
