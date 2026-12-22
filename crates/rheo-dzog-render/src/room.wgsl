@@ -886,6 +886,65 @@ fn observed_intersect_shadow(
     );
 }
 
+/// Fast boolean occlusion check against the one `ObservedTri` BVH: returns
+/// `true` on the very first opaque, non-glass, non-emissive blocker instead
+/// of searching all pages for the closest hit.
+fn trace_observed_any(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> bool {
+    let leaf_eligible = carrier_record_eligible(CARRIER_KIND_OBSERVED_MESH_LEAF);
+    let arch_eligible = carrier_record_eligible(CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT);
+    if (!leaf_eligible && !arch_eligible) {
+        return false;
+    }
+    let triangle_count = u32(camera.level_params.y);
+    let node_count = u32(camera.level_params.z);
+    if (triangle_count == 0u || node_count == 0u) {
+        return false;
+    }
+    let inv = 1.0 / (rd + vec3<f32>(1.0e-9));
+    var stack: array<u32, 16>;
+    var top = 0u;
+    var hit = empty_shadow_hit(tmax);
+    if (leaf_eligible && holon_params.gi.w == 0u) {
+        let paged = page_bvh.count > 0u;
+        let slot_count = select(1u, page_bvh.count, paged);
+        for (var slot = 0u; slot < slot_count; slot = slot + 1u) {
+            let tri_base = select(0u, page_bvh.tri_base[slot], paged);
+            stack[0] = select(0u, page_bvh.roots[slot], paged);
+            top = 1u;
+            while (top > 0u) {
+                top = top - 1u;
+                let node = observed_nodes[stack[top]];
+                if (!observed_aabb(node.min.xyz, node.max.xyz, ro, inv, tmax)) {
+                    continue;
+                }
+                if (node.count > 0u) {
+                    let start = node.first;
+                    for (var i = 0u; i < node.count; i = i + 1u) {
+                        let index = tri_base + start + i;
+                        if (index >= triangle_count) {
+                            break;
+                        }
+                        observed_intersect_shadow(&hit, index, ro, rd);
+                        if (hit.valid && hit.glass == 0u && hit.emission <= 0.0) {
+                            return true;
+                        }
+                        hit.valid = false;
+                        hit.t = tmax;
+                    }
+                } else {
+                    if (top + 2u > 15u) {
+                        break;
+                    }
+                    stack[top] = node.right;
+                    stack[top + 1u] = node.first;
+                    top = top + 2u;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 /// The observed BVH's closest hit for a shadow ray, obeying the same carrier
 /// eligibility and precedence as primary visibility: observed mesh/leaf
 /// (rank 1) wins over exact architecture/object (rank 2).
@@ -2299,6 +2358,19 @@ fn gi_moment_cell(cell: vec3<i32>) -> vec4<f32> {
     return textureLoad(gi_moment_tex, atlas_coord(slot, local), 0);
 }
 
+/// Hardware-filtered trilinear sample of the grade-1 Poynting/Eddington flux
+/// moment on dense grids (1 tap); falls back to sparse cell lookup otherwise.
+fn gi_moment_at(p: vec3<f32>) -> vec4<f32> {
+    let dims = max(camera.gi_dims.xyz, vec3<f32>(1.0));
+    let extent = max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
+    let uv = clamp((p - camera.room_min.xyz) / extent, vec3<f32>(0.0), vec3<f32>(1.0));
+    if (camera.gi_flags.x < 0.5) {
+        return textureSampleLevel(gi_moment_tex, samp, uv, 0.0);
+    }
+    let c = vec3<i32>(clamp(uv * dims, vec3<f32>(0.0), dims - vec3<f32>(1.0)));
+    return gi_moment_cell(c);
+}
+
 fn gi_at_surface(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
     let cell = (camera.room_max.xyz - camera.room_min.xyz)
         / max(camera.gi_dims.xyz, vec3<f32>(1.0));
@@ -3152,13 +3224,36 @@ fn aperture_fraction_at(p: vec3<f32>) -> f32 {
     return textureLoad(gi_aperture_tex, cell, 0).r;
 }
 
-fn aperture_open_safe(p: vec3<f32>) -> f32 {
-    let uv = (p - camera.room_min.xyz)
-        / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
+/// Continuous trilinear sample of the shared `gi_aperture_tex` sub-grid.
+/// Unlike nearest `textureLoad`, this eliminates binary voxel snapping and
+/// contour ribbons while reading the exact same static+dynamic occupancy
+/// record. Returns 1.0 outside room bounds so boundary planes stay open.
+fn aperture_trilinear(p: vec3<f32>) -> f32 {
+    let dims = vec3<i32>(camera.gi_dims.xyz) * i32(APERTURE_SUB);
+    let extent = max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5));
+    let uv = (p - camera.room_min.xyz) / extent;
     if (any(uv < vec3<f32>(0.0)) || any(uv > vec3<f32>(1.0))) {
         return 1.0;
     }
-    return aperture_fraction_at(p);
+    let pos = uv * vec3<f32>(dims) - vec3<f32>(0.5);
+    let base = vec3<i32>(floor(pos));
+    let f = fract(pos);
+    let hi = dims - vec3<i32>(1);
+    let c0 = vec3<u32>(clamp(base, vec3<i32>(0), hi));
+    let c1 = vec3<u32>(clamp(base + vec3<i32>(1), vec3<i32>(0), hi));
+    let s000 = textureLoad(gi_aperture_tex, vec3<u32>(c0.x, c0.y, c0.z), 0).r;
+    let s100 = textureLoad(gi_aperture_tex, vec3<u32>(c1.x, c0.y, c0.z), 0).r;
+    let s010 = textureLoad(gi_aperture_tex, vec3<u32>(c0.x, c1.y, c0.z), 0).r;
+    let s110 = textureLoad(gi_aperture_tex, vec3<u32>(c1.x, c1.y, c0.z), 0).r;
+    let s001 = textureLoad(gi_aperture_tex, vec3<u32>(c0.x, c0.y, c1.z), 0).r;
+    let s101 = textureLoad(gi_aperture_tex, vec3<u32>(c1.x, c0.y, c1.z), 0).r;
+    let s011 = textureLoad(gi_aperture_tex, vec3<u32>(c0.x, c1.y, c1.z), 0).r;
+    let s111 = textureLoad(gi_aperture_tex, vec3<u32>(c1.x, c1.y, c1.z), 0).r;
+    let x00 = mix(s000, s100, f.x);
+    let x10 = mix(s010, s110, f.x);
+    let x01 = mix(s001, s101, f.x);
+    let x11 = mix(s011, s111, f.x);
+    return mix(mix(x00, x10, f.y), mix(x01, x11, f.y), f.z);
 }
 
 // V2.2 contact AO constants are generated from renderer_constants.rs.
@@ -6097,25 +6192,22 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
 }
 
 /// The field's contribution, before any emitter: the GI boundary and the
-/// receiver caustic. A field is the one measure that needs no direction, so it
-/// is not an entry in the delta loop.
-fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
+/// receiver caustic. Under `gi_moment` on primary pixels, solid-angle contact
+/// darkness and dominant-emitter cast shadows are resolved directly against
+/// the single `ObservedTri` BVH (zero separate AO pass, zero shadow maps, zero
+/// coarse-voxel smears).
+fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, cast_shadows: bool) -> vec3<f32> {
     // One field measure for every surface: the trilinear global support
     // carries the bounce without a style switch or cell-sized patches.
     let span = (camera.room_max.xyz - camera.room_min.xyz)
         / max(camera.gi_dims.xyz, vec3<f32>(1.0));
     var flux = gi_global_at(p + n * span * 1.5) * holon_params.arch7.x;
-    if (camera.moment_params.x > 0.5) {
-        // Unified grade-0 + grade-1 Clifford radiance resolve: combine
-        // `gi_moment_tex` flux vector with the continuous trilinear fluence
-        // gradient `∇E` of the same GI field (zero voxel stepping, zero shadow
-        // rays, zero separate AO pass), plus `gi_aperture_tex` cone occlusion.
-        let q_near = p + n * span * 0.40;
+    if (camera.moment_params.x > 0.5 && cast_shadows) {
+        let q_near = p + n * span * 0.35;
         let near_flux = gi_global_at(q_near) * holon_params.arch7.x;
-        let q = p + n * span * 0.90;
+        let q = p + n * span * 0.80;
         let lum_w = vec3<f32>(0.2126, 0.7152, 0.0722);
-        // Continuous fluence gradient `∇E` via 3-axis finite difference on
-        // the exact same trilinear GI field.
+
         let h = span * 0.55;
         let gx = dot(gi_global_at(q + vec3<f32>(h.x, 0.0, 0.0)) - gi_global_at(q - vec3<f32>(h.x, 0.0, 0.0)), lum_w);
         let gy = dot(gi_global_at(q + vec3<f32>(0.0, h.y, 0.0)) - gi_global_at(q - vec3<f32>(0.0, h.y, 0.0)), lum_w);
@@ -6124,56 +6216,84 @@ fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>) -> vec3<f32> {
         let grad_len = length(grad);
         let grad_dir = select(vec3<f32>(0.0), grad / max(grad_len, 1.0e-5), grad_len > 1.0e-5);
         let far_lum = dot(flux, lum_w);
-        let grad_conc = clamp(grad_len / max(far_lum * 0.45, 1.0e-4), 0.0, 1.0);
+        let grad_conc = clamp(grad_len / max(far_lum * 0.55, 1.0e-4), 0.0, 1.0);
 
-        let dims = max(camera.gi_dims.xyz, vec3<f32>(1.0));
-        let uv = clamp(
-            (q - camera.room_min.xyz)
-                / max(camera.room_max.xyz - camera.room_min.xyz, vec3<f32>(1.0e-5)),
-            vec3<f32>(0.0),
-            vec3<f32>(1.0),
-        );
-        let c = clamp(vec3<i32>(uv * dims), vec3<i32>(0), vec3<i32>(dims) - vec3<i32>(1));
-        let m = gi_moment_cell(c);
+        let m = gi_moment_at(q);
         let m_dir = m.rgb * 2.0 - 1.0;
-        // Blend discrete Eddington moment `J` with continuous `∇E`.
         let raw_dir = m_dir * m.a + grad_dir * grad_conc;
         let raw_len = length(raw_dir);
         let dir = select(vec3<f32>(0.0), raw_dir / max(raw_len, 1.0e-5), raw_len > 1.0e-5);
-        let dir_weight = clamp(max(m.a * 2.0, grad_conc * 1.15), 0.0, 1.0);
+        let dir_weight = clamp(max(m.a * 1.6, grad_conc), 0.0, 1.0);
         let facing = clamp(dot(n, dir), -1.0, 1.0);
-        // Facing into rising flux catches bright warm light; facing away drops
-        // naturally into deep directional field shadow.
-        let dir_gain = mix(1.0, 0.24 + 1.48 * pow(0.5 + 0.5 * facing, 1.25), dir_weight);
+        let dir_gain = mix(1.0, 0.45 + 1.05 * pow(0.5 + 0.5 * facing, 1.2), dir_weight);
 
-        // Zero-ray soft contact ring + multi-scale directional cast occlusion
-        // straight from the one `gi_aperture_tex` sub-grid (populated with all
-        // static and dynamic opaque geometry — zero BVH shadow rays, zero
-        // separate AO pass).
-        let ref_up = select(
-            vec3<f32>(1.0, 0.0, 0.0),
-            vec3<f32>(0.0, 0.0, 1.0),
-            abs(n.x) > 0.9,
-        );
-        let t_ax = normalize(cross(ref_up, n));
-        let b_ax = cross(n, t_ax);
-        let c_base = p + n * 0.20;
-        let contact_open = 0.25 * aperture_fraction_at(c_base + t_ax * 0.26)
-            + 0.25 * aperture_fraction_at(c_base - t_ax * 0.26)
-            + 0.25 * aperture_fraction_at(c_base + b_ax * 0.26)
-            + 0.25 * aperture_fraction_at(c_base - b_ax * 0.26);
-        var dir_open = 1.0;
-        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 0.36));
-        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 0.82));
-        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 1.65));
-        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 3.10));
-        dir_open = min(dir_open, aperture_open_safe(c_base + dir * 4.80));
-        let ap_open = 0.45 * contact_open + 0.55 * dir_open;
-        let cone_ao = mix(0.25, 1.0, clamp(ap_open, 0.0, 1.0));
+        // Fast tight boundary contact darkening from the one shared
+        // `gi_aperture_tex` sub-grid (zero incoherent BVH hemisphere walks,
+        // keeps 1080p interactive) paired with a crisp near-field gradient.
+        let ap_c = 0.62 * aperture_trilinear(p + n * 0.12)
+            + 0.38 * aperture_trilinear(p + n * 0.28);
+        let contact_vis = mix(0.28, 1.0, smoothstep(0.12, 0.96, ap_c));
+
+        // Exact early-out cast shadows from the two strongest active emitters
+        // at `p` against the exact same `ObservedTri` BVH (zero contour rings,
+        // 0.50 m lantern-cage clearance, stops on first opaque blocker).
+        let light_count = min(u32(camera.resolution.z), 16u);
+        let origin = p + n * 0.03;
+        var b0_w = 0.0;
+        var b0_i = 0u;
+        var b0_rgb = vec3<f32>(0.0);
+        var b1_w = 0.0;
+        var b1_i = 0u;
+        var b1_rgb = vec3<f32>(0.0);
+        for (var li = 0u; li < light_count; li = li + 1u) {
+            let light = lights[li];
+            let to_l = light.position.xyz - p;
+            let d2 = max(dot(to_l, to_l), 0.18);
+            let inv_d = inverseSqrt(d2);
+            let ldir = to_l * inv_d;
+            let ndl = dot(n, ldir);
+            if (ndl <= 0.0) {
+                continue;
+            }
+            let atten = spot_factor(light, p) / (0.85 + d2);
+            let contrib = light.color.rgb * (light.color.w * ndl * atten);
+            let w_l = dot(contrib, lum_w);
+            if (w_l > b0_w) {
+                b1_w = b0_w;
+                b1_i = b0_i;
+                b1_rgb = b0_rgb;
+                b0_w = w_l;
+                b0_i = li;
+                b0_rgb = contrib;
+            } else if (w_l > b1_w) {
+                b1_w = w_l;
+                b1_i = li;
+                b1_rgb = contrib;
+            }
+        }
+        var direct_rgb = vec3<f32>(0.0);
+        if (b0_w > 0.04) {
+            let to_l = lights[b0_i].position.xyz - p;
+            let dist = length(to_l);
+            let ldir = to_l / max(dist, 1.0e-4);
+            if (!trace_observed_any(origin, ldir, max(dist - 0.50, 0.05))) {
+                direct_rgb += b0_rgb;
+            }
+        }
+        if (b1_w > 0.12 && b1_w > b0_w * 0.45) {
+            let to_l = lights[b1_i].position.xyz - p;
+            let dist = length(to_l);
+            let ldir = to_l / max(dist, 1.0e-4);
+            let fade = smoothstep(0.12, 0.35, b1_w);
+            if (!trace_observed_any(origin, ldir, max(dist - 0.50, 0.05))) {
+                direct_rgb += b1_rgb * fade;
+            }
+        }
 
         let near_lum = dot(near_flux, lum_w);
-        let pocket = clamp((near_lum + 0.002) / (far_lum + 0.002), 0.28, 1.32);
-        flux = mix(flux, near_flux, 0.50) * dir_gain * cone_ao * mix(1.0, pocket, 0.48);
+        let pocket = clamp((near_lum + 0.002) / (far_lum + 0.002), 0.48, 1.18);
+        flux = mix(flux, near_flux, 0.45) * dir_gain * contact_vis * 0.62 * mix(1.0, pocket, 0.34)
+            + direct_rgb * 0.095;
     }
     flux += albedo * receiver_caustic(p);
     return flux;
@@ -6311,7 +6431,7 @@ fn classical_limit_shade(
     // observed video surface keeps its radiance as base; intervention lights
     // join as the field term. Under the gated HM5 core pre-space path the
     // ambient radiance transport comes from the projected region p-sets.
-    let classical_field = ambient_field(p, n, albedo) + sky_flux(p, n, observed_light);
+    let classical_field = ambient_field(p, n, albedo, cast_shadows) + sky_flux(p, n, observed_light);
     var field = classical_field;
     if (holon_params.core_params.y > 0.5) {
         let core = core_pre_space_at(p);
@@ -7409,13 +7529,176 @@ fn fs_deferred_secondary(@builtin(position) frag: vec4<f32>) -> FsOut {
     return resolve_shade_out(ray.origin, ray.direction, hit, base_color, field_color);
 }
 
-fn fast_bounce_color(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
-    let hit = trace_observed(ro, rd, 64.0);
-    if (hit.valid) {
-        let split = surface_split_mode(hit, rd, true);
-        return split.base + split.field;
+struct GlassLensParams {
+    valid: bool,
+    center: vec3<f32>,
+    has_sphere: bool,
+    trans: f32,
+    ior: f32,
+    density: f32,
+    absorption: vec3<f32>,
+    albedo: vec3<f32>,
+};
+
+fn match_glass_lens(hit: Hit, sphere_count: u32) -> GlassLensParams {
+    var out = GlassLensParams(
+        false,
+        hit.p,
+        false,
+        0.0,
+        1.45,
+        0.5,
+        vec3<f32>(0.0),
+        vec3<f32>(1.0),
+    );
+    if (hit.kind == 7u) {
+        let sp = spheres[hit.sphere];
+        if (sp.medium.x > 0.0 && clamp(sp.medium.w, 0.0, 1.0) < 0.5) {
+            out.valid = true;
+            out.center = sp.center_radius.xyz;
+            out.has_sphere = true;
+            out.trans = sp.medium.x;
+            out.ior = max(sp.medium.y, 1.0);
+            out.density = sp.medium.z;
+            out.absorption = sp.absorption.rgb;
+            out.albedo = sp.albedo_emission.rgb;
+        }
+    } else if (hit.kind == 9u) {
+        let slot = material_slot(hit.synth);
+        if (slot < SYNTH_MATERIALS && synth_materials[slot].medium.x > 0.0) {
+            let m = synth_materials[slot];
+            out.valid = true;
+            out.trans = m.medium.x;
+            out.ior = max(m.medium.y, 1.0);
+            out.density = m.medium.z;
+            out.absorption = m.absorption.rgb;
+            out.albedo = m.base.rgb;
+            let limit = min(sphere_count, 4u);
+            for (var si = 0u; si < limit; si = si + 1u) {
+                let sp = spheres[si];
+                if (sp.medium.x > 0.0
+                    && abs(length(hit.p - sp.center_radius.xyz) - sp.center_radius.w)
+                        < sp.center_radius.w * 0.16)
+                {
+                    out.center = sp.center_radius.xyz;
+                    out.has_sphere = true;
+                    break;
+                }
+            }
+        }
     }
-    return sky_color(rd);
+    return out;
+}
+
+/// Lightweight derivative-free leaf bounce shade (zero recursion, keeps
+/// target rings, brick courses, and floor tiles crisp inside refractions and
+/// mirror reflections without bloating the primary shader compile).
+fn fast_opaque_color(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
+    let hit = trace_observed(ro, rd, 64.0);
+    if (!hit.valid) {
+        return sky_color(rd);
+    }
+    let form = surface_form_for_hit(hit);
+    var albedo = form.albedo.rgb;
+    let n = select(-hit.n, hit.n, dot(hit.n, rd) < 0.0);
+    if (hit.kind == 9u) {
+        let slot = material_slot(hit.synth);
+        if (slot < SYNTH_MATERIALS) {
+            let m = synth_materials[slot];
+            let pat_kind = u32(m.base.w);
+            let scale = m.accent.w;
+            if (pat_kind == 3u) {
+                let c = brick_local(hit.p, n, brick_width(m.form));
+                let dv = min(fract(c.x), 1.0 - fract(c.x));
+                let dh = min(fract(c.y), 1.0 - fract(c.y));
+                let mortar = 1.0 - smoothstep(0.015, 0.045, min(dv, dh));
+                let tone = 0.80 + 0.36 * hash21(vec2<f32>(floor(c.x), floor(c.y)));
+                albedo = mix(m.base.rgb * tone, m.accent.rgb, mortar * 0.72);
+            } else if (pat_kind == 4u) {
+                let uv_t = hit.p.xz / 0.85;
+                let edge = min(min(fract(uv_t.x), 1.0 - fract(uv_t.x)), min(fract(uv_t.y), 1.0 - fract(uv_t.y)));
+                let grout = 1.0 - smoothstep(0.015, 0.040, edge);
+                let tone = 0.86 + 0.16 * hash21(vec2<f32>(floor(uv_t.x), floor(uv_t.y)));
+                albedo = mix(m.base.rgb * tone, vec3<f32>(0.08, 0.07, 0.06), grout);
+            } else if (scale > 0.0) {
+                albedo = pattern(m.base.rgb, hit.tex_uv, scale, m.accent.rgb, 0.82);
+            } else {
+                albedo = m.base.rgb;
+            }
+        }
+    }
+    let span = (camera.room_max.xyz - camera.room_min.xyz)
+        / max(camera.gi_dims.xyz, vec3<f32>(1.0));
+    let gi = gi_global_at(hit.p + n * span * 0.85) * holon_params.arch7.x;
+    let lit = albedo * (camera.ambient.rgb + gi + vec3<f32>(0.02))
+        + sky_flux(hit.p, n, false) * albedo;
+    let emit = hit.color * max(hit.emission, form.optics.y);
+    return lit + emit;
+}
+
+/// Single shared dielectric lens refraction + Beer-Lambert + Fresnel resolve
+/// used identically by primary camera rays and chrome/glass reflections so a
+/// glass ball never turns opaque inside a mirror.
+fn shade_glass_lens_color(hit: Hit, dir: vec3<f32>, g: GlassLensParams, surface_fallback: vec3<f32>) -> vec3<f32> {
+    let normal = select(
+        select(-hit.n, hit.n, dot(hit.n, dir) < 0.0),
+        normalize(hit.p - g.center),
+        g.has_sphere,
+    );
+    let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
+    let inside = refract_dir(dir, normal, 1.0 / g.ior);
+    if (dot(inside, inside) <= 0.5) {
+        return surface_fallback;
+    }
+    let chord = select(
+        select(hit.thin, 1.4, hit.thin <= 1.0e-5),
+        max(-2.0 * dot(hit.p - g.center, inside), 0.0),
+        g.has_sphere,
+    );
+    let exit_p = hit.p + inside * chord;
+    let exit_n = select(normal, normalize(g.center - exit_p), g.has_sphere);
+    let out_dir = refract_dir(inside, exit_n, g.ior);
+    let transmitted_dir = select(inside, out_dir, dot(out_dir, out_dir) > 0.5);
+    let absorb = exp(-g.absorption * g.density * chord * 0.92);
+    let transmitted = fast_opaque_color(exit_p + transmitted_dir * 0.03, transmitted_dir);
+    let r_dir = clifford_reflect(dir, normal);
+    let reflected = fast_opaque_color(hit.p + normal * 0.03, r_dir);
+    let fresnel = max(fresnel_dielectric(cosv, 1.0, g.ior), 0.05);
+    let body_tint = g.albedo
+        / max(max(g.albedo.r, g.albedo.g), max(g.albedo.b, 1.0e-3));
+    let rim = pow(1.0 - cosv, 3.2);
+    // Rich translucent emerald glass with subtle frosted/diffuse volume
+    // scatter so bent target rings shine vividly green without turning milky.
+    let glass_gi = gi_global_at(hit.p) * holon_params.arch7.x + vec3<f32>(0.02);
+    let scatter = body_tint * (vec3<f32>(0.04, 0.08, 0.04) + glass_gi * 0.24);
+    let transmitted_tinted = transmitted * mix(vec3<f32>(1.0), body_tint, 0.44) * absorb;
+    return transmitted_tinted * (1.0 - fresnel) * 0.92
+        + scatter * (0.14 + 0.22 * pow(1.0 - cosv, 1.8))
+        + reflected * (fresnel * 0.90 + 0.12 * rim)
+        + body_tint * (rim * 0.20);
+}
+
+fn fast_bounce_color(ro: vec3<f32>, rd: vec3<f32>) -> vec3<f32> {
+    var hit = trace_observed(ro, rd, 64.0);
+    let sphere_count = u32(camera.misc.w);
+    if (sphere_count > 0u) {
+        let glass_hit = trace_glass(ro, rd, select(64.0, hit.t, hit.valid));
+        if (glass_hit.valid && (!hit.valid || glass_hit.t < hit.t)) {
+            hit = glass_hit;
+        }
+    }
+    if (!hit.valid) {
+        return sky_color(rd);
+    }
+    let g = match_glass_lens(hit, sphere_count);
+    if (g.valid) {
+        let split = surface_split_mode(hit, rd, true);
+        let fallback = split.base + split.field;
+        let glass_col = shade_glass_lens_color(hit, rd, g, fallback);
+        return mix(fallback, glass_col, g.trans);
+    }
+    let split = surface_split_mode(hit, rd, true);
+    return split.base + split.field;
 }
 
 fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
@@ -7444,82 +7727,11 @@ fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
     // (strictly loop-free inside `shade_primary_hit` to keep register pressure
     // and occupancy fast across every pixel on NVIDIA GPUs).
     let sphere_count = u32(camera.misc.w);
-    var is_glass = false;
-    var g_center = hit.p;
-    var g_has_sphere = false;
-    var g_trans = 0.0;
-    var g_ior = 1.45;
-    var g_density = 0.5;
-    var g_absorption = vec3<f32>(0.0);
-    var g_albedo = vec3<f32>(1.0);
-    if (hit.kind == 7u) {
-        let sp = spheres[hit.sphere];
-        if (sp.medium.x > 0.0 && clamp(sp.medium.w, 0.0, 1.0) < 0.5) {
-            is_glass = true;
-            g_center = sp.center_radius.xyz;
-            g_has_sphere = true;
-            g_trans = sp.medium.x;
-            g_ior = max(sp.medium.y, 1.0);
-            g_density = sp.medium.z;
-            g_absorption = sp.absorption.rgb;
-            g_albedo = sp.albedo_emission.rgb;
-        }
-    } else if (hit.kind == 9u) {
-        let slot = material_slot(hit.synth);
-        if (slot < SYNTH_MATERIALS && synth_materials[slot].medium.x > 0.0) {
-            let m = synth_materials[slot];
-            is_glass = true;
-            g_trans = m.medium.x;
-            g_ior = max(m.medium.y, 1.0);
-            g_density = m.medium.z;
-            g_absorption = m.absorption.rgb;
-            g_albedo = m.base.rgb;
-            if (sphere_count > 0u && spheres[0].medium.x > 0.0) {
-                let sp = spheres[0];
-                if (abs(length(hit.p - sp.center_radius.xyz) - sp.center_radius.w)
-                    < sp.center_radius.w * 0.16)
-                {
-                    g_center = sp.center_radius.xyz;
-                    g_has_sphere = true;
-                }
-            }
-        }
-    }
-    if (is_glass) {
-        let normal = select(
-            select(-hit.n, hit.n, dot(hit.n, dir) < 0.0),
-            normalize(hit.p - g_center),
-            g_has_sphere,
-        );
-        let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
-        let inside = refract_dir(dir, normal, 1.0 / g_ior);
-        if (dot(inside, inside) > 0.5) {
-            let chord = select(
-                select(hit.thin, 1.4, hit.thin <= 1.0e-5),
-                max(-2.0 * dot(hit.p - g_center, inside), 0.0),
-                g_has_sphere,
-            );
-            let exit_p = hit.p + inside * chord;
-            let exit_n = select(normal, normalize(g_center - exit_p), g_has_sphere);
-            let out_dir = refract_dir(inside, exit_n, g_ior);
-            let transmitted_dir = select(inside, out_dir, dot(out_dir, out_dir) > 0.5);
-            // Physical Beer-Lambert body attenuation: crisp emerald crystal
-            // that lets the background target shine vividly through while
-            // keeping neutral white Fresnel reflections.
-            let absorb = exp(-g_absorption * g_density * chord * 0.42);
-            let transmitted = fast_bounce_color(exit_p + transmitted_dir * 0.03, transmitted_dir);
-            let r_dir = clifford_reflect(dir, normal);
-            let reflected = fast_bounce_color(hit.p + normal * 0.03, r_dir);
-            let fresnel = max(fresnel_dielectric(cosv, 1.0, g_ior), 0.05);
-            let body_tint = g_albedo
-                / max(max(g_albedo.r, g_albedo.g), max(g_albedo.b, 1.0e-3));
-            let rim = pow(1.0 - cosv, 3.5);
-            let glass_col = transmitted * mix(vec3<f32>(1.0), body_tint, 0.16) * absorb * (1.0 - fresnel)
-                + reflected * (fresnel + 0.18 * rim)
-                + body_tint * (rim * 0.28);
-            let surface = split.base + split.field;
-            field_color = split.field + (glass_col - surface) * g_trans;
-        }
+    let g = match_glass_lens(hit, sphere_count);
+    if (g.valid) {
+        let surface = split.base + split.field;
+        let glass_col = shade_glass_lens_color(hit, dir, g, surface);
+        field_color = split.field + (glass_col - surface) * g.trans;
     } else if (camera.options.z > 0.5) {
         var metal = 0.0;
         var f0 = vec3<f32>(0.0);
@@ -7538,14 +7750,19 @@ fn shade_primary_hit(ro: vec3<f32>, dir: vec3<f32>, hit_in: Hit) -> FsOut {
             metal = clamp(form.optics.x, 0.0, 1.0);
             f0 = form.albedo.rgb;
             rough = clamp(form.albedo.a, 0.0, 1.0);
-            if (metal > 0.5 && sphere_count > 1u && spheres[1].medium.w > 0.5) {
-                let sp = spheres[1];
-                if (abs(length(hit.p - sp.center_radius.xyz) - sp.center_radius.w)
-                    < sp.center_radius.w * 0.16)
-                {
-                    m_center = sp.center_radius.xyz;
-                    m_has_sphere = true;
-                    f0 = max(f0, sp.albedo_emission.rgb);
+            if (metal > 0.5) {
+                let limit = min(sphere_count, 4u);
+                for (var si = 0u; si < limit; si = si + 1u) {
+                    let sp = spheres[si];
+                    if (sp.medium.w > 0.5
+                        && abs(length(hit.p - sp.center_radius.xyz) - sp.center_radius.w)
+                            < sp.center_radius.w * 0.16)
+                    {
+                        m_center = sp.center_radius.xyz;
+                        m_has_sphere = true;
+                        f0 = max(f0, sp.albedo_emission.rgb);
+                        break;
+                    }
                 }
             }
         }
@@ -7849,6 +8066,19 @@ fn gi_direct_at(p: vec3<f32>, chart_index: i32, sky: bool) -> vec3<f32> {
         var occlusion = 1.0;
         if (light.spot_inner.y > 0.5) {
             occlusion = opaque_occlusion_dir(p, to_light, distance, false, i, true);
+        } else if (camera.moment_params.x > 0.5 && distance > 0.85) {
+            // Volumetric transmittance from the shared static+dynamic
+            // `gi_aperture_tex` sub-grid so all emitters (lanterns, candles,
+            // portals) respect crates, pedestals, doors, and beams directly
+            // inside the one GI field. Skip tight endpoints so emitters inside
+            // wrought-iron lantern cages do not self-occlude.
+            var tr = 1.0;
+            let span_d = distance - 0.70;
+            for (var s = 0u; s < 4u; s = s + 1u) {
+                let t = 0.35 + span_d * ((f32(s) + 0.5) / 4.0);
+                tr = min(tr, aperture_fraction_at(p + to_light * t));
+            }
+            occlusion = mix(0.20, 1.0, tr);
         }
         let spot = spot_factor(light, p);
         value += light.color.rgb * light.color.w * attenuation * transport * occlusion * spot;
