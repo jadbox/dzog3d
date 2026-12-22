@@ -1031,7 +1031,10 @@ impl FieldComplex {
             let thin = (0..3)
                 .min_by(|a, b| size[*a].total_cmp(&size[*b]))
                 .unwrap_or(2);
-            let flat = size[thin] <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
+        // A panel marked solid is a full box; only thin sheets collapse to
+            // their two large faces.
+            let flat = !panel.solid
+                && size[thin] <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
             // A two-sided flat panel is a sheet: one face plus the material's
             // back albedo, not two coincident faces that would both be front.
             let sheet = flat && panel.material.two_sided;
@@ -2720,6 +2723,7 @@ mod tests {
                     height: 2,
                     rgba: std::sync::Arc::new(vec![200u8; 4 * 2 * 4]),
                 }),
+                solid: false,
             }],
             optics: None,
             scatter: None,

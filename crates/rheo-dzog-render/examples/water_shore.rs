@@ -124,12 +124,14 @@ fn main() -> Result<(), String> {
                 max: [14.8, -1.73, -22.4],
                 material: water_mat,
                 sample: None,
+                solid: false,
             },
             Panel {
                 min: [4.5, -3.0, -36.8],
                 max: [14.8, -3.0, -22.4],
                 material: bed_mat,
                 sample: None,
+                solid: false,
             },
         ];
         field_scene.room_min = [-4.0, -3.0, -36.8];

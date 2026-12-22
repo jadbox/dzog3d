@@ -44,6 +44,7 @@ fn main() -> Result<(), String> {
                 rgba
             }),
         }),
+        solid: false,
     };
     let scene = RoomScene {
         residual: None,

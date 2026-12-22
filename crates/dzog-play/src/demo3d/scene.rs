@@ -2186,9 +2186,32 @@ impl Scene {
         }
         // The projectile reads the one support: a blocked cell embeds it.
         let heavy = flying.heavy;
+        let outside_support = {
+            let support = &self.projections.support;
+            let cell = [
+                ((position[0] - support.origin[0]) / support.cell).floor() as i32,
+                ((position[1] - support.origin[1]) / support.cell).floor() as i32,
+                ((position[2] - support.origin[2]) / support.cell).floor() as i32,
+            ];
+            (0..3).any(|axis| cell[axis] < 0 || cell[axis] as usize >= support.dims[axis])
+        };
+        let saved_velocity = self.projectile_at(heavy).velocity;
         self.projectile_at_mut(heavy).position = position;
         self.projections.step()?;
-        if self.projectile_at(heavy).embedded {
+        // The room-bounded support grid ends at the terrace door. Showcase
+        // projectiles outside it (or through the open outdoor portal) keep
+        // flying to the outbuildings instead of embedding on the grid edge.
+        if outside_support
+            && self.projectile_at(heavy).embedded
+            && self.showcase.is_some()
+            && (previous[2] > ROOM_MAX[2] + 0.05 || self.outdoor_open)
+        {
+            let projectile = self.projectile_at_mut(heavy);
+            projectile.embedded = false;
+            projectile.velocity = saved_velocity;
+        }
+        let support_embedded = self.projectile_at(heavy).embedded;
+        if support_embedded {
             let mut punched = false;
             // The support is the one boundary method: the wood is a blocked
             // region of it, so the counter is a classification, not a plane
@@ -2369,6 +2392,35 @@ impl Scene {
                     self.push_arrow_at(position, flying.direction);
                 }
                 stopped = true;
+            }
+        }
+        // Outbuildings live outside the room-bounded physics support grid, so
+        // a heavy projectile crossing a carvable wall face there still carves
+        // through the same `find_wall`/`MasonryBay::strike` relation.
+        if !stopped && heavy && !support_embedded {
+            let wall_hit = self
+                .masonry
+                .as_ref()
+                .and_then(|_| super::masonry::find_wall(position, 0.28));
+            if let Some((spec, _hit_u, _hit_v)) = wall_hit {
+                let along_prev = match spec.plane {
+                    super::masonry::WallPlane::Z => previous[2],
+                    super::masonry::WallPlane::X => previous[0],
+                };
+                let along_pos = match spec.plane {
+                    super::masonry::WallPlane::Z => position[2],
+                    super::masonry::WallPlane::X => position[0],
+                };
+                let crossed = crossing(along_prev, along_pos, spec.front)
+                    || crossing(along_prev, along_pos, spec.back());
+                if crossed
+                    && let Some(masonry) = &mut self.masonry
+                {
+                    let scheduled = masonry.strike(position, flying.direction, flying.speed);
+                    if scheduled > 0 {
+                        self.brick_hits += 1;
+                    }
+                }
             }
         }
         if stopped {
@@ -3628,6 +3680,11 @@ impl Scene {
                 // The wood is the dynamic section; lazy carving subtracts only
                 // impacted local wall regions once a projectile hits them.
                 panels.remove(0);
+                if self.showcase.is_some() {
+                    // Two destructible outbuildings on the terrace outside the
+                    // starting hall share the same wall/panel/carving path.
+                    panels.extend(super::outbuildings::panels());
+                }
                 if let Some(masonry) = &self.masonry {
                     panels = masonry.carve_static_panels(panels);
                     panels.extend(masonry.settled_panels().iter().cloned());
@@ -4806,12 +4863,14 @@ fn panels() -> Vec<Panel> {
             max: [2.6, 1.70, 20.0],
             material: table_wood_section(),
             sample: None,
+            solid: false,
         },
         Panel {
             min: [1.15, 0.0, 18.7],
             max: [1.35, 1.64, 18.95],
             material: table_leg_section(),
             sample: None,
+            solid: false,
         },
     ]
 }
@@ -5583,6 +5642,125 @@ mod v28_tests {
             scene.holons.is_some() && scene.holon_pack.is_some(),
             "static HolonComplex remains the support authority"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn outbuildings_are_rendered_carvable_and_destructible() -> Result<(), String> {
+        let mut scene = Scene::build(false)?;
+        scene.enable_showcase();
+        let room = scene.room_scene();
+        let authored = crate::demo3d::outbuildings::panels().len();
+        let outside = room
+            .panels
+            .iter()
+            .filter(|panel| panel.max[2] > 24.0 && panel.min[2] > 24.0)
+            .count();
+        assert!(
+            outside >= authored,
+            "both outbuildings contribute static panels outside the hall: {outside} < {authored}"
+        );
+        let targets = crate::demo3d::outbuildings::strike_targets();
+        for (index, (point, dir)) in targets.iter().enumerate() {
+            let before = scene
+                .masonry
+                .as_ref()
+                .expect("masonry")
+                .regions
+                .len();
+            let scheduled = scene
+                .masonry
+                .as_mut()
+                .expect("masonry")
+                .strike(*point, *dir, 26.0);
+            assert!(scheduled > 0, "outbuilding {index} wall must be carvable");
+            let masonry = scene.masonry.as_ref().expect("masonry");
+            assert_eq!(masonry.regions.len(), before + 1);
+            let region = masonry.regions.last().expect("region");
+            assert!(
+                region.spec.front > 26.0,
+                "outbuilding {index} region is outside the starting building"
+            );
+            for _ in 0..240 {
+                scene
+                    .masonry
+                    .as_mut()
+                    .expect("masonry")
+                    .step(1.0 / 120.0);
+            }
+            assert!(
+                scene.masonry.as_ref().expect("masonry").residual_count() > 0,
+                "outbuilding {index} debris settles and re-enfolds"
+            );
+        }
+        let (room, frame) = scene.prepare_room()?;
+        assert!(room.validate().is_ok(), "exterior scene validates");
+        assert!(frame.field.gpu_fracture.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn cannonball_breaches_outbuilding_wall_through_scene_step() -> Result<(), String> {
+        let mut scene = Scene::build(false)?;
+        scene.enable_showcase();
+        let target = crate::demo3d::outbuildings::strike_targets()[0].0;
+        scene.camera.position = [target[0], target[1], target[2] - 2.4];
+        scene.aim([target[0], target[1], target[2]]);
+        scene.shoot_immediate(true);
+        for _ in 0..90 {
+            scene.step(1.0 / 120.0)?;
+        }
+        let masonry = scene.masonry.as_ref().expect("masonry");
+        let region = masonry
+            .regions
+            .iter()
+            .find(|region| region.spec.front > 27.0)
+            .ok_or_else(|| {
+                format!(
+                    "cannonball should carve the outbuilding front wall; regions={:?} hits={} last={:?} flying={:?} target={target:?}",
+                    masonry
+                        .regions
+                        .iter()
+                        .map(|r| (r.spec.plane, r.spec.front, r.spec.style))
+                        .collect::<Vec<_>>(),
+                    scene.brick_hits,
+                    scene.last_impact,
+                    scene.flying.as_ref().map(|f| (f.position, f.heavy))
+                )
+            })?;
+        assert_eq!(region.spec.style, crate::demo3d::masonry::WallStyle::Brick);
+        assert!(masonry.total_count() > 0);
+        let (hole_front, hole_u0, hole_u1, hole_v0, hole_v1) =
+            (region.spec.front, region.u0, region.u1, region.v0, region.v1);
+        let room = scene.room_scene();
+        let covered = room.panels.iter().any(|panel| {
+            panel.min[0] <= hole_u0 + 1.0e-3
+                && panel.max[0] >= hole_u1 - 1.0e-3
+                && panel.min[1] <= hole_v0 + 1.0e-3
+                && panel.max[1] >= hole_v1 - 1.0e-3
+                && (panel.min[2] - hole_front).abs() < 0.02
+        });
+        assert!(!covered, "outbuilding breach cuts the solid wall panel");
+        // A side wall on an X plane also carves its solid panel.
+        let side = crate::demo3d::masonry::carvable_walls()
+            .into_iter()
+            .find(|spec| {
+                spec.plane == crate::demo3d::masonry::WallPlane::X && spec.front > 9.0
+            })
+            .ok_or("east outbuilding side wall")?;
+        let side_point = [
+            side.front,
+            0.5 * (side.v0 + side.v1),
+            0.5 * (side.u0 + side.u1),
+        ];
+        let scheduled = scene
+            .masonry
+            .as_mut()
+            .expect("masonry")
+            .strike(side_point, [1.0, 0.0, 0.0], 26.0);
+        assert!(scheduled > 0, "outbuilding X-plane side wall carves");
+        let (_, frame) = scene.prepare_room()?;
+        assert!(frame.field.gpu_fracture.is_some());
         Ok(())
     }
 }

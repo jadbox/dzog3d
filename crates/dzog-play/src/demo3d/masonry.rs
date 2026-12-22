@@ -88,6 +88,8 @@ pub struct WallSpec {
     pub v0: f32,
     pub v1: f32,
     pub style: WallStyle,
+    /// Cut room-shell portals for this face (shell walls only, not outbuildings).
+    pub portal_cut: bool,
 }
 
 impl WallSpec {
@@ -186,7 +188,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
         OUTDOOR_PORTAL_MAX, OUTDOOR_PORTAL_MIN, PORTAL_MAX, PORTAL_MIN, ROOM_MAX, ROOM_MIN,
         SIDE_DOOR_MAX, SIDE_DOOR_MIN,
     };
-    vec![
+    let mut walls = vec![
         // 1. Dividing brick wall at z = 19.96 facing the main gallery (-z).
         WallSpec {
             plane: WallPlane::Z,
@@ -198,6 +200,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::Brick,
+            portal_cut: false,
         },
         WallSpec {
             plane: WallPlane::Z,
@@ -209,6 +212,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: PORTAL_MAX[1],
             v1: ROOM_MAX[1],
             style: WallStyle::Brick,
+            portal_cut: false,
         },
         WallSpec {
             plane: WallPlane::Z,
@@ -220,6 +224,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::Brick,
+            portal_cut: false,
         },
         // 2. Side-room far plain stone wall at z = 23.9..24.0.
         WallSpec {
@@ -232,6 +237,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::Plain,
+            portal_cut: true,
         },
         WallSpec {
             plane: WallPlane::Z,
@@ -243,6 +249,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: OUTDOOR_PORTAL_MAX[1],
             v1: ROOM_MAX[1],
             style: WallStyle::Plain,
+            portal_cut: true,
         },
         WallSpec {
             plane: WallPlane::Z,
@@ -254,6 +261,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::Plain,
+            portal_cut: true,
         },
         // 3. Room shell vertical walls rendered by `level.rs` (`pattern = 3`).
         WallSpec {
@@ -266,6 +274,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::ShellBrick,
+            portal_cut: true,
         },
         WallSpec {
             plane: WallPlane::X,
@@ -277,6 +286,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::ShellBrick,
+            portal_cut: true,
         },
         WallSpec {
             plane: WallPlane::X,
@@ -288,6 +298,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::ShellBrick,
+            portal_cut: true,
         },
         WallSpec {
             plane: WallPlane::Z,
@@ -299,8 +310,11 @@ pub fn carvable_walls() -> Vec<WallSpec> {
             v0: ROOM_MIN[1],
             v1: ROOM_MAX[1],
             style: WallStyle::ShellBrick,
+            portal_cut: true,
         },
-    ]
+    ];
+    walls.extend(super::outbuildings::wall_specs());
+    walls
 }
 
 /// Find the carvable wall face nearest to a projectile impact position.
@@ -579,6 +593,49 @@ fn brick_albedo(col: i32, row: i32) -> [f32; 3] {
     ]
 }
 
+fn subtract_panel_rect_x(
+    panel: &Panel,
+    hu0: f32,
+    hu1: f32,
+    hv0: f32,
+    hv1: f32,
+    out: &mut Vec<Panel>,
+) {
+    let z0 = panel.min[2];
+    let z1 = panel.max[2];
+    let y0 = panel.min[1];
+    let y1 = panel.max[1];
+    if hu1 <= z0 || hu0 >= z1 || hv1 <= y0 || hv0 >= y1 {
+        out.push(panel.clone());
+        return;
+    }
+    let mut push_rect = |rz0: f32, rz1: f32, ry0: f32, ry1: f32| {
+        if rz1 - rz0 < 1.0e-4 || ry1 - ry0 < 1.0e-4 {
+            return;
+        }
+        let mut sub = panel.clone();
+        sub.min[2] = rz0;
+        sub.max[2] = rz1;
+        sub.min[1] = ry0;
+        sub.max[1] = ry1;
+        out.push(sub);
+    };
+    if hu0 > z0 {
+        push_rect(z0, hu0.min(z1), y0, y1);
+    }
+    if hu1 < z1 {
+        push_rect(hu1.max(z0), z1, y0, y1);
+    }
+    let cz0 = hu0.max(z0);
+    let cz1 = hu1.min(z1);
+    if hv0 > y0 {
+        push_rect(cz0, cz1, y0, hv0.min(y1));
+    }
+    if hv1 < y1 {
+        push_rect(cz0, cz1, hv1.max(y0), y1);
+    }
+}
+
 fn subtract_panel_rect(
     panel: &Panel,
     hu0: f32,
@@ -798,30 +855,52 @@ impl MasonryBay {
         for panel in panels {
             let mut pieces = vec![panel];
             for region in &self.regions {
-                if region.spec.plane != WallPlane::Z {
-                    continue;
-                }
-                let next_capacity = pieces.len() + 3;
-                let mut next = Vec::with_capacity(next_capacity);
+                let mut next = Vec::with_capacity(pieces.len() + 3);
                 for piece in pieces {
-                    let thin_z = (piece.max[2] - piece.min[2]).abs() < 0.16;
-                    let plane_match = (piece.min[2] - region.spec.front).abs() < 1.0e-3;
-                    let style_ok = match region.spec.style {
+                    let piece_style_ok = match region.spec.style {
                         WallStyle::Brick => piece.material.pattern == 3,
                         WallStyle::Plain => piece.material.pattern == 2,
                         WallStyle::ShellBrick => false,
                     };
-                    if thin_z && plane_match && style_ok {
-                        subtract_panel_rect(
-                            &piece,
-                            region.u0,
-                            region.u1,
-                            region.v0,
-                            region.v1,
-                            &mut next,
-                        );
-                    } else {
+                    if !piece_style_ok {
                         next.push(piece);
+                        continue;
+                    }
+                    match region.spec.plane {
+                        WallPlane::Z => {
+                            let thin = (piece.max[2] - piece.min[2]).abs() < 0.30;
+                            let plane_match =
+                                (piece.min[2] - region.spec.front).abs() < 1.0e-3;
+                            if thin && plane_match {
+                                subtract_panel_rect(
+                                    &piece,
+                                    region.u0,
+                                    region.u1,
+                                    region.v0,
+                                    region.v1,
+                                    &mut next,
+                                );
+                            } else {
+                                next.push(piece);
+                            }
+                        }
+                        WallPlane::X => {
+                            let thin = (piece.max[0] - piece.min[0]).abs() < 0.30;
+                            let plane_match =
+                                (piece.min[0] - region.spec.front).abs() < 1.0e-3;
+                            if thin && plane_match {
+                                subtract_panel_rect_x(
+                                    &piece,
+                                    region.u0,
+                                    region.u1,
+                                    region.v0,
+                                    region.v1,
+                                    &mut next,
+                                );
+                            } else {
+                                next.push(piece);
+                            }
+                        }
                     }
                 }
                 pieces = next;
@@ -836,6 +915,9 @@ impl MasonryBay {
     pub fn shell_portals(&self) -> Vec<Portal> {
         let mut out = Vec::new();
         for region in &self.regions {
+            if !region.spec.portal_cut {
+                continue;
+            }
             match region.spec.plane {
                 WallPlane::X => {
                     let x0 = region.spec.plane_min();
@@ -848,17 +930,14 @@ impl MasonryBay {
                     });
                 }
                 WallPlane::Z => {
-                    // Only shell-backed Z faces (side-room far wall / front shell)
-                    if region.spec.style == WallStyle::ShellBrick || region.spec.style == WallStyle::Plain {
-                        let z0 = region.spec.plane_min();
-                        let z1 = region.spec.plane_max();
-                        out.push(Portal {
-                            min: [region.u0, region.v0, z0],
-                            max: [region.u1, region.v1, z1],
-                            openness: 1.0,
-                            axis: PortalAxis::Z,
-                        });
-                    }
+                    let z0 = region.spec.plane_min();
+                    let z1 = region.spec.plane_max();
+                    out.push(Portal {
+                        min: [region.u0, region.v0, z0],
+                        max: [region.u1, region.v1, z1],
+                        openness: 1.0,
+                        axis: PortalAxis::Z,
+                    });
                 }
             }
         }

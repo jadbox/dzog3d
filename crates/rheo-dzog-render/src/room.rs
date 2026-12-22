@@ -2241,6 +2241,8 @@ pub struct Panel {
     /// `None` keeps appearance as a fitted form; an observed panel may only be
     /// called observed when it carries this.
     pub sample: Option<ObservedSample>,
+    /// Render all six box faces rather than a thin two-sided sheet.
+    pub solid: bool,
 }
 
 /// The observed field on one panel: linear RGBA8, row-major.
@@ -2266,6 +2268,7 @@ impl Panel {
             min,
             max,
             sample: None,
+            solid: false,
             material: MaterialSection {
                 albedo: base,
                 accent,

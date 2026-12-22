@@ -13,6 +13,7 @@ mod diagnostics;
 mod door;
 mod light_tof;
 mod masonry;
+mod outbuildings;
 mod scene;
 pub mod showcase;
 mod unfold;
@@ -135,6 +136,65 @@ fn run_showcase_shot() -> Result<(), String> {
             .map_err(|e| format!("{path}: {e}"))?;
         println!("demo3d showcase-shot: {path} (overlay={overlay_on})");
     }
+    // Outdoor overview of the two destructible outbuildings on the terrace.
+    scene.set_active_info(false);
+    scene.camera.position = [5.6, 5.4, 47.0];
+    scene.camera.fov_deg = 62.0;
+    scene.aim([5.2, 1.5, 31.5]);
+    for _ in 0..8 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let (room, frame) = scene.prepare_room()?;
+    renderer.set_pulse(None);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    let layers = showcase::hud_screen_layers(false, None)?;
+    renderer.set_presentation(
+        &device,
+        &queue,
+        PresentationUpload {
+            billboards: None,
+            screen_layers: Some(&layers),
+            process_metadata: None,
+        },
+    )?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &room, w, h)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, w, h)?;
+    image::save_buffer(
+        "out/1423_demo3d_outbuildings.png",
+        &rgba,
+        w,
+        h,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|e| format!("out/1423_demo3d_outbuildings.png: {e}"))?;
+    println!("demo3d showcase-shot: out/1423_demo3d_outbuildings.png (overlay=false)");
+    // Cannonball breach of the west brick outbuilding: live exterior carvability.
+    let (target, _) = self::outbuildings::strike_targets()[0];
+    scene.camera.position = [target[0], target[1], target[2] - 2.4];
+    scene.aim(target);
+    scene.shoot_immediate(true);
+    scene.aim(target);
+    for _ in 0..90 {
+        scene.step(1.0 / 120.0)?;
+    }
+    let (room, frame) = scene.prepare_room()?;
+    renderer.set_pulse(None);
+    renderer.update_with_frame(&queue, &room, &frame.field)?;
+    for _ in 0..6 {
+        render_image(&device, &queue, &mut renderer, &room, w, h)?;
+    }
+    let rgba = render_image(&device, &queue, &mut renderer, &room, w, h)?;
+    image::save_buffer(
+        "out/1423_demo3d_outbuildings_breach.png",
+        &rgba,
+        w,
+        h,
+        image::ColorType::Rgba8,
+    )
+    .map_err(|e| format!("out/1423_demo3d_outbuildings_breach.png: {e}"))?;
+    println!("demo3d showcase-shot: out/1423_demo3d_outbuildings_breach.png (overlay=false)");
     Ok(())
 }
 
