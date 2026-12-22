@@ -2484,12 +2484,15 @@ impl MasonryBay {
                             let orig_rc = brick.rest_center[split_axis];
                             let mut shard = *brick;
                             brick.half[split_axis] = left_h;
-                            let dl = (brick.half[split_axis] + 0.008) * 0.5;
+                            // Centers sit half-extent + seam clearance away from the
+                            // original center so the two halves do NOT interpenetrate
+                            // (equivalently: offset = h - half_extent).
+                            let dl = h - left_h;
                             brick.center[split_axis] = orig_c - dl;
                             brick.rest_center[split_axis] = orig_rc - dl;
                             brick.vel[split_axis] -= 0.7;
                             shard.half[split_axis] = right_h;
-                            let dr = (shard.half[split_axis] + 0.008) * 0.5;
+                            let dr = h - right_h;
                             shard.center[split_axis] = orig_c + dr;
                             shard.rest_center[split_axis] = orig_rc + dr;
                             shard.vel[split_axis] += 0.85;
@@ -2602,13 +2605,6 @@ impl MasonryBay {
                 // truly resting bodies (having real contact!) re-enfold —
                 // zero mid-air frozen bricks and zero visual snap.
                 if mb.sleeping {
-                    if !mb.sleeping {
-                        let mut static_mb = mb;
-                        static_mb.sleeping = true;
-                        static_mb.vel = [0.0; 3];
-                        static_mb.omega = [0.0; 3];
-                        self.matter_field.enfold_static(&static_mb);
-                    }
                     b.vel = [0.0; 3];
                     b.omega = [0.0; 3];
                     b.emission = 0.0;
@@ -3282,5 +3278,142 @@ mod tests {
             "expected substantial tilted collapse debris from real 3D torques, got {tilted}/{}",
             bay.residual_count()
         );
+    }
+
+    #[test]
+    fn cleaved_half_bricks_spawn_without_overlap() {
+        let mut bay = MasonryBay::new();
+        assert!(bay.strike([-6.0, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0) > 0);
+        let mut checked = 0usize;
+        let mut min_gap = f32::INFINITY;
+        for _ in 0..40 {
+            bay.step(1.0 / 120.0);
+            if bay.cleaved_count() == 0 {
+                continue;
+            }
+            let free: Vec<&BrickHolon> = bay
+                .bricks
+                .iter()
+                .filter(|b| b.state == BrickState::Free)
+                .collect();
+            for a in &free {
+                let child_seed = hash_u32(a.seed ^ 0xdead_beef);
+                for b in &free {
+                    if b.seed != child_seed
+                        || a.body_id == b.body_id
+                        || (a.half[1] - b.half[1]).abs() > 1.0e-6
+                    {
+                        continue;
+                    }
+                    let split_axis = if (a.half[2] - b.half[2]).abs() < 1.0e-6 {
+                        0usize
+                    } else if (a.half[0] - b.half[0]).abs() < 1.0e-6 {
+                        2usize
+                    } else {
+                        continue;
+                    };
+                    // rest_center holds the exact spawn offset before any
+                    // MatterField3D positional correction runs.
+                    let separation = (a.rest_center[split_axis] - b.rest_center[split_axis]).abs();
+                    let gap = separation - (a.half[split_axis] + b.half[split_axis]);
+                    min_gap = min_gap.min(gap);
+                    checked += 1;
+                }
+            }
+        }
+        assert!(checked > 0, "expected cleaved parent/shard pairs");
+        assert!(
+            min_gap > 0.010,
+            "cleaved halves spawned overlapping: min_gap={min_gap:.4} m over {checked} pairs"
+        );
+    }
+
+    #[test]
+    fn breach_and_collapse_debris_velocities_stay_physical() {
+        let dt = 1.0 / 120.0;
+        // 1. Interior brick-wall breach.
+        let mut bay = MasonryBay::new();
+        assert!(bay.strike([-6.0, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0) > 0);
+        let mut speeds: Vec<f32> = Vec::new();
+        let mut touched_floor: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        let mut max_bounce = 0.0f32;
+        for _ in 0..260 {
+            bay.step(dt);
+            for b in bay.bricks.iter().filter(|b| b.state == BrickState::Free) {
+                let s = b.vel.iter().map(|v| v * v).sum::<f32>().sqrt();
+                speeds.push(s);
+                let base = floor_for_pos(b.center[0], b.center[2]);
+                let min_h = b.half[0].min(b.half[1]).min(b.half[2]);
+                if b.center[1] <= base + min_h + 0.08 {
+                    touched_floor.insert(b.body_id);
+                }
+                if touched_floor.contains(&b.body_id) {
+                    max_bounce = max_bounce.max(b.center[1] - base);
+                }
+            }
+        }
+        speeds.sort_by(|a, b| a.total_cmp(b));
+        let p99 = speeds[speeds.len() * 99 / 100];
+        let max = *speeds.last().unwrap();
+        println!(
+            "breach speeds: n={} p50={:.2} p95={:.2} p99={:.2} max={:.2} max_bounce={:.2}",
+            speeds.len(),
+            speeds[speeds.len() / 2],
+            speeds[speeds.len() * 95 / 100],
+            p99,
+            max,
+            max_bounce
+        );
+        assert!(max < 12.0, "breach rocket debris {max:.2} m/s");
+        assert!(p99 < 10.0, "breach p99 velocity too high: {p99:.2} m/s");
+        assert!(max_bounce < 1.6, "breach debris bounced unrealistically high: {max_bounce:.2} m");
+
+        // 2. Full west outbuilding collapse.
+        let mut bay = MasonryBay::new();
+        let west = &crate::demo3d::outbuildings::buildings()[0];
+        let base_w = crate::demo3d::outbuildings::floor_height(west);
+        let west_panels: Vec<Panel> = crate::demo3d::outbuildings::panels()
+            .into_iter()
+            .filter(|p| p.max[0] < 2.0)
+            .collect();
+        let count = bay.collapse_structure(
+            &west_panels,
+            [-5.0, base_w + 0.7, west.z0],
+            [0.0, 0.0, -1.0],
+        );
+        assert!(count > 20);
+        let mut speeds: Vec<f32> = Vec::new();
+        let mut touched_floor: std::collections::HashSet<u32> = std::collections::HashSet::new();
+        let mut max_bounce = 0.0f32;
+        for _ in 0..700 {
+            bay.step(dt);
+            for b in bay.bricks.iter().filter(|b| b.state == BrickState::Free) {
+                let s = b.vel.iter().map(|v| v * v).sum::<f32>().sqrt();
+                speeds.push(s);
+                let base = floor_for_pos(b.center[0], b.center[2]);
+                let min_h = b.half[0].min(b.half[1]).min(b.half[2]);
+                if b.center[1] <= base + min_h + 0.08 {
+                    touched_floor.insert(b.body_id);
+                }
+                if touched_floor.contains(&b.body_id) {
+                    max_bounce = max_bounce.max(b.center[1] - base);
+                }
+            }
+        }
+        speeds.sort_by(|a, b| a.total_cmp(b));
+        let p99 = speeds[speeds.len() * 99 / 100];
+        let max = *speeds.last().unwrap();
+        println!(
+            "collapse speeds: n={} p50={:.2} p95={:.2} p99={:.2} max={:.2} max_bounce={:.2}",
+            speeds.len(),
+            speeds[speeds.len() / 2],
+            speeds[speeds.len() * 95 / 100],
+            p99,
+            max,
+            max_bounce
+        );
+        assert!(max < 14.0, "collapse rocket debris {max:.2} m/s");
+        assert!(p99 < 10.0, "collapse p99 velocity too high: {p99:.2} m/s");
+        assert!(max_bounce < 3.0, "collapse debris bounced unrealistically high: {max_bounce:.2} m");
     }
 }

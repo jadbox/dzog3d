@@ -81,7 +81,6 @@ impl MatterBody {
 struct FieldEntry {
     body_id: u32,
     pos: [f32; 3],
-    vel: [f32; 3],
     radius: f32,
     inv_mass: f32,
     restitution: f32,
@@ -219,7 +218,6 @@ impl MatterField3D {
             list.push(FieldEntry {
                 body_id: body.id,
                 pos: p,
-                vel: [0.0; 3],
                 radius: s.radius,
                 inv_mass: 0.0,
                 restitution: body.restitution,
@@ -331,14 +329,12 @@ impl MatterField3D {
             for s in &samples_cache[slot] {
                 let r = rotate_by_basis(basis, s.local);
                 let p = add3(b.pos, r);
-                let v = add3(b.vel, cross3(b.omega, r));
                 let key = self.cell_of(p);
                 let idx = self.entries.len() as u32;
                 let head = self.heads.get(&key).copied().unwrap_or(NIL);
                 self.entries.push(FieldEntry {
                     body_id: b.id,
                     pos: p,
-                    vel: v,
                     radius: s.radius,
                     inv_mass: inv_m,
                     restitution: b.restitution,
@@ -366,40 +362,59 @@ impl MatterField3D {
             let basis = bases[slot];
             let inv_m = 1.0 / b.mass.max(0.05);
             let inv_i = inv_inertia[slot];
-            let sample_count = samples_cache[slot].len() as f32;
-            let weight = 1.0 / sample_count.sqrt().max(1.0);
-            let mut body_contacts = 0u32;
-            let mut dyn_dv = [0.0f32; 3];
-            let mut dyn_dw = [0.0f32; 3];
-            let mut dyn_dp = [0.0f32; 3];
-            let mut dyn_contacts = 0u32;
+            let mut b_contacts = 0u32;
+            let mut b_dv = [0.0f32; 3];
+            let mut b_dw = [0.0f32; 3];
+            let mut b_dp = [0.0f32; 3];
+            let mut s_contacts = 0u32;
+            let mut s_dv = [0.0f32; 3];
+            let mut s_dw = [0.0f32; 3];
+            let mut s_dp = [0.0f32; 3];
+            let mut d_contacts = 0u32;
+            let mut d_dv = [0.0f32; 3];
+            let mut d_dw = [0.0f32; 3];
+            let mut d_dp = [0.0f32; 3];
+            let id_basis = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
 
             for s in &samples_cache[slot] {
-                let r = rotate_by_basis(basis, s.local);
-                let p = add3(b.pos, r);
-                let v = add3(b.vel, cross3(b.omega, r));
+                let r_local = rotate_by_basis(basis, s.local);
+                let p = add3(b.pos, r_local);
 
                 // 3a. Continuous world boundary (floor/terrain/plinth/intact walls).
                 if let Some(hit) = boundary(p, s.radius)
                     && hit.depth > 0.0
                 {
-                    body_contacts += 1;
+                    // Contact point on the boundary surface.
+                    let c = [
+                        p[0] + hit.normal[0] * (hit.depth - s.radius),
+                        p[1] + hit.normal[1] * (hit.depth - s.radius),
+                        p[2] + hit.normal[2] * (hit.depth - s.radius),
+                    ];
+                    let r_a = sub3(c, b.pos);
+                    let v_a = add3(b.vel, cross3(b.omega, r_a));
+                    b_contacts += 1;
                     apply_contact_impulse(
-                        r,
-                        v,
-                        [0.0; 3],
+                        ContactSide {
+                            r: r_a,
+                            v: v_a,
+                            inv_m,
+                            inv_i,
+                            basis,
+                        },
+                        ContactSide {
+                            r: [0.0; 3],
+                            v: [0.0; 3],
+                            inv_m: 0.0,
+                            inv_i: [0.0; 3],
+                            basis: id_basis,
+                        },
                         hit.normal,
                         hit.depth,
-                        inv_m,
-                        0.0,
-                        inv_i,
-                        basis,
                         b.restitution,
                         b.friction,
-                        weight,
-                        &mut dv[slot],
-                        &mut dw[slot],
-                        &mut dp[slot],
+                        &mut b_dv,
+                        &mut b_dw,
+                        &mut b_dp,
                     );
                 }
 
@@ -409,7 +424,7 @@ impl MatterField3D {
                     for dy in -1..=1 {
                         for dx in -1..=1 {
                             let key = [c0[0] + dx, c0[1] + dy, c0[2] + dz];
-                            // Static enfolded rubble
+                            // Static enfolded rubble (immovable pool obstacle).
                             let mut cur = self.static_heads.get(&key).copied().unwrap_or(NIL);
                             while cur != NIL {
                                 let e = self.static_flat[cur as usize];
@@ -422,28 +437,40 @@ impl MatterField3D {
                                 let d2 = dot3(diff, diff);
                                 if d2 < min_d * min_d {
                                     let (n, depth) = normal_and_depth(diff, d2, min_d);
-                                    body_contacts += 1;
-                                    dyn_contacts += 1;
+                                    let c = [
+                                        p[0] - n[0] * (s.radius - 0.5 * depth),
+                                        p[1] - n[1] * (s.radius - 0.5 * depth),
+                                        p[2] - n[2] * (s.radius - 0.5 * depth),
+                                    ];
+                                    let r_a = sub3(c, b.pos);
+                                    let v_a = add3(b.vel, cross3(b.omega, r_a));
+                                    s_contacts += 1;
                                     apply_contact_impulse(
-                                        r,
-                                        v,
-                                        [0.0; 3],
+                                        ContactSide {
+                                            r: r_a,
+                                            v: v_a,
+                                            inv_m,
+                                            inv_i,
+                                            basis,
+                                        },
+                                        ContactSide {
+                                            r: [0.0; 3],
+                                            v: [0.0; 3],
+                                            inv_m: 0.0,
+                                            inv_i: [0.0; 3],
+                                            basis: id_basis,
+                                        },
                                         n,
                                         depth,
-                                        inv_m,
-                                        0.0,
-                                        inv_i,
-                                        basis,
                                         b.restitution.min(e.restitution),
                                         b.friction.max(e.friction),
-                                        1.0,
-                                        &mut dyn_dv,
-                                        &mut dyn_dw,
-                                        &mut dyn_dp,
+                                        &mut s_dv,
+                                        &mut s_dw,
+                                        &mut s_dp,
                                     );
                                 }
                             }
-                            // Active dynamic debris (mid-air collision + momentum exchange)
+                            // Active dynamic debris (mid-air collision + momentum exchange).
                             let mut cur_a = self.heads.get(&key).copied().unwrap_or(NIL);
                             while cur_a != NIL {
                                 let e = self.entries[cur_a as usize];
@@ -455,25 +482,73 @@ impl MatterField3D {
                                 let min_d = s.radius + e.radius;
                                 let d2 = dot3(diff, diff);
                                 if d2 < min_d * min_d {
-                                    let (n, depth) = normal_and_depth(diff, d2, min_d);
-                                    body_contacts += 1;
-                                    dyn_contacts += 1;
+                                    let (pair_n, depth) = normal_and_depth(diff, d2, min_d);
+                                    let c = [
+                                        0.5 * (p[0] + e.pos[0]),
+                                        0.5 * (p[1] + e.pos[1]),
+                                        0.5 * (p[2] + e.pos[2]),
+                                    ];
+                                    let r_a = sub3(c, b.pos);
+                                    let v_a = add3(b.vel, cross3(b.omega, r_a));
+                                    let slot_b = id_to_slot.get(&e.body_id).copied();
+                                    let (n, r_b, v_b, inv_m_b, inv_i_b, basis_b) = if let Some(sb) =
+                                        slot_b
+                                    {
+                                        let b_b = bodies[active_indices[sb]];
+                                        let body_diff = sub3(b.pos, b_b.pos);
+                                        let bd2 = dot3(body_diff, body_diff);
+                                        let n = if bd2 > 1.0e-8 {
+                                            let bd = bd2.sqrt();
+                                            [
+                                                body_diff[0] / bd,
+                                                body_diff[1] / bd,
+                                                body_diff[2] / bd,
+                                            ]
+                                        } else {
+                                            pair_n
+                                        };
+                                        let r_b = sub3(c, b_b.pos);
+                                        (
+                                            n,
+                                            r_b,
+                                            add3(b_b.vel, cross3(b_b.omega, r_b)),
+                                            e.inv_mass,
+                                            inv_inertia[sb],
+                                            bases[sb],
+                                        )
+                                    } else {
+                                        (
+                                            pair_n,
+                                            [0.0; 3],
+                                            [0.0; 3],
+                                            0.0,
+                                            [0.0; 3],
+                                            id_basis,
+                                        )
+                                    };
+                                    d_contacts += 1;
                                     apply_contact_impulse(
-                                        r,
-                                        v,
-                                        e.vel,
+                                        ContactSide {
+                                            r: r_a,
+                                            v: v_a,
+                                            inv_m,
+                                            inv_i,
+                                            basis,
+                                        },
+                                        ContactSide {
+                                            r: r_b,
+                                            v: v_b,
+                                            inv_m: inv_m_b,
+                                            inv_i: inv_i_b,
+                                            basis: basis_b,
+                                        },
                                         n,
                                         depth,
-                                        inv_m,
-                                        e.inv_mass,
-                                        inv_i,
-                                        basis,
                                         0.5 * (b.restitution + e.restitution),
                                         0.5 * (b.friction + e.friction),
-                                        1.0,
-                                        &mut dyn_dv,
-                                        &mut dyn_dw,
-                                        &mut dyn_dp,
+                                        &mut d_dv,
+                                        &mut d_dw,
+                                        &mut d_dp,
                                     );
                                 }
                             }
@@ -481,24 +556,34 @@ impl MatterField3D {
                     }
                 }
             }
-            // Normalize simultaneous common-pool contacts by `sqrt(N)` so
-            // 2-body mid-air collisions keep elastic rebound while dense
-            // 20-40 contact wall collapses stay calm without popcorn launch.
-            if dyn_contacts > 0 {
-                let norm = 1.0 / (dyn_contacts as f32).sqrt().max(1.0);
-                for k in 0..3 {
-                    dyn_dv[k] *= norm;
-                    dyn_dw[k] *= norm;
-                    dyn_dp[k] *= norm;
-                }
-                clamp_speed(&mut dyn_dv, 12.0);
-                clamp_speed(&mut dyn_dw, 9.0);
-                clamp_speed(&mut dyn_dp, 0.045);
-                dv[slot] = add3(dv[slot], dyn_dv);
-                dw[slot] = add3(dw[slot], dyn_dw);
-                dp[slot] = add3(dp[slot], dyn_dp);
-            }
-            had_contact[slot] = body_contacts > 0;
+            // Average simultaneous sample-manifold contacts by their exact
+            // count (not sqrt(N)): a flat face has N overlapping sphere
+            // pairs, and summing N single-pair impulses then dividing by
+            // sqrt(N) amplified rebound velocity by sqrt(N) (up to 3-4x).
+            let inv_b = 1.0 / (b_contacts.max(1) as f32);
+            let inv_s = 1.0 / (s_contacts.max(1) as f32);
+            let inv_d = 1.0 / (d_contacts.max(1) as f32);
+            let mut total_dv = [
+                b_dv[0] * inv_b + s_dv[0] * inv_s + d_dv[0] * inv_d,
+                b_dv[1] * inv_b + s_dv[1] * inv_s + d_dv[1] * inv_d,
+                b_dv[2] * inv_b + s_dv[2] * inv_s + d_dv[2] * inv_d,
+            ];
+            let mut total_dw = [
+                b_dw[0] * inv_b + s_dw[0] * inv_s + d_dw[0] * inv_d,
+                b_dw[1] * inv_b + s_dw[1] * inv_s + d_dw[1] * inv_d,
+                b_dw[2] * inv_b + s_dw[2] * inv_s + d_dw[2] * inv_d,
+            ];
+            let total_dp = [
+                b_dp[0] * inv_b + s_dp[0] * inv_s + d_dp[0] * inv_d,
+                b_dp[1] * inv_b + s_dp[1] * inv_s + d_dp[1] * inv_d,
+                b_dp[2] * inv_b + s_dp[2] * inv_s + d_dp[2] * inv_d,
+            ];
+            clamp_speed(&mut total_dv, 8.0);
+            clamp_speed(&mut total_dw, 9.0);
+            dv[slot] = total_dv;
+            dw[slot] = total_dw;
+            dp[slot] = total_dp;
+            had_contact[slot] = b_contacts + s_contacts + d_contacts > 0;
         }
 
         // 4. Commit accumulated field response and check sleep/re-enfoldment.
@@ -583,68 +668,89 @@ impl MatterField3D {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn apply_contact_impulse(
+#[derive(Clone, Copy)]
+struct ContactSide {
     r: [f32; 3],
-    v_a: [f32; 3],
-    v_b: [f32; 3],
+    v: [f32; 3],
+    inv_m: f32,
+    inv_i: [f32; 3],
+    basis: [[f32; 3]; 3],
+}
+
+#[inline]
+fn angular_inertia_term(r: [f32; 3], n: [f32; 3], inv_i: [f32; 3], basis: [[f32; 3]; 3]) -> f32 {
+    if inv_i == [0.0; 3] {
+        return 0.0;
+    }
+    let rn = cross3(r, n);
+    let local = world_to_local(basis, rn);
+    let scaled = [
+        local[0] * inv_i[0],
+        local[1] * inv_i[1],
+        local[2] * inv_i[2],
+    ];
+    dot3(rn, rotate_by_basis(basis, scaled))
+}
+
+fn apply_contact_impulse(
+    a: ContactSide,
+    b: ContactSide,
     n: [f32; 3],
     depth: f32,
-    inv_m_a: f32,
-    inv_m_b: f32,
-    inv_i_a: [f32; 3],
-    basis: [[f32; 3]; 3],
     restitution: f32,
     friction: f32,
-    weight: f32,
     dv: &mut [f32; 3],
     dw: &mut [f32; 3],
     dp: &mut [f32; 3],
 ) {
-    let v_rel = sub3(v_a, v_b);
+    let v_rel = sub3(a.v, b.v);
     let vn = dot3(v_rel, n);
-    let rn = cross3(r, n);
-    let rn_local = world_to_local(basis, rn);
-    let i_rn_local = [
-        rn_local[0] * inv_i_a[0],
-        rn_local[1] * inv_i_a[1],
-        rn_local[2] * inv_i_a[2],
-    ];
-    let ang_term = dot3(rn, rotate_by_basis(basis, i_rn_local));
-    let k_n = (inv_m_a + inv_m_b + ang_term).max(1.0e-5);
+    let k_n = (a.inv_m
+        + b.inv_m
+        + angular_inertia_term(a.r, n, a.inv_i, a.basis)
+        + angular_inertia_term(b.r, n, b.inv_i, b.basis))
+        .max(1.0e-5);
 
     if vn < 0.0 {
         let e = if vn.abs() > 0.65 { restitution } else { 0.0 };
-        let jn = (-(1.0 + e) * vn / k_n) * weight;
+        let jn = -(1.0 + e) * vn / k_n;
         let impulse = [n[0] * jn, n[1] * jn, n[2] * jn];
-        dv[0] += impulse[0] * inv_m_a;
-        dv[1] += impulse[1] * inv_m_a;
-        dv[2] += impulse[2] * inv_m_a;
-        let tau = world_to_local(basis, cross3(r, impulse));
-        let dw_local = [tau[0] * inv_i_a[0], tau[1] * inv_i_a[1], tau[2] * inv_i_a[2]];
-        let dw_w = rotate_by_basis(basis, dw_local);
+        dv[0] += impulse[0] * a.inv_m;
+        dv[1] += impulse[1] * a.inv_m;
+        dv[2] += impulse[2] * a.inv_m;
+        let tau = world_to_local(a.basis, cross3(a.r, impulse));
+        let dw_local = [
+            tau[0] * a.inv_i[0],
+            tau[1] * a.inv_i[1],
+            tau[2] * a.inv_i[2],
+        ];
+        let dw_w = rotate_by_basis(a.basis, dw_local);
         dw[0] += dw_w[0];
         dw[1] += dw_w[1];
         dw[2] += dw_w[2];
 
         // Tangential Coulomb friction opposes slip & settles rotation.
-        let vt = [v_rel[0] - n[0] * vn, v_rel[1] - n[1] * vn, v_rel[2] - n[2] * vn];
+        let vt = [
+            v_rel[0] - n[0] * vn,
+            v_rel[1] - n[1] * vn,
+            v_rel[2] - n[2] * vn,
+        ];
         let vt_len = dot3(vt, vt).sqrt();
         if vt_len > 1.0e-4 {
             let t = [vt[0] / vt_len, vt[1] / vt_len, vt[2] / vt_len];
-            let jt_raw = (-vt_len / k_n) * weight;
+            let jt_raw = -vt_len / k_n;
             let jt = jt_raw.clamp(-friction * jn, friction * jn);
             let f_imp = [t[0] * jt, t[1] * jt, t[2] * jt];
-            dv[0] += f_imp[0] * inv_m_a;
-            dv[1] += f_imp[1] * inv_m_a;
-            dv[2] += f_imp[2] * inv_m_a;
-            let f_tau = world_to_local(basis, cross3(r, f_imp));
+            dv[0] += f_imp[0] * a.inv_m;
+            dv[1] += f_imp[1] * a.inv_m;
+            dv[2] += f_imp[2] * a.inv_m;
+            let f_tau = world_to_local(a.basis, cross3(a.r, f_imp));
             let f_dw_w = rotate_by_basis(
-                basis,
+                a.basis,
                 [
-                    f_tau[0] * inv_i_a[0],
-                    f_tau[1] * inv_i_a[1],
-                    f_tau[2] * inv_i_a[2],
+                    f_tau[0] * a.inv_i[0],
+                    f_tau[1] * a.inv_i[1],
+                    f_tau[2] * a.inv_i[2],
                 ],
             );
             dw[0] += f_dw_w[0];
@@ -653,8 +759,8 @@ fn apply_contact_impulse(
         }
     }
     // Gentle positional separation inside the common pool to kill sinking.
-    let share = inv_m_a / (inv_m_a + inv_m_b).max(1.0e-5);
-    let sep = (depth - 0.002).max(0.0) * 0.42 * share * weight;
+    let share = a.inv_m / (a.inv_m + b.inv_m).max(1.0e-5);
+    let sep = (depth - 0.002).max(0.0) * 0.42 * share;
     dp[0] += n[0] * sep;
     dp[1] += n[1] * sep;
     dp[2] += n[2] * sep;
@@ -856,5 +962,157 @@ mod tests {
             bodies[0].pos
         );
         assert!(bodies[0].pos[1] > 0.08 && bodies[0].pos[1] < 0.6);
+    }
+
+    #[test]
+    fn face_to_face_brick_collision_does_not_amplify_speed() {
+        let half = [0.21, 0.07, 0.11];
+        let mass = 8.0;
+        let start_v = 3.0;
+        let sep = 0.50;
+        let dt = 1.0 / 120.0;
+        let mut field = MatterField3D::new(0.16, 0.0);
+        let mut bodies = [
+            MatterBody {
+                restitution: 0.2,
+                drag: 0.0,
+                ..MatterBody::dynamic_box(
+                    1,
+                    [-sep, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                    [start_v, 0.0, 0.0],
+                    [0.0; 3],
+                    half,
+                    mass,
+                )
+            },
+            MatterBody {
+                restitution: 0.2,
+                drag: 0.0,
+                ..MatterBody::dynamic_box(
+                    2,
+                    [sep, 1.0, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                    [-start_v, 0.0, 0.0],
+                    [0.0; 3],
+                    half,
+                    mass,
+                )
+            },
+        ];
+        let mut max_speed = 0.0f32;
+        let mut interacted = false;
+        for _ in 0..300 {
+            field.step(&mut bodies, dt, |_, _| None);
+            for b in &bodies {
+                max_speed = max_speed.max(dot3(b.vel, b.vel).sqrt());
+            }
+            if bodies[0].vel[0] < 0.0 {
+                interacted = true;
+            }
+        }
+        assert!(interacted, "bricks must collide head-on");
+        assert!(
+            max_speed <= start_v * 1.05,
+            "collision amplified speed: {max_speed:.3} m/s from {start_v} m/s"
+        );
+    }
+
+    #[test]
+    fn falling_brick_does_not_bounce_above_release_height() {
+        let half = [0.21, 0.07, 0.11];
+        let start_y = 1.2f32;
+        let dt = 1.0 / 120.0;
+        let mut field = MatterField3D::new(0.16, 9.81);
+        let mut bodies = [{
+            let mut b = MatterBody::dynamic_box(
+                1,
+                [0.0, start_y, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.0; 3],
+                [0.0; 3],
+                half,
+                3.0,
+            );
+            b.restitution = 0.16;
+            b
+        }];
+        let mut touched = false;
+        let mut max_y_after = 0.0f32;
+        let mut max_speed_after = 0.0f32;
+        for _ in 0..480 {
+            field.step(&mut bodies, dt, flat_floor);
+            if bodies[0].pos[1] < start_y * 0.5 {
+                touched = true;
+            }
+            if touched {
+                max_y_after = max_y_after.max(bodies[0].pos[1]);
+                max_speed_after = max_speed_after.max(dot3(bodies[0].vel, bodies[0].vel).sqrt());
+            }
+        }
+        assert!(touched, "brick should reach the floor");
+        let impact_speed = (2.0 * 9.81 * (start_y - 0.07)).sqrt();
+        assert!(
+            max_y_after < start_y * 0.85,
+            "brick bounced too high: {max_y_after:.3} m after release from {start_y} m"
+        );
+        assert!(
+            max_speed_after <= impact_speed * 1.15,
+            "floor contact amplified speed: {max_speed_after:.3} > impact {impact_speed:.3}"
+        );
+    }
+
+    #[test]
+    fn dense_brick_pile_does_not_explode_or_rocket_debris() {
+        let half = [0.21, 0.07, 0.11];
+        let dt = 1.0 / 120.0;
+        let mut field = MatterField3D::new(0.16, 9.81);
+        let mut bodies = Vec::new();
+        let mut id = 1u32;
+        for layer in 0..4 {
+            for row in 0..3 {
+                for col in 0..3 {
+                    let x = -0.9 + col as f32 * 0.45 + (layer % 2) as f32 * 0.06;
+                    let y = 0.30 + layer as f32 * 0.20;
+                    let z = -0.25 + row as f32 * 0.25;
+                    let mut b = MatterBody::dynamic_box(
+                        id,
+                        [x, y, z],
+                        [0.0, 0.0, 0.0, 1.0],
+                        [0.0; 3],
+                        [0.0; 3],
+                        half,
+                        3.0,
+                    );
+                    b.restitution = 0.16;
+                    bodies.push(b);
+                    id += 1;
+                }
+            }
+        }
+        let mut peak_speed = 0.0f32;
+        let mut max_y = 0.0f32;
+        for _ in 0..600 {
+            field.step(&mut bodies, dt, flat_floor);
+            for b in &bodies {
+                let s = dot3(b.vel, b.vel).sqrt();
+                peak_speed = peak_speed.max(s);
+                max_y = max_y.max(b.pos[1]);
+            }
+        }
+        let resting = bodies.iter().filter(|b| b.sleeping).count();
+        assert!(
+            bodies.iter().all(|b| b.pos[1] < 2.5),
+            "pile exploded vertically: max_y={max_y:.3}"
+        );
+        assert!(
+            peak_speed < 6.0,
+            "pile produced rocket debris speed: {peak_speed:.3} m/s"
+        );
+        assert!(
+            resting >= bodies.len() / 2,
+            "pile failed to settle: {resting}/{} sleeping",
+            bodies.len()
+        );
     }
 }
