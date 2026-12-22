@@ -666,10 +666,13 @@ fn push_circle_out_aabb_xz(
 }
 
 /// Exact CPU mirror of `fracture_wave.wgsl::shard_pose()` evaluated at rest
-/// (`t >= t_land`) so re-enfolding a dynamic GPU shard into a static
-/// `RubbleRecord` + `Panel` preserves its exact world position and flat
-/// orientation with **zero visual snap**.
-fn settled_pose_matching_gpu(brick: &BrickHolon, wave: Option<&WaveSeedGpu>) -> ([f32; 3], [f32; 4]) {
+/// (`t >= t_land`), returning `(pos, quat, done_elapsed)` where `done_elapsed`
+/// is the closed-form time (`t_land + 0.36`) after which the GPU shard is
+/// completely motionless at `(pos, quat)` — zero visual snap on re-enfold.
+fn settled_state_matching_gpu(
+    brick: &BrickHolon,
+    wave: Option<&WaveSeedGpu>,
+) -> ([f32; 3], [f32; 4], f32) {
     let rest = brick.rest_center;
     let seed = brick.seed;
     let law = brick.law;
@@ -755,7 +758,7 @@ fn settled_pose_matching_gpu(brick: &BrickHolon, wave: Option<&WaveSeedGpu>) -> 
             w.dir_t0[2] * thru * z_sign + lateral[2] * (ux * radial),
         ]
     } else {
-        return (brick.center, brick.quat);
+        return (brick.center, brick.quat, 0.0);
     };
 
     let t_land = if rest[1] > floor {
@@ -785,6 +788,11 @@ fn settled_pose_matching_gpu(brick: &BrickHolon, wave: Option<&WaveSeedGpu>) -> 
     } else {
         q_yaw
     };
+    (pos, quat, t_land + 0.36)
+}
+
+fn settled_pose_matching_gpu(brick: &BrickHolon, wave: Option<&WaveSeedGpu>) -> ([f32; 3], [f32; 4]) {
+    let (pos, quat, _) = settled_state_matching_gpu(brick, wave);
     (pos, quat)
 }
 
@@ -2209,6 +2217,16 @@ impl MasonryBay {
         let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
         let mut unfolded = 0usize;
         let hit_seed = self.hits.wrapping_mul(0x9e37_79b9);
+        // Bind kicked rubble to a wave seed carrying its actual terrain floor
+        // height rather than hardcoded `wave_index = 0` (interior floor y=0).
+        let kick_floor = floor_for_pos(position[0], position[2]);
+        let kick_wave_idx = self.wave_seeds.len() as u32;
+        self.wave_seeds.push(WaveSeedGpu {
+            origin_energy: [position[0], position[1], position[2], speed],
+            dir_t0: [dir[0], dir[1], dir[2], self.clock],
+            material_seed: [0.0, f32::from_bits(hit_seed), 0.0, 0.0],
+            params: [9.2, 9.81, kick_floor, 0.0],
+        });
         for index in chosen {
             let Some(record) = self.residuals.remove_rubble(index) else {
                 continue;
@@ -2226,7 +2244,7 @@ impl MasonryBay {
                 half: template.half,
                 plane: template.plane,
                 style: template.style,
-                wave_index: 0,
+                wave_index: kick_wave_idx,
                 law: template.law,
                 grid_col: template.grid_col,
                 grid_row: template.grid_row,
@@ -2252,7 +2270,7 @@ impl MasonryBay {
                 pending_vel: [0.0; 3],
                 pending_omega: [0.0; 3],
                 cleave_on_release: false,
-                emission: 0.42,
+                emission: 0.14,
                 seed: template.seed,
             });
             unfolded += 1;
@@ -2480,26 +2498,29 @@ impl MasonryBay {
                 let spin2 = brick.omega[0] * brick.omega[0]
                     + brick.omega[1] * brick.omega[1]
                     + brick.omega[2] * brick.omega[2];
-                if speed2 < 0.04 && spin2 < 0.16 && brick.age > 0.45 {
+                // Wait until the closed-form GPU shard has completed both
+                // flight AND its 0.35 s flat-blend before re-enfolding to a
+                // static Panel — zero mid-air pop or teleport.
+                let wave = self.wave_seeds.get(brick.wave_index as usize);
+                let (settled_pos, settled_quat, done_elapsed) =
+                    settled_state_matching_gpu(brick, wave);
+                let gpu_elapsed = if brick.kick_at > 0.0 {
+                    self.clock - brick.kick_at
+                } else if brick.cascade_at > 0.0 {
+                    self.clock - brick.cascade_at
+                } else {
+                    brick.age
+                };
+                if speed2 < 0.04
+                    && spin2 < 0.16
+                    && brick.age > 0.45
+                    && (gpu_elapsed >= done_elapsed || brick.age > 3.5)
+                {
                     brick.vel = [0.0; 3];
                     brick.omega = [0.0; 3];
                     brick.emission = 0.0;
-                    // Snap to a broad-face flat orientation (thin sheets pitch
-                    // 90° flat onto the ground instead of standing upright).
-                    let yaw = (hash_f32(brick.seed ^ 0x555) * 4.0).floor()
-                        * std::f32::consts::FRAC_PI_2;
-                    let q_yaw = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
-                    let thin_x = brick.half[0] < brick.half[2] && brick.half[0] < brick.half[1] * 0.5;
-                    let thin_z = !thin_x && brick.half[2] < brick.half[1] * 0.5;
-                    let thin_sheet = thin_x || thin_z;
-                    brick.quat = if thin_sheet {
-                        let s = std::f32::consts::FRAC_PI_4.sin();
-                        let c = std::f32::consts::FRAC_PI_4.cos();
-                        let flat = if thin_x { [0.0, 0.0, s, c] } else { [s, 0.0, 0.0, c] };
-                        quat_mul(q_yaw, flat)
-                    } else {
-                        q_yaw
-                    };
+                    brick.center = settled_pos;
+                    brick.quat = settled_quat;
                     brick.state = BrickState::Settled;
                 }
             }

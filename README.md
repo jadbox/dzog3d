@@ -122,7 +122,17 @@ It does not claim quantum simulation.
 
 ```bash
 # Archery range: cloth tear, wood, brick fracture, soliton arrow, GI, doorway
-cargo run -p dzog-play --profile fast --bin demo3d
+./demo3d.sh
+
+# Record the scripted Phase 2 multi-material destruction showcase video
+# (cloth arrow rip, arrows into wood target, brick breach, live implicate
+#  building collapse, stucco punch, metal dent, glass shatter, pillar collapse)
+./demo3d.sh --showcase-video
+./demo3d.sh --phase2-check     # dry-run checklist stills in /tmp/opencode/phase2_check
+
+# Optional overrides for video output path, length, and resolution:
+DEMO3D_SHOWCASE_MP4=out/my_demo.mp4 DEMO3D_SHOWCASE_FRAMES=816 \
+  DEMO3D_SHOWCASE_W=1280 DEMO3D_SHOWCASE_H=720 ./demo3d.sh --showcase-video
 
 # Probes (each prints its measured verdict)
 cargo run -p dzog-play --profile fast --bin demo3d -- --bench    # GPU-timestamp p95

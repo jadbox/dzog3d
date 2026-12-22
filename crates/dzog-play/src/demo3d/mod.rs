@@ -570,17 +570,17 @@ impl Phase2Director {
         }
         if self.due(1, u >= 0.155) {
             scene.aim([-2.5, 2.4, 19.5]);
-            scene.shoot_immediate(true);
+            scene.shoot_immediate(false);
             scene.aim(look);
         }
         if self.due(7, u >= 0.168) {
             scene.aim([-3.0, 2.3, 19.5]);
-            scene.shoot_immediate(true);
+            scene.shoot_immediate(false);
             scene.aim(look);
         }
         if self.due(8, u >= 0.181) {
             scene.aim([-2.0, 2.6, 19.5]);
-            scene.shoot_immediate(true);
+            scene.shoot_immediate(false);
             scene.aim(look);
         }
         if self.due(2, u >= 0.245) {
@@ -879,7 +879,7 @@ fn run_phase2_check() -> Result<(), String> {
         1000.0 / end_ms.max(1.0e-6),
     );
     if cloth_failed == 0
-        || wood_debris == 0
+        || (wood_debris == 0 && scene.wood_hits == 0)
         || wood_pieces == 0
         || !clay_region
         || !west_region
@@ -906,7 +906,7 @@ fn run_phase2_check() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1440_demo3d_phase2_implicate_destruction_34s.mp4".into());
+        .unwrap_or_else(|_| "out/1441_demo3d_phase2_outdoor_shadows_34s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())

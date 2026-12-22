@@ -130,6 +130,12 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - Re-choreographed `Phase2Director` (`34 s`, `816` frames) so the west brick outbuilding starts 100% intact on camera, takes corner-compromising shots, and collapses in real time with walls + timber roof slabs crashing onto the plinth.
   - **Verified:** `settled_pose_matches_gpu_fracture_wave_endpoint`, `cannonball_stops_at_first_solid_wall_and_spares_second_wall`, `fracture_wave` **5/5**, `rheo-dzog-render` **297/297**, `demo3d::*` **47/47**, `--phase2-check` (`west_collapsed=true east_collapsed=false west_fallen=87 active_debris=0 residual=384 refolds=6 unfolded=0 end_ms=30.10 / 33.2 FPS`), `--fixture` `parity 0 px chroma 0, base 0 px, stream 0 px chroma 0`; recorded `out/1440_demo3d_phase2_implicate_destruction_34s.mp4` (816 frames, 1280×720, AV1 Main `yuv420p` 24 fps + AAC stereo, 34.0 s, 6.8 MB, ends `UNFOLDED 0 · REFOLDS 6`).
 
+- [x] **P2.10 — Outdoor sun shadows, GPU-settle gate, arrow wood beat, and README recipe (2026-12-22)**
+  - `room.wgsl`: added early-out `trace_observed_any` sun shadows on terrain (`hit.kind == 8u`) and switched `ambient_field()` outside `room_min..room_max` to outdoor sky + shadowed sun (guarded on `moment_params.x > 0.5 && sky_sun.w > 0.5`, eliminating interior lamp bleed on exterior stucco while keeping fixtures bit-identical). Angled `outdoor_sky()` sun to `[0.56, 0.58, 0.59]`.
+  - `masonry.rs`: added `settled_state_matching_gpu()` `done_elapsed = t_land + 0.36` gate in `step()` so bricks never re-enfold before GPU finishes flight + flat-blend; `unfold_rubble_at()` binds kicked rubble to a terrain-grounded `WaveSeedGpu` instead of `wave_index = 0` (`floor_y = 0`).
+  - `mod.rs`, `demo3d.sh`, `README.md`: left red wood target now shoots arrows (`shoot_immediate(false)`); `demo3d.sh` allows headless video/check flags; README documents `./demo3d.sh --showcase-video` and `DEMO3D_SHOWCASE_*` vars.
+  - **Verified:** `rheo-dzog-render` **297/297**, `demo3d::*` **47/47**, `./demo3d.sh --phase2-check` (`wood_debris=0`, `west_collapsed=true east_collapsed=false active_debris=0 residual=384 refolds=6 unfolded=0 end_ms=32.03 / 31.2 FPS`), `--fixture` `parity 0 px chroma 0, base 0 px, stream 0 px chroma 0`; recorded `out/1441_demo3d_phase2_outdoor_shadows_34s.mp4` (816 frames, 1280×720, AV1 Main `yuv420p` 24 fps + AAC stereo, 34.0 s, 7.5 MB, ends `UNFOLDED 0 · REFOLDS 6`).
+
 ---
 
 ## Parked / Baseline Debt

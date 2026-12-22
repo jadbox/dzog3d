@@ -5,7 +5,13 @@ set -euo pipefail
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && pwd)"
 cd "$here"
 
-if [[ -z "${WAYLAND_DISPLAY:-}" && -z "${DISPLAY:-}" ]]; then
+headless=0
+for arg in "$@"; do
+  if [[ "$arg" == "--showcase-video" || "$arg" == "--phase2-check" || "$arg" == "--fixture" || "$arg" == "--bench" ]]; then
+    headless=1
+  fi
+done
+if [[ "$headless" -eq 0 && -z "${WAYLAND_DISPLAY:-}" && -z "${DISPLAY:-}" ]]; then
   echo "demo3d: no graphical session (WAYLAND_DISPLAY and DISPLAY are unset)." >&2
   echo "demo3d: run this from a terminal inside your desktop session." >&2
   exit 2

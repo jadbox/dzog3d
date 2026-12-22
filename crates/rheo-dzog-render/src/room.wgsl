@@ -6324,6 +6324,29 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
 /// the single `ObservedTri` BVH (zero separate AO pass, zero shadow maps, zero
 /// coarse-voxel smears).
 fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, cast_shadows: bool) -> vec3<f32> {
+    // Exterior terrace buildings, frames, and rubble live outside the
+    // room-bounded GI volume: light them from the outdoor sky + shadowed sun
+    // instead of clamping to the glowing interior hall border.
+    let outside_room = p.z > camera.room_max.z + 0.05
+        || p.x < camera.room_min.x - 0.05
+        || p.x > camera.room_max.x + 0.05;
+    if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5 && outside_room) {
+        let sun_dir = normalize(camera.sky_sun.xyz);
+        let ndotl = max(dot(n, sun_dir), 0.0);
+        var sun_vis = 0.0;
+        if (ndotl > 0.0) {
+            let blocked = select(false, trace_observed_any(p + n * 0.04, sun_dir, 48.0), cast_shadows);
+            sun_vis = select(1.0, 0.0, blocked);
+        }
+        let sun = camera.sky_sun_color.rgb * (camera.sky_sun_color.w * ndotl * sun_vis * 0.72);
+        let sky_up = 0.5 + 0.5 * n.y;
+        let sky = mix(
+            camera.sky_horizon.rgb * 0.24,
+            camera.sky_zenith.rgb * 0.28 + camera.sky_horizon.rgb * 0.16,
+            sky_up,
+        );
+        return sun + sky;
+    }
     // One field measure for every surface: the trilinear global support
     // carries the bounce without a style switch or cell-sized patches.
     let span = (camera.room_max.xyz - camera.room_min.xyz)
@@ -6886,7 +6909,12 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
         }
         let sun_dir = normalize(camera.sky_sun.xyz);
         let ndotl = max(dot(normal, sun_dir), 0.0);
-        let sun = camera.sky_sun_color.rgb * camera.sky_sun_color.w * ndotl;
+        var sun_vis = 1.0;
+        if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5 && ndotl > 0.0) {
+            let blocked = trace_observed_any(hit.p + normal * 0.05, sun_dir, 48.0);
+            sun_vis = select(1.0, 0.18, blocked);
+        }
+        let sun = camera.sky_sun_color.rgb * (camera.sky_sun_color.w * ndotl * sun_vis);
         let sky = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
         let caustic = albedo * receiver_caustic(hit.p);
         return Shade(albedo * (sun + sky) + caustic, vec3<f32>(0.0));

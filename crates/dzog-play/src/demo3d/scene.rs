@@ -4989,8 +4989,8 @@ fn panels() -> Vec<Panel> {
 
 fn outdoor_sky() -> Sky {
     Sky {
-        sun_direction: [0.32, 0.58, 0.75],
-        sun_color: [1.0, 0.82, 0.56],
+        sun_direction: [0.56, 0.58, 0.59],
+        sun_color: [1.0, 0.88, 0.68],
         sun_intensity: 2.6,
         haze: 0.0022,
         ..Sky::default()
