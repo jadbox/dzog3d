@@ -6649,6 +6649,11 @@ fn water_form_normal(p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
 /// the shared SyntheticMaterial/MaterialSection record.
 fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     var result = GlassResult(false, vec3<f32>(0.0));
+    // A fresh fracture face is a rough cut, not a polished dielectric
+    // boundary: let `fresh_cut_color()` own it.
+    if (hit.fresh_cut) {
+        return result;
+    }
     let slot = material_slot(hit.synth);
     if (slot >= SYNTH_MATERIALS) {
         return result;

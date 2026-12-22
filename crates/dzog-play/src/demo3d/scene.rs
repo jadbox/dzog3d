@@ -332,6 +332,9 @@ pub struct Scene {
     /// Synthetic material slots matching shell brick & plain stone walls.
     masonry_shell_material: usize,
     masonry_plain_material: usize,
+    /// Synthetic material slots matching the metal sheet & glass pane walls.
+    masonry_metal_material: usize,
+    masonry_glass_material: usize,
     /// Authored static panel/portal counts for complex rebuild on lazy carving.
     authored_portals: usize,
     /// Articulated paneled oak double door in `PORTAL_MIN..PORTAL_MAX` (showcase).
@@ -381,38 +384,17 @@ fn cloth_material() -> MaterialSection {
 
 /// Brittle brick: much stiffer than the fabric and a low fracture energy, so
 /// the ball opens a hole at the contact and the crack does not run the wall.
-/// Canonical material records for the three carvable wall styles: interior
-/// brick, shell brick (plain panel with brick pattern), and plain plaster.
-fn masonry_wall_sections() -> [MaterialSection; 3] {
-    let brick = Panel::new(
-        [0.0; 3],
-        [0.0; 3],
-        PanelKind::Brick,
-        [0.42, 0.24, 0.16],
-        [0.42, 0.24, 0.16],
-        0.0,
-    )
-    .material;
-    let mut shell = Panel::new(
-        [0.0; 3],
-        [0.0; 3],
-        PanelKind::Plain,
-        [0.30, 0.30, 0.30],
-        [0.30, 0.30, 0.30],
-        0.0,
-    )
-    .material;
-    shell.pattern = 3;
-    let plain = Panel::new(
-        [0.0; 3],
-        [0.0; 3],
-        PanelKind::Plain,
-        [0.18, 0.16, 0.14],
-        [0.18, 0.16, 0.14],
-        0.0,
-    )
-    .material;
-    [brick, shell, plain]
+/// Canonical material records for the five carvable wall styles: interior
+/// brick, shell brick, plain plaster, corrugated metal, and glass.
+fn masonry_wall_sections() -> [MaterialSection; 5] {
+    use super::masonry::{WallStyle, wall_section};
+    [
+        wall_section(WallStyle::Brick),
+        wall_section(WallStyle::ShellBrick),
+        wall_section(WallStyle::Plain),
+        wall_section(WallStyle::Metal),
+        wall_section(WallStyle::Glass),
+    ]
 }
 
 /// Powder/dust reflectance of a wall material: raw clay/mortar for brick and
@@ -447,14 +429,18 @@ fn masonry_dust_albedo(section: &MaterialSection) -> [f32; 3] {
 
 /// Cleavage laws projected from the canonical wall material records.
 fn masonry_cleavage_laws() -> super::masonry::CleavageLaws {
-    let [brick, shell, plain] = masonry_wall_sections();
+    let [brick, shell, plain, metal, glass] = masonry_wall_sections();
     super::masonry::CleavageLaws {
         brick: FractureLawGpu::from_material(&brick),
         shell: FractureLawGpu::from_material(&shell),
         plain: FractureLawGpu::from_material(&plain),
+        metal: FractureLawGpu::from_material(&metal),
+        glass: FractureLawGpu::from_material(&glass),
         dust_brick: masonry_dust_albedo(&brick),
         dust_shell: masonry_dust_albedo(&shell),
         dust_plain: masonry_dust_albedo(&plain),
+        dust_metal: masonry_dust_albedo(&metal),
+        dust_glass: masonry_dust_albedo(&glass),
     }
 }
 
@@ -1082,6 +1068,8 @@ impl Scene {
             masonry_material: usize::MAX,
             masonry_shell_material: usize::MAX,
             masonry_plain_material: usize::MAX,
+            masonry_metal_material: usize::MAX,
+            masonry_glass_material: usize::MAX,
             door: None,
             door_wood_material: usize::MAX,
             grand_hall: None,
@@ -2941,13 +2929,18 @@ impl Scene {
                 .push_synthetic_material(SyntheticMaterial::from_section(&self.brick.material));
             // Exact match to `Panel::new(..., PanelKind::Brick, ...)` so
             // rest-anchored `MasonryBay` bricks blend seamlessly (0 px seam).
-            let [masonry_brick, masonry_shell, masonry_plain] = masonry_wall_sections();
+            let [masonry_brick, masonry_shell, masonry_plain, masonry_metal, masonry_glass] =
+                masonry_wall_sections();
             self.masonry_material = complex
                 .push_synthetic_material(SyntheticMaterial::from_section(&masonry_brick));
             self.masonry_shell_material = complex
                 .push_synthetic_material(SyntheticMaterial::from_section(&masonry_shell));
             self.masonry_plain_material = complex
                 .push_synthetic_material(SyntheticMaterial::from_section(&masonry_plain));
+            self.masonry_metal_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&masonry_metal));
+            self.masonry_glass_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&masonry_glass));
             let mut oak = table_wood_section();
             oak.albedo = [0.34, 0.20, 0.10];
             oak.accent = [0.22, 0.12, 0.06];
@@ -3105,6 +3098,10 @@ impl Scene {
                     .then_some(self.masonry_shell_material),
                 plain: (self.masonry_plain_material != usize::MAX)
                     .then_some(self.masonry_plain_material),
+                metal: (self.masonry_metal_material != usize::MAX)
+                    .then_some(self.masonry_metal_material),
+                glass: (self.masonry_glass_material != usize::MAX)
+                    .then_some(self.masonry_glass_material),
             };
             let showcase_gpu_fracture = self.showcase.is_some();
             if !masonry.is_empty() {
@@ -3681,9 +3678,10 @@ impl Scene {
                 // impacted local wall regions once a projectile hits them.
                 panels.remove(0);
                 if self.showcase.is_some() {
-                    // Two destructible outbuildings on the terrace outside the
-                    // starting hall share the same wall/panel/carving path.
+                    // Destructible outbuildings and material targets on the
+                    // terrace share the same wall/panel/carving path.
                     panels.extend(super::outbuildings::panels());
+                    panels.extend(super::targets::panels());
                 }
                 if let Some(masonry) = &self.masonry {
                     panels = masonry.carve_static_panels(panels);
@@ -5695,6 +5693,88 @@ mod v28_tests {
         }
         let (room, frame) = scene.prepare_room()?;
         assert!(room.validate().is_ok(), "exterior scene validates");
+        assert!(frame.field.gpu_fracture.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn material_targets_carve_and_pillar_collapses_through_scene_step() -> Result<(), String> {
+        let mut scene = Scene::build(false)?;
+        scene.enable_showcase();
+        let targets = crate::demo3d::targets::targets();
+        for (idx, target) in targets.iter().enumerate() {
+            scene.camera.position = [target.strike[0], target.strike[1], target.front - 2.4];
+            scene.aim(target.strike);
+            scene.shoot_immediate(true);
+            for _ in 0..120 {
+                scene.step(1.0 / 120.0)?;
+            }
+            let masonry = scene.masonry.as_ref().expect("masonry");
+            let region = masonry
+                .regions
+                .iter()
+                .find(|r| {
+                    r.spec.style == target.style
+                        && (r.spec.front - target.front).abs() < 0.05
+                })
+                .ok_or_else(|| {
+                    format!(
+                        "target {idx} {} was not carved; regions={:?} hits={}",
+                        target.name,
+                        masonry
+                            .regions
+                            .iter()
+                            .map(|r| (r.spec.style, r.spec.front))
+                            .collect::<Vec<_>>(),
+                        scene.brick_hits
+                    )
+                })?;
+            assert!(masonry.total_count() > 0);
+            let (hole_front, hole_u0, hole_u1, hole_v0, hole_v1) =
+                (region.spec.front, region.u0, region.u1, region.v0, region.v1);
+            let room = scene.room_scene();
+            let covered = room.panels.iter().any(|panel| {
+                panel.min[0] <= hole_u0 + 1.0e-3
+                    && panel.max[0] >= hole_u1 - 1.0e-3
+                    && panel.min[1] <= hole_v0 + 1.0e-3
+                    && panel.max[1] >= hole_v1 - 1.0e-3
+                    && (panel.min[2] - hole_front).abs() < 0.02
+            });
+            assert!(!covered, "target {idx} {} panel must be carved", target.name);
+            for _ in 0..300 {
+                scene.step(1.0 / 120.0)?;
+            }
+            assert!(
+                scene.masonry.as_ref().expect("masonry").residual_count() > 0,
+                "target {idx} {} releases settled rubble",
+                target.name
+            );
+        }
+        let pillar = &targets[2];
+        let fallen = scene
+            .masonry
+            .as_ref()
+            .expect("masonry")
+            .residual_rubble()
+            .iter()
+            .filter(|record| {
+                let x = record.rest_p[0];
+                let y = record.rest_p[1];
+                let z = record.rest_p[2];
+                x > pillar.x0 - 0.1
+                    && x < pillar.x1 + 0.1
+                    && z > pillar.front - 0.1
+                    && z < pillar.front + pillar.depth + 0.1
+                    && y > pillar.base + 0.8
+                    && record.pose[1] < y - 0.35
+            })
+            .count();
+        assert!(
+            fallen >= 4,
+            "load-bearing pillar upper courses collapse after the base cut: {fallen}"
+        );
+        let (room, frame) = scene.prepare_room()?;
+        assert!(room.validate().is_ok());
         assert!(frame.field.gpu_fracture.is_some());
         Ok(())
     }

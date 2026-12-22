@@ -11,6 +11,7 @@
 //! - Free bricks resolve analytically against the single room floor `y = 0`
 //!   with bounce, friction, and broad-face flattening, settling cleanly.
 
+use rheo_dzog::material::{MaterialForm, MaterialSection};
 use rheo_dzog::residual::{ResidualStore, RubbleRecord};
 use rheo_dzog_render::field_scene::{
     DynamicPiece, FractureLawGpu, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
@@ -71,6 +72,87 @@ pub enum WallStyle {
     ShellBrick,
     /// Plain stone panel (`PanelKind::Plain`, side-room far wall).
     Plain,
+    /// Corrugated sheet-metal barrier; ductile petals, low forward flight.
+    Metal,
+    /// Solid dielectric glass pane; radial spiderweb shards and flash.
+    Glass,
+}
+
+/// Canonical material record for every carvable wall style. Static panels,
+/// settled rubble, synthetic slots, and cleavage laws all project from this.
+pub fn wall_section(style: WallStyle) -> MaterialSection {
+    match style {
+        WallStyle::Brick => Panel::new(
+            [0.0; 3],
+            [0.0; 3],
+            PanelKind::Brick,
+            [0.42, 0.24, 0.16],
+            [0.42, 0.24, 0.16],
+            0.0,
+        )
+        .material,
+        WallStyle::ShellBrick => {
+            let mut shell = Panel::new(
+                [0.0; 3],
+                [0.0; 3],
+                PanelKind::Plain,
+                [0.30, 0.30, 0.30],
+                [0.30, 0.30, 0.30],
+                0.0,
+            )
+            .material;
+            shell.pattern = 3;
+            shell
+        }
+        WallStyle::Plain => Panel::new(
+            [0.0; 3],
+            [0.0; 3],
+            PanelKind::Plain,
+            [0.18, 0.16, 0.14],
+            [0.18, 0.16, 0.14],
+            0.0,
+        )
+        .material,
+        WallStyle::Metal => MaterialSection {
+            albedo: [0.36, 0.38, 0.42],
+            accent: [0.16, 0.18, 0.20],
+            pattern: 6,
+            metallic: 0.90,
+            roughness: 0.22,
+            form: MaterialForm {
+                kind: MaterialForm::CORRUGATED,
+                depth: 0.7,
+                scale: 0.24,
+                anisotropy: 0.5,
+            },
+            density: 7800.0,
+            stiffness: 200.0e9,
+            damping: 0.2,
+            cohesion: 2.0e8,
+            restitution: 0.15,
+            friction: 0.4,
+            ..Default::default()
+        },
+        WallStyle::Glass => MaterialSection {
+            albedo: [0.45, 0.70, 0.68],
+            accent: [0.25, 0.50, 0.50],
+            pattern: 6,
+            transmission: 0.85,
+            ior: 1.48,
+            dispersion: 0.015,
+            absorption: [18.0, 3.5, 2.5],
+            optical_density: 1.0,
+            roughness: 0.04,
+            metallic: 0.0,
+            density: 2500.0,
+            stiffness: 70.0e9,
+            damping: 0.05,
+            cohesion: 1.0e6,
+            restitution: 0.05,
+            friction: 0.1,
+            ..Default::default()
+        },
+    }
 }
 
 /// One carvable static wall face in the level. A local `CarvedRegion` is
@@ -136,6 +218,8 @@ pub struct MasonryMaterials {
     pub brick: Option<usize>,
     pub shell: Option<usize>,
     pub plain: Option<usize>,
+    pub metal: Option<usize>,
+    pub glass: Option<usize>,
 }
 
 /// Per-style cleavage laws projected from the wall `MaterialSection`s. The
@@ -145,9 +229,13 @@ pub struct CleavageLaws {
     pub brick: FractureLawGpu,
     pub shell: FractureLawGpu,
     pub plain: FractureLawGpu,
+    pub metal: FractureLawGpu,
+    pub glass: FractureLawGpu,
     pub dust_brick: [f32; 3],
     pub dust_shell: [f32; 3],
     pub dust_plain: [f32; 3],
+    pub dust_metal: [f32; 3],
+    pub dust_glass: [f32; 3],
 }
 
 impl CleavageLaws {
@@ -156,6 +244,8 @@ impl CleavageLaws {
             WallStyle::Brick => self.brick,
             WallStyle::ShellBrick => self.shell,
             WallStyle::Plain => self.plain,
+            WallStyle::Metal => self.metal,
+            WallStyle::Glass => self.glass,
         }
     }
 
@@ -164,6 +254,8 @@ impl CleavageLaws {
             WallStyle::Brick => self.dust_brick,
             WallStyle::ShellBrick => self.dust_shell,
             WallStyle::Plain => self.dust_plain,
+            WallStyle::Metal => self.dust_metal,
+            WallStyle::Glass => self.dust_glass,
         }
     }
 }
@@ -174,9 +266,13 @@ impl Default for CleavageLaws {
             brick: FractureLawGpu::default(),
             shell: FractureLawGpu::default(),
             plain: FractureLawGpu::default(),
+            metal: FractureLawGpu::default(),
+            glass: FractureLawGpu::default(),
             dust_brick: [0.62, 0.46, 0.36],
             dust_shell: [0.62, 0.46, 0.36],
             dust_plain: [0.74, 0.71, 0.64],
+            dust_metal: [0.48, 0.48, 0.50],
+            dust_glass: [0.76, 0.84, 0.82],
         }
     }
 }
@@ -314,6 +410,7 @@ pub fn carvable_walls() -> Vec<WallSpec> {
         },
     ];
     walls.extend(super::outbuildings::wall_specs());
+    walls.extend(super::targets::wall_specs());
     walls
 }
 
@@ -799,7 +896,9 @@ impl MasonryBay {
                     ((col as u32) << 8) ^ (row as u32) ^ 0x4b1c_2026 ^ seed,
                 );
                 let albedo = match spec.style {
-                    WallStyle::Plain => [0.18, 0.16, 0.14],
+                    WallStyle::Plain | WallStyle::Metal | WallStyle::Glass => {
+                        wall_section(spec.style).albedo
+                    }
                     WallStyle::Brick | WallStyle::ShellBrick => brick_albedo(col, row),
                 };
                 let center = spec.center_of(cx, cy);
@@ -858,20 +957,36 @@ impl MasonryBay {
                 let mut next = Vec::with_capacity(pieces.len() + 3);
                 for piece in pieces {
                     let piece_style_ok = match region.spec.style {
-                        WallStyle::Brick => piece.material.pattern == 3,
-                        WallStyle::Plain => piece.material.pattern == 2,
+                        WallStyle::Brick => {
+                            piece.material.pattern == 3
+                                && piece.material.metallic <= 0.5
+                                && piece.material.transmission <= 0.0
+                        }
+                        WallStyle::Plain => {
+                            piece.material.pattern == 2
+                                && piece.material.metallic <= 0.5
+                                && piece.material.transmission <= 0.0
+                        }
                         WallStyle::ShellBrick => false,
+                        WallStyle::Metal => {
+                            piece.material.metallic > 0.5
+                                || piece.material.form.kind == MaterialForm::CORRUGATED
+                        }
+                        WallStyle::Glass => piece.material.transmission > 0.05,
                     };
                     if !piece_style_ok {
                         next.push(piece);
                         continue;
                     }
+                    // A carvable face is a wall-thickness (or solid-column)
+                    // box whose front face sits on the spec plane.
                     match region.spec.plane {
                         WallPlane::Z => {
-                            let thin = (piece.max[2] - piece.min[2]).abs() < 0.30;
+                            let spans_depth = (piece.max[2] - piece.min[2]).abs()
+                                <= region.spec.depth + 1.0e-3;
                             let plane_match =
                                 (piece.min[2] - region.spec.front).abs() < 1.0e-3;
-                            if thin && plane_match {
+                            if spans_depth && plane_match {
                                 subtract_panel_rect(
                                     &piece,
                                     region.u0,
@@ -885,10 +1000,11 @@ impl MasonryBay {
                             }
                         }
                         WallPlane::X => {
-                            let thin = (piece.max[0] - piece.min[0]).abs() < 0.30;
+                            let spans_depth = (piece.max[0] - piece.min[0]).abs()
+                                <= region.spec.depth + 1.0e-3;
                             let plane_match =
                                 (piece.min[0] - region.spec.front).abs() < 1.0e-3;
-                            if thin && plane_match {
+                            if spans_depth && plane_match {
                                 subtract_panel_rect_x(
                                     &piece,
                                     region.u0,
@@ -1451,17 +1567,21 @@ impl MasonryBay {
             if (0..3).any(|axis| hi[axis] - lo[axis] < 1.0e-3) {
                 continue;
             }
-            // Share the two wall base materials instead of minting a unique
+            // Share the canonical wall materials instead of minting a unique
             // material slot per settled brick; the renderer's material pool
-            // stays bounded and the masonry wall slots never evict.
-            let (kind, base) = match template.style {
-                WallStyle::Brick | WallStyle::ShellBrick => {
-                    (PanelKind::Brick, [0.42, 0.24, 0.16])
-                }
-                WallStyle::Plain => (PanelKind::Plain, [0.18, 0.16, 0.14]),
-            };
-            self.settled_panels
-                .push(Panel::new(lo, hi, kind, base, base, 0.0));
+            // stays bounded and glass/metal rubble keeps its record.
+            let section = wall_section(template.style);
+            let mut panel = Panel::new(
+                lo,
+                hi,
+                PanelKind::Plain,
+                section.albedo,
+                section.accent,
+                section.pattern_scale,
+            );
+            panel.material = section;
+            panel.solid = true;
+            self.settled_panels.push(panel);
         }
         self.static_generation = self.static_generation.wrapping_add(1);
     }
@@ -1492,6 +1612,8 @@ impl MasonryBay {
                 WallStyle::Brick => 0,
                 WallStyle::ShellBrick => 1,
                 WallStyle::Plain => 2,
+                WallStyle::Metal => 3,
+                WallStyle::Glass => 4,
             };
             self.residuals.push_rubble(RubbleRecord {
                 template_id,
@@ -1894,6 +2016,8 @@ impl MasonryBay {
                 WallStyle::Brick => mats.brick,
                 WallStyle::ShellBrick => mats.shell,
                 WallStyle::Plain => mats.plain,
+                WallStyle::Metal => mats.metal,
+                WallStyle::Glass => mats.glass,
             };
             let law = brick.law;
             let law_index = if let Some(index) = laws.iter().position(|l| *l == law) {
@@ -1907,6 +2031,8 @@ impl MasonryBay {
                 WallStyle::Brick => 0.0,
                 WallStyle::ShellBrick => 1.0,
                 WallStyle::Plain => 2.0,
+                WallStyle::Metal => 3.0,
+                WallStyle::Glass => 4.0,
             };
             let plane = match brick.plane {
                 WallPlane::Z => 0.0,
@@ -1989,6 +2115,8 @@ impl MasonryBay {
                 WallStyle::Brick => mats.brick,
                 WallStyle::ShellBrick => mats.shell,
                 WallStyle::Plain => mats.plain,
+                WallStyle::Metal => mats.metal,
+                WallStyle::Glass => mats.glass,
             };
             let normal_w = mat.map_or(-1.0, |idx| -2.0 - idx as f32);
             let use_rest = mat.is_some();

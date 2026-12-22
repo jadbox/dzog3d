@@ -14,6 +14,7 @@ mod door;
 mod light_tof;
 mod masonry;
 mod outbuildings;
+mod targets;
 mod scene;
 pub mod showcase;
 mod unfold;
@@ -463,12 +464,12 @@ fn run_destruction_bench() -> Result<(), String> {
 /// Deterministic Phase 2 destruction showcase script shared by the pre-record
 /// verification (`--phase2-check`) and the video recorder (`--showcase-video`).
 struct Phase2Director {
-    fired: [bool; 10],
+    fired: [bool; 16],
 }
 
 impl Phase2Director {
     fn new() -> Self {
-        Self { fired: [false; 10] }
+        Self { fired: [false; 16] }
     }
 
     fn due(&mut self, index: usize, condition: bool) -> bool {
@@ -481,7 +482,7 @@ impl Phase2Director {
     }
 
     fn overlay_on(u: f32) -> bool {
-        (0.08..0.26).contains(&u) || (0.44..0.60).contains(&u)
+        (0.07..0.125).contains(&u) || (0.25..0.32).contains(&u)
     }
 
     fn step_frame(
@@ -495,6 +496,8 @@ impl Phase2Director {
         let specs = crate::demo3d::outbuildings::buildings();
         let base_w = crate::demo3d::outbuildings::floor_height(&specs[0]);
         let base_e = crate::demo3d::outbuildings::floor_height(&specs[1]);
+        let targets = crate::demo3d::targets::targets();
+        let (base_m, base_g, base_p) = (targets[0].base, targets[1].base, targets[2].base);
         let lerp = |a: [f32; 3], b: [f32; 3], t: f32| {
             [
                 a[0] + (b[0] - a[0]) * t,
@@ -506,88 +509,75 @@ impl Phase2Director {
             let x = t.clamp(0.0, 1.0);
             x * x * (3.0 - 2.0 * x)
         };
-        let (pos, look, fov) = if u < 0.08 {
-            let k = smooth(u / 0.08);
-            (
-                lerp([1.05, 1.98, 8.4], [2.1, 2.2, 11.0], k),
-                lerp([2.75, 2.55, 19.2], [2.75, 2.65, 19.2], k),
-                60.0,
-            )
-        } else if u < 0.26 {
-            let k = smooth((u - 0.08) / 0.06);
-            (
-                lerp([2.1, 2.2, 11.0], [2.85, 2.35, 12.8], k),
-                [2.75, 2.65, 19.2],
-                60.0,
-            )
-        } else if u < 0.42 {
-            let k = smooth((u - 0.26) / 0.05);
-            (
-                lerp([2.85, 2.35, 12.8], [-5.2, 2.25, 14.4], k),
-                [-2.5, 2.4, 19.5],
-                60.0,
-            )
-        } else if u < 0.60 {
-            let k = smooth((u - 0.42) / 0.05);
-            (
-                lerp([-5.2, 2.25, 14.4], [-4.55, 2.15, 12.6], k),
-                [-6.3, 1.9, 19.96],
-                62.0,
-            )
-        } else if u < 0.78 {
-            let k = smooth((u - 0.60) / 0.04);
-            (
-                lerp([-11.8, 2.8, 26.8], [-11.8, 2.9, 27.0], k),
-                [-6.8, base_w + 1.4, 28.6],
-                66.0,
-            )
-        } else if u < 0.90 {
-            let k = smooth((u - 0.78) / 0.04);
-            (
-                lerp([19.2, 2.75, 24.9], [19.2, 2.85, 25.3], k),
-                [13.6, base_e + 1.3, 29.2],
-                64.0,
-            )
-        } else {
-            let k = smooth((u - 0.90) / 0.04);
-            (
-                lerp([5.6, 5.4, 47.0], [5.4, 5.2, 46.0], k),
-                [5.2, 1.5, 31.5],
-                62.0,
-            )
-        };
+        // Camera keyframes: (u, position, look, fov). Hold keys create dwell
+        // beats; one smooth interpolation keeps cuts continuous.
+        let keys: [(f32, [f32; 3], [f32; 3], f32); 19] = [
+            (0.00, [1.05, 1.98, 8.4], [2.75, 2.55, 19.2], 60.0),
+            (0.06, [2.1, 2.2, 11.0], [2.75, 2.65, 19.2], 60.0),
+            (0.13, [2.85, 2.35, 12.8], [2.75, 2.65, 19.2], 60.0),
+            (0.18, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
+            (0.24, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
+            (0.28, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
+            (0.37, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
+            (0.41, [-11.8, 2.8, 26.8], [-6.8, base_w + 1.4, 28.6], 66.0),
+            (0.51, [-11.8, 2.9, 27.0], [-6.8, base_w + 1.4, 28.6], 66.0),
+            (0.55, [19.2, 2.75, 24.9], [13.6, base_e + 1.3, 29.2], 64.0),
+            (0.60, [19.2, 2.85, 25.3], [13.6, base_e + 1.3, 29.2], 64.0),
+            (0.63, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
+            (0.70, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
+            (0.735, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
+            (0.80, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
+            (0.83, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
+            (0.92, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
+            (0.96, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
+            (1.00, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
+        ];
+        let mut pos = keys[0].1;
+        let mut look = keys[0].2;
+        let mut fov = keys[0].3;
+        for pair in keys.windows(2) {
+            let (u0, p0, l0, f0) = pair[0];
+            let (u1, p1, l1, f1) = pair[1];
+            if u >= u0 && u <= u1 {
+                let k = smooth((u - u0) / (u1 - u0).max(1.0e-6));
+                pos = lerp(p0, p1, k);
+                look = lerp(l0, l1, k);
+                fov = f0 + (f1 - f0) * k;
+                break;
+            }
+        }
         scene.camera.position = pos;
         scene.camera.fov_deg = fov;
         scene.aim(look);
 
-        if self.due(0, u >= 0.11) {
+        if self.due(0, u >= 0.105) {
             scene.aim([2.75, 2.65, 19.2]);
             scene.shoot_immediate(false);
             scene.aim(look);
         }
-        if self.due(1, u >= 0.30) {
+        if self.due(1, u >= 0.185) {
             scene.aim([-2.5, 2.4, 19.5]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(7, u >= 0.335) {
+        if self.due(7, u >= 0.20) {
             scene.aim([-3.0, 2.3, 19.5]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(8, u >= 0.37) {
+        if self.due(8, u >= 0.215) {
             scene.aim([-2.0, 2.6, 19.5]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(2, u >= 0.47) {
+        if self.due(2, u >= 0.30) {
             scene.aim([-6.3, 1.9, 19.96]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
         // Three low cannonballs cut a strip across the west outbuilding front:
         // the upper span loses its support anchors and cascades.
-        for (slot, (threshold, x)) in [(0.66, -7.85), (0.69, -6.95), (0.72, -6.05)]
+        for (slot, (threshold, x)) in [(0.43, -7.85), (0.448, -6.95), (0.466, -6.05)]
             .into_iter()
             .enumerate()
         {
@@ -597,10 +587,24 @@ impl Phase2Director {
                 scene.aim(look);
             }
         }
-        // Punch the east plaster wall with one cannonball (smaller drywall hole
-        // plus chalk plume).
-        if self.due(6, u >= 0.83) {
+        if self.due(6, u >= 0.565) {
             scene.aim([15.2, base_e + 1.35, specs[1].z0]);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        // Metal dent, glass shatter, and load-bearing pillar base cut.
+        if self.due(9, u >= 0.64) {
+            scene.aim(targets[0].strike);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        if self.due(10, u >= 0.75) {
+            scene.aim(targets[1].strike);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        if self.due(11, u >= 0.845) {
+            scene.aim(targets[2].strike);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
@@ -631,19 +635,22 @@ fn run_phase2_check() -> Result<(), String> {
     let dir = "/tmp/opencode/phase2_check";
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| format!("check dir: {e}"))?;
-    let total = 480u32;
+    let total = 720u32;
     let dt = 1.0 / 120.0;
     let specs = crate::demo3d::outbuildings::buildings();
     let base_w = crate::demo3d::outbuildings::floor_height(&specs[0]);
-    let checks: [(f32, &str); 8] = [
-        (0.04, "01_intro"),
-        (0.19, "02_cloth"),
-        (0.39, "03_wood"),
-        (0.55, "04_brick"),
-        (0.75, "05_west_collapse"),
-        (0.86, "06_east_punch"),
-        (0.94, "07_overview"),
-        (1.0, "08_end"),
+    let checks: [(f32, &str); 11] = [
+        (0.03, "01_intro"),
+        (0.127, "02_cloth"),
+        (0.238, "03_wood"),
+        (0.33, "04_brick"),
+        (0.50, "05_west_collapse"),
+        (0.598, "06_east_punch"),
+        (0.68, "07_metal_dent"),
+        (0.77, "08_glass_shatter"),
+        (0.88, "09_pillar_collapse"),
+        (0.96, "10_overview"),
+        (1.0, "11_end"),
     ];
     let mut director = Phase2Director::new();
     let mut next_check = 0usize;
@@ -693,9 +700,20 @@ fn run_phase2_check() -> Result<(), String> {
             image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8)
                 .map_err(|e| format!("{path}: {e}"))?;
             let state = scene.masonry.as_ref().expect("masonry");
+            let styles = |style: crate::demo3d::masonry::WallStyle| {
+                state
+                    .regions
+                    .iter()
+                    .filter(|r| r.spec.style == style)
+                    .count()
+            };
             println!(
-                "phase2-check {label}: regions={} bound={} free={} residual={} dust={} bricks_hits={}",
+                "phase2-check {label}: regions={} brick={} plain={} metal={} glass={} bound={} free={} residual={} dust={} bricks_hits={}",
                 state.regions.len(),
+                styles(crate::demo3d::masonry::WallStyle::Brick),
+                styles(crate::demo3d::masonry::WallStyle::Plain),
+                styles(crate::demo3d::masonry::WallStyle::Metal),
+                styles(crate::demo3d::masonry::WallStyle::Glass),
                 state.bound_count(),
                 state.free_count(),
                 state.residual_count(),
@@ -714,10 +732,25 @@ fn run_phase2_check() -> Result<(), String> {
         .iter()
         .any(|r| (r.spec.front - 19.96).abs() < 0.05);
     let west_region = masonry.regions.iter().any(|r| {
-        r.spec.style == crate::demo3d::masonry::WallStyle::Brick && r.spec.front > 27.0
+        r.spec.style == crate::demo3d::masonry::WallStyle::Brick
+            && r.spec.front > 27.7
+            && r.spec.front < 28.2
     });
     let east_region = masonry.regions.iter().any(|r| {
         r.spec.style == crate::demo3d::masonry::WallStyle::Plain && r.spec.front > 29.0
+    });
+    let target_list = crate::demo3d::targets::targets();
+    let metal_region = masonry
+        .regions
+        .iter()
+        .any(|r| r.spec.style == crate::demo3d::masonry::WallStyle::Metal);
+    let glass_region = masonry
+        .regions
+        .iter()
+        .any(|r| r.spec.style == crate::demo3d::masonry::WallStyle::Glass);
+    let pillar_region = masonry.regions.iter().any(|r| {
+        r.spec.style == crate::demo3d::masonry::WallStyle::Brick
+            && (r.spec.front - target_list[2].front).abs() < 0.05
     });
     let active_debris = masonry.active_debris_count();
     let residual = masonry.residual_count();
@@ -734,6 +767,39 @@ fn run_phase2_check() -> Result<(), String> {
                 && z < specs[0].z1 + 1.0
                 && y > base_w + 1.6
                 && record.pose[1] < y - 0.4
+        })
+        .count();
+    let target_residual = |target: &crate::demo3d::targets::TargetSpec| {
+        masonry
+            .residual_rubble()
+            .iter()
+            .filter(|record| {
+                record.rest_p[0] > target.x0 - 0.1
+                    && record.rest_p[0] < target.x1 + 0.1
+                    && record.rest_p[2] > target.front - 0.1
+                    && record.rest_p[2] < target.front + target.depth + 0.1
+                    && record.rest_p[1] > target.base - 0.1
+                    && record.rest_p[1] < target.base + target.height + 0.1
+            })
+            .count()
+    };
+    let metal_residual = target_residual(&target_list[0]);
+    let glass_residual = target_residual(&target_list[1]);
+    let pillar_residual = target_residual(&target_list[2]);
+    let pillar_fallen = masonry
+        .residual_rubble()
+        .iter()
+        .filter(|record| {
+            let target = &target_list[2];
+            let x = record.rest_p[0];
+            let y = record.rest_p[1];
+            let z = record.rest_p[2];
+            x > target.x0 - 0.1
+                && x < target.x1 + 0.1
+                && z > target.front - 0.1
+                && z < target.front + target.depth + 0.1
+                && y > target.base + 0.8
+                && record.pose[1] < y - 0.35
         })
         .count();
     let refolds = masonry.lifecycle.refolds;
@@ -760,7 +826,7 @@ fn run_phase2_check() -> Result<(), String> {
         t0.elapsed().as_secs_f64() * 1000.0 / 5.0
     };
     println!(
-        "phase2-check result: cloth_failed={cloth_failed} wood_debris={wood_debris} wood_pieces={wood_pieces} clay_region={clay_region} west_region={west_region} east_region={east_region} west_fallen={west_fallen} active_debris={active_debris} residual={residual} refolds={refolds} unfolded={} max_dust={max_dust} max_shards={max_shards} max_free={max_free} end_ms={end_ms:.2} ({:.1} FPS)",
+        "phase2-check result: cloth_failed={cloth_failed} wood_debris={wood_debris} wood_pieces={wood_pieces} clay_region={clay_region} west_region={west_region} east_region={east_region} metal_region={metal_region} glass_region={glass_region} pillar_region={pillar_region} west_fallen={west_fallen} metal_residual={metal_residual} glass_residual={glass_residual} pillar_residual={pillar_residual} pillar_fallen={pillar_fallen} active_debris={active_debris} residual={residual} refolds={refolds} unfolded={} max_dust={max_dust} max_shards={max_shards} max_free={max_free} end_ms={end_ms:.2} ({:.1} FPS)",
         end_unfold.unfolded,
         1000.0 / end_ms.max(1.0e-6),
     );
@@ -770,7 +836,14 @@ fn run_phase2_check() -> Result<(), String> {
         || !clay_region
         || !west_region
         || !east_region
+        || !metal_region
+        || !glass_region
+        || !pillar_region
         || west_fallen < 4
+        || metal_residual == 0
+        || glass_residual == 0
+        || pillar_residual == 0
+        || pillar_fallen < 4
         || residual == 0
         || active_debris != 0
         || end_unfold.unfolded != 0
@@ -785,11 +858,11 @@ fn run_phase2_check() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1437_demo3d_phase2_destruction_20s.mp4".into());
+        .unwrap_or_else(|_| "out/1438_demo3d_phase2_destruction_30s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(480); // 20 s @ 24 fps
+        .unwrap_or(720); // 30 s @ 24 fps
     let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -867,13 +940,16 @@ fn run_showcase_video() -> Result<(), String> {
     let mut director = Phase2Director::new();
     for f in 0..total_frames {
         let u = f as f32 / total_frames.max(1) as f32;
-        // Phase 2 destruction showcase (20 s):
-        //   0..26%   cloth arrow rip
-        //  26..42%   wood target splinter
-        //  42..60%   interior brick-wall cannonball breach + dust/collapse
-        //  60..78%   west outbuilding: low strip cut -> structural collapse
-        //  78..90%   east outbuilding: plaster/drywall punch-through
-        //  90..100%  wide re-enfolded overview
+        // Phase 2 destruction showcase (30 s):
+        //   0..13%    cloth arrow rip
+        //  13..24%    wood target splinter
+        //  24..37%    interior brick-wall cannonball breach + dust
+        //  37..51%    west outbuilding: low strip cut -> structural collapse
+        //  51..60%    east outbuilding: plaster/drywall punch-through
+        //  60..70%    metal sheet dent
+        //  70..80%    glass pane shatter
+        //  80..92%    load-bearing brick pillar base cut -> collapse
+        //  92..100%   wide re-enfolded overview
         let overlay_on = Phase2Director::overlay_on(u);
         scene.set_active_info(overlay_on);
         director.step_frame(&mut scene, f, total_frames, dt)?;

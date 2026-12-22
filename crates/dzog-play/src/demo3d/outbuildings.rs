@@ -5,7 +5,7 @@
 //! `WallStyle` + material records as the main hall so `MasonryBay` carves and
 //! replaces them with zero-seam bricks, dust, and collapse.
 
-use super::masonry::{BRICK_D, WallPlane, WallSpec, WallStyle};
+use super::masonry::{BRICK_D, WallPlane, WallSpec, WallStyle, wall_section};
 use super::scene::outdoor_height_at;
 use rheo_dzog_render::room::{Panel, PanelKind};
 
@@ -70,24 +70,16 @@ pub fn floor_height(spec: &BuildingSpec) -> f32 {
 }
 
 fn wall_panel(style: WallStyle, min: [f32; 3], max: [f32; 3]) -> Panel {
-    let mut panel = match style {
-        WallStyle::Brick | WallStyle::ShellBrick => Panel::new(
-            min,
-            max,
-            PanelKind::Brick,
-            [0.42, 0.24, 0.16],
-            [0.42, 0.24, 0.16],
-            0.0,
-        ),
-        WallStyle::Plain => Panel::new(
-            min,
-            max,
-            PanelKind::Plain,
-            [0.18, 0.16, 0.14],
-            [0.18, 0.16, 0.14],
-            0.0,
-        ),
-    };
+    let section = wall_section(style);
+    let mut panel = Panel::new(
+        min,
+        max,
+        PanelKind::Plain,
+        section.albedo,
+        section.accent,
+        section.pattern_scale,
+    );
+    panel.material = section;
     panel.solid = true;
     panel
 }
