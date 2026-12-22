@@ -460,14 +460,336 @@ fn run_destruction_bench() -> Result<(), String> {
     Ok(())
 }
 
+/// Deterministic Phase 2 destruction showcase script shared by the pre-record
+/// verification (`--phase2-check`) and the video recorder (`--showcase-video`).
+struct Phase2Director {
+    fired: [bool; 10],
+}
+
+impl Phase2Director {
+    fn new() -> Self {
+        Self { fired: [false; 10] }
+    }
+
+    fn due(&mut self, index: usize, condition: bool) -> bool {
+        if condition && !self.fired[index] {
+            self.fired[index] = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    fn overlay_on(u: f32) -> bool {
+        (0.08..0.26).contains(&u) || (0.44..0.60).contains(&u)
+    }
+
+    fn step_frame(
+        &mut self,
+        scene: &mut Scene,
+        frame: u32,
+        total: u32,
+        dt: f32,
+    ) -> Result<(), String> {
+        let u = frame as f32 / total.max(1) as f32;
+        let specs = crate::demo3d::outbuildings::buildings();
+        let base_w = crate::demo3d::outbuildings::floor_height(&specs[0]);
+        let base_e = crate::demo3d::outbuildings::floor_height(&specs[1]);
+        let lerp = |a: [f32; 3], b: [f32; 3], t: f32| {
+            [
+                a[0] + (b[0] - a[0]) * t,
+                a[1] + (b[1] - a[1]) * t,
+                a[2] + (b[2] - a[2]) * t,
+            ]
+        };
+        let smooth = |t: f32| {
+            let x = t.clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
+        let (pos, look, fov) = if u < 0.08 {
+            let k = smooth(u / 0.08);
+            (
+                lerp([1.05, 1.98, 8.4], [2.1, 2.2, 11.0], k),
+                lerp([2.75, 2.55, 19.2], [2.75, 2.65, 19.2], k),
+                60.0,
+            )
+        } else if u < 0.26 {
+            let k = smooth((u - 0.08) / 0.06);
+            (
+                lerp([2.1, 2.2, 11.0], [2.85, 2.35, 12.8], k),
+                [2.75, 2.65, 19.2],
+                60.0,
+            )
+        } else if u < 0.42 {
+            let k = smooth((u - 0.26) / 0.05);
+            (
+                lerp([2.85, 2.35, 12.8], [-5.2, 2.25, 14.4], k),
+                [-2.5, 2.4, 19.5],
+                60.0,
+            )
+        } else if u < 0.60 {
+            let k = smooth((u - 0.42) / 0.05);
+            (
+                lerp([-5.2, 2.25, 14.4], [-4.55, 2.15, 12.6], k),
+                [-6.3, 1.9, 19.96],
+                62.0,
+            )
+        } else if u < 0.78 {
+            let k = smooth((u - 0.60) / 0.04);
+            (
+                lerp([-11.8, 2.8, 26.8], [-11.8, 2.9, 27.0], k),
+                [-6.8, base_w + 1.4, 28.6],
+                66.0,
+            )
+        } else if u < 0.90 {
+            let k = smooth((u - 0.78) / 0.04);
+            (
+                lerp([19.2, 2.75, 24.9], [19.2, 2.85, 25.3], k),
+                [13.6, base_e + 1.3, 29.2],
+                64.0,
+            )
+        } else {
+            let k = smooth((u - 0.90) / 0.04);
+            (
+                lerp([5.6, 5.4, 47.0], [5.4, 5.2, 46.0], k),
+                [5.2, 1.5, 31.5],
+                62.0,
+            )
+        };
+        scene.camera.position = pos;
+        scene.camera.fov_deg = fov;
+        scene.aim(look);
+
+        if self.due(0, u >= 0.11) {
+            scene.aim([2.75, 2.65, 19.2]);
+            scene.shoot_immediate(false);
+            scene.aim(look);
+        }
+        if self.due(1, u >= 0.30) {
+            scene.aim([-2.5, 2.4, 19.5]);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        if self.due(7, u >= 0.335) {
+            scene.aim([-3.0, 2.3, 19.5]);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        if self.due(8, u >= 0.37) {
+            scene.aim([-2.0, 2.6, 19.5]);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        if self.due(2, u >= 0.47) {
+            scene.aim([-6.3, 1.9, 19.96]);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        // Three low cannonballs cut a strip across the west outbuilding front:
+        // the upper span loses its support anchors and cascades.
+        for (slot, (threshold, x)) in [(0.66, -7.85), (0.69, -6.95), (0.72, -6.05)]
+            .into_iter()
+            .enumerate()
+        {
+            if self.due(3 + slot, u >= threshold) {
+                scene.aim([x, base_w + 0.55, specs[0].z0]);
+                scene.shoot_immediate(true);
+                scene.aim(look);
+            }
+        }
+        // Punch the east plaster wall with one cannonball (smaller drywall hole
+        // plus chalk plume).
+        if self.due(6, u >= 0.83) {
+            scene.aim([15.2, base_e + 1.35, specs[1].z0]);
+            scene.shoot_immediate(true);
+            scene.aim(look);
+        }
+        // Five fixed steps per 24fps frame = real-time 1x (5/120 = 1/24s).
+        for _ in 0..5 {
+            scene.step(dt)?;
+        }
+        Ok(())
+    }
+}
+
+fn run_phase2_check() -> Result<(), String> {
+    use rheo_dzog_render::room::PresentationUpload;
+    let mut scene = Scene::new()?;
+    scene.enable_showcase();
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
+    let (w, h) = (1280u32, 720u32);
+    let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
+    let dir = "/tmp/opencode/phase2_check";
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).map_err(|e| format!("check dir: {e}"))?;
+    let total = 480u32;
+    let dt = 1.0 / 120.0;
+    let specs = crate::demo3d::outbuildings::buildings();
+    let base_w = crate::demo3d::outbuildings::floor_height(&specs[0]);
+    let checks: [(f32, &str); 8] = [
+        (0.04, "01_intro"),
+        (0.19, "02_cloth"),
+        (0.39, "03_wood"),
+        (0.55, "04_brick"),
+        (0.75, "05_west_collapse"),
+        (0.86, "06_east_punch"),
+        (0.94, "07_overview"),
+        (1.0, "08_end"),
+    ];
+    let mut director = Phase2Director::new();
+    let mut next_check = 0usize;
+    let mut max_dust = 0usize;
+    let mut max_shards = 0usize;
+    let mut max_free = 0usize;
+    for f in 0..total {
+        let u = f as f32 / total as f32;
+        let overlay = Phase2Director::overlay_on(u);
+        scene.set_active_info(overlay);
+        director.step_frame(&mut scene, f, total, dt)?;
+        if let Some(masonry) = &scene.masonry {
+            max_dust = max_dust.max(masonry.dust_puffs().len());
+            max_shards = max_shards.max(
+                masonry
+                    .gpu_fracture(crate::demo3d::masonry::MasonryMaterials::default())
+                    .map_or(0, |gpu| gpu.shards.len()),
+            );
+            max_free = max_free.max(masonry.active_debris_count());
+        }
+        let progress = (f + 1) as f32 / total as f32;
+        while next_check < checks.len() && progress >= checks[next_check].0 {
+            let label = checks[next_check].1;
+            let ut = scene.unfold_telemetry();
+            let (room, frame) = scene.prepare_room()?;
+            renderer.set_pulse(scene.showcase_pulse());
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            let layers = showcase::hud_screen_layers_with_unfold(
+                overlay,
+                None,
+                Some((ut.unfolded, ut.refolds)),
+            )?;
+            renderer.set_presentation(
+                &device,
+                &queue,
+                PresentationUpload {
+                    billboards: None,
+                    screen_layers: Some(&layers),
+                    process_metadata: None,
+                },
+            )?;
+            for _ in 0..3 {
+                target.render(&device, &queue, &mut renderer, &room)?;
+            }
+            let path = format!("{dir}/{label}.png");
+            let rgba = render_image(&device, &queue, &mut renderer, &room, w, h)?;
+            image::save_buffer(&path, &rgba, w, h, image::ColorType::Rgba8)
+                .map_err(|e| format!("{path}: {e}"))?;
+            let state = scene.masonry.as_ref().expect("masonry");
+            println!(
+                "phase2-check {label}: regions={} bound={} free={} residual={} dust={} bricks_hits={}",
+                state.regions.len(),
+                state.bound_count(),
+                state.free_count(),
+                state.residual_count(),
+                state.dust_puffs().len(),
+                scene.brick_hits,
+            );
+            next_check += 1;
+        }
+    }
+    let masonry = scene.masonry.as_ref().expect("masonry");
+    let cloth_failed = scene.cloth().failed_links();
+    let wood_debris = scene.wood_debris();
+    let wood_pieces = scene.wood_pieces();
+    let clay_region = masonry
+        .regions
+        .iter()
+        .any(|r| (r.spec.front - 19.96).abs() < 0.05);
+    let west_region = masonry.regions.iter().any(|r| {
+        r.spec.style == crate::demo3d::masonry::WallStyle::Brick && r.spec.front > 27.0
+    });
+    let east_region = masonry.regions.iter().any(|r| {
+        r.spec.style == crate::demo3d::masonry::WallStyle::Plain && r.spec.front > 29.0
+    });
+    let active_debris = masonry.active_debris_count();
+    let residual = masonry.residual_count();
+    let west_fallen = masonry
+        .residual_rubble()
+        .iter()
+        .filter(|record| {
+            let x = record.rest_p[0];
+            let y = record.rest_p[1];
+            let z = record.rest_p[2];
+            x > specs[0].x0 - 1.0
+                && x < specs[0].x1 + 1.0
+                && z > specs[0].z0 - 1.0
+                && z < specs[0].z1 + 1.0
+                && y > base_w + 1.6
+                && record.pose[1] < y - 0.4
+        })
+        .count();
+    let refolds = masonry.lifecycle.refolds;
+    let end_unfold = scene.unfold_telemetry();
+    let end_ms = {
+        let (room, frame) = scene.prepare_room()?;
+        renderer.set_pulse(scene.showcase_pulse());
+        renderer.update_with_frame(&queue, &room, &frame.field)?;
+        for _ in 0..4 {
+            target.render(&device, &queue, &mut renderer, &room)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("poll: {e}"))?;
+        let t0 = std::time::Instant::now();
+        for _ in 0..5 {
+            let (room, frame) = scene.prepare_room()?;
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            target.render(&device, &queue, &mut renderer, &room)?;
+        }
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| format!("poll: {e}"))?;
+        t0.elapsed().as_secs_f64() * 1000.0 / 5.0
+    };
+    println!(
+        "phase2-check result: cloth_failed={cloth_failed} wood_debris={wood_debris} wood_pieces={wood_pieces} clay_region={clay_region} west_region={west_region} east_region={east_region} west_fallen={west_fallen} active_debris={active_debris} residual={residual} refolds={refolds} unfolded={} max_dust={max_dust} max_shards={max_shards} max_free={max_free} end_ms={end_ms:.2} ({:.1} FPS)",
+        end_unfold.unfolded,
+        1000.0 / end_ms.max(1.0e-6),
+    );
+    if cloth_failed == 0
+        || wood_debris == 0
+        || wood_pieces == 0
+        || !clay_region
+        || !west_region
+        || !east_region
+        || west_fallen < 4
+        || residual == 0
+        || active_debris != 0
+        || end_unfold.unfolded != 0
+        || max_dust == 0
+        || refolds == 0
+    {
+        return Err("phase2 dry-run gate failed".into());
+    }
+    Ok(())
+}
+
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1426_demo3d_phase1_grand_hall_14s.mp4".into());
+        .unwrap_or_else(|_| "out/1437_demo3d_phase2_destruction_20s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(336); // 14 s @ 24 fps
+        .unwrap_or(480); // 20 s @ 24 fps
     let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -541,84 +863,20 @@ fn run_showcase_video() -> Result<(), String> {
     renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
     let mut last_hud: Option<(bool, usize, u64)> = None;
     let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, width, height);
-    let lerp = |a: [f32; 3], b: [f32; 3], t: f32| {
-        [
-            a[0] + (b[0] - a[0]) * t,
-            a[1] + (b[1] - a[1]) * t,
-            a[2] + (b[2] - a[2]) * t,
-        ]
-    };
-    let smooth = |t: f32| {
-        let x = t.clamp(0.0, 1.0);
-        x * x * (3.0 - 2.0 * x)
-    };
     let dt = 1.0 / 120.0;
-    let mut toggled_door = false;
-    let mut hit_props = false;
-    let mut shot_wall = false;
+    let mut director = Phase2Director::new();
     for f in 0..total_frames {
         let u = f as f32 / total_frames.max(1) as f32;
-        // Phase 1 Grand Hall showcase (14 s):
-        //   0..18%  Grand Hall reveal (oak beams, pilasters, lanterns, runner, pedestals, oak door)
-        //  18..44%  Double oak door unfolds on T, golden light floods runner, re-enfolds (0->1->0)
-        //  44..66%  Stacked crates & brass urn cascade awake via FieldSupport, tumble & re-enfold
-        //  66..80%  Optics rays (Space ON) & seamless brick wall inspection
-        //  80..100% Cannonball breaches seamless 3D brick wall -> rubble settles & re-enfolds
-        let overlay_on = (0.66..0.80).contains(&u);
+        // Phase 2 destruction showcase (20 s):
+        //   0..26%   cloth arrow rip
+        //  26..42%   wood target splinter
+        //  42..60%   interior brick-wall cannonball breach + dust/collapse
+        //  60..78%   west outbuilding: low strip cut -> structural collapse
+        //  78..90%   east outbuilding: plaster/drywall punch-through
+        //  90..100%  wide re-enfolded overview
+        let overlay_on = Phase2Director::overlay_on(u);
         scene.set_active_info(overlay_on);
-        let (pos, look) = if u < 0.18 {
-            let k = smooth(u / 0.18);
-            (
-                lerp([0.15, 2.05, 5.2], [1.45, 2.02, 8.6], k),
-                lerp([0.65, 2.20, 18.8], [3.55, 1.85, 19.6], k),
-            )
-        } else if u < 0.44 {
-            let k = smooth((u - 0.18) / 0.10);
-            (
-                lerp([1.45, 2.02, 8.6], [4.35, 1.72, 13.6], k),
-                lerp([3.55, 1.85, 19.6], [5.95, 1.45, 20.2], k),
-            )
-        } else if u < 0.66 {
-            let k = smooth((u - 0.44) / 0.08);
-            (
-                lerp([4.35, 1.72, 13.6], [2.45, 1.55, 12.1], k),
-                lerp([5.95, 1.45, 20.2], [4.25, 0.82, 15.9], k),
-            )
-        } else if u < 0.80 {
-            let k = smooth((u - 0.66) / 0.10);
-            (
-                lerp([2.45, 1.55, 12.1], [-1.35, 2.20, 11.8], k),
-                lerp([4.25, 0.82, 15.9], [-2.95, 2.15, 17.8], k),
-            )
-        } else {
-            let k = smooth((u - 0.80) / 0.07);
-            (
-                lerp([-1.35, 2.20, 11.8], [-4.35, 2.02, 12.9], k),
-                lerp([-2.95, 2.15, 17.8], [-6.05, 1.88, 20.0], k),
-            )
-        };
-        scene.camera.position = pos;
-        scene.aim(look);
-        if u >= 0.24 && !toggled_door {
-            toggled_door = true;
-            scene.toggle_outdoor();
-        }
-        if u >= 0.50 && !hit_props {
-            hit_props = true;
-            scene.aim([4.08, 0.28, 15.85]);
-            scene.shoot_immediate(false);
-            scene.aim(look);
-        }
-        if u >= 0.85 && !shot_wall {
-            shot_wall = true;
-            scene.aim([-5.95, 1.92, 20.0]);
-            scene.shoot_immediate(true);
-            scene.aim(look);
-        }
-        // 5 fixed steps per 24fps frame = real-time 1x speed (5/120 = 1/24s).
-        for _ in 0..5 {
-            scene.step(dt)?;
-        }
+        director.step_frame(&mut scene, f, total_frames, dt)?;
         let ut = scene.unfold_telemetry();
         let hud_key = (overlay_on, ut.unfolded, ut.refolds);
         let toggled = last_hud != Some(hud_key);
@@ -655,11 +913,12 @@ fn run_showcase_video() -> Result<(), String> {
         if f % 48 == 0 || f + 1 == total_frames {
             if let Some(m) = &scene.masonry {
                 eprintln!(
-                    "demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on} bricks(bound={} free={} settled={})",
+                    "demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on} bricks(bound={} free={} residual={} regions={})",
                     f + 1,
                     m.bound_count(),
                     m.free_count(),
-                    m.settled_count(),
+                    m.residual_count(),
+                    m.regions.len(),
                 );
             } else {
                 eprintln!("demo3d showcase-video: frame {}/{total_frames} overlay={overlay_on}", f + 1);
@@ -694,7 +953,7 @@ Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
          --prespace[-outdoor], --enfold, --contacts, --load, --stress N
-QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1, --destruction-bench
+QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1, --destruction-bench, --phase2-check
 
 -h, --help  print this help and exit"
     );
@@ -747,6 +1006,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d destruction-bench: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--phase2-check") {
+        return match run_phase2_check() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d phase2-check: {error}");
                 ExitCode::from(1)
             }
         };

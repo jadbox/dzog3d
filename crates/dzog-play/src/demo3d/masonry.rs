@@ -1451,14 +1451,17 @@ impl MasonryBay {
             if (0..3).any(|axis| hi[axis] - lo[axis] < 1.0e-3) {
                 continue;
             }
-            self.settled_panels.push(Panel::new(
-                lo,
-                hi,
-                PanelKind::Plain,
-                template.albedo,
-                template.albedo,
-                0.0,
-            ));
+            // Share the two wall base materials instead of minting a unique
+            // material slot per settled brick; the renderer's material pool
+            // stays bounded and the masonry wall slots never evict.
+            let (kind, base) = match template.style {
+                WallStyle::Brick | WallStyle::ShellBrick => {
+                    (PanelKind::Brick, [0.42, 0.24, 0.16])
+                }
+                WallStyle::Plain => (PanelKind::Plain, [0.18, 0.16, 0.14]),
+            };
+            self.settled_panels
+                .push(Panel::new(lo, hi, kind, base, base, 0.0));
         }
         self.static_generation = self.static_generation.wrapping_add(1);
     }

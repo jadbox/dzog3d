@@ -14677,6 +14677,11 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 hash_mix(&mut used_key, gpu.held_indices.len() as u64);
                 hash_mix(&mut used_key, gpu.free_indices.len() as u64);
             }
+            if let Some(fr) = frame.and_then(|frame| frame.gpu_fracture.as_ref()) {
+                hash_mix(&mut used_key, fr.generation);
+                hash_mix(&mut used_key, fr.shards.len() as u64);
+                hash_mix(&mut used_key, fr.laws.len() as u64);
+            }
             let used = if let Some((key, cached)) = self.used_material_cache.as_ref()
                 && *key == used_key
             {
@@ -14733,6 +14738,17 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             if let Some(gpu) = frame.and_then(|frame| frame.gpu_cloth.as_ref()) {
                 if !gpu.held_indices.is_empty() || !gpu.free_indices.is_empty() {
                     used.insert(gpu.material_index as u32);
+                }
+            }
+            // Closed-form GPU fracture shards carry their synthetic material
+            // index in the shard template; keep every referenced material
+            // resident so plain/glass/metal shard slots never evict.
+            if let Some(fr) = frame.and_then(|frame| frame.gpu_fracture.as_ref()) {
+                for shard in &fr.shards {
+                    let encoded = shard.params[0];
+                    if encoded <= -2.0 {
+                        used.insert((-encoded - 2.0) as u32);
+                    }
                 }
             }
             self.used_material_cache = Some((used_key, used.clone()));
@@ -18420,6 +18436,18 @@ fn build_architecture_bvh(
                             pass.draw((base * 3)..(end * 3), 0..1);
                         }
                     }
+                }
+                // The closed-form GPU fracture slot is its own dynamic page
+                // root, not part of `dynamic_slots`; rasterize it in the same
+                // visibility pass so bound wall bricks occlude background
+                // geometry instead of losing the depth id.
+                if let Some(slot) = &self.fracture_slot
+                    && slot.tri_count > 0
+                {
+                    pass.set_pipeline(&self.gbuffer_pipeline);
+                    let base = (DYNAMIC_TRI_BASE + slot.tri_base) as u32;
+                    let end = base + slot.tri_count as u32;
+                    pass.draw((base * 3)..(end * 3), 0..1);
                 }
                 if capsule_count > 0 {
                     pass.set_pipeline(&self.capsule_depth_pipeline);
