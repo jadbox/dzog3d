@@ -209,9 +209,9 @@ scripts:
 # Archery range: cloth tear, wood, brick fracture, soliton arrow, GI, doorway
 ./demo3d.sh
 
-# Record the scripted Phase 2 multi-material destruction showcase video
-# (1920x1080 @ 30 fps, 34 s -> out/1445_demo3d_phase3_matter_field_34s.mp4:
-#  cloth arrow rip, arrows into wood target, brick breach, live implicate
+# Record the scripted Phase 3 multi-material destruction showcase video
+# (1920x1080 @ 30 fps, 34 s -> out/1447_demo3d_phase3_fixed_debris_34s.mp4:
+#  cloth arrow rip, arrows into canvas target, brick breach, live implicate
 #  building collapse, stucco punch, metal dent, glass shatter, pillar collapse,
 #  lower-third beat captions + live UNFOLDED/REFOLDS HUD)
 ./demo3d.sh --showcase-video
