@@ -136,6 +136,13 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - `mod.rs`, `demo3d.sh`, `README.md`: left red wood target now shoots arrows (`shoot_immediate(false)`); `demo3d.sh` allows headless video/check flags; README documents `./demo3d.sh --showcase-video` and `DEMO3D_SHOWCASE_*` vars.
   - **Verified:** `rheo-dzog-render` **297/297**, `demo3d::*` **47/47**, `./demo3d.sh --phase2-check` (`wood_debris=0`, `west_collapsed=true east_collapsed=false active_debris=0 residual=384 refolds=6 unfolded=0 end_ms=32.03 / 31.2 FPS`), `--fixture` `parity 0 px chroma 0, base 0 px, stream 0 px chroma 0`; recorded `out/1441_demo3d_phase2_outdoor_shadows_34s.mp4` (816 frames, 1280×720, AV1 Main `yuv420p` 24 fps + AAC stereo, 34.0 s, 7.5 MB, ends `UNFOLDED 0 · REFOLDS 6`).
 
+- [x] **P2.11 — One-representation zero-snap Enfold ⇄ Unfold & strike hash fix (2026-12-22)**
+  - `RubbleTemplate` retains `(wave_index, cascade_at, kick_at)`; `MasonryBay::gpu_fracture()` emits both active bricks and re-enfolded `ResidualStore` rubble through the same `ShardTemplateGpu` path, latching `clock_t` at `settled_clock` when idle (zero compute dispatch while resting).
+  - `scene.rs::room_scene()` skips duplicate `masonry.settled_panels()` in showcase GPU-fracture mode (eliminating `Panel` morphing, `fresh_cut`/color flips, and static BVH rebuilds on settle; `FieldSupport`/`HolonComplex` still sync `settled_solids()`).
+  - Fixed `masonry.rs::strike()` threshold hash seed (`self.hits.wrapping_mul(0x9e37)` → `self.hits`) to match `fracture_wave.wgsl` (`material_seed.y`), removing the last 3 floating edge bricks on the collapsed west building.
+  - Updated `settled_rubble_reenfolds_into_static_holons_and_reunfolds` to assert re-enfolded rubble lives in `gpu_fracture.shards`.
+  - **Verified:** `demo3d::*` **47/47**, `fracture_wave` **5/5**, `./demo3d.sh --phase2-check` (`west_collapsed=true east_collapsed=false west_fallen=88 active_debris=0 residual=384 refolds=6 unfolded=0`); recorded `out/1442_demo3d_phase2_zero_snap_34s.mp4` (816 frames, 1280×720, AV1/AAC, 34.0 s, 7.5 MB, ends `UNFOLDED 0 · REFOLDS 6`); single-frame diff on former pillar snap fell `p99.5 106.67 → 0.000` (`mean 0.001`) and glass dagger morph eliminated (`p99.5 50.00 → 11.00`).
+
 ---
 
 ## Parked / Baseline Debt

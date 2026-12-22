@@ -549,6 +549,9 @@ struct DustCloud {
 }
 
 /// Geometry/appearance template referenced by compact `RubbleRecord`s.
+/// Carries the exact GPU fracture binding `(wave_index, cascade_at, kick_at)`
+/// so a re-enfolded shard stays visually **bit-identical** to its unfolded
+/// GPU representation — zero `Panel` morph, zero position/color/shape snap.
 #[derive(Clone, Copy, Debug)]
 struct RubbleTemplate {
     half: [f32; 3],
@@ -559,6 +562,9 @@ struct RubbleTemplate {
     grid_row: i32,
     seed: u32,
     albedo: [f32; 3],
+    wave_index: u32,
+    cascade_at: f32,
+    kick_at: f32,
 }
 
 fn template_visual_half(template: &RubbleTemplate) -> [f32; 3] {
@@ -616,6 +622,9 @@ pub struct MasonryBay {
     waves: Vec<FractureWave>,
     dust: Vec<DustCloud>,
     last_cascade_clock: f32,
+    /// Latched clock time once all waves/bricks settle so idle GPU fracture
+    /// skips compute dispatches while keeping exact frozen shards resident.
+    settled_clock: f32,
     residuals: ResidualStore,
     rubble_templates: Vec<RubbleTemplate>,
     settled_panels: Vec<Panel>,
@@ -972,6 +981,7 @@ impl MasonryBay {
             waves: Vec::new(),
             dust: Vec::new(),
             last_cascade_clock: f32::NEG_INFINITY,
+            settled_clock: 0.0,
             residuals: ResidualStore::new(MAX_RESIDUAL_RUBBLE),
             rubble_templates: Vec::new(),
             settled_panels: Vec::new(),
@@ -1449,7 +1459,7 @@ impl MasonryBay {
             let aniso_r = ((rx * law.radial[0]) * (rx * law.radial[0])
                 + (ry * law.radial[1]) * (ry * law.radial[1]))
                 .sqrt();
-            let j = hash_f32(brick.seed ^ self.hits.wrapping_mul(0x9e37));
+            let j = hash_f32(brick.seed ^ self.hits);
             let threshold_r = law.fracture[0] + law.fracture[1] * j;
             if aniso_r > threshold_r {
                 continue;
@@ -2144,6 +2154,9 @@ impl MasonryBay {
                 grid_row: brick.grid_row,
                 seed: brick.seed,
                 albedo: brick.albedo,
+                wave_index: brick.wave_index,
+                cascade_at: brick.cascade_at,
+                kick_at: brick.kick_at,
             });
             let material_id = match brick.style {
                 WallStyle::Brick => 0,
@@ -2567,6 +2580,9 @@ impl MasonryBay {
         let active = !self.waves.is_empty()
             || !self.dust.is_empty()
             || self.bricks.iter().any(|b| b.state == BrickState::Free);
+        if active {
+            self.settled_clock = self.clock;
+        }
         let _refolded = self.lifecycle.tick(active, dt);
         if any_moved {
             self.generation = self.generation.wrapping_add(1);
@@ -2574,18 +2590,32 @@ impl MasonryBay {
         }
     }
 
-    /// Build the closed-form GPU fracture section for the current carved
-    /// regions and shard set. One `WaveSeedGpu` per impact; every shard's
-    /// `(pos, quat)` is evaluated on GPU from `(seed, clock_t, k)` — no CPU
-    /// integration loop feeds the renderer.
+    /// Build the closed-form GPU fracture section for **both** active bricks
+    /// (`Bound` + `Free`) **and** re-enfolded residual rubble (`ResidualStore`).
+    /// One representation owns both unfolded and settled states so settling
+    /// produces zero position, rotation, shape, or `fresh_cut` snap. When idle
+    /// (`active == false`), `clock_t` freezes at `settled_clock` so GPU compute
+    /// drops to zero while the exact resting triangles remain resident.
     pub fn gpu_fracture(&self, mats: MasonryMaterials) -> Option<GpuFractureSection> {
-        if self.regions.is_empty() || self.bricks.is_empty() || self.wave_seeds.is_empty() {
+        if self.regions.is_empty()
+            || (self.bricks.is_empty() && self.residuals.rubble_len() == 0)
+            || self.wave_seeds.is_empty()
+        {
             return None;
         }
-        let mut shards = Vec::with_capacity(self.bricks.len());
+        let mut shards = Vec::with_capacity(self.bricks.len() + self.residuals.rubble_len());
         let mut laws: Vec<FractureLawGpu> = Vec::new();
-        for brick in &self.bricks {
-            let slot = match brick.style {
+        let mut push_shard = |rest_center: [f32; 3],
+                              half: [f32; 3],
+                              plane: WallPlane,
+                              style: WallStyle,
+                              law: FractureLawGpu,
+                              seed: u32,
+                              wave_index: u32,
+                              albedo: [f32; 3],
+                              cascade_at: f32,
+                              kick_at: f32| {
+            let slot = match style {
                 WallStyle::Brick => mats.brick,
                 WallStyle::ShellBrick => mats.shell,
                 WallStyle::Plain => mats.plain,
@@ -2593,7 +2623,6 @@ impl MasonryBay {
                 WallStyle::Glass => mats.glass,
                 WallStyle::Roof => mats.roof,
             };
-            let law = brick.law;
             let law_index = if let Some(index) = laws.iter().position(|l| *l == law) {
                 index as f32
             } else {
@@ -2601,7 +2630,7 @@ impl MasonryBay {
                 (laws.len() - 1) as f32
             };
             let encoded = slot.map_or(-1.0, |idx| -2.0 - idx as f32);
-            let style = match brick.style {
+            let style_code = match style {
                 WallStyle::Brick => 0.0,
                 WallStyle::ShellBrick => 1.0,
                 WallStyle::Plain => 2.0,
@@ -2609,33 +2638,56 @@ impl MasonryBay {
                 WallStyle::Glass => 4.0,
                 WallStyle::Roof => 5.0,
             };
-            let plane = match brick.plane {
+            let plane_code = match plane {
                 WallPlane::Z => 0.0,
                 WallPlane::X => 1.0,
             };
-            let cascade = if brick.kick_at > 0.0 {
-                -(brick.kick_at + 1.5)
-            } else if brick.cascade_at > 0.0 {
-                brick.cascade_at + 1.0
+            let mode_clock = if kick_at > 0.0 {
+                -(kick_at + 1.5)
+            } else if cascade_at > 0.0 {
+                cascade_at + 1.0
             } else {
                 0.0
             };
             shards.push(ShardTemplateGpu {
-                rest: [
-                    brick.rest_center[0],
-                    brick.rest_center[1],
-                    brick.rest_center[2],
-                    style,
-                ],
-                half: [brick.half[0], brick.half[1], brick.half[2], plane],
-                params: [
-                    encoded,
-                    f32::from_bits(brick.seed),
-                    brick.wave_index as f32,
-                    law_index,
-                ],
-                albedo: [brick.albedo[0], brick.albedo[1], brick.albedo[2], cascade],
+                rest: [rest_center[0], rest_center[1], rest_center[2], style_code],
+                half: [half[0], half[1], half[2], plane_code],
+                params: [encoded, f32::from_bits(seed), wave_index as f32, law_index],
+                albedo: [albedo[0], albedo[1], albedo[2], mode_clock],
             });
+        };
+        for brick in &self.bricks {
+            push_shard(
+                brick.rest_center,
+                brick.half,
+                brick.plane,
+                brick.style,
+                brick.law,
+                brick.seed,
+                brick.wave_index,
+                brick.albedo,
+                brick.cascade_at,
+                brick.kick_at,
+            );
+        }
+        // Re-enfolded residual rubble stays in the exact same GPU template
+        // form: zero conversion to mismatched axis-aligned Panels on settle.
+        for record in self.residuals.rubble() {
+            let Some(template) = self.rubble_templates.get(record.template_id as usize) else {
+                continue;
+            };
+            push_shard(
+                record.rest_p,
+                template.half,
+                template.plane,
+                template.style,
+                template.law,
+                template.seed,
+                template.wave_index,
+                template.albedo,
+                template.cascade_at,
+                template.kick_at,
+            );
         }
         let latest_t0 = self
             .wave_seeds
@@ -2646,11 +2698,12 @@ impl MasonryBay {
             || self.clock - latest_t0 < 2.6
             || self.clock - self.last_cascade_clock < 2.6
             || self.bricks.iter().any(|b| b.state == BrickState::Free);
+        let clock_t = if active { self.clock } else { self.settled_clock };
         Some(GpuFractureSection {
             waves: self.wave_seeds.clone(),
             shards,
             laws,
-            clock_t: self.clock,
+            clock_t,
             active,
             generation: self.gpu_generation,
         })

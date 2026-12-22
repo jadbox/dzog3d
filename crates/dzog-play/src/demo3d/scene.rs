@@ -3799,7 +3799,12 @@ impl Scene {
                 }
                 if let Some(masonry) = &self.masonry {
                     panels = masonry.carve_static_panels(panels);
-                    panels.extend(masonry.settled_panels().iter().cloned());
+                    // Showcase GPU fracture keeps re-enfolded rubble in the
+                    // exact same `ShardTemplateGpu` representation (zero snap,
+                    // zero Panel morph, zero static BVH rebuild on settle).
+                    if self.showcase.is_none() {
+                        panels.extend(masonry.settled_panels().iter().cloned());
+                    }
                 } else if self.brick_is_boundary() {
                     panels.remove(0);
                 }
@@ -5729,9 +5734,17 @@ mod v28_tests {
             scene.masonry.as_ref().expect("masonry").settled_panels().len(),
             residual
         );
-        let room = scene.room_scene();
-        assert!(room.panels.len() >= residual + 8);
-        let (_, _) = scene.prepare_room()?;
+        let (_, frame) = scene.prepare_room()?;
+        // Showcase GPU fracture keeps re-enfolded residual rubble in the exact
+        // same `ShardTemplateGpu` buffer (no duplicate static Panel boxes).
+        let gpu_shards = frame
+            .field
+            .gpu_fracture
+            .as_ref()
+            .expect("gpu fracture owns active and re-enfolded rubble")
+            .shards
+            .len();
+        assert!(gpu_shards >= residual);
         assert!(
             !scene.rubble_cell_counts.is_empty(),
             "residual rubble blocks static FieldSupport cells"
