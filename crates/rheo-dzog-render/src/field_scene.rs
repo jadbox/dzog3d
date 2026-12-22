@@ -954,12 +954,12 @@ pub struct WaveSeedGpu {
 pub struct ShardTemplateGpu {
     /// xyz rest center, w = wall style (0 brick, 1 shell brick, 2 plain stone).
     pub rest: [f32; 4],
-    /// xyz half extents, w = reserved.
+    /// xyz half extents, w = wall plane (0 = Z, 1 = X).
     pub half: [f32; 4],
     /// x = encoded material (`normal.w`), y = seed bits (f32), z = wave index,
     /// w = index into `GpuFractureSection::laws`.
     pub params: [f32; 4],
-    /// rgb base albedo, w = reserved.
+    /// rgb base albedo, w = collapse release clock + 1 (0 = wave-driven).
     pub albedo: [f32; 4],
 }
 

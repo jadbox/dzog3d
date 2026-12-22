@@ -143,16 +143,69 @@ fn shard_pose(k: u32) -> ShardPose {
     let floor_y = wave.params.z;
     let spread = wave.params.w;
     let clock_t = globals.x;
+    let is_x = sh.half.w > 0.5;
+    let seed_bits = bitcast<u32>(sh.params.y);
 
-    let plane_kind = wave.material_seed.z;
-    let is_x = plane_kind > 0.5;
+    // Collapse mode: unsupported spans carry their release clock in
+    // albedo.w (> 0.5); before release they rest in place, after release
+    // they fall, tumble, land and settle on the floor.
+    if (sh.albedo.w > 0.5) {
+        let release_clock = sh.albedo.w - 1.0;
+        let cage = clock_t - release_clock;
+        if (cage <= 0.0) {
+            return ShardPose(rest, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0, 0.0);
+        }
+        let j = hash01(seed_bits ^ 0xca5cade1u);
+        let lateral = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), is_x);
+        let normal = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), is_x);
+        let side = (hash01(seed_bits ^ 0x91u) - 0.5) * 0.85;
+        let vel = lateral * side
+            + normal * ((hash01(seed_bits ^ 0x3bu) - 0.5) * 0.22)
+            + vec3<f32>(0.0, -0.30 - 0.55 * j, 0.0);
+        let floor = floor_y + sh.half.y;
+        var t_land = 0.0;
+        if (rest.y > floor) {
+            let disc = max(vel.y * vel.y + 2.0 * gravity * (rest.y - floor), 0.0);
+            t_land = max((vel.y + sqrt(disc)) / gravity, 0.0);
+        }
+        let tf = min(cage, t_land);
+        let drag_c = law.motion.y;
+        let drag = select(tf, (1.0 - exp(-drag_c * tf)) / max(drag_c, 1.0e-4), drag_c > 1.0e-4);
+        var pos = vec3<f32>(
+            rest.x + vel.x * drag,
+            rest.y + vel.y * tf - 0.5 * gravity * tf * tf,
+            rest.z + vel.z * drag,
+        );
+        pos.y = max(pos.y, floor);
+        let spin_scale = law.motion.z;
+        var axis = vec3<f32>(
+            hash01(seed_bits ^ 0x11u) - 0.5,
+            (hash01(seed_bits ^ 0x47u) - 0.5) * 0.6,
+            hash01(seed_bits ^ 0x83u) - 0.5,
+        );
+        if (dot(axis, axis) < 1.0e-6) {
+            axis = vec3<f32>(0.0, 0.0, 1.0);
+        }
+        let spin = (2.2 + 4.6 * j) * spin_scale;
+        var quat = quat_axis_angle(axis, spin * tf);
+        if (cage > t_land) {
+            let ts = cage - t_land;
+            let blend = smoothstep(0.0, 0.35, ts);
+            let yaw = hash01(seed_bits ^ 0x555u) * 6.2831853;
+            let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            quat = normalize(mix(quat, q_flat, blend));
+        }
+        let flash = law.fracture.w * exp(-cage * 2.5);
+        let emission = max(0.42 * clamp(1.0 - cage * 2.8, 0.0, 1.0), flash);
+        return ShardPose(pos, quat, emission, 1.0);
+    }
+
     let u_rest = select(rest.x, rest.z, is_x);
     let u_origin = select(wave.origin_energy.x, wave.origin_energy.z, is_x);
     let rx = u_rest - u_origin;
     let ry = rest.y - wave.origin_energy.y;
     let aniso_r = sqrt((rx * law.radial.x) * (rx * law.radial.x) + (ry * law.radial.y) * (ry * law.radial.y));
 
-    let seed_bits = bitcast<u32>(sh.params.y);
     let wave_seed = bitcast<u32>(wave.material_seed.y);
     let j = hash01(seed_bits ^ wave_seed);
     let threshold_r = select(law.fracture.x + law.fracture.y * j, spread, spread > 0.5);
@@ -235,10 +288,7 @@ fn shard_aabb(k: u32) -> Aabb {
     let p = shard_pose(k);
     let sh = shards[k];
     let law = law_for_shard(sh);
-    var is_x = false;
-    if (arrayLength(&waves) > 0u) {
-        is_x = waves[min(u32(sh.params.z), arrayLength(&waves) - 1u)].material_seed.z > 0.5;
-    }
+    let is_x = sh.half.w > 0.5;
     // Released shards bend to the cleavage law's shape; bound shards stay at
     // their rest box.
     var h = sh.half.xyz;
@@ -337,10 +387,7 @@ fn expand_fracture_shards(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let h = sh.half.xyz;
     let law = law_for_shard(sh);
-    var is_x = false;
-    if (arrayLength(&waves) > 0u) {
-        is_x = waves[min(u32(sh.params.z), arrayLength(&waves) - 1u)].material_seed.z > 0.5;
-    }
+    let is_x = sh.half.w > 0.5;
     let seed_bits = bitcast<u32>(sh.params.y);
     let released = pos.moving > 0.5;
     // The two wall-facing box faces keep the exterior material; the four

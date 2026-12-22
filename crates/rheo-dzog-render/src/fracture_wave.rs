@@ -651,6 +651,56 @@ mod tests {
     }
 
     #[test]
+    fn gpu_fracture_collapse_mode_falls_after_release_clock() {
+        let (device, queue) = headless();
+        let pipeline = FractureWaveGpu::new(&device);
+        let wave = WaveSeedGpu {
+            origin_energy: [0.0, 2.0, 19.96, 17.0],
+            dir_t0: [0.0, 0.0, 1.0, 0.0],
+            material_seed: [0.0, 42.0, 0.0, 20.07],
+            params: [9.2, 9.81, 0.0, 0.0],
+        };
+        let make_shard = |albedo_w: f32| ShardTemplateGpu {
+            rest: [2.0, 3.0, 20.07, 0.0],
+            half: [0.20, 0.11, 0.11, 0.0],
+            params: [-5.0, f32::from_bits(0x4444_5555), 0.0, 0.0],
+            albedo: [0.5, 0.3, 0.2, albedo_w],
+        };
+        let max_y = |records: &[f32]| -> f32 {
+            let mut y = f32::NEG_INFINITY;
+            for tri in 0..12usize {
+                let base = tri * 44;
+                for v in 0..3usize {
+                    y = y.max(records[base + v * 4 + 1]);
+                }
+            }
+            y
+        };
+        let laws = [FRACTURE_LAW_BRICK];
+        // Release clock 0.2 -> before release the shard rests in the wall.
+        let shards = [make_shard(1.2)];
+        let (held, _) = run_gpu_fracture(&device, &queue, &pipeline, wave, &shards, &laws, 0.1);
+        let y_held = max_y(&held);
+        assert!(
+            (y_held - 3.11).abs() < 1.0e-3,
+            "held cascade shard at rest: {y_held}"
+        );
+        // After release (age 0.3 s) the shard has fallen below its rest course.
+        let (fallen, _) = run_gpu_fracture(&device, &queue, &pipeline, wave, &shards, &laws, 0.5);
+        let y_fallen = max_y(&fallen);
+        assert!(
+            y_fallen < y_held - 0.1,
+            "cascade shard falls: {y_held} -> {y_fallen}"
+        );
+        // Wave-driven shard outside the impact threshold stays bound even at
+        // 0.5 s (release is owned by the wave, not by time).
+        let bound_shards = [make_shard(0.0)];
+        let (bound, _) =
+            run_gpu_fracture(&device, &queue, &pipeline, wave, &bound_shards, &laws, 0.5);
+        assert!((max_y(&bound) - 3.11).abs() < 1.0e-3);
+    }
+
+    #[test]
     fn gpu_fracture_expands_closed_form_records_and_refits_bounds() {
         let (device, queue) = headless();
         let wave = WaveSeedGpu {

@@ -335,6 +335,15 @@ struct BrickHolon {
     wave_index: u32,
     /// Cleavage law shared with the GPU shader for this brick.
     law: FractureLawGpu,
+    /// Lattice cell in its region (running-bond grid).
+    grid_col: i32,
+    grid_row: i32,
+    /// Bottom course of its carved patch: the floor/ledge structural anchor.
+    anchor: bool,
+    /// Scheduled by the support flood-fill (not the impact wave).
+    cascade_scheduled: bool,
+    /// Clock time the collapse released this brick (0 = wave-driven).
+    cascade_at: f32,
     /// Unit quaternion `[x, y, z, w]`.
     quat: [f32; 4],
     vel: [f32; 3],
@@ -387,6 +396,7 @@ pub struct MasonryBay {
     bricks: Vec<BrickHolon>,
     waves: Vec<FractureWave>,
     dust: Vec<DustCloud>,
+    last_cascade_clock: f32,
     generation: u64,
     dirty: bool,
     hits: u32,
@@ -563,6 +573,7 @@ impl MasonryBay {
             bricks: Vec::new(),
             waves: Vec::new(),
             dust: Vec::new(),
+            last_cascade_clock: f32::NEG_INFINITY,
             generation: 1,
             dirty: true,
             hits: 0,
@@ -574,6 +585,17 @@ impl MasonryBay {
             && self.bricks.is_empty()
             && self.waves.is_empty()
             && self.dust.is_empty()
+    }
+
+    /// Bound bricks carrying load to the floor or intact ledge beneath their
+    /// carved patch: the structural support flood-fill's ground anchors.
+    pub fn ground_anchors(&self) -> Vec<usize> {
+        self.bricks
+            .iter()
+            .enumerate()
+            .filter(|(_, brick)| brick.state == BrickState::Bound && brick.anchor)
+            .map(|(index, _)| index)
+            .collect()
     }
 
     /// Install the cleavage laws derived from the wall material sections.
@@ -623,6 +645,8 @@ impl MasonryBay {
         let row0 = (v_lo / BRICK_H).floor() as i32;
         let row1 = (v_hi / BRICK_H).ceil() as i32;
         let law = self.laws.for_style(spec.style);
+        let first_new = self.bricks.len();
+        let mut min_row = i32::MAX;
         for row in row0..row1 {
             let cy = (row as f32 + 0.5) * BRICK_H;
             if cy < v_lo || cy > v_hi || cy < spec.v0 || cy > spec.v1 {
@@ -665,6 +689,11 @@ impl MasonryBay {
                     style: spec.style,
                     wave_index: 0,
                     law,
+                    grid_col: col,
+                    grid_row: row,
+                    anchor: false,
+                    cascade_scheduled: false,
+                    cascade_at: 0.0,
                     quat: [0.0, 0.0, 0.0, 1.0],
                     vel: [0.0; 3],
                     omega: [0.0; 3],
@@ -678,7 +707,11 @@ impl MasonryBay {
                     emission: 0.0,
                     seed: vertex_seed,
                 });
+                min_row = min_row.min(row);
             }
+        }
+        for brick in &mut self.bricks[first_new..] {
+            brick.anchor = brick.grid_row == min_row;
         }
         self.regions.push(region);
         self.dirty = true;
@@ -889,7 +922,7 @@ impl MasonryBay {
         self.lifecycle.wake();
         self.hits += 1;
         let region_idx = self.ensure_region(spec, hit_u, hit_v);
-        let (ru0, ru1, rv0, rv1) = {
+        let _region_bounds = {
             let r = &self.regions[region_idx];
             (r.u0, r.u1, r.v0, r.v1)
         };
@@ -937,7 +970,10 @@ impl MasonryBay {
         let mut scheduled = 0usize;
         let shot_scale = (speed / 17.0).clamp(0.6, 1.8);
         for brick in &mut self.bricks {
-            if brick.state != BrickState::Bound || brick.plane != spec.plane {
+            if brick.state != BrickState::Bound
+                || brick.plane != spec.plane
+                || brick.cascade_scheduled
+            {
                 continue;
             }
             let bp = match spec.plane {
@@ -952,13 +988,6 @@ impl MasonryBay {
                 WallPlane::X => brick.center[2] - hit_u,
             };
             let ry = brick.center[1] - hit_v;
-            if rx + hit_u >= ru0 - 0.05
-                && rx + hit_u <= ru1 + 0.05
-                && brick.center[1] >= rv0 - 0.05
-                && brick.center[1] <= rv1 + 0.05
-            {
-                brick.wave_index = wave_idx;
-            }
             // One cleavage law per material record drives both the CPU
             // lifecycle and the GPU shard shader.
             let aniso_r = ((rx * law.radial[0]) * (rx * law.radial[0])
@@ -973,6 +1002,9 @@ impl MasonryBay {
             if delay >= brick.trigger_time {
                 continue;
             }
+            // Only the wave that actually schedules a brick owns its wave index
+            // (the GPU evaluates release/pose from that wave seed).
+            brick.wave_index = wave_idx;
             brick.trigger_time = delay;
 
             let rlen = (rx * rx + ry * ry).sqrt().max(0.08);
@@ -1068,12 +1100,158 @@ impl MasonryBay {
         scheduled
     }
 
+    /// Coarse structural support flood-fill over the running-bond lattice.
+    /// Bound bricks disconnected from every `ground_anchors()` brick detach
+    /// and cascade downward as falling, cleaving rubble plus one dust plume.
+    fn detach_unsupported(&mut self) -> usize {
+        use std::collections::{HashMap, HashSet, VecDeque};
+        let bound: Vec<usize> = self
+            .bricks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.state == BrickState::Bound)
+            .map(|(index, _)| index)
+            .collect();
+        if bound.is_empty() {
+            return 0;
+        }
+        let key = |b: &BrickHolon| -> (u8, i32, i32, i32) {
+            let plane_coord = match b.plane {
+                WallPlane::Z => b.center[2],
+                WallPlane::X => b.center[0],
+            };
+            (
+                match b.plane {
+                    WallPlane::Z => 0,
+                    WallPlane::X => 1,
+                },
+                (plane_coord * 1000.0).round() as i32,
+                b.grid_row,
+                b.grid_col,
+            )
+        };
+        let mut grid: HashMap<(u8, i32, i32, i32), Vec<usize>> = HashMap::new();
+        for &index in &bound {
+            grid.entry(key(&self.bricks[index])).or_default().push(index);
+        }
+        let mut supported: HashSet<usize> = HashSet::new();
+        let mut queue = VecDeque::new();
+        for index in self.ground_anchors() {
+            if supported.insert(index) {
+                queue.push_back(index);
+            }
+        }
+        while let Some(index) = queue.pop_front() {
+            let brick = self.bricks[index];
+            let (plane, coord, row, col) = key(&brick);
+            let mut neighbors = Vec::with_capacity(6);
+            neighbors.push((plane, coord, row, col - 1));
+            neighbors.push((plane, coord, row, col + 1));
+            // Running bond: even courses offset by half a brick relative to
+            // odd courses, so vertical neighbours sit at shifted columns.
+            let (shift_a, shift_b) = if row.rem_euclid(2) == 0 {
+                (-1, 0)
+            } else {
+                (0, 1)
+            };
+            for dr in [-1, 1] {
+                neighbors.push((plane, coord, row + dr, col + shift_a));
+                neighbors.push((plane, coord, row + dr, col + shift_b));
+            }
+            for neighbor in neighbors {
+                if let Some(list) = grid.get(&neighbor) {
+                    for &next in list {
+                        if supported.insert(next) {
+                            queue.push_back(next);
+                        }
+                    }
+                }
+            }
+        }
+        let unsupported: Vec<usize> = bound
+            .into_iter()
+            .filter(|index| {
+                let brick = &self.bricks[*index];
+                !supported.contains(index)
+                    && !brick.cascade_scheduled
+                    && !brick.trigger_time.is_finite()
+            })
+            .collect();
+        if unsupported.is_empty() {
+            return 0;
+        }
+        let min_y = unsupported
+            .iter()
+            .map(|i| self.bricks[*i].center[1])
+            .fold(f32::INFINITY, f32::min);
+        let max_y = unsupported
+            .iter()
+            .map(|i| self.bricks[*i].center[1])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let span = (max_y - min_y).max(0.05);
+        let mut centroid = [0.0f32; 3];
+        let style = self.bricks[unsupported[0]].style;
+        for &index in &unsupported {
+            let brick = &mut self.bricks[index];
+            let j = hash_f32(brick.seed ^ 0x9e37_79b9);
+            let height = ((brick.center[1] - min_y) / span).clamp(0.0, 1.0);
+            // Staggered fall: the row at the cut drops first, upper rows follow.
+            let delay = 0.02 + 0.16 * height + 0.04 * j;
+            brick.cascade_scheduled = true;
+            brick.cascade_at = 0.0;
+            brick.trigger_time = delay;
+            brick.pending_vel = [
+                (hash_f32(brick.seed ^ 0x31) - 0.5) * 0.35,
+                -0.25 - 0.35 * j,
+                (hash_f32(brick.seed ^ 0x73) - 0.5) * 0.35,
+            ];
+            brick.pending_omega = [
+                (hash_f32(brick.seed ^ 0xa9) - 0.5) * 4.5,
+                (hash_f32(brick.seed ^ 0x5b) - 0.5) * 3.0,
+                (hash_f32(brick.seed ^ 0xdd) - 0.5) * 4.5,
+            ];
+            // Most detached bricks shatter into half-bricks on release.
+            brick.cleave_on_release = j < 0.62;
+            centroid[0] += brick.center[0];
+            centroid[1] += brick.center[1];
+            centroid[2] += brick.center[2];
+        }
+        let n = unsupported.len() as f32;
+        centroid = [centroid[0] / n, centroid[1] / n, centroid[2] / n];
+        let color = self.laws.dust_for_style(style);
+        let seed = hash_u32(
+            self.hits
+                .wrapping_mul(0x85eb_ca6b)
+                ^ unsupported.len() as u32
+                ^ 0x0c01_1a95,
+        );
+        self.dust.push(DustCloud {
+            pos: centroid,
+            vel: [0.0, -0.15, 0.0],
+            radius0: 0.42,
+            growth: 0.38,
+            density0: 0.62,
+            age: 0.0,
+            life: 1.7,
+            color,
+            seed,
+        });
+        if self.dust.len() > MAX_SCATTER_PUFFS * 2 {
+            let excess = self.dust.len() - MAX_SCATTER_PUFFS * 2;
+            self.dust.drain(..excess);
+        }
+        self.dirty = true;
+        unsupported.len()
+    }
+
     pub fn step(&mut self, dt: f32) {
         if dt <= 0.0 {
             return;
         }
         self.clock += dt;
         let mut any_moved = false;
+        let mut released_any = false;
+        let mut cascade_released = false;
         let mut cleaved: Vec<BrickHolon> = Vec::new();
         for wave in &mut self.waves {
             wave.age += dt;
@@ -1126,6 +1304,11 @@ impl MasonryBay {
                     brick.age = 0.0;
                     brick.emission = 0.42;
                     any_moved = true;
+                    released_any = true;
+                    if brick.cascade_scheduled {
+                        brick.cascade_at = self.clock;
+                        cascade_released = true;
+                    }
 
                     // Core bricks cleave cleanly into 2 chipped half-bricks so
                     // the breach core feels shattered rather than purely whole blocks.
@@ -1164,8 +1347,15 @@ impl MasonryBay {
         }
         let had_cleaved = !cleaved.is_empty();
         self.bricks.extend(cleaved);
-        if had_cleaved {
+        if cascade_released {
+            self.last_cascade_clock = self.clock;
+        }
+        if had_cleaved || cascade_released {
             self.gpu_generation = self.gpu_generation.wrapping_add(1);
+        }
+        if released_any {
+            self.detach_unsupported();
+            any_moved = true;
         }
 
         // 2. Integrate free 3D bricks with analytic floor bounce & broad-face settle.
@@ -1299,6 +1489,15 @@ impl MasonryBay {
                 WallStyle::ShellBrick => 1.0,
                 WallStyle::Plain => 2.0,
             };
+            let plane = match brick.plane {
+                WallPlane::Z => 0.0,
+                WallPlane::X => 1.0,
+            };
+            let cascade = if brick.cascade_at > 0.0 {
+                brick.cascade_at + 1.0
+            } else {
+                0.0
+            };
             shards.push(ShardTemplateGpu {
                 rest: [
                     brick.rest_center[0],
@@ -1306,14 +1505,14 @@ impl MasonryBay {
                     brick.rest_center[2],
                     style,
                 ],
-                half: [brick.half[0], brick.half[1], brick.half[2], 0.0],
+                half: [brick.half[0], brick.half[1], brick.half[2], plane],
                 params: [
                     encoded,
                     f32::from_bits(brick.seed),
                     brick.wave_index as f32,
                     law_index,
                 ],
-                albedo: [brick.albedo[0], brick.albedo[1], brick.albedo[2], 0.0],
+                albedo: [brick.albedo[0], brick.albedo[1], brick.albedo[2], cascade],
             });
         }
         let latest_t0 = self
@@ -1323,6 +1522,7 @@ impl MasonryBay {
             .fold(f32::NEG_INFINITY, f32::max);
         let active = !latest_t0.is_finite()
             || self.clock - latest_t0 < 2.6
+            || self.clock - self.last_cascade_clock < 2.6
             || self.bricks.iter().any(|b| b.state == BrickState::Free);
         Some(GpuFractureSection {
             waves: self.wave_seeds.clone(),
@@ -1584,5 +1784,58 @@ mod tests {
             bay.dust_puffs().is_empty(),
             "dust re-enfolds after its lifetime"
         );
+    }
+
+    #[test]
+    fn structural_support_flood_fill_detaches_upper_span_after_cut() {
+        let mut laws = CleavageLaws::default();
+        // Narrow wave threshold so only the cut strip releases from the wave;
+        // the upper span must fall because the support flood-fill loses its
+        // path to the ground anchors.
+        laws.brick = FractureLawGpu {
+            fracture: [0.26, 0.04, 0.0, 0.0],
+            ..laws.brick
+        };
+        let mut bay = MasonryBay::new();
+        bay.set_laws(laws);
+        // First strike opens the region; the rest cut a horizontal slit across
+        // its full 3.52 m width near the base.
+        let mut cut = bay.strike([0.0, 2.25, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0);
+        for i in 0..17 {
+            let x = -1.7 + i as f32 * 0.21;
+            cut += bay.strike([x, 2.25, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0);
+        }
+        assert!(cut >= 12, "cut strip scheduled bricks: {cut}");
+        assert!(!bay.ground_anchors().is_empty(), "bottom course anchors");
+        let mut cascade_seen = false;
+        for _ in 0..220 {
+            bay.step(1.0 / 120.0);
+            cascade_seen |= bay.bricks.iter().any(|b| b.cascade_at > 0.0);
+        }
+        assert!(cascade_seen, "upper span must detach through support flood-fill");
+        let upper_fell = bay
+            .bricks
+            .iter()
+            .filter(|b| b.rest_center[1] > 2.6 && b.state != BrickState::Bound)
+            .count();
+        assert!(upper_fell >= 8, "upper span should become falling rubble: {upper_fell}");
+        let dropped = bay.bricks.iter().any(|b| {
+            b.cascade_at > 0.0 && b.center[1] < b.rest_center[1] - 0.2
+        });
+        assert!(dropped, "cascade bricks should fall below their rest course");
+        let anchors_bound = bay
+            .bricks
+            .iter()
+            .filter(|b| b.anchor && b.state == BrickState::Bound)
+            .count();
+        assert!(anchors_bound > 0, "bottom anchors remain seated");
+        let gpu = bay
+            .gpu_fracture(MasonryMaterials::default())
+            .expect("gpu fracture");
+        assert!(
+            gpu.shards.iter().any(|s| s.albedo[3] > 0.5),
+            "GPU carries collapse release clock"
+        );
+        assert!(gpu.shards.iter().all(|s| s.half[3] == 0.0));
     }
 }
