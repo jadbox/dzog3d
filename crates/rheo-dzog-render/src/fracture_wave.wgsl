@@ -216,11 +216,17 @@ fn shard_aabb(k: u32) -> Aabb {
     return Aabb(p.pos - ext, p.pos + ext);
 }
 
+/// Box corner order matching CPU `dynamic_piece()`:
+/// 0(-,-,-), 1(+,-,-), 2(+,+,-), 3(-,+,-), 4(-,-,+), 5(+,-,+), 6(+,+,+), 7(-,+,+).
 fn box_corner(i: u32, h: vec3<f32>) -> vec3<f32> {
-    let sx = select(-1.0, 1.0, (i & 1u) != 0u);
-    let sy = select(-1.0, 1.0, (i & 2u) != 0u);
-    let sz = select(-1.0, 1.0, (i & 4u) != 0u);
-    return vec3<f32>(sx * h.x, sy * h.y, sz * h.z);
+    if (i == 0u) { return vec3<f32>(-h.x, -h.y, -h.z); }
+    if (i == 1u) { return vec3<f32>(h.x, -h.y, -h.z); }
+    if (i == 2u) { return vec3<f32>(h.x, h.y, -h.z); }
+    if (i == 3u) { return vec3<f32>(-h.x, h.y, -h.z); }
+    if (i == 4u) { return vec3<f32>(-h.x, -h.y, h.z); }
+    if (i == 5u) { return vec3<f32>(h.x, -h.y, h.z); }
+    if (i == 6u) { return vec3<f32>(h.x, h.y, h.z); }
+    return vec3<f32>(-h.x, h.y, h.z);
 }
 
 fn face_corners(face: u32) -> vec4<u32> {

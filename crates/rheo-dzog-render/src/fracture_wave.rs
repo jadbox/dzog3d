@@ -509,6 +509,33 @@ mod tests {
         // First record: material encoded normal.w = -5.0 and rest-anchored corner0.w = 2.0.
         assert_eq!(record_f32[15], -5.0);
         assert_eq!(record_f32[35], 2.0);
+        // Bound shard 1 (outside threshold) must emit a proper 12-triangle box:
+        // every triangle lies in one face plane perpendicular to its axis normal.
+        let rest1 = [-3.8f32, 2.0, 20.07];
+        let half1 = [0.20f32, 0.11, 0.11];
+        for tri in 0..12usize {
+            let base = (12 + tri) * 44;
+            let n = [record_f32[base + 12], record_f32[base + 13], record_f32[base + 14]];
+            let axis = (0..3)
+                .max_by(|a, b| n[*a].abs().total_cmp(&n[*b].abs()))
+                .unwrap();
+            assert!(n[axis].abs() > 0.5, "face normal axis-aligned: {n:?}");
+            for other in 0..3 {
+                if other != axis {
+                    assert!(n[other].abs() < 1.0e-4, "face normal off-axis: {n:?}");
+                }
+            }
+            let sign = n[axis].signum();
+            let plane = rest1[axis] + sign * half1[axis];
+            for v in 0..3usize {
+                let p = base + v * 4;
+                let coord = record_f32[p + axis];
+                assert!(
+                    (coord - plane).abs() < 1.0e-4,
+                    "tri {tri} vertex {v} off face plane axis {axis}: {coord} vs {plane}"
+                );
+            }
+        }
         let node_bytes = read(&nodes_buf, (node_count as usize * 48) as u64);
         let node_f32: &[f32] = bytemuck::cast_slice(&node_bytes);
         // Leaf 0 (shard 0 at origin) moved forward/up from its rest box.
