@@ -8,6 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use rheo_dzog::material::{MaterialForm, MaterialSection};
 use rheo_dzog::optics::OpticalField;
 use rheo_dzog::projection::FieldSupport;
 use rheo_dzog::volumetric::ParticipatingMedium;
@@ -955,19 +956,120 @@ pub struct ShardTemplateGpu {
     pub rest: [f32; 4],
     /// xyz half extents, w = reserved.
     pub half: [f32; 4],
-    /// x = encoded material (`normal.w`), y = seed bits (f32), z = wave index, w = reserved.
+    /// x = encoded material (`normal.w`), y = seed bits (f32), z = wave index,
+    /// w = index into `GpuFractureSection::laws`.
     pub params: [f32; 4],
     /// rgb base albedo, w = reserved.
     pub albedo: [f32; 4],
 }
 
-/// GPU fracture-wave debris section: a compact wave-seed list plus static
-/// shard templates. `clock_t` advances every frame; the renderer dispatches
-/// `fracture_wave.wgsl` to expand `ObservedTri` records and refit BVH nodes.
+/// Data-driven cleavage law derived from one `MaterialSection` (64 B). The
+/// compute shader reads this table instead of branching on material identity;
+/// every field is a projection of the shared material record (pattern, form,
+/// metallic, transmission, anisotropy, fracture energy).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FractureLawGpu {
+    /// x radial weight along wall u, y along v, z forward scale, w radial scale.
+    pub radial: [f32; 4],
+    /// x gravity scale, y drag coefficient, z spin scale, w wave speed scale.
+    pub motion: [f32; 4],
+    /// x threshold base, y threshold jitter, z corner jitter, w flash emission.
+    pub fracture: [f32; 4],
+    /// x shape scale along wall u, y along v, z along wall normal, w reserved.
+    pub shape: [f32; 4],
+}
+
+pub const FRACTURE_LAW_BRICK: FractureLawGpu = FractureLawGpu {
+    radial: [0.86, 1.0, 1.0, 1.0],
+    motion: [1.0, 0.20, 1.0, 1.0],
+    fracture: [0.94, 0.34, 0.0, 0.0],
+    shape: [1.0, 1.0, 1.0, 0.0],
+};
+
+impl Default for FractureLawGpu {
+    fn default() -> Self {
+        FRACTURE_LAW_BRICK
+    }
+}
+
+impl FractureLawGpu {
+    /// Classify a material into one cleavage law purely from its record.
+    pub fn from_material(material: &MaterialSection) -> Self {
+        let aniso = material.form.anisotropy.clamp(0.0, 1.0);
+        if material.transmission > 0.0 {
+            // Dielectric glass: radial/concentric spiderweb shards + caustic flash.
+            Self {
+                radial: [1.0, 1.0, 0.65, 1.25],
+                motion: [0.85, 0.12, 1.7, 1.6],
+                fracture: [1.15, 0.35, 0.12, 0.28],
+                shape: [0.75, 1.15, 0.25, 0.0],
+            }
+        } else if material.metallic > 0.5 || material.form.kind == MaterialForm::CORRUGATED {
+            // Metal: ductile plastic petals, low forward flight, high torque.
+            Self {
+                radial: [1.0, 1.0, 0.28, 0.60],
+                motion: [1.0, 0.50, 1.4, 0.8],
+                fracture: [0.40, 0.18, 0.08, 0.04],
+                shape: [1.15, 0.85, 0.45, 0.0],
+            }
+        } else if material.form.kind == MaterialForm::CONCRETE {
+            // Concrete: radial jagged chunks + spall cone on exit face.
+            Self {
+                radial: [1.0, 1.0, 0.78, 1.35],
+                motion: [1.0, 0.22, 1.35, 0.95],
+                fracture: [1.05, 0.42, 0.28, 0.0],
+                shape: [1.0, 1.0, 1.0, 0.0],
+            }
+        } else if material.form.kind == MaterialForm::WOOD || material.pattern == 0 {
+            // Wood: grain-aligned splinters & snapped planks.
+            Self {
+                radial: [1.0 - 0.35 * aniso, 1.0 + 0.45 * aniso, 0.72, 0.8],
+                motion: [0.95, 0.25, 0.65, 1.15],
+                fracture: [0.85, 0.38, 0.04, 0.0],
+                shape: [
+                    1.55 + 0.35 * aniso,
+                    0.55 - 0.15 * aniso,
+                    0.85,
+                    0.0,
+                ],
+            }
+        } else if material.form.kind == MaterialForm::BRICK
+            || material.form.kind == MaterialForm::TILE
+            || material.pattern == 3
+            || material.pattern == 4
+        {
+            FRACTURE_LAW_BRICK
+        } else if material.form.kind == MaterialForm::WEAVE || material.pattern == 1 {
+            // Fabric: soft billowing membrane; existing Shell handles sheet tears.
+            Self {
+                radial: [1.0, 1.0, 0.25, 0.55],
+                motion: [0.15, 1.8, 0.4, 0.7],
+                fracture: [0.80, 0.30, 0.05, 0.0],
+                shape: [1.0, 1.0, 0.5, 0.0],
+            }
+        } else {
+            // Drywall / plaster: low-energy cross-section punch-through + chalk flakes.
+            Self {
+                radial: [1.0, 1.0, 0.85, 1.1],
+                motion: [0.48, 0.75, 1.2, 1.5],
+                fracture: [0.50, 0.16, 0.30, 0.0],
+                shape: [0.65, 0.70, 0.45, 0.0],
+            }
+        }
+    }
+}
+
+/// GPU fracture-wave debris section: a compact wave-seed list, static shard
+/// templates, and the material-law table. `clock_t` advances every frame; the
+/// renderer dispatches `fracture_wave.wgsl` to expand `ObservedTri` records and
+/// refit BVH nodes.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuFractureSection {
     pub waves: Vec<WaveSeedGpu>,
     pub shards: Vec<ShardTemplateGpu>,
+    /// Cleavage law table derived from `MaterialSection`; shard templates index it.
+    pub laws: Vec<FractureLawGpu>,
     pub clock_t: f32,
     /// True while any wave still has shards in flight; false lets the static
     /// guard keep the last computed records/nodes without re-dispatching.

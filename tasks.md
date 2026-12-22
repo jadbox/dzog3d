@@ -88,14 +88,11 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - Showcase `MasonryBay::gpu_fracture()` publishes wave seeds + shard templates to `PreparedFrame::gpu_fracture` (no CPU `dynamic_piece` triangle upload for showcase debris).
   - **Benchmark (`--fracture-bench`, 1920×1080, 1 wave, 1-shard leaves):** 100 shards = **30.8 FPS** (32.5 ms), 2,000 shards = **23.8 FPS** (42.1 ms), 8,000 shards = **9.9 FPS** (100.5 ms) with 1.2k / 24k / 96k ray-traced triangles.
   - **Verified:** `fracture_wave::tests` 2/2 (`fracture_topology_covers_every_shard_with_exact_leaf_ranges`, `gpu_fracture_expands_closed_form_records_and_refits_bounds`); `demo3d::*` **32/32**; `--wall` `A/B 0.000`; `--breach` passed; `--showcase-shot` rendered GPU fracture breach (`out/1422_demo3d_wall_breach.png`).
-- [ ] **P2.3 — Multi-material cleavage law (data-driven via `MaterialSection`)**
-  - **Brick / Stone (`BRICK`, `TILE`)**: running-bond/block prisms aligned to shader pitch; anisotropic bed-joint wave; cleaved half-bricks.
-  - **Concrete (`CONCRETE`)**: Voronoi/radial jagged chunks + spall cone on exit face.
-  - **Wood (`WOOD`)**: anisotropic grain-aligned splinters & snapped planks.
-  - **Drywall / Plaster**: low-energy punch-through hole matching projectile cross-section + chalk flakes.
-  - **Fabric (`WEAVE`)**: existing `Shell` membrane bills & jagged slit tears.
-  - **Metal (`CORRUGATED` / `metallic`)**: ductile plastic dent + bending petals under extreme impulse.
-  - **Glass (`transmission > 0`)**: radial/concentric spiderweb shards with caustic flashes.
+- [x] **P2.3 — Multi-material cleavage law (data-driven via `MaterialSection`, 2026-12-21)** — one 64-byte `FractureLawGpu` projected from each wall `MaterialSection` drives CPU lifecycle and GPU shards:
+  - `FractureLawGpu::from_material(&MaterialSection)` classifies seven laws (brick/stone, concrete, wood, drywall/plaster, fabric, metal, glass) from form kind/pattern, metallic, transmission, and anisotropy: radial anisotropy/forward/radial scale, gravity/drag/spin/wave-speed scale, threshold base/jitter, corner jitter, flash emission, per-axis shape scale.
+  - `fracture_wave.wgsl` binds `GpuFractureSection::laws` (indexed by `ShardTemplateGpu.params.w`), applies law radial weights, flight/spin/gravity/drag scales, jagged/anisotropic corner shape, and glass flash emission to released shards; bound shards and their AABBs stay at the rest box.
+  - `MasonryBay` carries `CleavageLaws` derived from the three canonical wall `MaterialSection`s in `Scene::enable_showcase`; each `BrickHolon` stores its law, and `strike`/`step`/`gpu_fracture` read the same threshold, wave speed, velocity, gravity, drag, and flash fields — CPU and GPU agree. Plain/plaster walls use low-energy punch-through (10 bricks vs 30 on brick).
+  - **Verified:** `fracture_law_is_classified_data_driven_from_material_section`, `gpu_fracture_applies_material_cleavage_laws` (wood/brick/glass mean vertex radius ordering + glass flash), `masonry_cleavage_law_is_shared_by_cpu_schedule_and_gpu_templates`; `fracture_wave::tests` 4/4; `demo3d::*` **33/33**; `--fracture-bench` 1920×1080 = **30.4 / 22.3 / 10.2 FPS** at 100 / 2,000 / 8,000 shards; `--showcase-shot` refreshed `out/1422_demo3d_wall_breach.png`.
 - [ ] **P2.4 — Fresh-cut interior material law & O(1) volumetric dust**
   - One `exterior` vs. `fresh_cut` bit switches exposed fracture faces to raw clay / aggregate / wood fiber / gypsum from the same `MaterialSection`.
   - Stamp fine mortar dust, chalk plume, and sawdust directly into tight local `local_scatter` AABBs (O(1) in mote count, zero opaque floating spheres).

@@ -15,7 +15,7 @@ use rheo_dzog::volumetric::ParticipatingMedium;
 use rheo_dzog_render::caustic::{
     CAUSTIC_DIMS, CAUSTIC_SOURCE_SUN, MAX_CAUSTIC_CHARTS, RefractiveChart,
 };
-use rheo_dzog_render::field_scene::{FieldView, ViewSet};
+use rheo_dzog_render::field_scene::{FieldView, FractureLawGpu, ViewSet};
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
     Capsule, FieldChart, LocalScatter, MAX_CAPSULES, Panel, PanelKind, PhysicalMaterial, Portal,
@@ -373,6 +373,50 @@ fn cloth_material() -> MaterialSection {
 
 /// Brittle brick: much stiffer than the fabric and a low fracture energy, so
 /// the ball opens a hole at the contact and the crack does not run the wall.
+/// Canonical material records for the three carvable wall styles: interior
+/// brick, shell brick (plain panel with brick pattern), and plain plaster.
+fn masonry_wall_sections() -> [MaterialSection; 3] {
+    let brick = Panel::new(
+        [0.0; 3],
+        [0.0; 3],
+        PanelKind::Brick,
+        [0.42, 0.24, 0.16],
+        [0.42, 0.24, 0.16],
+        0.0,
+    )
+    .material;
+    let mut shell = Panel::new(
+        [0.0; 3],
+        [0.0; 3],
+        PanelKind::Plain,
+        [0.30, 0.30, 0.30],
+        [0.30, 0.30, 0.30],
+        0.0,
+    )
+    .material;
+    shell.pattern = 3;
+    let plain = Panel::new(
+        [0.0; 3],
+        [0.0; 3],
+        PanelKind::Plain,
+        [0.18, 0.16, 0.14],
+        [0.18, 0.16, 0.14],
+        0.0,
+    )
+    .material;
+    [brick, shell, plain]
+}
+
+/// Cleavage laws projected from the canonical wall material records.
+fn masonry_cleavage_laws() -> super::masonry::CleavageLaws {
+    let [brick, shell, plain] = masonry_wall_sections();
+    super::masonry::CleavageLaws {
+        brick: FractureLawGpu::from_material(&brick),
+        shell: FractureLawGpu::from_material(&shell),
+        plain: FractureLawGpu::from_material(&plain),
+    }
+}
+
 fn brick_section() -> MaterialSection {
     MaterialSection {
         albedo: [0.42, 0.24, 0.16],
@@ -2686,40 +2730,13 @@ impl Scene {
                 .push_synthetic_material(SyntheticMaterial::from_section(&self.brick.material));
             // Exact match to `Panel::new(..., PanelKind::Brick, ...)` so
             // rest-anchored `MasonryBay` bricks blend seamlessly (0 px seam).
-            let panel_brick = Panel::new(
-                [0.0; 3],
-                [0.0; 3],
-                PanelKind::Brick,
-                [0.42, 0.24, 0.16],
-                [0.42, 0.24, 0.16],
-                0.0,
-            );
-            self.masonry_material =
-                complex.push_synthetic_material(SyntheticMaterial::from_section(&panel_brick.material));
-            let panel_shell = Panel::new(
-                [0.0; 3],
-                [0.0; 3],
-                PanelKind::Plain,
-                [0.30, 0.30, 0.30],
-                [0.30, 0.30, 0.30],
-                0.0,
-            );
-            let mut shell_section = panel_shell.material;
-            shell_section.pattern = 3;
-            self.masonry_shell_material = complex.push_synthetic_material(
-                SyntheticMaterial::from_section(&shell_section),
-            );
-            let panel_plain = Panel::new(
-                [0.0; 3],
-                [0.0; 3],
-                PanelKind::Plain,
-                [0.18, 0.16, 0.14],
-                [0.18, 0.16, 0.14],
-                0.0,
-            );
-            self.masonry_plain_material = complex.push_synthetic_material(
-                SyntheticMaterial::from_section(&panel_plain.material),
-            );
+            let [masonry_brick, masonry_shell, masonry_plain] = masonry_wall_sections();
+            self.masonry_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&masonry_brick));
+            self.masonry_shell_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&masonry_shell));
+            self.masonry_plain_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&masonry_plain));
             let mut oak = table_wood_section();
             oak.albedo = [0.34, 0.20, 0.10];
             oak.accent = [0.22, 0.12, 0.06];
@@ -3251,7 +3268,9 @@ impl Scene {
                 }
             }
         }
-        self.masonry = Some(super::masonry::MasonryBay::new());
+        let mut masonry = super::masonry::MasonryBay::new();
+        masonry.set_laws(masonry_cleavage_laws());
+        self.masonry = Some(masonry);
         self.door = Some(super::door::ArticulatedDoor::new());
         self.grand_hall = Some(super::architecture::GrandHall::new());
         self.outdoor_open = false;
@@ -5226,7 +5245,7 @@ mod v28_tests {
         let shots: [([f32; 3], [f32; 3], usize); 3] = [
             ([-6.4, 1.9, 19.96], [0.0, 0.0, 1.0], 30),
             ([6.0, 3.6, 19.96], [0.0, 0.0, 1.0], 20),
-            ([-2.5, 2.0, 23.9], [0.0, 0.0, 1.0], 30),
+            ([-2.5, 2.0, 23.9], [0.0, 0.0, 1.0], 8),
         ];
         for (idx, (target, dir, expected_min)) in shots.into_iter().enumerate() {
             let masonry = scene.masonry.as_mut().expect("showcase masonry");
@@ -5235,6 +5254,14 @@ mod v28_tests {
                 scheduled >= expected_min,
                 "shot {idx} at {target:?} scheduled only {scheduled} bricks"
             );
+            if idx == 2 {
+                // Plain/plaster wall maps to the low-energy punch-through law,
+                // so its breach is smaller than a full brick-wall breach.
+                assert!(
+                    scheduled < 20,
+                    "plain wall should punch a local hole, scheduled {scheduled}"
+                );
+            }
             assert_eq!(masonry.regions.len(), idx + 1, "shot {idx} lazily carved one region");
             let created = masonry.total_count();
             for _ in 0..240 {

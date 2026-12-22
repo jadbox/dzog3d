@@ -195,7 +195,10 @@ fn run_showcase_bench() -> Result<(), String> {
 }
 
 fn run_fracture_bench() -> Result<(), String> {
-    use rheo_dzog_render::field_scene::{GpuFractureSection, ShardTemplateGpu, WaveSeedGpu};
+    use rheo_dzog::material::{MaterialForm, MaterialSection};
+    use rheo_dzog_render::field_scene::{
+        FractureLawGpu, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
+    };
     let mut scene = Scene::new()?;
     scene.enable_showcase();
     // Static room only: isolate closed-form GPU fracture debris from the CPU
@@ -247,6 +250,14 @@ fn run_fracture_bench() -> Result<(), String> {
             });
         }
         let mut clock_t = 0.65f32;
+        let laws = vec![FractureLawGpu::from_material(&MaterialSection {
+            pattern: 3,
+            form: MaterialForm {
+                kind: MaterialForm::BRICK,
+                ..Default::default()
+            },
+            ..Default::default()
+        })];
         let iters = 8u32;
         let mut total_ms = 0.0;
         for i in 0..iters {
@@ -256,6 +267,7 @@ fn run_fracture_bench() -> Result<(), String> {
             frame.field.gpu_fracture = Some(GpuFractureSection {
                 waves: waves.clone(),
                 shards: shards.clone(),
+                laws: laws.clone(),
                 clock_t,
                 active: true,
                 generation: 0x2200_0000 + shard_count as u64,

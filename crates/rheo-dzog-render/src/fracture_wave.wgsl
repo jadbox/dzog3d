@@ -55,6 +55,13 @@ struct Aabb {
     hi: vec3<f32>,
 };
 
+struct FractureLaw {
+    radial: vec4<f32>,    // rad_u, rad_v, forward_scale, radial_scale
+    motion: vec4<f32>,    // gravity_scale, drag_coeff, spin_scale, wave_speed_scale
+    fracture: vec4<f32>,  // threshold_base, threshold_jitter, corner_jitter, flash
+    shape: vec4<f32>,     // corner_u, corner_v, corner_w, reserved
+};
+
 @group(0) @binding(0) var<storage, read> waves: array<WaveSeed>;
 @group(0) @binding(1) var<storage, read> shards: array<ShardTemplate>;
 @group(0) @binding(2) var<storage, read_write> records: array<ObservedTri>;
@@ -63,6 +70,24 @@ struct Aabb {
 @group(0) @binding(5) var<uniform> globals: vec4<f32>;   // clock_t, pad, pad, pad
 @group(0) @binding(6) var<uniform> globals2: vec4<u32>;  // shard_count, node_count, dest_tri_base, node_base
 @group(0) @binding(7) var<uniform> globals3: vec4<u32>;  // target_level, pad, pad, pad
+@group(0) @binding(8) var<storage, read> laws: array<FractureLaw>;
+
+fn default_law() -> FractureLaw {
+    return FractureLaw(
+        vec4<f32>(0.86, 1.0, 1.0, 1.0),
+        vec4<f32>(1.0, 0.20, 1.0, 1.0),
+        vec4<f32>(0.94, 0.34, 0.0, 0.0),
+        vec4<f32>(1.0, 1.0, 1.0, 0.0),
+    );
+}
+
+fn law_for_shard(sh: ShardTemplate) -> FractureLaw {
+    if (arrayLength(&laws) == 0u) {
+        return default_law();
+    }
+    let idx = min(u32(sh.params.w), arrayLength(&laws) - 1u);
+    return laws[idx];
+}
 
 fn hash_u32(x_in: u32) -> u32 {
     var x = x_in;
@@ -112,8 +137,9 @@ fn shard_pose(k: u32) -> ShardPose {
     }
     let wave_index = min(u32(sh.params.z), arrayLength(&waves) - 1u);
     let wave = waves[wave_index];
-    let wave_speed = max(wave.params.x, 0.1);
-    let gravity = max(wave.params.y, 0.1);
+    let law = law_for_shard(sh);
+    let wave_speed = max(wave.params.x * law.motion.w, 0.1);
+    let gravity = max(wave.params.y * law.motion.x, 0.01);
     let floor_y = wave.params.z;
     let spread = wave.params.w;
     let clock_t = globals.x;
@@ -124,12 +150,12 @@ fn shard_pose(k: u32) -> ShardPose {
     let u_origin = select(wave.origin_energy.x, wave.origin_energy.z, is_x);
     let rx = u_rest - u_origin;
     let ry = rest.y - wave.origin_energy.y;
-    let aniso_r = sqrt((rx * 0.86) * (rx * 0.86) + ry * ry);
+    let aniso_r = sqrt((rx * law.radial.x) * (rx * law.radial.x) + (ry * law.radial.y) * (ry * law.radial.y));
 
     let seed_bits = bitcast<u32>(sh.params.y);
     let wave_seed = bitcast<u32>(wave.material_seed.y);
     let j = hash01(seed_bits ^ wave_seed);
-    let threshold_r = select(0.94 + 0.34 * j, spread, spread > 0.5);
+    let threshold_r = select(law.fracture.x + law.fracture.y * j, spread, spread > 0.5);
 
     let total_age = max(clock_t - wave.dir_t0.w, 0.0);
     let front = total_age * wave_speed;
@@ -157,8 +183,8 @@ fn shard_pose(k: u32) -> ShardPose {
         (2.2 + 5.8 * core_w + 1.4 * j) * shot_scale,
         (1.1 + 1.5 * j) * shot_scale,
         back_spill,
-    );
-    let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale;
+    ) * law.radial.z;
+    let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale * law.radial.w;
 
     let u_dir = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), is_x);
     let n_dir = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), is_x);
@@ -169,11 +195,12 @@ fn shard_pose(k: u32) -> ShardPose {
         + u_dir * (ux * radial)
         + vec3<f32>(0.0, uy * radial * 0.72 + 0.65 + 1.2 * core_w, 0.0);
 
-    let tscale = (2.6 + 5.2 * core_w) * shot_scale;
+    let spin_scale = law.motion.z;
+    let tscale = (2.6 + 5.2 * core_w) * shot_scale * spin_scale;
     let omega = vec3<f32>(
-        ry * n_sign * z_sign * tscale + (hash01(seed_bits ^ 0x31u) - 0.5) * 3.8,
-        -rx * n_sign * z_sign * tscale + (hash01(seed_bits ^ 0x73u) - 0.5) * 3.8,
-        (rx * uy - ry * ux) * 1.4 + (hash01(seed_bits ^ 0xa9u) - 0.5) * 3.0,
+        ry * n_sign * z_sign * tscale + (hash01(seed_bits ^ 0x31u) - 0.5) * 3.8 * spin_scale,
+        -rx * n_sign * z_sign * tscale + (hash01(seed_bits ^ 0x73u) - 0.5) * 3.8 * spin_scale,
+        (rx * uy - ry * ux) * 1.4 * spin_scale + (hash01(seed_bits ^ 0xa9u) - 0.5) * 3.0 * spin_scale,
     );
 
     let floor = floor_y + sh.half.y;
@@ -183,8 +210,10 @@ fn shard_pose(k: u32) -> ShardPose {
         t_land = max((vel.y + sqrt(disc)) / gravity, 0.0);
     }
     let tf = min(age, t_land);
-    // Closed-form exponential drag for horizontal velocity (0.20 /s).
-    let drag = (1.0 - exp(-0.20 * tf)) / 0.20;
+    // Closed-form exponential drag for horizontal velocity; law.motion.y is the
+    // material drag coefficient (0 uses the linear limit).
+    let drag_c = law.motion.y;
+    let drag = select(tf, (1.0 - exp(-drag_c * tf)) / drag_c, drag_c > 1.0e-4);
     var pos = vec3<f32>(rest.x + vel.x * drag, rest.y + vel.y * tf - 0.5 * gravity * tf * tf, rest.z + vel.z * drag);
     pos.y = max(pos.y, floor);
 
@@ -197,13 +226,32 @@ fn shard_pose(k: u32) -> ShardPose {
         let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
         quat = normalize(mix(quat, q_flat, blend));
     }
-    let emission = max(glow, 0.42 * clamp(1.0 - age * 2.8, 0.0, 1.0));
+    let flash = law.fracture.w * exp(-age * 2.5);
+    let emission = max(glow, max(0.42 * clamp(1.0 - age * 2.8, 0.0, 1.0), flash));
     return ShardPose(pos, quat, emission, 1.0);
 }
 
 fn shard_aabb(k: u32) -> Aabb {
     let p = shard_pose(k);
-    let h = shards[k].half.xyz;
+    let sh = shards[k];
+    let law = law_for_shard(sh);
+    var is_x = false;
+    if (arrayLength(&waves) > 0u) {
+        is_x = waves[min(u32(sh.params.z), arrayLength(&waves) - 1u)].material_seed.z > 0.5;
+    }
+    // Released shards bend to the cleavage law's shape; bound shards stay at
+    // their rest box.
+    var h = sh.half.xyz;
+    if (p.moving > 0.5) {
+        let su = abs(law.shape.x);
+        let sv = abs(law.shape.y);
+        let sw = abs(law.shape.z);
+        h = vec3<f32>(
+            sh.half.x * select(su, sw, is_x),
+            sh.half.y * sv,
+            sh.half.z * select(sw, su, is_x),
+        );
+    }
     let q = p.quat;
     let x = q.x;
     let y = q.y;
@@ -227,6 +275,24 @@ fn box_corner(i: u32, h: vec3<f32>) -> vec3<f32> {
     if (i == 5u) { return vec3<f32>(h.x, -h.y, h.z); }
     if (i == 6u) { return vec3<f32>(h.x, h.y, h.z); }
     return vec3<f32>(-h.x, h.y, h.z);
+}
+
+/// Shaped, optionally jagged corner for a released shard under its cleavage
+/// law: anisotropy/splinter scaling along the wall axes plus deterministic
+/// corner jitter (concrete chunks, drywall flakes, glass shards).
+fn box_corner_law(i: u32, h: vec3<f32>, law: FractureLaw, is_x: bool, seed_bits: u32) -> vec3<f32> {
+    let c = box_corner(i, h);
+    let u = select(c.x, c.z, is_x) * law.shape.x;
+    let v = c.y * law.shape.y;
+    let w = select(c.z, c.x, is_x) * law.shape.z;
+    let j = law.fracture.z;
+    let ju = 1.0 - j * hash01(seed_bits ^ (i * 0x9e3779b9u) ^ 0x11u);
+    let jv = 1.0 - j * hash01(seed_bits ^ (i * 0x85ebca6bu) ^ 0x37u);
+    let jw = 1.0 - j * hash01(seed_bits ^ (i * 0xc2b2ae35u) ^ 0x59u);
+    let uj = u * ju;
+    let vj = v * jv;
+    let wj = w * jw;
+    return select(vec3<f32>(uj, vj, wj), vec3<f32>(wj, vj, uj), is_x);
 }
 
 fn face_corners(face: u32) -> vec4<u32> {
@@ -270,9 +336,21 @@ fn expand_fracture_shards(@builtin(global_invocation_id) gid: vec3<u32>) {
         c = ix.w;
     }
     let h = sh.half.xyz;
-    let la = box_corner(a, h);
-    let lb = box_corner(b, h);
-    let lc = box_corner(c, h);
+    let law = law_for_shard(sh);
+    var is_x = false;
+    if (arrayLength(&waves) > 0u) {
+        is_x = waves[min(u32(sh.params.z), arrayLength(&waves) - 1u)].material_seed.z > 0.5;
+    }
+    let seed_bits = bitcast<u32>(sh.params.y);
+    let released = pos.moving > 0.5;
+    var la = box_corner(a, h);
+    var lb = box_corner(b, h);
+    var lc = box_corner(c, h);
+    if (released) {
+        la = box_corner_law(a, h, law, is_x, seed_bits);
+        lb = box_corner_law(b, h, law, is_x, seed_bits);
+        lc = box_corner_law(c, h, law, is_x, seed_bits);
+    }
     let wa = pos.pos + quat_rotate(pos.quat, la);
     let wb = pos.pos + quat_rotate(pos.quat, lb);
     let wc = pos.pos + quat_rotate(pos.quat, lc);

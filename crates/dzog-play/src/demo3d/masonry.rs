@@ -12,7 +12,7 @@
 //!   with bounce, friction, and broad-face flattening, settling cleanly.
 
 use rheo_dzog_render::field_scene::{
-    DynamicPiece, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
+    DynamicPiece, FractureLawGpu, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
 };
 use rheo_dzog_render::room::{Capsule, ObservedTriangle, Panel, Portal, PortalAxis};
 
@@ -125,6 +125,35 @@ pub struct MasonryMaterials {
     pub brick: Option<usize>,
     pub shell: Option<usize>,
     pub plain: Option<usize>,
+}
+
+/// Per-style cleavage laws projected from the wall `MaterialSection`s. The
+/// CPU lifecycle and GPU shader read the same `FractureLawGpu` fields.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CleavageLaws {
+    pub brick: FractureLawGpu,
+    pub shell: FractureLawGpu,
+    pub plain: FractureLawGpu,
+}
+
+impl CleavageLaws {
+    pub fn for_style(&self, style: WallStyle) -> FractureLawGpu {
+        match style {
+            WallStyle::Brick => self.brick,
+            WallStyle::ShellBrick => self.shell,
+            WallStyle::Plain => self.plain,
+        }
+    }
+}
+
+impl Default for CleavageLaws {
+    fn default() -> Self {
+        Self {
+            brick: FractureLawGpu::default(),
+            shell: FractureLawGpu::default(),
+            plain: FractureLawGpu::default(),
+        }
+    }
 }
 
 /// All carvable static wall faces of `demo3d`. No hard-coded bay: any impact
@@ -288,6 +317,8 @@ struct BrickHolon {
     plane: WallPlane,
     style: WallStyle,
     wave_index: u32,
+    /// Cleavage law shared with the GPU shader for this brick.
+    law: FractureLawGpu,
     /// Unit quaternion `[x, y, z, w]`.
     quat: [f32; 4],
     vel: [f32; 3],
@@ -330,6 +361,7 @@ struct FractureWave {
 pub struct MasonryBay {
     pub lifecycle: UnfoldHandle,
     pub regions: Vec<CarvedRegion>,
+    laws: CleavageLaws,
     clock: f32,
     gpu_generation: u64,
     wave_seeds: Vec<WaveSeedGpu>,
@@ -505,6 +537,7 @@ impl MasonryBay {
         Self {
             lifecycle: UnfoldHandle::new(0.25),
             regions: Vec::new(),
+            laws: CleavageLaws::default(),
             clock: 0.0,
             gpu_generation: 1,
             wave_seeds: Vec::new(),
@@ -522,6 +555,20 @@ impl MasonryBay {
             && self.bricks.is_empty()
             && self.waves.is_empty()
             && self.dust.is_empty()
+    }
+
+    /// Install the cleavage laws derived from the wall material sections.
+    /// Re-labels any already-carved bricks so CPU motion and GPU shards agree.
+    pub fn set_laws(&mut self, laws: CleavageLaws) {
+        if self.laws == laws {
+            return;
+        }
+        self.laws = laws;
+        for brick in &mut self.bricks {
+            brick.law = laws.for_style(brick.style);
+        }
+        self.gpu_generation = self.gpu_generation.wrapping_add(1);
+        self.dirty = true;
     }
 
     /// Lazily carve the impacted local patch around `(u, v)` if no existing
@@ -556,6 +603,7 @@ impl MasonryBay {
         };
         let row0 = (v_lo / BRICK_H).floor() as i32;
         let row1 = (v_hi / BRICK_H).ceil() as i32;
+        let law = self.laws.for_style(spec.style);
         for row in row0..row1 {
             let cy = (row as f32 + 0.5) * BRICK_H;
             if cy < v_lo || cy > v_hi || cy < spec.v0 || cy > spec.v1 {
@@ -597,6 +645,7 @@ impl MasonryBay {
                     plane: spec.plane,
                     style: spec.style,
                     wave_index: 0,
+                    law,
                     quat: [0.0, 0.0, 0.0, 1.0],
                     vel: [0.0; 3],
                     omega: [0.0; 3],
@@ -817,6 +866,7 @@ impl MasonryBay {
         let Some((spec, hit_u, hit_v)) = find_wall(origin, 0.35) else {
             return 0;
         };
+        let law = self.laws.for_style(spec.style);
         self.lifecycle.wake();
         self.hits += 1;
         let region_idx = self.ensure_region(spec, hit_u, hit_v);
@@ -830,7 +880,8 @@ impl MasonryBay {
             .sqrt()
             .max(1.0e-6);
         let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
-        let wave_speed = 9.2f32;
+        let base_wave_speed = 9.2f32;
+        let wave_speed = base_wave_speed * law.motion[3].max(0.1);
         let wave_idx = self.wave_seeds.len() as u32;
         let world_origin = match spec.plane {
             WallPlane::Z => [hit_u, hit_v, spec.front],
@@ -848,7 +899,7 @@ impl MasonryBay {
                 },
                 spec.center_plane(),
             ],
-            params: [wave_speed, 9.81, 0.0, 0.0],
+            params: [base_wave_speed, 9.81, 0.0, 0.0],
         });
         self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.waves.push(FractureWave {
@@ -889,11 +940,13 @@ impl MasonryBay {
             {
                 brick.wave_index = wave_idx;
             }
-            // Running-bond anisotropy: cracks propagate slightly wider along
-            // horizontal bed mortar joints than vertically across bricks.
-            let aniso_r = ((rx * 0.86) * (rx * 0.86) + ry * ry).sqrt();
+            // One cleavage law per material record drives both the CPU
+            // lifecycle and the GPU shard shader.
+            let aniso_r = ((rx * law.radial[0]) * (rx * law.radial[0])
+                + (ry * law.radial[1]) * (ry * law.radial[1]))
+                .sqrt();
             let j = hash_f32(brick.seed ^ self.hits.wrapping_mul(0x9e37));
-            let threshold_r = 0.94 + 0.34 * j;
+            let threshold_r = law.fracture[0] + law.fracture[1] * j;
             if aniso_r > threshold_r {
                 continue;
             }
@@ -913,19 +966,20 @@ impl MasonryBay {
                 (1.1 + 1.5 * j) * shot_scale
             } else {
                 (2.2 + 5.8 * core_w + 1.4 * j) * shot_scale
-            };
-            let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale;
+            } * law.radial[2];
+            let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale * law.radial[3];
             let forward = [dir[0] * thru * z_sign, dir[1] * thru * z_sign, dir[2] * thru * z_sign];
             let vel = [
                 forward[0] + u_dir[0] * ux * radial,
                 forward[1] + v_dir[1] * (uy * radial * 0.72 + 0.65 + 1.2 * core_w),
                 forward[2] + u_dir[2] * ux * radial,
             ];
-            let tscale = (2.6 + 5.2 * core_w) * shot_scale;
+            let spin = law.motion[2];
+            let tscale = (2.6 + 5.2 * core_w) * shot_scale * spin;
             let omega = [
-                (ry * n_sign * z_sign) * tscale + (hash_f32(brick.seed ^ 0x31) - 0.5) * 3.8,
-                (-rx * n_sign * z_sign) * tscale + (hash_f32(brick.seed ^ 0x73) - 0.5) * 3.8,
-                (rx * uy - ry * ux) * 1.4 + (hash_f32(brick.seed ^ 0xa9) - 0.5) * 3.0,
+                (ry * n_sign * z_sign) * tscale + (hash_f32(brick.seed ^ 0x31) - 0.5) * 3.8 * spin,
+                (-rx * n_sign * z_sign) * tscale + (hash_f32(brick.seed ^ 0x73) - 0.5) * 3.8 * spin,
+                (rx * uy - ry * ux) * 1.4 * spin + (hash_f32(brick.seed ^ 0xa9) - 0.5) * 3.0 * spin,
             ];
             brick.pending_vel = vel;
             brick.pending_omega = omega;
@@ -997,7 +1051,9 @@ impl MasonryBay {
                     WallPlane::X => brick.center[2] - wave.origin[0],
                 };
                 let ry = brick.center[1] - wave.origin[1];
-                let d = ((rx * 0.86) * (rx * 0.86) + ry * ry).sqrt();
+                let d = ((rx * brick.law.radial[0]) * (rx * brick.law.radial[0])
+                    + (ry * brick.law.radial[1]) * (ry * brick.law.radial[1]))
+                    .sqrt();
                 let front = wave.age * wave.speed;
                 let band = (d - front).abs();
                 if band < 0.36 && wave.age < 0.42 {
@@ -1069,9 +1125,11 @@ impl MasonryBay {
             }
             any_moved = true;
             brick.age += dt;
-            brick.emission = (0.42 * (1.0 - brick.age * 2.8)).max(0.0);
-            brick.vel[1] -= 9.81 * dt;
-            let drag = (1.0 - 0.20 * dt).max(0.0);
+            let law = brick.law;
+            let flash = law.fracture[3] * (-brick.age * 2.5).exp();
+            brick.emission = (0.42 * (1.0 - brick.age * 2.8).clamp(0.0, 1.0)).max(flash);
+            brick.vel[1] -= 9.81 * law.motion[0] * dt;
+            let drag = (-law.motion[1].max(0.0) * dt).exp();
             brick.vel[0] *= drag;
             brick.vel[2] *= drag;
             brick.center[0] += brick.vel[0] * dt;
@@ -1171,11 +1229,19 @@ impl MasonryBay {
             return None;
         }
         let mut shards = Vec::with_capacity(self.bricks.len());
+        let mut laws: Vec<FractureLawGpu> = Vec::new();
         for brick in &self.bricks {
             let slot = match brick.style {
                 WallStyle::Brick => mats.brick,
                 WallStyle::ShellBrick => mats.shell,
                 WallStyle::Plain => mats.plain,
+            };
+            let law = brick.law;
+            let law_index = if let Some(index) = laws.iter().position(|l| *l == law) {
+                index as f32
+            } else {
+                laws.push(law);
+                (laws.len() - 1) as f32
             };
             let encoded = slot.map_or(-1.0, |idx| -2.0 - idx as f32);
             let style = match brick.style {
@@ -1195,7 +1261,7 @@ impl MasonryBay {
                     encoded,
                     f32::from_bits(brick.seed),
                     brick.wave_index as f32,
-                    0.0,
+                    law_index,
                 ],
                 albedo: [brick.albedo[0], brick.albedo[1], brick.albedo[2], 0.0],
             });
@@ -1211,6 +1277,7 @@ impl MasonryBay {
         Some(GpuFractureSection {
             waves: self.wave_seeds.clone(),
             shards,
+            laws,
             clock_t: self.clock,
             active,
             generation: self.gpu_generation,
@@ -1390,5 +1457,38 @@ mod tests {
         assert_eq!(piece.triangles.len(), bay.bricks.len() * 12);
         assert_eq!(piece.triangles[0].corner_normals[0][3], 2.0);
         assert_eq!(piece.triangles[0].normal[3], -5.0);
+    }
+
+    #[test]
+    fn masonry_cleavage_law_is_shared_by_cpu_schedule_and_gpu_templates() {
+        use rheo_dzog::material::MaterialSection;
+        let drywall = FractureLawGpu::from_material(&MaterialSection {
+            pattern: 2,
+            ..Default::default()
+        });
+        let mut brick_bay = MasonryBay::new();
+        let brick_scheduled = brick_bay.strike([-2.5, 2.0, 23.9], [0.0, 0.0, 1.0], 26.0);
+        let mut bay = MasonryBay::new();
+        bay.set_laws(CleavageLaws {
+            brick: FractureLawGpu::default(),
+            shell: FractureLawGpu::default(),
+            plain: drywall,
+        });
+        let scheduled = bay.strike([-2.5, 2.0, 23.9], [0.0, 0.0, 1.0], 26.0);
+        assert!(
+            scheduled > 0 && scheduled < brick_scheduled,
+            "drywall punch-through must be smaller than a brick breach: {scheduled} vs {brick_scheduled}"
+        );
+        assert!(
+            bay.bricks
+                .iter()
+                .all(|b| b.style == WallStyle::Plain && b.law == drywall),
+            "plain-wall bricks carry the drywall law"
+        );
+        let gpu = bay
+            .gpu_fracture(MasonryMaterials::default())
+            .expect("gpu fracture");
+        assert_eq!(gpu.laws, vec![drywall]);
+        assert!(gpu.shards.iter().all(|s| s.params[3] == 0.0));
     }
 }

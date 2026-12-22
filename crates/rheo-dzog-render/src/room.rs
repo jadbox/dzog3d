@@ -4430,9 +4430,11 @@ struct GpuClothBuffers {
 struct FractureBuffers {
     waves: wgpu::Buffer,
     shards: wgpu::Buffer,
+    laws: wgpu::Buffer,
     node_ranges: wgpu::Buffer,
     wave_cap: usize,
     shard_cap: usize,
+    law_cap: usize,
     node_cap: usize,
 }
 
@@ -11936,16 +11938,24 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             (slot.tri_base, slot.node_base)
         };
         let node_base_abs = DYNAMIC_NODE_BASE as u32 + node_base as u32;
+        let laws_slice: &[crate::field_scene::FractureLawGpu] = if section.laws.is_empty() {
+            std::slice::from_ref(&crate::field_scene::FRACTURE_LAW_BRICK)
+        } else {
+            &section.laws
+        };
+        let law_count = laws_slice.len();
         let buffers_changed = self.fracture_generation != section.generation
             || self.fracture_buffers.as_ref().is_none_or(|b| {
                 b.wave_cap < section.waves.len()
                     || b.shard_cap < shard_count
+                    || b.law_cap < law_count
                     || b.node_cap < node_count
             });
         if buffers_changed {
             let need_buffers = self.fracture_buffers.as_ref().is_none_or(|b| {
                 b.wave_cap < section.waves.len()
                     || b.shard_cap < shard_count
+                    || b.law_cap < law_count
                     || b.node_cap < node_count
             });
             if need_buffers {
@@ -11960,15 +11970,18 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 self.fracture_buffers = Some(FractureBuffers {
                     waves: make("fracture waves", section.waves.len() * 64),
                     shards: make("fracture shards", shard_count * 64),
+                    laws: make("fracture laws", law_count * 64),
                     node_ranges: make("fracture node ranges", node_count * 16),
                     wave_cap: section.waves.len(),
                     shard_cap: shard_count,
+                    law_cap: law_count,
                     node_cap: node_count,
                 });
             }
             let buffers = self.fracture_buffers.as_ref().expect("fracture buffers");
             queue.write_buffer(&buffers.waves, 0, bytemuck::cast_slice(&section.waves));
             queue.write_buffer(&buffers.shards, 0, bytemuck::cast_slice(&section.shards));
+            queue.write_buffer(&buffers.laws, 0, bytemuck::cast_slice(laws_slice));
             let (nodes, ranges, root) = crate::fracture_wave::build_fracture_topology(
                 shard_count,
                 tri_base as u32,
@@ -12002,6 +12015,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 queue,
                 &buffers.waves,
                 &buffers.shards,
+                &buffers.laws,
                 &buffers.node_ranges,
                 &self.observed_tris,
                 &self.observed_nodes,
