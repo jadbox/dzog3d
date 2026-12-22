@@ -94,6 +94,45 @@ pub struct MasonryBay {
     hits: u32,
 }
 
+fn push_circle_out_aabb_xz(
+    mut xz: [f32; 2],
+    radius: f32,
+    bmin: [f32; 2],
+    bmax: [f32; 2],
+) -> [f32; 2] {
+    let cx = xz[0].clamp(bmin[0], bmax[0]);
+    let cz = xz[1].clamp(bmin[1], bmax[1]);
+    let dx = xz[0] - cx;
+    let dz = xz[1] - cz;
+    let d2 = dx * dx + dz * dz;
+    if d2 >= radius * radius {
+        return xz;
+    }
+    if d2 > 1.0e-8 {
+        let d = d2.sqrt();
+        let push = radius - d;
+        xz[0] += (dx / d) * push;
+        xz[1] += (dz / d) * push;
+    } else {
+        // Inside the box: push out through the nearest face.
+        let left = (xz[0] - bmin[0]).abs();
+        let right = (bmax[0] - xz[0]).abs();
+        let back = (xz[1] - bmin[1]).abs();
+        let front = (bmax[1] - xz[1]).abs();
+        let m = left.min(right).min(back).min(front);
+        if m == left {
+            xz[0] = bmin[0] - radius;
+        } else if m == right {
+            xz[0] = bmax[0] + radius;
+        } else if m == back {
+            xz[1] = bmin[1] - radius;
+        } else {
+            xz[1] = bmax[1] + radius;
+        }
+    }
+    xz
+}
+
 fn hash_u32(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
@@ -224,6 +263,33 @@ impl MasonryBay {
             dirty: true,
             hits: 0,
         }
+    }
+
+    /// Push a player circle `(x, z, radius)` spanning `[y_min, y_max]` out of
+    /// every still-`Bound` brick in the bay. Once a cannonball opens a hole
+    /// wide and tall enough for the capsule, the player walks straight through.
+    pub fn push_out_bound(
+        &self,
+        mut xz: [f32; 2],
+        radius: f32,
+        y_min: f32,
+        y_max: f32,
+    ) -> [f32; 2] {
+        for b in &self.bricks {
+            if b.state != BrickState::Bound {
+                continue;
+            }
+            if b.center[1] + b.half[1] < y_min || b.center[1] - b.half[1] > y_max {
+                continue;
+            }
+            xz = push_circle_out_aabb_xz(
+                xz,
+                radius,
+                [b.center[0] - b.half[0], b.center[2] - b.half[2]],
+                [b.center[0] + b.half[0], b.center[2] + b.half[2]],
+            );
+        }
+        xz
     }
 
     pub fn in_bay(p: [f32; 3], pad: f32) -> bool {

@@ -379,7 +379,7 @@ impl WindowState {
         for _ in 0..steps {
             let forward = f32::from(self.keys.forward) - f32::from(self.keys.back);
             let strafe = f32::from(self.keys.right) - f32::from(self.keys.left);
-            super::scene::move_camera(&mut self.scene.camera, forward, strafe, 4.0, DT as f32);
+            self.scene.move_player(forward, strafe, 4.0, DT as f32);
             // A step error is fatal, not a per-frame print: the startup check
             // makes it unreachable, and if it ever fires the demo stops loudly
             // instead of freezing physics behind a moving camera.

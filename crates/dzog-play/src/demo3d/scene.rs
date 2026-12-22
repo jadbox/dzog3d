@@ -2418,6 +2418,141 @@ impl Scene {
         }
     }
 
+    /// Move the player camera horizontally with unified single-source collision
+    /// against room walls, the live dividing wall (carved by `MasonryBay`
+    /// breaches), `ArticulatedDoor` openness, `self.posts` (lamps, candles,
+    /// pedestals, stand), table leg, and live `GrandHall` props.
+    pub fn move_player(&mut self, forward: f32, strafe: f32, speed: f32, dt: f32) {
+        const R: f32 = 0.28;
+        const Y_MIN: f32 = 0.15;
+        const Y_MAX: f32 = 1.65;
+        let direction = self.camera.forward();
+        let right = self.camera.right();
+        let mut xz = [
+            self.camera.position[0] + (direction[0] * forward + right[0] * strafe) * speed * dt,
+            self.camera.position[2] + (direction[2] * forward + right[2] * strafe) * speed * dt,
+        ];
+        let push_box = |p: [f32; 2], bmin: [f32; 2], bmax: [f32; 2]| -> [f32; 2] {
+            let cx = p[0].clamp(bmin[0], bmax[0]);
+            let cz = p[1].clamp(bmin[1], bmax[1]);
+            let dx = p[0] - cx;
+            let dz = p[1] - cz;
+            let d2 = dx * dx + dz * dz;
+            if d2 >= R * R {
+                return p;
+            }
+            if d2 > 1.0e-8 {
+                let d = d2.sqrt();
+                [p[0] + (dx / d) * (R - d), p[1] + (dz / d) * (R - d)]
+            } else {
+                let left = (p[0] - bmin[0]).abs();
+                let right = (bmax[0] - p[0]).abs();
+                let back = (p[1] - bmin[1]).abs();
+                let front = (bmax[1] - p[1]).abs();
+                let m = left.min(right).min(back).min(front);
+                if m == left {
+                    [bmin[0] - R, p[1]]
+                } else if m == right {
+                    [bmax[0] + R, p[1]]
+                } else if m == back {
+                    [p[0], bmin[1] - R]
+                } else {
+                    [p[0], bmax[1] + R]
+                }
+            }
+        };
+        let push_circle = |p: [f32; 2], c: [f32; 2], cr: f32| -> [f32; 2] {
+            let dx = p[0] - c[0];
+            let dz = p[1] - c[1];
+            let min_d = R + cr;
+            let d2 = dx * dx + dz * dz;
+            if d2 >= min_d * min_d {
+                return p;
+            }
+            if d2 > 1.0e-8 {
+                let d = d2.sqrt();
+                [c[0] + (dx / d) * min_d, c[1] + (dz / d) * min_d]
+            } else {
+                [p[0], p[1] - min_d]
+            }
+        };
+        let wall_t = 0.08;
+        let props = self
+            .grand_hall
+            .as_ref()
+            .map_or_else(Vec::new, |hall| hall.prop_bounds());
+        let door_closed = self.door.as_ref().is_some_and(|d| d.openness() < 0.45);
+        for _ in 0..3 {
+            // 1. Interior dividing wall at z = PORTAL_MIN[2] (20.0):
+            //    solid sections + live MasonryBay bound bricks + closed door.
+            let z_wall = PORTAL_MIN[2];
+            if let Some(masonry) = &self.masonry {
+                xz = push_box(
+                    xz,
+                    [ROOM_MIN[0], z_wall - wall_t],
+                    [super::masonry::BAY_MIN_X, z_wall + wall_t],
+                );
+                xz = masonry.push_out_bound(xz, R, Y_MIN, Y_MAX);
+                xz = push_box(
+                    xz,
+                    [super::masonry::BAY_MAX_X, z_wall - wall_t],
+                    [PORTAL_MIN[0], z_wall + wall_t],
+                );
+            } else {
+                xz = push_box(
+                    xz,
+                    [ROOM_MIN[0], z_wall - wall_t],
+                    [PORTAL_MIN[0], z_wall + wall_t],
+                );
+            }
+            if door_closed {
+                xz = push_box(
+                    xz,
+                    [PORTAL_MIN[0], z_wall - wall_t],
+                    [PORTAL_MAX[0], z_wall + wall_t],
+                );
+            }
+            xz = push_box(
+                xz,
+                [PORTAL_MAX[0], z_wall - wall_t],
+                [ROOM_MAX[0], z_wall + wall_t],
+            );
+
+            // 2. Room perimeter walls with SIDE_DOOR & OUTDOOR_PORTAL openings.
+            xz = push_box(xz, [ROOM_MIN[0] - 0.5, ROOM_MIN[2] - 0.5], [ROOM_MIN[0], SIDE_MAX[2]]);
+            xz = push_box(xz, [ROOM_MIN[0], ROOM_MIN[2] - 0.5], [ROOM_MAX[0], ROOM_MIN[2]]);
+            xz = push_box(xz, [ROOM_MAX[0], ROOM_MIN[2]], [ROOM_MAX[0] + 0.16, SIDE_DOOR_MIN[2]]);
+            xz = push_box(xz, [ROOM_MAX[0], SIDE_DOOR_MAX[2]], [ROOM_MAX[0] + 0.16, SIDE_MAX[2]]);
+            xz = push_box(xz, [ROOM_MIN[0], SIDE_MAX[2] - 0.10], [OUTDOOR_PORTAL_MIN[0], SIDE_MAX[2] + 0.10]);
+            xz = push_box(xz, [OUTDOOR_PORTAL_MAX[0], SIDE_MAX[2] - 0.10], [ROOM_MAX[0], SIDE_MAX[2] + 0.10]);
+
+            // 3. Solid capsules (lamps, candles, sphere pedestals, stand) overlapping body height.
+            for cap in &self.posts {
+                let cmin_y = cap.a[1].min(cap.b[1]) - cap.radius;
+                let cmax_y = cap.a[1].max(cap.b[1]) + cap.radius;
+                if cmax_y < Y_MIN || cmin_y > Y_MAX || cap.radius < 0.04 {
+                    continue;
+                }
+                let cx = 0.5 * (cap.a[0] + cap.b[0]);
+                let cz = 0.5 * (cap.a[2] + cap.b[2]);
+                xz = push_circle(xz, [cx, cz], cap.radius);
+            }
+
+            // 4. Table leg and live GrandHall props (crates + amphora).
+            xz = push_box(xz, [1.15, 18.7], [1.35, 18.95]);
+            for (bmin, bmax) in &props {
+                if bmax[1] < Y_MIN || bmin[1] > Y_MAX {
+                    continue;
+                }
+                xz = push_box(xz, [bmin[0], bmin[2]], [bmax[0], bmax[2]]);
+            }
+        }
+        xz[0] = xz[0].clamp(-40.0, 40.0);
+        xz[1] = xz[1].clamp(ROOM_MIN[2] + R, 3800.0);
+        self.camera.position[0] = xz[0];
+        self.camera.position[2] = xz[1];
+    }
+
     /// Aggregated `Enfolded ⇄ Unfolded` telemetry across all showcase subsystems.
     pub fn unfold_telemetry(&self) -> super::unfold::UnfoldTelemetry {
         let mut t = super::unfold::UnfoldTelemetry::default();
@@ -4897,5 +5032,78 @@ mod v28_tests {
             }
         }
         assert!(cut_moved >= 3, "cut-rim chips {cut_moved}");
+    }
+
+    #[test]
+    fn player_collision_blocks_lamps_closed_door_intact_wall_and_allows_open_door_and_breach() {
+        let mut scene = Scene::build(false).expect("build scene");
+        scene.enable_showcase();
+
+        // 1. Blocked by floor lamp post.
+        let lamp_xz = scene.lamps[0].post;
+        scene.camera.position = [lamp_xz[0], 1.7, lamp_xz[1] - 0.6];
+        scene.camera.yaw = 0.0;
+        scene.camera.pitch = 0.0;
+        for _ in 0..30 {
+            scene.move_player(1.0, 0.0, 4.0, 1.0 / 60.0);
+        }
+        let d_lamp = ((scene.camera.position[0] - lamp_xz[0]).powi(2)
+            + (scene.camera.position[2] - lamp_xz[1]).powi(2))
+        .sqrt();
+        assert!(d_lamp >= 0.30, "walked into lamp post (d={d_lamp:.3})");
+
+        // 2. Blocked by closed articulated double oak door.
+        let door_cx = 0.5 * (PORTAL_MIN[0] + PORTAL_MAX[0]);
+        scene.camera.position = [door_cx, 1.7, 19.0];
+        for _ in 0..45 {
+            scene.move_player(1.0, 0.0, 4.0, 1.0 / 60.0);
+        }
+        assert!(
+            scene.camera.position[2] < PORTAL_MIN[2] - 0.25,
+            "walked through closed door (z={:.3})",
+            scene.camera.position[2]
+        );
+
+        // 3. Opening the door lets player walk straight through into side room.
+        scene.toggle_outdoor();
+        for _ in 0..240 {
+            scene.step(1.0 / 120.0).expect("step door open");
+        }
+        for _ in 0..45 {
+            scene.move_player(1.0, 0.0, 4.0, 1.0 / 60.0);
+        }
+        assert!(
+            scene.camera.position[2] > PORTAL_MIN[2] + 0.5,
+            "blocked by open door (z={:.3})",
+            scene.camera.position[2]
+        );
+
+        // 4. Blocked by intact MasonryBay brick wall.
+        scene.camera.position = [-6.2, 1.7, 19.0];
+        for _ in 0..45 {
+            scene.move_player(1.0, 0.0, 4.0, 1.0 / 60.0);
+        }
+        assert!(
+            scene.camera.position[2] < PORTAL_MIN[2] - 0.25,
+            "walked through intact brick bay (z={:.3})",
+            scene.camera.position[2]
+        );
+
+        // 5. After cannonball breach opens the brick bay, player walks right through.
+        if let Some(masonry) = &mut scene.masonry {
+            masonry.strike([-6.2, 1.1, 20.0], [0.0, 0.0, 1.0], 26.0);
+            for _ in 0..90 {
+                masonry.step(1.0 / 60.0);
+            }
+        }
+        scene.camera.position = [-6.2, 1.7, 19.0];
+        for _ in 0..55 {
+            scene.move_player(1.0, 0.0, 4.0, 1.0 / 60.0);
+        }
+        assert!(
+            scene.camera.position[2] > PORTAL_MIN[2] + 0.5,
+            "blocked by breached brick hole (z={:.3})",
+            scene.camera.position[2]
+        );
     }
 }

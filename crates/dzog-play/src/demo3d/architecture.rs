@@ -11,8 +11,9 @@ use rheo_dzog_render::field_scene::DynamicPiece;
 use rheo_dzog_render::room::ObservedTriangle;
 
 use super::scene::{
-    CLOTH_MAX, CLOTH_MIN, OUTDOOR_PORTAL_MAX, OUTDOOR_PORTAL_MIN, PORTAL_MAX, PORTAL_MIN,
-    ROOM_MAX, ROOM_MIN, SIDE_DOOR_MAX, SIDE_DOOR_MIN, SPHERE_CENTER, WOOD_MAX, WOOD_MIN,
+    CEIL_MAX, CEIL_MIN, CLOTH_MAX, CLOTH_MIN, OUTDOOR_PORTAL_MAX, OUTDOOR_PORTAL_MIN, PORTAL_MAX,
+    PORTAL_MIN, ROOM_MAX, ROOM_MIN, SIDE_DOOR_MAX, SIDE_DOOR_MIN, SPHERE_CENTER, WOOD_MAX,
+    WOOD_MIN,
 };
 use super::unfold::UnfoldHandle;
 
@@ -247,7 +248,7 @@ impl GrandHall {
                 omega: [0.0; 3],
                 color: brass,
                 use_wood: false,
-                emission: 0.10,
+                emission: 0.0,
                 awake: false,
             },
         ];
@@ -386,6 +387,30 @@ impl GrandHall {
         let _refolded = self.lifecycle.tick(any_moving, dt);
     }
 
+    /// Live world AABBs of the interactive crate & amphora props so collision
+    /// moves with them when bumped or knocked across the room.
+    pub fn prop_bounds(&self) -> Vec<([f32; 3], [f32; 3])> {
+        self.props
+            .iter()
+            .map(|p| {
+                let basis = quat_basis(p.quat);
+                let hx = basis[0][0].abs() * p.half[0]
+                    + basis[1][0].abs() * p.half[1]
+                    + basis[2][0].abs() * p.half[2];
+                let hy = basis[0][1].abs() * p.half[0]
+                    + basis[1][1].abs() * p.half[1]
+                    + basis[2][1].abs() * p.half[2];
+                let hz = basis[0][2].abs() * p.half[0]
+                    + basis[1][2].abs() * p.half[1]
+                    + basis[2][2].abs() * p.half[2];
+                (
+                    [p.center[0] - hx, p.center[1] - hy, p.center[2] - hz],
+                    [p.center[0] + hx, p.center[1] + hy, p.center[2] + hz],
+                )
+            })
+            .collect()
+    }
+
     /// Cached static hall trim, oak roof beams, forged lanterns, target frames,
     /// stone pedestals, and brass-trimmed floor runner (0 CPU rebuild while idle).
     pub fn static_piece(
@@ -467,6 +492,20 @@ impl GrandHall {
         // 4. Pendant brass medallion & shade collar at spotlight [-2.2, 4.9, 20.0]
         add([-2.2, 4.94, 20.0], [0.32, 0.05, 0.32], brass, None, 0.08);
         add([-2.2, 4.86, 20.0], [0.20, 0.03, 0.20], iron, None, 0.0);
+
+        // 4b. Recessed oak coffer surround & corner straps on ceiling panel (CEIL_MIN..CEIL_MAX)
+        let cmx = 0.5 * (CEIL_MIN[0] + CEIL_MAX[0]);
+        let cmz = 0.5 * (CEIL_MIN[2] + CEIL_MAX[2]);
+        let chw = 0.5 * (CEIL_MAX[0] - CEIL_MIN[0]);
+        let chd = 0.5 * (CEIL_MAX[2] - CEIL_MIN[2]);
+        let cy = CEIL_MIN[1] - 0.04;
+        add([cmx, cy, CEIL_MIN[2] - 0.05], [chw + 0.12, 0.06, 0.06], dark_oak, wood_mat, 0.0);
+        add([cmx, cy, CEIL_MAX[2] + 0.05], [chw + 0.12, 0.06, 0.06], dark_oak, wood_mat, 0.0);
+        add([CEIL_MIN[0] - 0.05, cy, cmz], [0.06, 0.06, chd], dark_oak, wood_mat, 0.0);
+        add([CEIL_MAX[0] + 0.05, cy, cmz], [0.06, 0.06, chd], dark_oak, wood_mat, 0.0);
+        for (sx, sz) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+            add([cmx + sx * (chw + 0.05), cy - 0.015, cmz + sz * (chd + 0.05)], [0.09, 0.05, 0.09], iron, None, 0.0);
+        }
 
         // 5. Molded oak architraves around SIDE_DOOR and OUTDOOR_PORTAL
         let sd_z0 = SIDE_DOOR_MIN[2];
@@ -580,23 +619,153 @@ impl GrandHall {
         {
             return piece.clone();
         }
-        let mut tris = Vec::with_capacity(self.props.len() * 12);
+        let mut tris = Vec::with_capacity(self.props.len() * 60);
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
+        let iron = [0.10, 0.10, 0.12];
+        let bronze = [0.44, 0.30, 0.12];
+        let urn_rim = [0.20, 0.13, 0.06];
         for p in &self.props {
-            let mat = if p.use_wood { wood_mat } else { None };
-            push_arch_box(
-                &mut tris,
-                &mut bmin,
-                &mut bmax,
-                p.center,
-                p.half,
-                p.quat,
-                p.rest_center,
-                p.color,
-                mat,
-                p.emission,
-            );
+            let basis = quat_basis(p.quat);
+            let offset_pt = |ly: f32| -> [f32; 3] {
+                [
+                    p.center[0] + basis[1][0] * ly,
+                    p.center[1] + basis[1][1] * ly,
+                    p.center[2] + basis[1][2] * ly,
+                ]
+            };
+            if p.use_wood {
+                push_arch_box(
+                    &mut tris,
+                    &mut bmin,
+                    &mut bmax,
+                    p.center,
+                    p.half,
+                    p.quat,
+                    p.rest_center,
+                    p.color,
+                    wood_mat,
+                    p.emission,
+                );
+                // Forged-iron upper & lower strap bands framing each oak crate.
+                for band_y in [-p.half[1] * 0.72, p.half[1] * 0.72] {
+                    push_arch_box(
+                        &mut tris,
+                        &mut bmin,
+                        &mut bmax,
+                        offset_pt(band_y),
+                        [p.half[0] + 0.012, 0.022, p.half[2] + 0.012],
+                        p.quat,
+                        [p.rest_center[0], p.rest_center[1] + band_y, p.rest_center[2]],
+                        iron,
+                        None,
+                        0.0,
+                    );
+                }
+            } else {
+                // Smooth 12-sided revolved burnished brass amphora (foot, lower
+                // stem, belly, waist band, shoulder, neck, lip rim) rotating as
+                // one heirloom vessel.
+                let profile: [(f32, f32, [f32; 3]); 9] = [
+                    (-0.150, 0.088, bronze),
+                    (-0.125, 0.098, bronze),
+                    (-0.095, 0.068, urn_rim),
+                    (-0.035, 0.132, p.color),
+                    (0.028, 0.138, p.color),
+                    (0.052, 0.118, iron),
+                    (0.082, 0.086, p.color),
+                    (0.122, 0.096, bronze),
+                    (0.148, 0.118, urn_rim),
+                ];
+                let segs = 12usize;
+                let mut xf_pt = |lx: f32, ly: f32, lz: f32| -> [f32; 3] {
+                    let pt = [
+                        p.center[0] + basis[0][0] * lx + basis[1][0] * ly + basis[2][0] * lz,
+                        p.center[1] + basis[0][1] * lx + basis[1][1] * ly + basis[2][1] * lz,
+                        p.center[2] + basis[0][2] * lx + basis[1][2] * ly + basis[2][2] * lz,
+                    ];
+                    for a in 0..3 {
+                        bmin[a] = bmin[a].min(pt[a]);
+                        bmax[a] = bmax[a].max(pt[a]);
+                    }
+                    pt
+                };
+                let xf_n = |lx: f32, ly: f32, lz: f32| -> [f32; 3] {
+                    let nx = basis[0][0] * lx + basis[1][0] * ly + basis[2][0] * lz;
+                    let ny = basis[0][1] * lx + basis[1][1] * ly + basis[2][1] * lz;
+                    let nz = basis[0][2] * lx + basis[1][2] * ly + basis[2][2] * lz;
+                    let l = (nx * nx + ny * ny + nz * nz).sqrt().max(1.0e-6);
+                    [nx / l, ny / l, nz / l]
+                };
+                for w in 0..(profile.len() - 1) {
+                    let (y0, r0, c0) = profile[w];
+                    let (y1, r1, c1) = profile[w + 1];
+                    let dy = y1 - y0;
+                    let dr = r1 - r0;
+                    let col = [
+                        0.5 * (c0[0] + c1[0]),
+                        0.5 * (c0[1] + c1[1]),
+                        0.5 * (c0[2] + c1[2]),
+                    ];
+                    for s in 0..segs {
+                        let a0 = (s as f32 / segs as f32) * std::f32::consts::TAU;
+                        let a1 = ((s + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                        let am = 0.5 * (a0 + a1);
+                        let (s0, cs0) = a0.sin_cos();
+                        let (s1, cs1) = a1.sin_cos();
+                        let q00 = xf_pt(cs0 * r0, y0, s0 * r0);
+                        let q10 = xf_pt(cs1 * r0, y0, s1 * r0);
+                        let q11 = xf_pt(cs1 * r1, y1, s1 * r1);
+                        let q01 = xf_pt(cs0 * r1, y1, s0 * r1);
+                        let fn_l = xf_n(am.cos() * dy, -dr, am.sin() * dy);
+                        let n0 = xf_n(cs0 * dy, -dr, s0 * dy);
+                        let n1 = xf_n(cs1 * dy, -dr, s1 * dy);
+                        let shade = 0.78 + 0.24 * (am.cos() * 0.6 + 0.4);
+                        let tc = [col[0] * shade, col[1] * shade, col[2] * shade, 0.0];
+                        for (va, vb, vc, na, nb, nc) in [
+                            (q00, q10, q11, n0, n1, n1),
+                            (q00, q11, q01, n0, n1, n0),
+                        ] {
+                            tris.push(ObservedTriangle {
+                                p0: [va[0], va[1], va[2], 0.0],
+                                p1: [vb[0], vb[1], vb[2], 0.0],
+                                p2: [vc[0], vc[1], vc[2], -1.0],
+                                normal: [fn_l[0], fn_l[1], fn_l[2], -1.0],
+                                albedo: tc,
+                                uv0: [0.0; 4],
+                                uv1: [0.0; 4],
+                                uv2: [0.0; 4],
+                                corner_normals: [
+                                    [na[0], na[1], na[2], 1.0],
+                                    [nb[0], nb[1], nb[2], 0.0],
+                                    [nc[0], nc[1], nc[2], 0.0],
+                                ],
+                            });
+                        }
+                    }
+                }
+                // Dark hollow rim cap inside amphora mouth.
+                let (top_y, top_r, _) = profile[profile.len() - 1];
+                let center_top = xf_pt(0.0, top_y - 0.015, 0.0);
+                let up_n = xf_n(0.0, 1.0, 0.0);
+                for s in 0..segs {
+                    let a0 = (s as f32 / segs as f32) * std::f32::consts::TAU;
+                    let a1 = ((s + 1) as f32 / segs as f32) * std::f32::consts::TAU;
+                    let q0 = xf_pt(a0.cos() * top_r * 0.78, top_y - 0.008, a0.sin() * top_r * 0.78);
+                    let q1 = xf_pt(a1.cos() * top_r * 0.78, top_y - 0.008, a1.sin() * top_r * 0.78);
+                    tris.push(ObservedTriangle {
+                        p0: [center_top[0], center_top[1], center_top[2], 0.0],
+                        p1: [q1[0], q1[1], q1[2], 0.0],
+                        p2: [q0[0], q0[1], q0[2], -1.0],
+                        normal: [up_n[0], up_n[1], up_n[2], -1.0],
+                        albedo: [0.06, 0.04, 0.02, 0.0],
+                        uv0: [0.0; 4],
+                        uv1: [0.0; 4],
+                        uv2: [0.0; 4],
+                        corner_normals: [[0.0; 4]; 3],
+                    });
+                }
+            }
         }
         let piece = DynamicPiece {
             body: 0x3300_0000_0000_0000,
