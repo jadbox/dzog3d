@@ -2207,7 +2207,10 @@ impl Scene {
         if outside_support
             && self.projectile_at(heavy).embedded
             && self.showcase.is_some()
-            && (previous[2] > ROOM_MAX[2] + 0.05 || self.outdoor_open)
+            && (previous[2] > ROOM_MAX[2] + 0.05
+                || previous[0] < ROOM_MIN[0] - 0.05
+                || previous[0] > ROOM_MAX[0] + 0.05
+                || self.outdoor_open)
         {
             let projectile = self.projectile_at_mut(heavy);
             projectile.embedded = false;
@@ -2354,6 +2357,15 @@ impl Scene {
                                     }
                                 }
                             }
+                            // Stop after breaching the first solid wall (glass retains speed).
+                            let retain = match spec.style {
+                                super::masonry::WallStyle::Glass => 0.65,
+                                _ => 0.0,
+                            };
+                            flying.speed *= retain;
+                            if flying.speed < 8.0 {
+                                stopped = true;
+                            }
                         }
                     }
                     punched = true;
@@ -2374,14 +2386,12 @@ impl Scene {
                         self.brick_hits += 1;
                     }
                     punched = true;
+                    stopped = true;
                 }
-                // A cannonball through brick keeps its coherent mode: the
-                // breach opens the support before the stop, so the ball
-                // continues into the hole instead of plugging it.
             }
-            if punched {
+            if punched && !stopped {
                 self.projectile_at_mut(true).set_speed(flying.speed);
-            } else {
+            } else if !punched {
                 if heavy {
                     let radius = self.projectile_at(true).cross_section;
                     self.arrows.push(Capsule::new(
@@ -2422,6 +2432,16 @@ impl Scene {
                     let scheduled = masonry.strike(position, flying.direction, flying.speed);
                     if scheduled > 0 {
                         self.brick_hits += 1;
+                    }
+                    // Same momentum-transfer law outside the hall: one shot
+                    // breaches only the first solid wall it hits.
+                    let retain = match spec.style {
+                        super::masonry::WallStyle::Glass => 0.65,
+                        _ => 0.0,
+                    };
+                    flying.speed *= retain;
+                    if flying.speed < 8.0 {
+                        stopped = true;
                     }
                 }
             }
@@ -5935,6 +5955,39 @@ mod v28_tests {
         assert!(scheduled > 0, "outbuilding X-plane side wall carves");
         let (_, frame) = scene.prepare_room()?;
         assert!(frame.field.gpu_fracture.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn cannonball_stops_at_first_solid_wall_and_spares_second_wall() -> Result<(), String> {
+        let mut scene = Scene::build(false)?;
+        scene.enable_showcase();
+        let west = &crate::demo3d::outbuildings::buildings()[0];
+        let base_w = crate::demo3d::outbuildings::floor_height(west);
+        let front_target = [-6.8, base_w + 1.2, west.z0];
+        scene.camera.position = [front_target[0], front_target[1], front_target[2] - 2.6];
+        scene.aim(front_target);
+        scene.shoot_immediate(true);
+        // Step long enough that an unstopped cannonball would cross the entire
+        // building and breach the back wall too.
+        for _ in 0..180 {
+            scene.step(1.0 / 120.0)?;
+        }
+        assert!(
+            scene.flying.is_none(),
+            "cannonball must stop after breaching the first solid wall"
+        );
+        let masonry = scene.masonry.as_ref().expect("masonry");
+        let hit_front = masonry
+            .regions
+            .iter()
+            .any(|r| r.spec.plane == crate::demo3d::masonry::WallPlane::Z && (r.spec.front - west.z0).abs() < 0.05);
+        let hit_back = masonry
+            .regions
+            .iter()
+            .any(|r| r.spec.plane == crate::demo3d::masonry::WallPlane::Z && (r.spec.front - (west.z1 - crate::demo3d::masonry::BRICK_D)).abs() < 0.05);
+        assert!(hit_front, "first wall must be breached");
+        assert!(!hit_back, "second wall behind the first must remain intact");
         Ok(())
     }
 }

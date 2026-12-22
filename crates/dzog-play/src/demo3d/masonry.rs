@@ -182,16 +182,18 @@ pub fn wall_section(style: WallStyle) -> MaterialSection {
                 [0.0; 3],
                 [0.0; 3],
                 PanelKind::Plain,
-                [0.12, 0.11, 0.10],
-                [0.06, 0.06, 0.05],
+                [0.14, 0.12, 0.10],
+                [0.07, 0.06, 0.05],
                 0.0,
             )
             .material;
+            // Use WOOD form so top/fresh-cut roof faces shade as dark weathered
+            // timber/slate instead of bright gypsum chalk.
             section.form = MaterialForm {
-                kind: MaterialForm::NONE,
-                depth: 0.40,
+                kind: MaterialForm::WOOD,
+                depth: 0.45,
                 scale: 2.2,
-                anisotropy: 0.4,
+                anisotropy: 0.5,
             };
             section
         }
@@ -661,6 +663,129 @@ fn push_circle_out_aabb_xz(
         }
     }
     xz
+}
+
+/// Exact CPU mirror of `fracture_wave.wgsl::shard_pose()` evaluated at rest
+/// (`t >= t_land`) so re-enfolding a dynamic GPU shard into a static
+/// `RubbleRecord` + `Panel` preserves its exact world position and flat
+/// orientation with **zero visual snap**.
+fn settled_pose_matching_gpu(brick: &BrickHolon, wave: Option<&WaveSeedGpu>) -> ([f32; 3], [f32; 4]) {
+    let rest = brick.rest_center;
+    let seed = brick.seed;
+    let law = brick.law;
+    let is_x = matches!(brick.plane, WallPlane::X);
+    let lateral = if is_x { [0.0f32, 0.0, 1.0] } else { [1.0, 0.0, 0.0] };
+    let normal = if is_x { [1.0f32, 0.0, 0.0] } else { [0.0, 0.0, 1.0] };
+    let gravity = wave
+        .map_or(9.81, |w| w.params[1])
+        .mul_add(law.motion[0], 0.0)
+        .max(0.01);
+    let floor_y = wave.map_or_else(|| floor_for_pos(rest[0], rest[2]), |w| w.params[2]);
+    let thin_x = brick.half[0] < brick.half[2] && brick.half[0] < brick.half[1] * 0.5;
+    let thin_z = !thin_x && brick.half[2] < brick.half[1] * 0.5;
+    let thin_sheet = thin_x || thin_z;
+    let flat_hy = if thin_sheet {
+        brick.half[0].min(brick.half[2])
+    } else {
+        brick.half[1]
+    };
+    let floor = floor_y + flat_hy;
+
+    let vel = if brick.cascade_at > 0.0 {
+        let j = hash_f32(seed ^ 0xca5c_ade1);
+        let side = (hash_f32(seed ^ 0x91) - 0.5) * 0.85;
+        let (gx, gz) = if let Some(w) = wave
+            && w.params[3] < -0.5
+        {
+            let h_rel = ((rest[1] - floor_y) / 2.8).clamp(0.15, 1.25);
+            let scale = 0.65 + 1.55 * h_rel;
+            (w.dir_t0[0] * scale, w.dir_t0[2] * scale)
+        } else {
+            (0.0, 0.0)
+        };
+        [
+            lateral[0] * side + normal[0] * ((hash_f32(seed ^ 0x3b) - 0.5) * 0.22) + gx,
+            -0.30 - 0.55 * j,
+            lateral[2] * side + normal[2] * ((hash_f32(seed ^ 0x3b) - 0.5) * 0.22) + gz,
+        ]
+    } else if brick.kick_at > 0.0 {
+        let j = hash_f32(seed ^ 0x4b1c_4b1c);
+        let side = (hash_f32(seed ^ 0x9b) - 0.5) * 1.8;
+        [
+            lateral[0] * side + normal[0] * ((hash_f32(seed ^ 0x37) - 0.5) * 1.2),
+            1.45 + 1.35 * j,
+            lateral[2] * side + normal[2] * ((hash_f32(seed ^ 0x37) - 0.5) * 1.2),
+        ]
+    } else if let Some(w) = wave {
+        let u_rest = if is_x { rest[2] } else { rest[0] };
+        let u_origin = if is_x {
+            w.origin_energy[2]
+        } else {
+            w.origin_energy[0]
+        };
+        let rx = u_rest - u_origin;
+        let ry = rest[1] - w.origin_energy[1];
+        let aniso_r = ((rx * law.radial[0]) * (rx * law.radial[0])
+            + (ry * law.radial[1]) * (ry * law.radial[1]))
+            .sqrt();
+        let wave_seed = w.material_seed[1].to_bits();
+        let j = hash_f32(seed ^ wave_seed);
+        let spread = w.params[3];
+        let threshold_r = if spread > 0.5 {
+            spread
+        } else {
+            law.fracture[0] + law.fracture[1] * j
+        };
+        let rlen = (rx * rx + ry * ry).sqrt().max(0.08);
+        let ux = rx / rlen;
+        let uy = ry / rlen;
+        let core_w = (1.0 - (aniso_r / threshold_r).clamp(0.0, 1.0)).powf(0.85);
+        let back_spill = aniso_r > 0.46 && j > 0.56;
+        let z_sign = if back_spill { -1.0 } else { 1.0 };
+        let shot_scale = (w.origin_energy[3] / 17.0).clamp(0.6, 1.8);
+        let thru = if back_spill {
+            (1.1 + 1.5 * j) * shot_scale
+        } else {
+            (2.2 + 5.8 * core_w + 1.4 * j) * shot_scale
+        } * law.radial[2];
+        let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale * law.radial[3];
+        [
+            w.dir_t0[0] * thru * z_sign + lateral[0] * (ux * radial),
+            w.dir_t0[1] * thru * z_sign + (uy * radial * 0.72 + 0.65 + 1.2 * core_w),
+            w.dir_t0[2] * thru * z_sign + lateral[2] * (ux * radial),
+        ]
+    } else {
+        return (brick.center, brick.quat);
+    };
+
+    let t_land = if rest[1] > floor {
+        let disc = (vel[1] * vel[1] + 2.0 * gravity * (rest[1] - floor)).max(0.0);
+        ((vel[1] + disc.sqrt()) / gravity).max(0.0)
+    } else {
+        0.0
+    };
+    let drag_c = law.motion[1];
+    let drag = if drag_c > 1.0e-4 {
+        (1.0 - (-drag_c * t_land).exp()) / drag_c
+    } else {
+        t_land
+    };
+    let pos = [
+        rest[0] + vel[0] * drag,
+        (rest[1] + vel[1] * t_land - 0.5 * gravity * t_land * t_land).max(floor),
+        rest[2] + vel[2] * drag,
+    ];
+    let yaw = (hash_f32(seed ^ 0x555) * 4.0).floor() * std::f32::consts::FRAC_PI_2;
+    let q_yaw = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
+    let quat = if thin_sheet {
+        let s = std::f32::consts::FRAC_PI_4.sin();
+        let c = std::f32::consts::FRAC_PI_4.cos();
+        let flat = if thin_x { [0.0, 0.0, s, c] } else { [s, 0.0, 0.0, c] };
+        quat_mul(q_yaw, flat)
+    } else {
+        q_yaw
+    };
+    (pos, quat)
 }
 
 fn hash_u32(mut x: u32) -> u32 {
@@ -1321,6 +1446,20 @@ impl MasonryBay {
             if aniso_r > threshold_r {
                 continue;
             }
+            // Keep plastic metal dent flaps (`mode 1`) and cracked glass rim
+            // wedges (`mode 2`) permanently attached in their frames — matching
+            // `fracture_wave.wgsl` so they never vanish or snap to the floor.
+            let mode = law.shape[3];
+            if mode > 0.5 && mode < 1.5 && aniso_r > threshold_r * 0.42 {
+                brick.wave_index = wave_idx;
+                scheduled += 1;
+                continue;
+            }
+            if mode > 1.5 && mode < 2.5 && aniso_r > threshold_r * 0.72 {
+                brick.wave_index = wave_idx;
+                scheduled += 1;
+                continue;
+            }
             let delay = (aniso_r / wave_speed).max(0.0);
             if delay >= brick.trigger_time {
                 continue;
@@ -1687,14 +1826,21 @@ impl MasonryBay {
         } else {
             (0.0, -1.0)
         };
-        let floor_y = floor_for_pos(0.5 * (bmin[0] + bmax[0]), 0.5 * (bmin[2] + bmax[2]));
+        // Use the building's own plinth/base height so fallen walls and dark
+        // timber roof slabs pile cleanly on top of the foundation instead of
+        // sinking inside the plinth slab.
+        let floor_y = bmin[1].max(floor_for_pos(
+            0.5 * (bmin[0] + bmax[0]),
+            0.5 * (bmin[2] + bmax[2]),
+        ));
         let wave_idx = self.wave_seeds.len() as u32;
         self.hits = self.hits.wrapping_add(1);
         self.wave_seeds.push(WaveSeedGpu {
             origin_energy: [locus_q[0], locus_q[1], locus_q[2], 18.0],
             dir_t0: [tx, -0.35, tz, self.clock],
             material_seed: [0.0, f32::from_bits(self.hits), 0.0, 0.0],
-            params: [8.0, 9.81, floor_y, 0.0],
+            // `params.w = -1.0` activates `-∇R` topple guidance in both GPU and CPU.
+            params: [8.0, 9.81, floor_y, -1.0],
         });
         let mut count = 0usize;
         // 1. Release all remaining bound bricks inside the collapsing building footprint.
@@ -1718,7 +1864,7 @@ impl MasonryBay {
                 brick.wave_index = wave_idx;
                 brick.cascade_scheduled = true;
                 brick.cascade_at = 0.0;
-                brick.trigger_time = (0.02 + d * 0.075 + 0.05 * j).min(0.65);
+                brick.trigger_time = (0.06 + d * 0.12 + 0.06 * j).min(0.95);
                 let out = 0.8 + 1.3 * j;
                 brick.pending_vel = [
                     tx * out + (hash_f32(brick.seed ^ 0x31) - 0.5) * 0.8,
@@ -1836,7 +1982,7 @@ impl MasonryBay {
                             omega: [0.0; 3],
                             albedo,
                             state: BrickState::Bound,
-                            trigger_time: (0.04 + d * 0.075 + 0.06 * j).min(0.75),
+                            trigger_time: (if is_roof { 0.22 } else { 0.08 } + d * 0.12 + 0.06 * j).min(1.05),
                             age: 0.0,
                             pending_vel: [
                                 tx * out + (hash_f32(seed ^ 0x31) - 0.5) * 0.7,
@@ -1977,6 +2123,9 @@ impl MasonryBay {
                 continue;
             }
             let brick = self.bricks.remove(index);
+            let wave = self.wave_seeds.get(brick.wave_index as usize);
+            // Match the exact closed-form GPU landing pose (zero snap on re-enfold).
+            let (settled_pos, settled_quat) = settled_pose_matching_gpu(&brick, wave);
             let template_id = self.rubble_templates.len() as u32;
             self.rubble_templates.push(RubbleTemplate {
                 half: brick.half,
@@ -1999,13 +2148,13 @@ impl MasonryBay {
             self.residuals.push_rubble(RubbleRecord {
                 template_id,
                 pose: [
-                    brick.center[0],
-                    brick.center[1],
-                    brick.center[2],
-                    brick.quat[0],
-                    brick.quat[1],
-                    brick.quat[2],
-                    brick.quat[3],
+                    settled_pos[0],
+                    settled_pos[1],
+                    settled_pos[2],
+                    settled_quat[0],
+                    settled_quat[1],
+                    settled_quat[2],
+                    settled_quat[3],
                 ],
                 rest_p: brick.rest_center,
                 material_id,
@@ -2340,11 +2489,14 @@ impl MasonryBay {
                     let yaw = (hash_f32(brick.seed ^ 0x555) * 4.0).floor()
                         * std::f32::consts::FRAC_PI_2;
                     let q_yaw = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
-                    let thin_sheet = brick.half[0].min(brick.half[2]) < brick.half[1] * 0.5;
+                    let thin_x = brick.half[0] < brick.half[2] && brick.half[0] < brick.half[1] * 0.5;
+                    let thin_z = !thin_x && brick.half[2] < brick.half[1] * 0.5;
+                    let thin_sheet = thin_x || thin_z;
                     brick.quat = if thin_sheet {
                         let s = std::f32::consts::FRAC_PI_4.sin();
                         let c = std::f32::consts::FRAC_PI_4.cos();
-                        quat_mul(q_yaw, [s, 0.0, 0.0, c])
+                        let flat = if thin_x { [0.0, 0.0, s, c] } else { [s, 0.0, 0.0, c] };
+                        quat_mul(q_yaw, flat)
                     } else {
                         q_yaw
                     };
@@ -2870,5 +3022,55 @@ mod tests {
             "destruction #50 shard count must stay bounded: #1 {first_shards}, #50 {last_shards}, peak {peak_active}"
         );
         assert!(bay.residual_count() >= 6);
+    }
+
+    #[test]
+    fn settled_pose_matches_gpu_fracture_wave_endpoint() {
+        let mut bay = MasonryBay::new();
+        let scheduled = bay.strike([-6.0, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0);
+        assert!(scheduled > 0);
+        let wave = bay.wave_seeds[0];
+        let brick = bay
+            .bricks
+            .iter()
+            .find(|b| b.trigger_time.is_finite())
+            .expect("scheduled brick")
+            .clone();
+        let (pos, quat) = settled_pose_matching_gpu(&brick, Some(&wave));
+        assert!(pos.iter().all(|v| v.is_finite()));
+        assert!((pos[1] - (wave.params[2] + brick.half[1])).abs() < 1.0e-5);
+        let qlen = (quat[0] * quat[0] + quat[1] * quat[1] + quat[2] * quat[2] + quat[3] * quat[3]).sqrt();
+        assert!((qlen - 1.0).abs() < 1.0e-5);
+
+        // Thin sheet glass/metal shard settles flat onto `min(hx, hz)`.
+        let mut glass = brick;
+        glass.half = [0.13, 0.13, 0.03];
+        glass.style = WallStyle::Glass;
+        let (gpos, gquat) = settled_pose_matching_gpu(&glass, Some(&wave));
+        assert!(
+            (gpos[1] - (wave.params[2] + 0.03)).abs() < 1.0e-5,
+            "thin shard must lie flat at floor_y + thickness, got y={}",
+            gpos[1]
+        );
+        let basis = quat_basis(gquat);
+        assert!(basis[1][1].abs() < 1.0e-4, "thin shard local +y axis lies horizontal when flat");
+
+        // After settling & re-enfolding, stored RubbleRecord matches the exact analytic pose.
+        let mut bay2 = MasonryBay::new();
+        let west = &crate::demo3d::outbuildings::buildings()[0];
+        let base_w = crate::demo3d::outbuildings::floor_height(west);
+        bay2.strike([-6.0, base_w + 1.2, west.z0], [0.0, 0.0, 1.0], 17.0);
+        for _ in 0..400 {
+            bay2.step(1.0 / 120.0);
+        }
+        assert!(bay2.residual_count() > 0);
+        let first = &bay2.residual_rubble()[0];
+        let tmpl = &bay2.rubble_templates[first.template_id as usize];
+        let expected_floor = bay2.wave_seeds[0].params[2];
+        assert!(
+            first.pose[1] >= expected_floor + tmpl.half[0].min(tmpl.half[1]).min(tmpl.half[2]) - 1.0e-3,
+            "re-enfolded exterior rubble sits cleanly on wave floor_y={expected_floor}, got y={}",
+            first.pose[1]
+        );
     }
 }

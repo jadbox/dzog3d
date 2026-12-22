@@ -159,10 +159,21 @@ fn shard_pose(k: u32) -> ShardPose {
         let lateral = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), is_x);
         let normal = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), is_x);
         let side = (hash01(seed_bits ^ 0x91u) - 0.5) * 0.85;
+        // Implicate whole-building collapse (`wave.params.w < -0.5`): bias
+        // horizontal topple along the active-information guidance `-∇R`
+        // (`wave.dir_t0.xz`) scaled by height above the foundation.
+        let guide_on = select(0.0, 1.0, wave.params.w < -0.5);
+        let h_rel = clamp((rest.y - floor_y) / 2.8, 0.15, 1.25);
+        let guide = vec3<f32>(wave.dir_t0.x, 0.0, wave.dir_t0.z) * (guide_on * (0.65 + 1.55 * h_rel));
         let vel = lateral * side
             + normal * ((hash01(seed_bits ^ 0x3bu) - 0.5) * 0.22)
+            + guide
             + vec3<f32>(0.0, -0.30 - 0.55 * j, 0.0);
-        let floor = floor_y + sh.half.y;
+        let thin_x = sh.half.x < sh.half.z && sh.half.x < sh.half.y * 0.5;
+        let thin_z = !thin_x && sh.half.z < sh.half.y * 0.5;
+        let thin_sheet = thin_x || thin_z;
+        let flat_hy = select(sh.half.y, min(sh.half.x, sh.half.z), thin_sheet);
+        let floor = floor_y + flat_hy;
         var t_land = 0.0;
         if (rest.y > floor) {
             let disc = max(vel.y * vel.y + 2.0 * gravity * (rest.y - floor), 0.0);
@@ -193,10 +204,10 @@ fn shard_pose(k: u32) -> ShardPose {
             let blend = smoothstep(0.0, 0.35, ts);
             let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
             let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
-            let thin_sheet = min(sh.half.x, sh.half.z) < sh.half.y * 0.5;
+            let flat_axis = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), thin_x);
             let q_flat = select(
                 q_yaw,
-                quat_mul(q_yaw, quat_axis_angle(vec3<f32>(1.0, 0.0, 0.0), 1.5707963)),
+                quat_mul(q_yaw, quat_axis_angle(flat_axis, 1.5707963)),
                 thin_sheet,
             );
             quat = normalize(mix(quat, q_flat, blend));
@@ -351,7 +362,11 @@ fn shard_pose(k: u32) -> ShardPose {
         (rx * uy - ry * ux) * 1.4 * spin_scale + (hash01(seed_bits ^ 0xa9u) - 0.5) * 3.0 * spin_scale,
     );
 
-    let floor = floor_y + sh.half.y;
+    let thin_x_w = sh.half.x < sh.half.z && sh.half.x < sh.half.y * 0.5;
+    let thin_z_w = !thin_x_w && sh.half.z < sh.half.y * 0.5;
+    let thin_sheet_w = thin_x_w || thin_z_w;
+    let flat_hy_w = select(sh.half.y, min(sh.half.x, sh.half.z), thin_sheet_w);
+    let floor = floor_y + flat_hy_w;
     var t_land = 0.0;
     if (rest.y > floor) {
         let disc = max(vel.y * vel.y + 2.0 * gravity * (rest.y - floor), 0.0);
@@ -372,11 +387,11 @@ fn shard_pose(k: u32) -> ShardPose {
             let blend = smoothstep(0.0, 0.35, ts);
             let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
             let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
-            let thin_sheet = min(sh.half.x, sh.half.z) < sh.half.y * 0.5;
+            let flat_axis_w = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), thin_x_w);
             let q_flat = select(
                 q_yaw,
-                quat_mul(q_yaw, quat_axis_angle(vec3<f32>(1.0, 0.0, 0.0), 1.5707963)),
-                thin_sheet,
+                quat_mul(q_yaw, quat_axis_angle(flat_axis_w, 1.5707963)),
+                thin_sheet_w,
             );
             quat = normalize(mix(quat, q_flat, blend));
         }

@@ -512,25 +512,37 @@ impl Phase2Director {
         };
         // Camera keyframes: (u, position, look, fov). Hold keys create dwell
         // beats; one smooth interpolation keeps cuts continuous.
-        let keys: [(f32, [f32; 3], [f32; 3], f32); 19] = [
+        // 34 s timeline (816 frames @ 24 fps):
+        //   0..11%  Grand Hall reveal + optics rays + cloth arrow rip
+        //  11..21%  wood target splinter
+        //  21..31%  interior brick wall breach (cannonball stops at first wall!)
+        //  31..55%  WEST OUTBUILDING HERO: intact -> stress -> corner cut -> FULL COLLAPSE in real time
+        //  55..63%  east plaster stucco punch-through (stays standing, STRESS)
+        //  63..72%  framed corrugated metal dent & buckled flaps
+        //  72..82%  framed glass pane shatter into radial daggers
+        //  82..91%  load-bearing brick pillar collapse
+        //  91..100% wide re-enfolded overview (UNFOLDED 0)
+        let keys: [(f32, [f32; 3], [f32; 3], f32); 20] = [
             (0.00, [1.05, 1.98, 8.4], [2.75, 2.55, 19.2], 60.0),
-            (0.06, [2.1, 2.2, 11.0], [2.75, 2.65, 19.2], 60.0),
-            (0.13, [2.85, 2.35, 12.8], [2.75, 2.65, 19.2], 60.0),
-            (0.18, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
-            (0.24, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
-            (0.28, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
-            (0.37, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
-            (0.41, [-11.8, 2.8, 26.8], [-6.8, base_w + 1.4, 28.6], 66.0),
-            (0.51, [-11.8, 2.9, 27.0], [-6.8, base_w + 1.4, 28.6], 66.0),
-            (0.55, [19.2, 2.75, 24.9], [13.6, base_e + 1.3, 29.2], 64.0),
-            (0.60, [19.2, 2.85, 25.3], [13.6, base_e + 1.3, 29.2], 64.0),
-            (0.63, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
-            (0.70, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
-            (0.735, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
-            (0.80, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
-            (0.83, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
-            (0.92, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
-            (0.96, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
+            (0.05, [2.1, 2.2, 11.0], [2.75, 2.65, 19.2], 60.0),
+            (0.11, [2.85, 2.35, 12.8], [2.75, 2.65, 19.2], 60.0),
+            (0.15, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
+            (0.20, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
+            (0.23, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
+            (0.30, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
+            // Dedicated 3/4 establishing & collapse view of the intact west brick outbuilding.
+            (0.33, [-13.2, 3.25, 23.6], [-5.8, base_w + 1.5, 29.8], 62.0),
+            (0.44, [-13.2, 3.25, 23.6], [-5.8, base_w + 1.5, 29.8], 62.0),
+            (0.54, [-12.2, 3.6, 25.0], [-5.6, base_w + 0.9, 30.2], 64.0),
+            (0.57, [19.2, 2.75, 24.9], [13.6, base_e + 1.3, 29.2], 64.0),
+            (0.625, [19.2, 2.85, 25.3], [13.6, base_e + 1.3, 29.2], 64.0),
+            (0.65, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
+            (0.71, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
+            (0.74, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
+            (0.81, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
+            (0.84, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
+            (0.91, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
+            (0.95, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
             (1.00, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
         ];
         let mut pos = keys[0].1;
@@ -551,40 +563,42 @@ impl Phase2Director {
         scene.camera.fov_deg = fov;
         scene.aim(look);
 
-        if self.due(0, u >= 0.105) {
+        if self.due(0, u >= 0.085) {
             scene.aim([2.75, 2.65, 19.2]);
             scene.shoot_immediate(false);
             scene.aim(look);
         }
-        if self.due(1, u >= 0.185) {
+        if self.due(1, u >= 0.155) {
             scene.aim([-2.5, 2.4, 19.5]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(7, u >= 0.20) {
+        if self.due(7, u >= 0.168) {
             scene.aim([-3.0, 2.3, 19.5]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(8, u >= 0.215) {
+        if self.due(8, u >= 0.181) {
             scene.aim([-2.0, 2.6, 19.5]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(2, u >= 0.30) {
+        if self.due(2, u >= 0.245) {
             scene.aim([-6.3, 1.9, 19.96]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        // Low strip across the west outbuilding front + corner shot on the
-        // west side wall: the implicate `StructureField` loses its front-west
-        // load path, active information `Q` spikes, and the whole building
-        // tips toward `-∇R` and collapses (walls, roof slab, and chimney).
+        // West brick outbuilding hero sequence (starts 100% intact!):
+        // Shots 1-3 weaken the front wall & west side corner until the
+        // implicate `StructureField` loses its corner load path, active
+        // information `Q` spikes, and the entire building (walls, dark slate
+        // roof slabs, chimney) tips forward along `-∇R` and collapses on camera.
         for (slot, (threshold, target)) in [
-            (0.415, [-7.85, base_w + 0.55, specs[0].z0]),
-            (0.432, [-6.95, base_w + 0.55, specs[0].z0]),
-            (0.448, [-6.05, base_w + 0.55, specs[0].z0]),
-            (0.462, [specs[0].x0, base_w + 0.65, specs[0].z0 + 1.2]),
+            (0.355, [-7.85, base_w + 0.55, specs[0].z0]),
+            (0.376, [-6.85, base_w + 0.55, specs[0].z0]),
+            (0.397, [-6.00, base_w + 0.55, specs[0].z0]),
+            (0.418, [specs[0].x0, base_w + 0.65, specs[0].z0 + 1.25]),
+            (0.436, [specs[0].x0, base_w + 0.65, specs[0].z0 + 2.55]),
         ]
         .into_iter()
         .enumerate()
@@ -595,23 +609,23 @@ impl Phase2Director {
                 scene.aim(look);
             }
         }
-        if self.due(12, u >= 0.565) {
+        if self.due(12, u >= 0.585) {
             scene.aim([15.2, base_e + 1.35, specs[1].z0]);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
         // Metal dent, glass shatter, and load-bearing pillar base cut.
-        if self.due(9, u >= 0.64) {
+        if self.due(9, u >= 0.665) {
             scene.aim(targets[0].strike);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(10, u >= 0.75) {
+        if self.due(10, u >= 0.755) {
             scene.aim(targets[1].strike);
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        if self.due(11, u >= 0.845) {
+        if self.due(11, u >= 0.855) {
             scene.aim(targets[2].strike);
             scene.shoot_immediate(true);
             scene.aim(look);
@@ -643,20 +657,22 @@ fn run_phase2_check() -> Result<(), String> {
     let dir = "/tmp/opencode/phase2_check";
     let _ = std::fs::remove_dir_all(dir);
     std::fs::create_dir_all(dir).map_err(|e| format!("check dir: {e}"))?;
-    let total = 720u32;
+    let total = 816u32;
     let dt = 1.0 / 120.0;
     let specs = crate::demo3d::outbuildings::buildings();
     let base_w = crate::demo3d::outbuildings::floor_height(&specs[0]);
-    let checks: [(f32, &str); 11] = [
+    let checks: [(f32, &str); 13] = [
         (0.03, "01_intro"),
-        (0.127, "02_cloth"),
-        (0.238, "03_wood"),
-        (0.33, "04_brick"),
-        (0.50, "05_west_collapse"),
-        (0.598, "06_east_punch"),
-        (0.68, "07_metal_dent"),
-        (0.77, "08_glass_shatter"),
-        (0.88, "09_pillar_collapse"),
+        (0.105, "02_cloth"),
+        (0.195, "03_wood"),
+        (0.28, "04_brick"),
+        (0.34, "05a_west_intact"),
+        (0.455, "05b_west_falling"),
+        (0.52, "05c_west_rubble"),
+        (0.61, "06_east_punch"),
+        (0.69, "07_metal_dent"),
+        (0.795, "08_glass_shatter"),
+        (0.89, "09_pillar_collapse"),
         (0.96, "10_overview"),
         (1.0, "11_end"),
     ];
@@ -890,11 +906,11 @@ fn run_phase2_check() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1439_demo3d_phase2_implicate_destruction_30s.mp4".into());
+        .unwrap_or_else(|_| "out/1440_demo3d_phase2_implicate_destruction_34s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(720); // 30 s @ 24 fps
+        .unwrap_or(816); // 34 s @ 24 fps
     let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
         .ok()
         .and_then(|v| v.parse().ok())

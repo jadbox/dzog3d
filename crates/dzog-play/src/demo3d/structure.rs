@@ -93,8 +93,9 @@ fn is_plinth(panel: &Panel) -> bool {
     let sx = panel.max[0] - panel.min[0];
     let sy = panel.max[1] - panel.min[1];
     let sz = panel.max[2] - panel.min[2];
-    // Wide, low slabs sitting at the base are treated as ground/plinth anchors.
-    sy <= 0.45 && sx >= 2.0 && sz >= 2.0 && panel.material.pattern == 2 && panel.material.form.depth <= 0.0
+    // Wide, low slabs with default `form.depth == 0.0` are grounded
+    // foundation plinths (roofs carry `WallStyle::Roof` with `form.depth > 0`).
+    sy <= 1.2 && sx >= 2.0 && sz >= 2.0 && panel.material.pattern == 2 && panel.material.form.depth <= 0.0
 }
 
 fn idx3(dims: [usize; 3], x: usize, y: usize, z: usize) -> usize {

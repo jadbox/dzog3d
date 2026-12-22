@@ -123,6 +123,13 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - Fixed exterior settled-rubble clamping (`rebuild_settled_panels` now respects `floor_for_pos(x, z)` outside the hall) and flattened thin glass/metal shards onto broad faces at settle.
   - **Verified:** `active_information_q_is_degree_zero_scale_invariant`, `implicate_field_detects_outbuilding_compromise_and_tilt_direction`, `fracture_wave` **5/5**, `rheo-dzog-render` **297/297**, `demo3d::*` **45/45**, `--phase2-check` (`west_collapsed=true east_collapsed=false west_fallen=31 metal_residual=46 glass_residual=50 pillar_residual=28 pillar_fallen=13 active_debris=0 residual=384 refolds=4 unfolded=0 end_ms=29.71 / 33.7 FPS`), `--fixture` `parity 0 px chroma 0, base 0 px, stream 0 px chroma 0`; recorded `out/1439_demo3d_phase2_implicate_destruction_30s.mp4` (720 frames, 1280×720, AV1 Main yuv420p 24 fps + AAC stereo, 30.0 s, 7.0 MB, ends `UNFOLDED 0 · REFOLDS 4`).
 
+- [x] **P2.9 — Zero-snap settle parity, single-wall cannonball stop, and real-time building-collapse showcase (2026-12-22)**
+  - `masonry.rs::settled_pose_matching_gpu()` mirrors `fracture_wave.wgsl::shard_pose()` at `t ≥ t_land` (wave, collapse with `-∇R` topple bias when `wave.params.w < -0.5`, kicked-rubble); both flatten X-plane/Z-plane thin slabs along their orthogonal axis and land at `floor_y + flat_hy`. Bent metal flaps and cracked glass rims stay anchored in their frames.
+  - `scene.rs::step()` stops heavy projectiles on crossing/breaching solid walls (`Glass` retains `0.65`) and un-embeds showcase projectiles beyond `ROOM_MIN/MAX` X as well as `+Z`, eliminating two-wall pass-through.
+  - `structure.rs::is_plinth()` handles sloped-terrain plinths up to `1.2 m` tall so foundations never shatter; `WallStyle::Roof` uses `MaterialForm::WOOD` dark timber/slate landing on plinth top (`bmin[1]`).
+  - Re-choreographed `Phase2Director` (`34 s`, `816` frames) so the west brick outbuilding starts 100% intact on camera, takes corner-compromising shots, and collapses in real time with walls + timber roof slabs crashing onto the plinth.
+  - **Verified:** `settled_pose_matches_gpu_fracture_wave_endpoint`, `cannonball_stops_at_first_solid_wall_and_spares_second_wall`, `fracture_wave` **5/5**, `rheo-dzog-render` **297/297**, `demo3d::*` **47/47**, `--phase2-check` (`west_collapsed=true east_collapsed=false west_fallen=87 active_debris=0 residual=384 refolds=6 unfolded=0 end_ms=30.10 / 33.2 FPS`), `--fixture` `parity 0 px chroma 0, base 0 px, stream 0 px chroma 0`; recorded `out/1440_demo3d_phase2_implicate_destruction_34s.mp4` (816 frames, 1280×720, AV1 Main `yuv420p` 24 fps + AAC stereo, 34.0 s, 6.8 MB, ends `UNFOLDED 0 · REFOLDS 6`).
+
 ---
 
 ## Parked / Baseline Debt
