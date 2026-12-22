@@ -70,7 +70,13 @@ struct FractureLaw {
 @group(0) @binding(5) var<uniform> globals: vec4<f32>;   // clock_t, pad, pad, pad
 @group(0) @binding(6) var<uniform> globals2: vec4<u32>;  // shard_count, node_count, dest_tri_base, node_base
 @group(0) @binding(7) var<uniform> globals3: vec4<u32>;  // target_level, pad, pad, pad
+struct ShardPoseGpu {
+    pos_emission: vec4<f32>,
+    quat: vec4<f32>,
+};
+
 @group(0) @binding(8) var<storage, read> laws: array<FractureLaw>;
+@group(0) @binding(9) var<storage, read> poses: array<ShardPoseGpu>;
 
 fn default_law() -> FractureLaw {
     return FractureLaw(
@@ -217,6 +223,14 @@ fn oriented_support_hy(quat: vec4<f32>, half: vec3<f32>, n_s: vec3<f32>) -> f32 
 
 /// Closed-form shard pose from `(WaveSeed, clock_t, k)`.
 fn shard_pose(k: u32) -> ShardPose {
+    // Authoritative 3D MatterField3D pose path: zero duplicate physics math,
+    // zero settle snap (`pos_emission.w < 0.0` marks a bound rest shard).
+    if (globals.y > 0.5 && k < arrayLength(&poses)) {
+        let fp = poses[k];
+        let moving = select(0.0, 1.0, fp.pos_emission.w >= 0.0);
+        let emission = max(fp.pos_emission.w, 0.0);
+        return ShardPose(fp.pos_emission.xyz, fp.quat, emission, moving);
+    }
     let sh = shards[k];
     let rest = sh.rest.xyz;
     let bound_pose = ShardPose(rest, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0, 0.0);

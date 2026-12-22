@@ -189,12 +189,19 @@ scripts:
   punch-through, buckled ductile metal-sheet petals, radial glass dagger
   wedges (with caustic flash and frosted fresh-cut edges), and cloth/weave
   membranes.
-- **Slope-aligned resting rubble.** A shared 2.5D `SupportGrid` height field
-  fits local planes under each shard's footprint so debris settles into
-  disjoint, slope-aligned piles with matching CPU/GPU landing poses. One
-  current classical-limit gap: trajectories are closed-form ballistic plus
-  the 2.5D `SupportGrid`, without continuous 3D mid-air debris-to-debris
-  momentum exchange.
+- **Shared 3D `MatterField3D` debris dynamics (no 2.5D heightfield cheat).**
+  Active shards unfold into `rheo_dzog::matter_field::MatterField3D` — a sparse
+  3D cell-keyed field where bodies exchange real linear & angular momentum
+  mid-air, collide with terrain/plinths/previously settled tilted rubble via
+  inset oriented-box sample points, tip naturally from corner torques, and
+  enfold back into the static field once in contact-supported equilibrium.
+  Authoritative `(pos, quat, emission)` poses stream to `fracture_wave.wgsl`
+  (`ShardPoseGpu`, binding 9) with zero duplicate physics math and zero settle
+  snap. Pinned plastic metal dent flaps and cracked glass rim wedges stay
+  anchored to their frames. Exterior collapsed rubble is stamped into the
+  expanded world-domain `HolonComplex` (`[-12..20, -0.5..5.5, -2..38]`).
+  Continuous meadow ground bounce and bidirectional open-portal GI coupling
+  link the interior hall and exterior terrace across the doorway.
 
 ## Try it
 
@@ -203,7 +210,7 @@ scripts:
 ./demo3d.sh
 
 # Record the scripted Phase 2 multi-material destruction showcase video
-# (1920x1080 @ 30 fps, 34 s -> out/1444_demo3d_phase2_disjoint_rubble_soft_shadows_34s.mp4:
+# (1920x1080 @ 30 fps, 34 s -> out/1445_demo3d_phase3_matter_field_34s.mp4:
 #  cloth arrow rip, arrows into wood target, brick breach, live implicate
 #  building collapse, stucco punch, metal dent, glass shatter, pillar collapse,
 #  lower-third beat captions + live UNFOLDED/REFOLDS HUD)

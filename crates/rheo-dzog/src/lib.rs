@@ -58,6 +58,7 @@ pub mod process;
 pub mod wholeness;
 pub mod world_report;
 pub mod optics;
+pub mod matter_field;
 pub mod pilot;
 pub mod portal;
 pub mod projectile;

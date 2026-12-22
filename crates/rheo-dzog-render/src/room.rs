@@ -4451,10 +4451,12 @@ struct FractureBuffers {
     waves: wgpu::Buffer,
     shards: wgpu::Buffer,
     laws: wgpu::Buffer,
+    poses: wgpu::Buffer,
     node_ranges: wgpu::Buffer,
     wave_cap: usize,
     shard_cap: usize,
     law_cap: usize,
+    pose_cap: usize,
     node_cap: usize,
 }
 
@@ -11964,11 +11966,14 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             &section.laws
         };
         let law_count = laws_slice.len();
+        let has_poses = !section.poses.is_empty();
+        let pose_req = section.poses.len().max(1);
         let buffers_changed = self.fracture_generation != section.generation
             || self.fracture_buffers.as_ref().is_none_or(|b| {
                 b.wave_cap < section.waves.len()
                     || b.shard_cap < shard_count
                     || b.law_cap < law_count
+                    || b.pose_cap < pose_req
                     || b.node_cap < node_count
             });
         if buffers_changed {
@@ -11976,6 +11981,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 b.wave_cap < section.waves.len()
                     || b.shard_cap < shard_count
                     || b.law_cap < law_count
+                    || b.pose_cap < pose_req
                     || b.node_cap < node_count
             });
             if need_buffers {
@@ -11991,10 +11997,12 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                     waves: make("fracture waves", section.waves.len() * 64),
                     shards: make("fracture shards", shard_count * 64),
                     laws: make("fracture laws", law_count * 64),
+                    poses: make("fracture poses", pose_req * 32),
                     node_ranges: make("fracture node ranges", node_count * 16),
                     wave_cap: section.waves.len(),
                     shard_cap: shard_count,
                     law_cap: law_count,
+                    pose_cap: pose_req,
                     node_cap: node_count,
                 });
             }
@@ -12002,6 +12010,9 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             queue.write_buffer(&buffers.waves, 0, bytemuck::cast_slice(&section.waves));
             queue.write_buffer(&buffers.shards, 0, bytemuck::cast_slice(&section.shards));
             queue.write_buffer(&buffers.laws, 0, bytemuck::cast_slice(laws_slice));
+            if has_poses {
+                queue.write_buffer(&buffers.poses, 0, bytemuck::cast_slice(&section.poses));
+            }
             let (nodes, ranges, root) = crate::fracture_wave::build_fracture_topology(
                 shard_count,
                 tri_base as u32,
@@ -12024,18 +12035,22 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             .fracture_slot
             .as_ref()
             .is_none_or(|slot| slot.generation != section.generation);
-        if section.active || slot_stale || self.fracture_clock_bits != clock_bits {
+        if section.active || slot_stale || buffers_changed || self.fracture_clock_bits != clock_bits {
             let device = self.device.clone();
             let pipeline = self
                 .fracture_pipeline
                 .get_or_insert_with(|| crate::fracture_wave::FractureWaveGpu::new(&device));
             let buffers = self.fracture_buffers.as_ref().expect("fracture buffers");
+            if has_poses && !buffers_changed {
+                queue.write_buffer(&buffers.poses, 0, bytemuck::cast_slice(&section.poses));
+            }
             pipeline.dispatch(
                 &device,
                 queue,
                 &buffers.waves,
                 &buffers.shards,
                 &buffers.laws,
+                &buffers.poses,
                 &buffers.node_ranges,
                 &self.observed_tris,
                 &self.observed_nodes,
@@ -12045,6 +12060,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 node_base_abs,
                 self.fracture_max_level,
                 section.clock_t,
+                has_poses,
             );
             if let Some(slot) = self.fracture_slot.as_mut() {
                 slot.generation = section.generation;

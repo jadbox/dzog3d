@@ -1065,19 +1065,32 @@ impl FractureLawGpu {
     }
 }
 
+/// Live authoritative shard pose produced by the shared 3D `MatterField3D`
+/// (32 B). When `GpuFractureSection::poses` is populated, `fracture_wave.wgsl`
+/// reads `(pos, quat, emission, moving)` directly — zero duplicate physics
+/// math, zero settle snap. `pos_emission.w < 0.0` denotes a bound rest shard.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ShardPoseGpu {
+    pub pos_emission: [f32; 4],
+    pub quat: [f32; 4],
+}
+
 /// GPU fracture-wave debris section: a compact wave-seed list, static shard
-/// templates, and the material-law table. `clock_t` advances every frame; the
-/// renderer dispatches `fracture_wave.wgsl` to expand `ObservedTri` records and
-/// refit BVH nodes.
+/// templates, the material-law table, and optional authoritative 3D field poses.
+/// When `poses` is empty, `fracture_wave.wgsl` evaluates the legacy closed-form
+/// wave (used by `fracture_wave` unit tests and `--fracture-bench`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct GpuFractureSection {
     pub waves: Vec<WaveSeedGpu>,
     pub shards: Vec<ShardTemplateGpu>,
     /// Cleavage law table derived from `MaterialSection`; shard templates index it.
     pub laws: Vec<FractureLawGpu>,
+    /// Optional authoritative poses from `MatterField3D` (length == `shards.len()`).
+    pub poses: Vec<ShardPoseGpu>,
     pub clock_t: f32,
-    /// True while any wave still has shards in flight; false lets the static
-    /// guard keep the last computed records/nodes without re-dispatching.
+    /// True while any wave or body is active; false lets the static guard keep
+    /// the last computed records/nodes without re-dispatching.
     pub active: bool,
     pub generation: u64,
 }

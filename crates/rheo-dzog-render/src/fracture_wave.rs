@@ -60,13 +60,14 @@ fn bind_entries<'a>(
     waves: &'a wgpu::Buffer,
     shards: &'a wgpu::Buffer,
     laws: &'a wgpu::Buffer,
+    poses: &'a wgpu::Buffer,
     records: &'a wgpu::Buffer,
     nodes: &'a wgpu::Buffer,
     node_ranges: &'a wgpu::Buffer,
     globals: &'a wgpu::Buffer,
     globals2: &'a wgpu::Buffer,
     level_buffer: &'a wgpu::Buffer,
-) -> [wgpu::BindGroupEntry<'a>; 9] {
+) -> [wgpu::BindGroupEntry<'a>; 10] {
     [
         wgpu::BindGroupEntry {
             binding: 0,
@@ -104,6 +105,10 @@ fn bind_entries<'a>(
             binding: 8,
             resource: laws.as_entire_binding(),
         },
+        wgpu::BindGroupEntry {
+            binding: 9,
+            resource: poses.as_entire_binding(),
+        },
     ]
 }
 
@@ -132,6 +137,7 @@ impl FractureWaveGpu {
                 uniform_entry(6),
                 uniform_entry(7),
                 storage_entry(8, true),
+                storage_entry(9, true),
             ],
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -175,6 +181,7 @@ impl FractureWaveGpu {
         waves: &wgpu::Buffer,
         shards: &wgpu::Buffer,
         laws: &wgpu::Buffer,
+        poses: &wgpu::Buffer,
         node_ranges: &wgpu::Buffer,
         records: &wgpu::Buffer,
         nodes: &wgpu::Buffer,
@@ -184,6 +191,7 @@ impl FractureWaveGpu {
         node_base: u32,
         max_level: u32,
         clock_t: f32,
+        has_poses: bool,
     ) {
         if shard_count == 0 || node_count == 0 {
             return;
@@ -191,7 +199,7 @@ impl FractureWaveGpu {
         queue.write_buffer(
             &self.globals,
             0,
-            bytemuck::cast_slice(&[clock_t, 0.0, 0.0, 0.0]),
+            bytemuck::cast_slice(&[clock_t, if has_poses { 1.0 } else { 0.0 }, 0.0, 0.0]),
         );
         queue.write_buffer(
             &self.globals2,
@@ -213,6 +221,7 @@ impl FractureWaveGpu {
                 waves,
                 shards,
                 laws,
+                poses,
                 records,
                 nodes,
                 node_ranges,
@@ -251,6 +260,7 @@ impl FractureWaveGpu {
                     waves,
                     shards,
                     laws,
+                    poses,
                     records,
                     nodes,
                     node_ranges,
@@ -522,6 +532,7 @@ mod tests {
         }
         let nodes_buf = make_storage("nodes", &node_bytes);
         let records_buf = make_storage("records", &vec![0u8; shards.len() * 12 * 176]);
+        let poses_buf = make_storage("poses", &[0u8; 32]);
         queue.write_buffer(&waves_buf, 0, bytemuck::cast_slice(&[wave]));
         queue.write_buffer(&shards_buf, 0, bytemuck::cast_slice(shards));
         queue.write_buffer(&laws_buf, 0, bytemuck::cast_slice(laws));
@@ -533,6 +544,7 @@ mod tests {
             &waves_buf,
             &shards_buf,
             &laws_buf,
+            &poses_buf,
             &ranges_buf,
             &records_buf,
             &nodes_buf,
@@ -542,6 +554,7 @@ mod tests {
             root,
             max_level,
             clock_t,
+            false,
         );
         let read = |buffer: &wgpu::Buffer, size: u64| -> Vec<u8> {
             let staging = device.create_buffer(&wgpu::BufferDescriptor {
@@ -764,6 +777,7 @@ mod tests {
         queue.write_buffer(&laws_buf, 0, bytemuck::cast_slice(&[FRACTURE_LAW_BRICK]));
         queue.write_buffer(&ranges_buf, 0, bytemuck::cast_slice(&ranges));
         queue.write_buffer(&nodes_buf, 0, &node_bytes);
+        let poses_buf = make_storage("poses", &[0u8; 32]);
         let pipeline = FractureWaveGpu::new(&device);
         pipeline.dispatch(
             &device,
@@ -771,6 +785,7 @@ mod tests {
             &waves_buf,
             &shards_buf,
             &laws_buf,
+            &poses_buf,
             &ranges_buf,
             &records_buf,
             &nodes_buf,
@@ -780,6 +795,7 @@ mod tests {
             root,
             max_level,
             0.6,
+            false,
         );
         let read = |buffer: &wgpu::Buffer, size: u64| -> Vec<u8> {
             let staging = device.create_buffer(&wgpu::BufferDescriptor {

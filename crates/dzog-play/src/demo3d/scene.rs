@@ -2890,19 +2890,23 @@ impl Scene {
         if self.holons.is_none() {
             return Ok(false);
         }
-        let cell = self.projections.support.cell;
-        let origin = self.projections.support.origin;
-        let dims = self.projections.support.dims;
+        let (h_cell, h_origin, h_dims) = {
+            let holons = self.holons.as_ref().expect("holons");
+            (holons.support.cell, holons.support.origin, holons.support.dims)
+        };
+        let s_cell = self.projections.support.cell;
+        let s_origin = self.projections.support.origin;
+        let s_dims = self.projections.support.dims;
         let mut new_counts: std::collections::HashMap<[i32; 3], u32> =
             std::collections::HashMap::new();
         for (min, max) in &solids {
             let mut lo = [0usize; 3];
             let mut hi = [0usize; 3];
             for axis in 0..3 {
-                lo[axis] = (((min[axis] - origin[axis]) / cell).floor().max(0.0) as usize)
-                    .min(dims[axis].saturating_sub(1));
-                hi[axis] = (((max[axis] - origin[axis]) / cell).ceil().max(0.0) as usize)
-                    .min(dims[axis].saturating_sub(1));
+                lo[axis] = (((min[axis] - h_origin[axis]) / h_cell).floor().max(0.0) as usize)
+                    .min(h_dims[axis].saturating_sub(1));
+                hi[axis] = (((max[axis] - h_origin[axis]) / h_cell).ceil().max(0.0) as usize)
+                    .min(h_dims[axis].saturating_sub(1));
             }
             for z in lo[2]..=hi[2] {
                 for y in lo[1]..=hi[1] {
@@ -2914,23 +2918,32 @@ impl Scene {
                 }
             }
         }
+        let world_to_support = |hk: [i32; 3]| -> Option<[usize; 3]> {
+            let wp = [
+                h_origin[0] + (hk[0] as f32 + 0.5) * h_cell,
+                h_origin[1] + (hk[1] as f32 + 0.5) * h_cell,
+                h_origin[2] + (hk[2] as f32 + 0.5) * h_cell,
+            ];
+            let mut out = [0usize; 3];
+            for a in 0..3 {
+                let idx = ((wp[a] - s_origin[a]) / s_cell).floor() as i32;
+                if idx < 0 || idx as usize >= s_dims[a] {
+                    return None;
+                }
+                out[a] = idx as usize;
+            }
+            Some(out)
+        };
         let old_cells: Vec<[i32; 3]> = self.rubble_cell_counts.keys().copied().collect();
         for cell_key in old_cells {
             let old = self.rubble_cell_counts.get(&cell_key).copied().unwrap_or(0);
             let new = new_counts.get(&cell_key).copied().unwrap_or(0);
             if old > 0 && new == 0 {
                 self.rubble_cell_counts.remove(&cell_key);
-                let [x, y, z] = [
-                    cell_key[0] as usize,
-                    cell_key[1] as usize,
-                    cell_key[2] as usize,
-                ];
-                if x < dims[0]
-                    && y < dims[1]
-                    && z < dims[2]
+                if let Some([x, y, z]) = world_to_support(cell_key)
                     && let Some(prior) = self.rubble_prior_support.remove(&cell_key)
                 {
-                    let index = (z * dims[1] + y) * dims[0] + x;
+                    let index = (z * s_dims[1] + y) * s_dims[0] + x;
                     self.projections.support.cells[index] = prior;
                 }
                 if let Some(holons) = &mut self.holons
@@ -2950,18 +2963,21 @@ impl Scene {
         for (&cell_key, &count) in &new_counts {
             let old = self.rubble_cell_counts.get(&cell_key).copied().unwrap_or(0);
             if old == 0 {
-                let [x, y, z] = [
-                    cell_key[0] as usize,
-                    cell_key[1] as usize,
-                    cell_key[2] as usize,
-                ];
-                if x >= dims[0] || y >= dims[1] || z >= dims[2] {
+                if cell_key[0] < 0
+                    || cell_key[1] < 0
+                    || cell_key[2] < 0
+                    || cell_key[0] as usize >= h_dims[0]
+                    || cell_key[1] as usize >= h_dims[1]
+                    || cell_key[2] as usize >= h_dims[2]
+                {
                     continue;
                 }
-                let index = (z * dims[1] + y) * dims[0] + x;
-                self.rubble_prior_support
-                    .insert(cell_key, self.projections.support.cells[index]);
-                self.projections.support.set_blocked([x, y, z], true);
+                if let Some([x, y, z]) = world_to_support(cell_key) {
+                    let index = (z * s_dims[1] + y) * s_dims[0] + x;
+                    self.rubble_prior_support
+                        .insert(cell_key, self.projections.support.cells[index]);
+                    self.projections.support.set_blocked([x, y, z], true);
+                }
                 if let Some(holons) = &mut self.holons {
                     let prior = holons.get(cell_key).copied();
                     self.rubble_prior_holon.insert(cell_key, prior);
@@ -3543,6 +3559,41 @@ impl Scene {
         if let Some(near) = self.terrain.near.as_mut() {
             near.albedo = lush;
             near.roughness = 0.88;
+        }
+        // Expand the shared `HolonComplex` across the entire hall + terrace
+        // world domain (`[-12..20, -0.5..5.5, -2..38]` at `0.25 m`) so
+        // exterior collapsed buildings and rubble join the one complex instead
+        // of being clipped at `ROOM_MIN..ROOM_MAX` (fixture `Scene::new()` is
+        // untouched and stays bit-identical).
+        if let Some(old_holons) = self.holons.take()
+            && let Ok(world_support) = HolonSupport::new([128, 24, 160], [-12.0, -0.5, -2.0], 0.25)
+        {
+            let mut world = HolonComplex::new(world_support);
+            let old_origin = old_holons.support.origin;
+            let old_cell = old_holons.support.cell;
+            let new_origin = world.support.origin;
+            let new_cell = world.support.cell;
+            let new_dims = world.support.dims;
+            let cells: Vec<[i32; 3]> = old_holons.cells().copied().collect();
+            for c in cells {
+                if let Some(&region) = old_holons.get(c) {
+                    let wp = [
+                        old_origin[0] + (c[0] as f32 + 0.5) * old_cell,
+                        old_origin[1] + (c[1] as f32 + 0.5) * old_cell,
+                        old_origin[2] + (c[2] as f32 + 0.5) * old_cell,
+                    ];
+                    let nc = [
+                        ((wp[0] - new_origin[0]) / new_cell).floor() as i32,
+                        ((wp[1] - new_origin[1]) / new_cell).floor() as i32,
+                        ((wp[2] - new_origin[2]) / new_cell).floor() as i32,
+                    ];
+                    if (0..3).all(|a| nc[a] >= 0 && (nc[a] as usize) < new_dims[a]) {
+                        let _ = world.insert(nc, region);
+                    }
+                }
+            }
+            self.holon_pack = Some(std::sync::Arc::new(world.pack()));
+            self.holons = Some(world);
         }
         // Keep optical crystal lens and mirror chrome bright and jewel-like.
         if let Some(lens) = self.spheres.first_mut() {

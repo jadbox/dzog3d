@@ -6362,12 +6362,12 @@ fn field_boundary_visibility(p: vec3<f32>, n: vec3<f32>, sun_dir: vec3<f32>, max
 }
 
 /// The outdoor boundary moment of the one transport field: the sky dome's
-/// diffuse irradiance and the sun's directional flux projected through the
+/// diffuse irradiance, sunlit meadow ground bounce, open-portal coupling from
+/// the interior GI field, and the sun's directional flux projected through the
 /// shared contact visibility carrier. Hosts with a projected field moment
 /// (`gi_moment`) read the unified boundary; the classical-limit fallback
 /// (`moment` off) is the same boundary with no aperture integration, keeping
-/// fixtures bit-identical. Geometry and light are dual projections of one
-/// field: the boundary is an emitter record, not a second lighting pipeline.
+/// fixtures bit-identical.
 fn field_boundary_flux(p: vec3<f32>, n: vec3<f32>, cast_shadows: bool) -> vec3<f32> {
     let sun_dir = normalize(camera.sky_sun.xyz);
     let ndotl = max(dot(n, sun_dir), 0.0);
@@ -6383,7 +6383,29 @@ fn field_boundary_flux(p: vec3<f32>, n: vec3<f32>, cast_shadows: bool) -> vec3<f
             camera.sky_zenith.rgb * 0.28 + camera.sky_horizon.rgb * 0.16,
             sky_up,
         );
-        return sun + sky;
+        // Sunlit ground bounce lifts overhangs, roof undersides, and tilted
+        // rubble faces with real meadow colour instead of flat sky fill.
+        let bounce = camera.sky_ground.rgb * (0.48 * (1.0 - sky_up))
+            + camera.sky_sun_color.rgb * (0.045 * camera.sky_sun_color.w * (1.0 - sky_up));
+        // Continuous portal coupling: warm interior GI radiance spills outward
+        // through the open north doorway (`z = room_max.z`, `x ≈ 6.0`).
+        var portal_spill = vec3<f32>(0.0);
+        if (camera.field_page.w < 0.5 && p.z > camera.room_max.z - 0.1) {
+            let door_c = vec3<f32>(6.0, 1.3, camera.room_max.z - 0.35);
+            let to_door = door_c - p;
+            let d2 = dot(to_door, to_door);
+            if (d2 < 36.0) {
+                let d_inv = inverseSqrt(max(d2, 0.25));
+                let l_dir = to_door * d_inv;
+                let facing = max(dot(n, l_dir), 0.0);
+                let out_cone = max(-l_dir.z, 0.0);
+                let atten = facing * out_cone / (1.0 + 0.24 * d2);
+                let gi_in = gi_global_at(vec3<f32>(6.0, 1.3, camera.room_max.z - 0.9))
+                    * holon_params.arch7.x;
+                portal_spill = gi_in * (atten * 0.95);
+            }
+        }
+        return sun + sky + bounce + portal_spill;
     }
     let sun = camera.sky_sun_color.rgb * (camera.sky_sun_color.w * ndotl);
     let sky = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
@@ -6509,6 +6531,19 @@ fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, cast_shadows: bo
         let pocket = clamp((near_lum + 0.002) / (far_lum + 0.002), 0.48, 1.18);
         flux = mix(flux, near_flux, 0.45) * dir_gain * contact_vis * 0.62 * mix(1.0, pocket, 0.34)
             + direct_rgb * 0.095;
+        // Continuous interior↔exterior portal coupling: daylight bounces
+        // inward across the open north doorway (`z = room_max.z`).
+        if (camera.sky_sun.w > 0.5 && p.z > camera.room_max.z - 4.0) {
+            let door_c = vec3<f32>(6.0, 1.3, camera.room_max.z + 0.15);
+            let to_door = door_c - p;
+            let d2 = dot(to_door, to_door);
+            if (d2 < 24.0) {
+                let l_dir = to_door * inverseSqrt(max(d2, 0.25));
+                let w = max(dot(n, l_dir), 0.0) * max(l_dir.z, 0.0) / (1.0 + 0.32 * d2);
+                let sky_in = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
+                flux += sky_in * (w * 0.65);
+            }
+        }
     }
     flux += albedo * receiver_caustic(p);
     return flux;
@@ -7613,8 +7648,11 @@ fn resolve_shade_out(
     if (CONTACT_AO == 1u && hit.valid && hit.arch_form == 0u) {
         field_color *= 1.0 - CONTACT_AO_STRENGTH * holon_wedge_ao(hit.p);
     }
-    // V2.2 directional GI visibility from the same complex.
-    if (hit.valid) {
+    // V2.2 directional GI visibility from the same complex (interior GI
+    // volume only; exterior sky/sun boundary pixels already resolve exact
+    // contact visibility via `field_boundary_visibility()`).
+    let in_gi_volume = all(hit.p >= camera.room_min.xyz) && all(hit.p <= camera.room_max.xyz);
+    if (hit.valid && in_gi_volume) {
         field_color *= holon_gi_visibility(hit.p, hit.n);
     }
     let max_t = select(0.0, hit.t, hit.valid);
