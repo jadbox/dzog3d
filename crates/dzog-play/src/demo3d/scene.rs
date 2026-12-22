@@ -321,6 +321,11 @@ pub struct Scene {
     pub masonry: Option<super::masonry::MasonryBay>,
     /// Synthetic material slot matching `PanelKind::Brick` exactly (zero seam).
     masonry_material: usize,
+    /// Synthetic material slots matching shell brick & plain stone walls.
+    masonry_shell_material: usize,
+    masonry_plain_material: usize,
+    /// Authored static panel/portal counts for complex rebuild on lazy carving.
+    authored_portals: usize,
     /// Articulated paneled oak double door in `PORTAL_MIN..PORTAL_MAX` (showcase).
     pub door: Option<super::door::ArticulatedDoor>,
     /// Warm oak synthetic slot used by rest-anchored door leaves/frame.
@@ -933,6 +938,7 @@ impl Scene {
             projections,
             cloth_material: usize::MAX,
             authored_panels: 0,
+            authored_portals: 0,
             optics,
             scatter,
             local_scatter,
@@ -984,6 +990,8 @@ impl Scene {
             showcase: None,
             masonry: None,
             masonry_material: usize::MAX,
+            masonry_shell_material: usize::MAX,
+            masonry_plain_material: usize::MAX,
             door: None,
             door_wood_material: usize::MAX,
             grand_hall: None,
@@ -2152,17 +2160,21 @@ impl Scene {
                 );
                 self.ceiling_hits += 1;
             }
-            // The back brick wall is the same framed slab. The breach clears
-            // the crossed samples and opens the one support; the static panel
-            // is removed on first contact so the section is the boundary.
-            if heavy
+            // Lazy wall carving: any carvable static wall face (brick/stone/
+            // shell) lazily unfolds only its impacted local patch. Non-showcase
+            // `Scene::new()` keeps the legacy brick shell path unchanged.
+            let wall_hit = self
+                .masonry
+                .as_ref()
+                .and_then(|_| super::masonry::find_wall(position, 0.28));
+            let legacy_brick = self.masonry.is_none()
                 && in_rect(
                     [position[0], position[1], BRICK_MIN[2]],
                     BRICK_MIN,
                     BRICK_MAX,
                 )
-                && (position[2] - BRICK_MIN[2]).abs() <= layer
-            {
+                && (position[2] - BRICK_MIN[2]).abs() <= layer;
+            if heavy && (wall_hit.is_some() || legacy_brick) {
                 let (energy, radius) = {
                     let section = self.projectile_at(true);
                     (
@@ -2171,31 +2183,52 @@ impl Scene {
                     )
                 };
                 let first_breach = self.brick.failed_links() == 0;
-                if let Some(masonry) = &mut self.masonry
-                    && super::masonry::MasonryBay::in_bay(position, 0.25)
-                {
-                    if crossing(previous[2], position[2], super::masonry::BAY_CENTER_Z)
-                        || masonry.hits() == 0
-                    {
-                        masonry.strike(position, flying.direction, flying.speed);
-                        self.brick_hits += 1;
-                        // Open the one support around the breached masonry bay core.
-                        let support = &mut self.projections.support;
-                        let r = 0.85f32;
-                        for z in 0..support.dims[2] {
-                            let wz = support.origin[2] + (z as f32 + 0.5) * support.cell;
-                            if (wz - super::masonry::BAY_CENTER_Z).abs() > 0.45 {
-                                continue;
+                if let Some((spec, hit_u, hit_v)) = wall_hit {
+                    let along_prev = match spec.plane {
+                        super::masonry::WallPlane::Z => previous[2],
+                        super::masonry::WallPlane::X => previous[0],
+                    };
+                    let along_pos = match spec.plane {
+                        super::masonry::WallPlane::Z => position[2],
+                        super::masonry::WallPlane::X => position[0],
+                    };
+                    let crossed = crossing(along_prev, along_pos, spec.front)
+                        || crossing(along_prev, along_pos, spec.back());
+                    if let Some(masonry) = &mut self.masonry {
+                        if crossed {
+                            let scheduled =
+                                masonry.strike(position, flying.direction, flying.speed);
+                            if scheduled > 0 {
+                                self.brick_hits += 1;
                             }
-                            for y in 0..support.dims[1] {
-                                let wy = support.origin[1] + (y as f32 + 0.5) * support.cell;
-                                if (wy - position[1]).abs() > r {
-                                    continue;
-                                }
-                                for x in 0..support.dims[0] {
-                                    let wx = support.origin[0] + (x as f32 + 0.5) * support.cell;
-                                    if (wx - position[0]).abs() <= r {
-                                        support.set_aperture([x, y, z], true);
+                            // Open the one support around the carved hole.
+                            let center_plane = spec.center_plane();
+                            let support = &mut self.projections.support;
+                            for z in 0..support.dims[2] {
+                                let wz =
+                                    support.origin[2] + (z as f32 + 0.5) * support.cell;
+                                for y in 0..support.dims[1] {
+                                    let wy =
+                                        support.origin[1] + (y as f32 + 0.5) * support.cell;
+                                    if (wy - hit_v).abs() > 0.85 {
+                                        continue;
+                                    }
+                                    for x in 0..support.dims[0] {
+                                        let wx = support.origin[0]
+                                            + (x as f32 + 0.5) * support.cell;
+                                        let inside = match spec.plane {
+                                            super::masonry::WallPlane::Z => {
+                                                (wz - center_plane).abs() <= 0.45
+                                                    && (wx - hit_u).abs() <= 0.85
+                                            }
+                                            super::masonry::WallPlane::X => {
+                                                (wx - center_plane).abs() <= 0.45
+                                                    && (wz - hit_u).abs() <= 0.85
+                                            }
+                                        };
+                                        if inside {
+                                            support.set_aperture([x, y, z], true);
+                                        }
                                     }
                                 }
                             }
@@ -2483,50 +2516,41 @@ impl Scene {
             .map_or_else(Vec::new, |hall| hall.prop_bounds());
         let door_closed = self.door.as_ref().is_some_and(|d| d.openness() < 0.45);
         for _ in 0..3 {
-            // 1. Interior dividing wall at z = PORTAL_MIN[2] (20.0):
-            //    solid sections + live MasonryBay bound bricks + closed door.
-            let z_wall = PORTAL_MIN[2];
+            // 1. All intact static wall segments (lazy carved holes subtracted)
+            //    + live MasonryBay bound bricks + closed articulation door.
             if let Some(masonry) = &self.masonry {
-                xz = push_box(
-                    xz,
-                    [ROOM_MIN[0], z_wall - wall_t],
-                    [super::masonry::BAY_MIN_X, z_wall + wall_t],
-                );
+                for (bmin, bmax) in masonry.static_wall_solids(Y_MIN, Y_MAX) {
+                    xz = push_box(xz, bmin, bmax);
+                }
                 xz = masonry.push_out_bound(xz, R, Y_MIN, Y_MAX);
-                xz = push_box(
-                    xz,
-                    [super::masonry::BAY_MAX_X, z_wall - wall_t],
-                    [PORTAL_MIN[0], z_wall + wall_t],
-                );
             } else {
-                xz = push_box(
-                    xz,
-                    [ROOM_MIN[0], z_wall - wall_t],
-                    [PORTAL_MIN[0], z_wall + wall_t],
-                );
+                for spec in super::masonry::carvable_walls() {
+                    if spec.v1 < Y_MIN || spec.v0 > Y_MAX {
+                        continue;
+                    }
+                    let (bmin, bmax) = match spec.plane {
+                        super::masonry::WallPlane::Z => (
+                            [spec.u0, spec.plane_min()],
+                            [spec.u1, spec.plane_max()],
+                        ),
+                        super::masonry::WallPlane::X => (
+                            [spec.plane_min(), spec.u0],
+                            [spec.plane_max(), spec.u1],
+                        ),
+                    };
+                    xz = push_box(xz, bmin, bmax);
+                }
             }
             if door_closed {
+                let z_wall = PORTAL_MIN[2];
                 xz = push_box(
                     xz,
                     [PORTAL_MIN[0], z_wall - wall_t],
                     [PORTAL_MAX[0], z_wall + wall_t],
                 );
             }
-            xz = push_box(
-                xz,
-                [PORTAL_MAX[0], z_wall - wall_t],
-                [ROOM_MAX[0], z_wall + wall_t],
-            );
 
-            // 2. Room perimeter walls with SIDE_DOOR & OUTDOOR_PORTAL openings.
-            xz = push_box(xz, [ROOM_MIN[0] - 0.5, ROOM_MIN[2] - 0.5], [ROOM_MIN[0], SIDE_MAX[2]]);
-            xz = push_box(xz, [ROOM_MIN[0], ROOM_MIN[2] - 0.5], [ROOM_MAX[0], ROOM_MIN[2]]);
-            xz = push_box(xz, [ROOM_MAX[0], ROOM_MIN[2]], [ROOM_MAX[0] + 0.16, SIDE_DOOR_MIN[2]]);
-            xz = push_box(xz, [ROOM_MAX[0], SIDE_DOOR_MAX[2]], [ROOM_MAX[0] + 0.16, SIDE_MAX[2]]);
-            xz = push_box(xz, [ROOM_MIN[0], SIDE_MAX[2] - 0.10], [OUTDOOR_PORTAL_MIN[0], SIDE_MAX[2] + 0.10]);
-            xz = push_box(xz, [OUTDOOR_PORTAL_MAX[0], SIDE_MAX[2] - 0.10], [ROOM_MAX[0], SIDE_MAX[2] + 0.10]);
-
-            // 3. Solid capsules (lamps, candles, sphere pedestals, stand) overlapping body height.
+            // 2. Solid capsules (lamps, candles, sphere pedestals, stand) overlapping body height.
             for cap in &self.posts {
                 let cmin_y = cap.a[1].min(cap.b[1]) - cap.radius;
                 let cmax_y = cap.a[1].max(cap.b[1]) + cap.radius;
@@ -2632,8 +2656,11 @@ impl Scene {
         // A cut removes an authored panel; the observed support is a projection
         // of that set, so the one complex is rebuilt when its cardinality
         // changes. A panel is not a permanent registry entry.
-        if authored.panels.len() != self.authored_panels {
+        if authored.panels.len() != self.authored_panels
+            || authored.portals.len() != self.authored_portals
+        {
             self.authored_panels = authored.panels.len();
+            self.authored_portals = authored.portals.len();
             self.complex = None;
         }
         let freshly_built = self.complex.is_none();
@@ -2669,6 +2696,30 @@ impl Scene {
             );
             self.masonry_material =
                 complex.push_synthetic_material(SyntheticMaterial::from_section(&panel_brick.material));
+            let panel_shell = Panel::new(
+                [0.0; 3],
+                [0.0; 3],
+                PanelKind::Plain,
+                [0.30, 0.30, 0.30],
+                [0.30, 0.30, 0.30],
+                0.0,
+            );
+            let mut shell_section = panel_shell.material;
+            shell_section.pattern = 3;
+            self.masonry_shell_material = complex.push_synthetic_material(
+                SyntheticMaterial::from_section(&shell_section),
+            );
+            let panel_plain = Panel::new(
+                [0.0; 3],
+                [0.0; 3],
+                PanelKind::Plain,
+                [0.18, 0.16, 0.14],
+                [0.18, 0.16, 0.14],
+                0.0,
+            );
+            self.masonry_plain_material = complex.push_synthetic_material(
+                SyntheticMaterial::from_section(&panel_plain.material),
+            );
             let mut oak = table_wood_section();
             oak.albedo = [0.34, 0.20, 0.10];
             oak.accent = [0.22, 0.12, 0.06];
@@ -2820,8 +2871,16 @@ impl Scene {
                 .as_ref()
                 .map(|m| m.pieces.clone())
                 .unwrap_or_default();
-            let mat = (self.masonry_material != usize::MAX).then_some(self.masonry_material);
-            all_pieces.push(masonry.dynamic_piece(mat));
+            let mats = super::masonry::MasonryMaterials {
+                brick: (self.masonry_material != usize::MAX).then_some(self.masonry_material),
+                shell: (self.masonry_shell_material != usize::MAX)
+                    .then_some(self.masonry_shell_material),
+                plain: (self.masonry_plain_material != usize::MAX)
+                    .then_some(self.masonry_plain_material),
+            };
+            if !masonry.is_empty() {
+                all_pieces.push(masonry.dynamic_piece(mats));
+            }
             if let Some(door) = &mut self.door {
                 let dmat =
                     (self.door_wood_material != usize::MAX).then_some(self.door_wood_material);
@@ -3350,37 +3409,11 @@ impl Scene {
             },
             panels: {
                 let mut panels = panels();
-                // The wood is the dynamic section; in showcase mode replace the
-                // left brick wall bay with 3 flush surrounding panels around the
-                // live 3D running-bond `MasonryBay`.
+                // The wood is the dynamic section; lazy carving subtracts only
+                // impacted local wall regions once a projectile hits them.
                 panels.remove(0);
-                if self.masonry.is_some() {
-                    let brick = [0.42, 0.24, 0.16];
-                    panels.remove(0);
-                    panels.push(Panel::new(
-                        [-8.0, 0.0, 19.96],
-                        [super::masonry::BAY_MIN_X, 5.0, 20.04],
-                        PanelKind::Brick,
-                        brick,
-                        brick,
-                        0.0,
-                    ));
-                    panels.push(Panel::new(
-                        [super::masonry::BAY_MAX_X, 0.0, 19.96],
-                        [4.8, 5.0, 20.04],
-                        PanelKind::Brick,
-                        brick,
-                        brick,
-                        0.0,
-                    ));
-                    panels.push(Panel::new(
-                        [super::masonry::BAY_MIN_X, super::masonry::BAY_MAX_Y, 19.96],
-                        [super::masonry::BAY_MAX_X, 5.0, 20.04],
-                        PanelKind::Brick,
-                        brick,
-                        brick,
-                        0.0,
-                    ));
+                if let Some(masonry) = &self.masonry {
+                    panels = masonry.carve_static_panels(panels);
                 } else if self.brick_is_boundary() {
                     panels.remove(0);
                 }
@@ -3467,26 +3500,32 @@ impl Scene {
                 }
                 sectors
             },
-            portals: vec![
-                Portal {
-                    min: PORTAL_MIN,
-                    max: PORTAL_MAX,
-                    openness: self.door.as_ref().map_or(1.0, |d| d.openness()),
-                    axis: PortalAxis::Z,
-                },
-                Portal {
-                    min: OUTDOOR_PORTAL_MIN,
-                    max: OUTDOOR_PORTAL_MAX,
-                    openness: if self.outdoor_open { 1.0 } else { 0.0 },
-                    axis: PortalAxis::Z,
-                },
-                Portal {
-                    min: SIDE_DOOR_MIN,
-                    max: SIDE_DOOR_MAX,
-                    openness: 1.0,
-                    axis: PortalAxis::X,
-                },
-            ],
+            portals: {
+                let mut portals = vec![
+                    Portal {
+                        min: PORTAL_MIN,
+                        max: PORTAL_MAX,
+                        openness: self.door.as_ref().map_or(1.0, |d| d.openness()),
+                        axis: PortalAxis::Z,
+                    },
+                    Portal {
+                        min: OUTDOOR_PORTAL_MIN,
+                        max: OUTDOOR_PORTAL_MAX,
+                        openness: if self.outdoor_open { 1.0 } else { 0.0 },
+                        axis: PortalAxis::Z,
+                    },
+                    Portal {
+                        min: SIDE_DOOR_MIN,
+                        max: SIDE_DOOR_MAX,
+                        openness: 1.0,
+                        axis: PortalAxis::X,
+                    },
+                ];
+                if let Some(masonry) = &self.masonry {
+                    portals.extend(masonry.shell_portals());
+                }
+                portals
+            },
             sky: Some(self.sky),
             terrain: Some(self.terrain.clone()),
             page_snapshot: None,
@@ -5091,9 +5130,9 @@ mod v28_tests {
 
         // 5. After cannonball breach opens the brick bay, player walks right through.
         if let Some(masonry) = &mut scene.masonry {
-            masonry.strike([-6.2, 1.1, 20.0], [0.0, 0.0, 1.0], 26.0);
-            for _ in 0..90 {
-                masonry.step(1.0 / 60.0);
+            masonry.strike([-6.2, 1.1, 19.96], [0.0, 0.0, 1.0], 26.0);
+            for _ in 0..200 {
+                masonry.step(1.0 / 120.0);
             }
         }
         scene.camera.position = [-6.2, 1.7, 19.0];
@@ -5105,5 +5144,111 @@ mod v28_tests {
             "blocked by breached brick hole (z={:.3})",
             scene.camera.position[2]
         );
+    }
+
+    #[test]
+    fn showcase_projectile_lazily_breaches_wall_and_updates_room_panels() {
+        let mut scene = Scene::build(false).expect("build scene");
+        scene.enable_showcase();
+        scene.camera.position = [-4.55, 2.15, 12.6];
+        scene.aim([-5.55, 2.05, 19.96]);
+        scene.shoot_immediate(true);
+        for _ in 0..132 {
+            scene.step(1.0 / 120.0).expect("step");
+        }
+        let m = scene.masonry.as_ref().expect("masonry");
+        assert!(m.regions.len() >= 1, "projectile should lazily carve wall region(s)");
+        assert!(m.total_count() >= 60);
+        let region = m.regions[0].clone();
+        assert!(
+            (region.spec.front - 19.96).abs() < 1.0e-3,
+            "first breach must be the dividing brick wall front face"
+        );
+        let room = scene.room_scene();
+        let covered = room.panels.iter().any(|p| {
+            p.min[0] <= region.u0 + 1.0e-3
+                && p.max[0] >= region.u1 - 1.0e-3
+                && p.min[1] <= region.v0 + 1.0e-3
+                && p.max[1] >= region.v1 - 1.0e-3
+                && (p.min[2] - region.spec.front).abs() < 0.02
+        });
+        assert!(!covered, "breach hole should cut static wall panel");
+    }
+
+    #[test]
+    fn lazy_wall_carving_breaches_three_arbitrary_wall_locations_with_zero_precut() {
+        let mut scene = Scene::build(false).expect("build scene");
+        scene.enable_showcase();
+
+        // Pre-impact: zero bricks, zero carved regions, and the original static
+        // brick wall panel remains whole (no hard-coded bay pre-cut).
+        let masonry = scene.masonry.as_ref().expect("showcase masonry");
+        assert!(masonry.is_empty());
+        assert!(masonry.regions.is_empty());
+        let room = scene.room_scene();
+        let full_brick_panel = room.panels.iter().any(|p| {
+            (p.min[0] - (-8.0)).abs() < 1.0e-3
+                && (p.max[0] - 4.8).abs() < 1.0e-3
+                && (p.min[1] - 0.0).abs() < 1.0e-3
+                && (p.max[1] - 5.0).abs() < 1.0e-3
+                && (p.min[2] - 19.96).abs() < 1.0e-3
+        });
+        assert!(full_brick_panel, "pre-impact wall must remain whole (no precut bay)");
+        assert!(!room.panels.iter().any(|p| {
+            (p.min[0] - (-8.0)).abs() < 1.0e-3
+                && (p.max[0] - crate::demo3d::masonry::BAY_MIN_X).abs() < 1.0e-3
+        }), "pre-impact panels must not contain old bay surround");
+        // Pre-impact A/B: lazy masonry path yields pixel-identical scene panels
+        // to the baseline without any masonry carver at all.
+        let mut baseline = Scene::build(false).expect("build baseline");
+        baseline.enable_showcase();
+        baseline.masonry = None;
+        assert_eq!(room.panels, baseline.room_scene().panels);
+        assert_eq!(room.portals, baseline.room_scene().portals);
+
+        // Shoot three arbitrary locations across distinct walls/materials:
+        // 1) left brick dividing wall, 2) right brick wall panel beside door,
+        // 3) side-room far plain stone wall.
+        let shots: [([f32; 3], [f32; 3], usize); 3] = [
+            ([-6.4, 1.9, 19.96], [0.0, 0.0, 1.0], 30),
+            ([6.0, 3.6, 19.96], [0.0, 0.0, 1.0], 20),
+            ([-2.5, 2.0, 23.9], [0.0, 0.0, 1.0], 30),
+        ];
+        for (idx, (target, dir, expected_min)) in shots.into_iter().enumerate() {
+            let masonry = scene.masonry.as_mut().expect("showcase masonry");
+            let scheduled = masonry.strike(target, dir, 26.0);
+            assert!(
+                scheduled >= expected_min,
+                "shot {idx} at {target:?} scheduled only {scheduled} bricks"
+            );
+            assert_eq!(masonry.regions.len(), idx + 1, "shot {idx} lazily carved one region");
+            let created = masonry.total_count();
+            for _ in 0..240 {
+                masonry.step(1.0 / 120.0);
+            }
+            assert!(
+                masonry.bound_count() < created,
+                "shot {idx} should release bound bricks"
+            );
+            assert!(
+                masonry.settled_count() >= 6,
+                "shot {idx} should produce settled debitage"
+            );
+            // Carved wall panel must be subtracted (no full original panel spanning the hole)
+            let (hole_front, hole_u0, hole_u1, hole_v0, hole_v1) = {
+                let masonry = scene.masonry.as_ref().expect("showcase masonry");
+                let r = &masonry.regions[idx];
+                (r.spec.front, r.u0, r.u1, r.v0, r.v1)
+            };
+            let room = scene.room_scene();
+            let covered = room.panels.iter().any(|p| {
+                p.min[0] <= hole_u0 + 1.0e-3
+                    && p.max[0] >= hole_u1 - 1.0e-3
+                    && p.min[1] <= hole_v0 + 1.0e-3
+                    && p.max[1] >= hole_v1 - 1.0e-3
+                    && (p.min[2] - hole_front).abs() < 0.02
+            });
+            assert!(!covered, "shot {idx} hole should cut the static wall panel");
+        }
     }
 }

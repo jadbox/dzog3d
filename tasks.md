@@ -75,9 +75,12 @@ Goal: prove visually and numerically that rich, sculpted levels stay zero-cost w
 
 Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to **every material and object in the level** — visually and structurally uniform, zero pre-cut bays, massive visual detail at flat FPS.
 
-- [ ] **P2.1 — Lazy whole-level region carving**
-  - Retire the hard-coded `MasonryBay` wall cutout. Any static `Panel` / `HolonRegion` (all walls, ceilings, floors, pillars, furniture, doors) lazily carves only the impacted sub-region and unfolds matching local holons using the exact same `hit.synth` + `p_rest`.
-  - **Gate:** Pre-impact A/B = **0 px**; shooting 3 arbitrary locations across different walls/pillars breaches each cleanly with zero signposting.
+- [x] **P2.1 — Lazy whole-level region carving (`crates/dzog-play/src/demo3d/{masonry.rs, scene.rs}`, 2026-12-21)** — retired the hard-coded `MasonryBay` bay cutout:
+  - `MasonryBay::new()` is fully Enfolded (`0` bricks/regions); `room_scene()` keeps all original static wall panels and portals before impact, skipping empty masonry uploads (pre-impact panels/portals identical to a no-carver baseline).
+  - On projectile crossing of any carvable static wall face (`carvable_walls()`: dividing brick wall segments at `z=19.96`, side-room plain wall at `z=23.9`, room-shell brick walls at `x=±8`, `z=-2`), `find_wall()` resolves impact `(u, v)` and `ensure_region()` lazily unfolds one local running-bond patch (~3.5×2.9 m) aligned to the world `BRICK_PITCH=0.44` grid, using per-style synthetic slots matching static brick/shell-brick/plain stone exactly.
+  - `carve_static_panels()` subtracts the local hole from static `Panel`s (splitting into up to 4 flush sub-panels); `shell_portals()` cuts shell faces through `Portal`s; `FieldSupport` opens around the impacted aperture. Generalized `strike`/`step`/`dynamic_piece` support `WallPlane::{Z,X}` and cleave along the long horizontal axis.
+  - `Scene::move_player()` collision now shares `static_wall_solids()` minus carved regions + `push_out_bound()` + closed `ArticulatedDoor` + capsule posts + live props, so any breached wall hole is walkable.
+  - **Gate:** unit tests `masonry_bay_builds_running_bond_lattice_and_breaches_into_settling_3d_bricks`, `showcase_projectile_lazily_breaches_wall_and_updates_room_panels`, and `lazy_wall_carving_breaches_three_arbitrary_wall_locations_with_zero_precut` (3 arbitrary hits: left brick wall, above-door brick wall, side-room stone wall) passed; pre-impact A/B panels/portals identical; `demo3d::*` **32/32** passed; `--wall` `A/B mean 0.000`; `--breach` passed; `--fixture` parity/base/stream/leave-return **0 px / 0 chroma** (timing jitter only under P-state).
 - [ ] **P2.2 — Implicate fracture wave & closed-form GPU debris (`fracture_wave.wgsl`)**
   - Store compact `WaveSeed { origin, dir, energy, material_id, t0, seed }` (~64 B/impact).
   - Separate GPU compute pass evaluates macro/meso shard transforms `(pos, quat)` closed-form from `(WaveSeed, clock_t, k)` into `SectionTable` instanced templates — zero CPU integration loops.

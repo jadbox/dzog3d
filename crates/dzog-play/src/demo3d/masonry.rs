@@ -12,7 +12,7 @@
 //!   with bounce, friction, and broad-face flattening, settling cleanly.
 
 use rheo_dzog_render::field_scene::DynamicPiece;
-use rheo_dzog_render::room::{Capsule, ObservedTriangle};
+use rheo_dzog_render::room::{Capsule, ObservedTriangle, Panel, Portal, PortalAxis};
 
 use super::unfold::UnfoldHandle;
 
@@ -25,12 +25,16 @@ pub const BRICK_D: f32 = 0.22;
 const MORTAR_GAP_X: f32 = 0.0;
 const MORTAR_GAP_Y: f32 = 0.0;
 
-/// Breachable bay inside the left back brick wall (front face flush with static
-/// panels at `z = 19.96`, extending `BRICK_D = 0.22 m` backward).
+/// Legacy bay constants kept for regression assertions of the retired pre-cut bay.
+#[allow(dead_code)]
 pub const BAY_MIN_X: f32 = -7.92;
+#[allow(dead_code)]
 pub const BAY_MAX_X: f32 = -4.52;
+#[allow(dead_code)]
 pub const BAY_MIN_Y: f32 = 0.0;
+#[allow(dead_code)]
 pub const BAY_MAX_Y: f32 = 3.52; // 16 exact courses
+#[allow(dead_code)]
 pub const BAY_CENTER_Z: f32 = 20.07;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -40,6 +44,238 @@ enum BrickState {
     Settled,
 }
 
+/// Wall orientation: `Z` spans `(x, y)` at fixed `z`; `X` spans `(z, y)` at
+/// fixed `x`. `u` is the horizontal world coordinate on the wall face.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallPlane {
+    Z,
+    X,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WallStyle {
+    /// Interior dividing brick wall (`PanelKind::Brick`).
+    Brick,
+    /// Room shell vertical face rendered by `level.rs` with brick pattern.
+    ShellBrick,
+    /// Plain stone panel (`PanelKind::Plain`, side-room far wall).
+    Plain,
+}
+
+/// One carvable static wall face in the level. A local `CarvedRegion` is
+/// unfolded lazily on impact; no bay is pre-cut in advance.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct WallSpec {
+    pub plane: WallPlane,
+    /// Front (visible) face coordinate along the wall normal axis.
+    pub front: f32,
+    /// Extrusion direction (+1 or -1) from the front face into wall thickness.
+    pub inward: f32,
+    pub depth: f32,
+    pub u0: f32,
+    pub u1: f32,
+    pub v0: f32,
+    pub v1: f32,
+    pub style: WallStyle,
+}
+
+impl WallSpec {
+    pub fn back(&self) -> f32 {
+        self.front + self.inward * self.depth
+    }
+    pub fn plane_min(&self) -> f32 {
+        self.front.min(self.back())
+    }
+    pub fn plane_max(&self) -> f32 {
+        self.front.max(self.back())
+    }
+    pub fn center_plane(&self) -> f32 {
+        0.5 * (self.front + self.back())
+    }
+    pub fn center_of(&self, u: f32, v: f32) -> [f32; 3] {
+        match self.plane {
+            WallPlane::Z => [u, v, self.center_plane()],
+            WallPlane::X => [self.center_plane(), v, u],
+        }
+    }
+    pub fn half_of(&self, hu: f32, hv: f32) -> [f32; 3] {
+        match self.plane {
+            WallPlane::Z => [hu, hv, self.depth * 0.5],
+            WallPlane::X => [self.depth * 0.5, hv, hu],
+        }
+    }
+}
+
+/// A lazily unfolded local wall patch (only the impacted sub-region).
+#[derive(Clone, Debug)]
+pub struct CarvedRegion {
+    pub spec: WallSpec,
+    pub u0: f32,
+    pub u1: f32,
+    pub v0: f32,
+    pub v1: f32,
+}
+
+/// Per-style synthetic material slots matching static wall records exactly so
+/// rest-anchored bricks render with **0 px** seam against intact walls.
+#[derive(Clone, Copy, Default)]
+pub struct MasonryMaterials {
+    pub brick: Option<usize>,
+    pub shell: Option<usize>,
+    pub plain: Option<usize>,
+}
+
+/// All carvable static wall faces of `demo3d`. No hard-coded bay: any impact
+/// on any of these faces lazily carves a local region around the hit.
+pub fn carvable_walls() -> Vec<WallSpec> {
+    use super::scene::{
+        OUTDOOR_PORTAL_MAX, OUTDOOR_PORTAL_MIN, PORTAL_MAX, PORTAL_MIN, ROOM_MAX, ROOM_MIN,
+        SIDE_DOOR_MAX, SIDE_DOOR_MIN,
+    };
+    vec![
+        // 1. Dividing brick wall at z = 19.96 facing the main gallery (-z).
+        WallSpec {
+            plane: WallPlane::Z,
+            front: 19.96,
+            inward: 1.0,
+            depth: BRICK_D,
+            u0: ROOM_MIN[0],
+            u1: PORTAL_MIN[0],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::Brick,
+        },
+        WallSpec {
+            plane: WallPlane::Z,
+            front: 19.96,
+            inward: 1.0,
+            depth: BRICK_D,
+            u0: PORTAL_MIN[0],
+            u1: PORTAL_MAX[0],
+            v0: PORTAL_MAX[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::Brick,
+        },
+        WallSpec {
+            plane: WallPlane::Z,
+            front: 19.96,
+            inward: 1.0,
+            depth: BRICK_D,
+            u0: PORTAL_MAX[0],
+            u1: ROOM_MAX[0],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::Brick,
+        },
+        // 2. Side-room far plain stone wall at z = 23.9..24.0.
+        WallSpec {
+            plane: WallPlane::Z,
+            front: 23.9,
+            inward: 1.0,
+            depth: 0.10,
+            u0: ROOM_MIN[0],
+            u1: OUTDOOR_PORTAL_MIN[0],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::Plain,
+        },
+        WallSpec {
+            plane: WallPlane::Z,
+            front: 23.9,
+            inward: 1.0,
+            depth: 0.10,
+            u0: OUTDOOR_PORTAL_MIN[0],
+            u1: OUTDOOR_PORTAL_MAX[0],
+            v0: OUTDOOR_PORTAL_MAX[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::Plain,
+        },
+        WallSpec {
+            plane: WallPlane::Z,
+            front: 23.9,
+            inward: 1.0,
+            depth: 0.10,
+            u0: OUTDOOR_PORTAL_MAX[0],
+            u1: ROOM_MAX[0],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::Plain,
+        },
+        // 3. Room shell vertical walls rendered by `level.rs` (`pattern = 3`).
+        WallSpec {
+            plane: WallPlane::X,
+            front: ROOM_MIN[0],
+            inward: 1.0,
+            depth: BRICK_D,
+            u0: ROOM_MIN[2],
+            u1: ROOM_MAX[2],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::ShellBrick,
+        },
+        WallSpec {
+            plane: WallPlane::X,
+            front: ROOM_MAX[0],
+            inward: -1.0,
+            depth: BRICK_D,
+            u0: ROOM_MIN[2],
+            u1: SIDE_DOOR_MIN[2],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::ShellBrick,
+        },
+        WallSpec {
+            plane: WallPlane::X,
+            front: ROOM_MAX[0],
+            inward: -1.0,
+            depth: BRICK_D,
+            u0: SIDE_DOOR_MAX[2],
+            u1: ROOM_MAX[2],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::ShellBrick,
+        },
+        WallSpec {
+            plane: WallPlane::Z,
+            front: ROOM_MIN[2],
+            inward: 1.0,
+            depth: BRICK_D,
+            u0: ROOM_MIN[0],
+            u1: ROOM_MAX[0],
+            v0: ROOM_MIN[1],
+            v1: ROOM_MAX[1],
+            style: WallStyle::ShellBrick,
+        },
+    ]
+}
+
+/// Find the carvable wall face nearest to a projectile impact position.
+pub fn find_wall(pos: [f32; 3], pad: f32) -> Option<(WallSpec, f32, f32)> {
+    let mut best: Option<(f32, WallSpec, f32, f32)> = None;
+    for spec in carvable_walls() {
+        let (u, v, along) = match spec.plane {
+            WallPlane::Z => (pos[0], pos[1], pos[2]),
+            WallPlane::X => (pos[2], pos[1], pos[0]),
+        };
+        if u < spec.u0 - pad || u > spec.u1 + pad || v < spec.v0 - pad || v > spec.v1 + pad {
+            continue;
+        }
+        if along < spec.plane_min() - pad || along > spec.plane_max() + pad {
+            continue;
+        }
+        let dist = (along - spec.front).abs();
+        if best.as_ref().is_none_or(|(bd, ..)| dist < *bd) {
+            best = Some((
+                dist,
+                spec,
+                u.clamp(spec.u0, spec.u1),
+                v.clamp(spec.v0, spec.v1),
+            ));
+        }
+    }
+    best.map(|(_, spec, u, v)| (spec, u, v))
+}
+
 #[derive(Clone, Copy, Debug)]
 struct BrickHolon {
     center: [f32; 3],
@@ -47,6 +283,8 @@ struct BrickHolon {
     /// procedural `brick_color()` to the brick as it flies and tumbles.
     rest_center: [f32; 3],
     half: [f32; 3],
+    plane: WallPlane,
+    style: WallStyle,
     /// Unit quaternion `[x, y, z, w]`.
     quat: [f32; 4],
     vel: [f32; 3],
@@ -79,6 +317,8 @@ struct DustPuff {
 #[derive(Clone, Copy, Debug)]
 struct FractureWave {
     origin: [f32; 3],
+    plane: WallPlane,
+    center_plane: f32,
     age: f32,
     speed: f32,
 }
@@ -86,6 +326,7 @@ struct FractureWave {
 /// Real 3D running-bond brick bay driven by a single expanding fracture wave.
 pub struct MasonryBay {
     pub lifecycle: UnfoldHandle,
+    pub regions: Vec<CarvedRegion>,
     bricks: Vec<BrickHolon>,
     waves: Vec<FractureWave>,
     dust: Vec<DustPuff>,
@@ -210,39 +451,146 @@ fn brick_albedo(col: i32, row: i32) -> [f32; 3] {
     ]
 }
 
+fn subtract_panel_rect(
+    panel: &Panel,
+    hu0: f32,
+    hu1: f32,
+    hv0: f32,
+    hv1: f32,
+    out: &mut Vec<Panel>,
+) {
+    let x0 = panel.min[0];
+    let x1 = panel.max[0];
+    let y0 = panel.min[1];
+    let y1 = panel.max[1];
+    if hu1 <= x0 || hu0 >= x1 || hv1 <= y0 || hv0 >= y1 {
+        out.push(panel.clone());
+        return;
+    }
+    let mut push_rect = |rx0: f32, rx1: f32, ry0: f32, ry1: f32| {
+        if rx1 - rx0 < 1.0e-4 || ry1 - ry0 < 1.0e-4 {
+            return;
+        }
+        let mut sub = panel.clone();
+        sub.min[0] = rx0;
+        sub.max[0] = rx1;
+        sub.min[1] = ry0;
+        sub.max[1] = ry1;
+        out.push(sub);
+    };
+    if hu0 > x0 {
+        push_rect(x0, hu0.min(x1), y0, y1);
+    }
+    if hu1 < x1 {
+        push_rect(hu1.max(x0), x1, y0, y1);
+    }
+    let cx0 = hu0.max(x0);
+    let cx1 = hu1.min(x1);
+    if hv0 > y0 {
+        push_rect(cx0, cx1, y0, hv0.min(y1));
+    }
+    if hv1 < y1 {
+        push_rect(cx0, cx1, hv1.max(y0), y1);
+    }
+}
+
 impl MasonryBay {
     pub fn new() -> Self {
-        let mut bricks = Vec::with_capacity(140);
-        let rows = ((BAY_MAX_Y - BAY_MIN_Y) / BRICK_H).round() as i32;
-        for row in 0..rows {
-            let cy = BAY_MIN_Y + (row as f32 + 0.5) * BRICK_H;
-            let row_offset = if row % 2 != 0 { BRICK_W * 0.5 } else { 0.0 };
-            let mut col = -1i32;
-            loop {
-                let x0 = (BAY_MIN_X + col as f32 * BRICK_W + row_offset).max(BAY_MIN_X);
-                let x1 = (BAY_MIN_X + (col + 1) as f32 * BRICK_W + row_offset).min(BAY_MAX_X);
-                if x0 >= BAY_MAX_X - 1.0e-3 {
-                    break;
-                }
-                col += 1;
-                let w = x1 - x0;
-                if w < 0.08 {
+        Self {
+            lifecycle: UnfoldHandle::new(0.25),
+            regions: Vec::new(),
+            bricks: Vec::new(),
+            waves: Vec::new(),
+            dust: Vec::new(),
+            generation: 1,
+            dirty: true,
+            hits: 0,
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.regions.is_empty()
+            && self.bricks.is_empty()
+            && self.waves.is_empty()
+            && self.dust.is_empty()
+    }
+
+    /// Lazily carve the impacted local patch around `(u, v)` if no existing
+    /// region on the same wall face already covers it. Returns its index.
+    fn ensure_region(&mut self, spec: WallSpec, u: f32, v: f32) -> usize {
+        if let Some(idx) = self.regions.iter().position(|r| {
+            r.spec.plane == spec.plane
+                && (r.spec.front - spec.front).abs() < 1.0e-3
+                && u >= r.u0 - 0.05
+                && u <= r.u1 + 0.05
+                && v >= r.v0 - 0.05
+                && v <= r.v1 + 0.05
+        }) {
+            return idx;
+        }
+        const HALF_U: f32 = 1.76; // 8 running-bond bricks = 3.52 m
+        const HALF_V: f32 = 1.43; // 13 courses = 2.86 m
+        let u_lo = (((u - HALF_U).max(spec.u0) / BRICK_W).floor() * BRICK_W).max(spec.u0);
+        let u_hi = (((u + HALF_U).min(spec.u1) / BRICK_W).ceil() * BRICK_W).min(spec.u1);
+        let v_lo = (((v - HALF_V).max(spec.v0) / BRICK_H).floor() * BRICK_H).max(spec.v0);
+        let v_hi = (((v + HALF_V).min(spec.v1) / BRICK_H).ceil() * BRICK_H).min(spec.v1);
+        let seed = hash_u32(
+            ((spec.front.to_bits() >> 8) ^ (spec.plane as u32).wrapping_mul(0x9e37_79b9))
+                ^ self.regions.len() as u32 ^ 0x501c_2026,
+        );
+        let region = CarvedRegion {
+            spec,
+            u0: u_lo,
+            u1: u_hi,
+            v0: v_lo,
+            v1: v_hi,
+        };
+        let row0 = (v_lo / BRICK_H).floor() as i32;
+        let row1 = (v_hi / BRICK_H).ceil() as i32;
+        for row in row0..row1 {
+            let cy = (row as f32 + 0.5) * BRICK_H;
+            if cy < v_lo || cy > v_hi || cy < spec.v0 || cy > spec.v1 {
+                continue;
+            }
+            let row_offset = if row.rem_euclid(2) != 0 {
+                BRICK_W * 0.5
+            } else {
+                0.0
+            };
+            let col_start = ((u_lo - row_offset) / BRICK_W).floor() as i32 - 1;
+            let col_end = ((u_hi - row_offset) / BRICK_W).ceil() as i32 + 1;
+            for col in col_start..=col_end {
+                let x0 = (col as f32 * BRICK_W + row_offset)
+                    .max(u_lo)
+                    .max(spec.u0);
+                let x1 = ((col + 1) as f32 * BRICK_W + row_offset)
+                    .min(u_hi)
+                    .min(spec.u1);
+                if x1 - x0 < 0.08 {
                     continue;
                 }
-                let seed = hash_u32(((col as u32) << 8) ^ (row as u32) ^ 0x4b1c_2026);
                 let cx = 0.5 * (x0 + x1);
-                let hx = (w * 0.5 - MORTAR_GAP_X * 0.5).max(0.02);
-                let hy = BRICK_H * 0.5 - MORTAR_GAP_Y * 0.5;
-                let hz = BRICK_D * 0.5;
-                // Exact flush front face at z = 19.96 (zero seam vs static panels).
-                bricks.push(BrickHolon {
-                    center: [cx, cy, BAY_CENTER_Z],
-                    rest_center: [cx, cy, BAY_CENTER_Z],
-                    half: [hx, hy, hz],
+                let hu = ((x1 - x0) * 0.5 - MORTAR_GAP_X * 0.5).max(0.02);
+                let hv = BRICK_H * 0.5 - MORTAR_GAP_Y * 0.5;
+                let vertex_seed = hash_u32(
+                    ((col as u32) << 8) ^ (row as u32) ^ 0x4b1c_2026 ^ seed,
+                );
+                let albedo = match spec.style {
+                    WallStyle::Plain => [0.18, 0.16, 0.14],
+                    WallStyle::Brick | WallStyle::ShellBrick => brick_albedo(col, row),
+                };
+                let center = spec.center_of(cx, cy);
+                let half = spec.half_of(hu, hv);
+                self.bricks.push(BrickHolon {
+                    center,
+                    rest_center: center,
+                    half,
+                    plane: spec.plane,
+                    style: spec.style,
                     quat: [0.0, 0.0, 0.0, 1.0],
                     vel: [0.0; 3],
                     omega: [0.0; 3],
-                    albedo: brick_albedo(col, row),
+                    albedo,
                     state: BrickState::Bound,
                     trigger_time: f32::INFINITY,
                     age: 0.0,
@@ -250,19 +598,147 @@ impl MasonryBay {
                     pending_omega: [0.0; 3],
                     cleave_on_release: false,
                     emission: 0.0,
-                    seed,
+                    seed: vertex_seed,
                 });
             }
         }
-        Self {
-            lifecycle: UnfoldHandle::new(0.25),
-            bricks,
-            waves: Vec::new(),
-            dust: Vec::new(),
-            generation: 1,
-            dirty: true,
-            hits: 0,
+        self.regions.push(region);
+        self.dirty = true;
+        self.generation = self.generation.wrapping_add(1);
+        self.regions.len() - 1
+    }
+
+    /// Subtract every carved local region from static wall panels on the same
+    /// face. Pre-impact (`regions` empty) returns the panels untouched => 0 px
+    /// difference.
+    pub fn carve_static_panels(&self, panels: Vec<Panel>) -> Vec<Panel> {
+        if self.regions.is_empty() {
+            return panels;
         }
+        let mut out = Vec::with_capacity(panels.len() + self.regions.len() * 3);
+        for panel in panels {
+            let mut pieces = vec![panel];
+            for region in &self.regions {
+                if region.spec.plane != WallPlane::Z {
+                    continue;
+                }
+                let next_capacity = pieces.len() + 3;
+                let mut next = Vec::with_capacity(next_capacity);
+                for piece in pieces {
+                    let thin_z = (piece.max[2] - piece.min[2]).abs() < 0.16;
+                    let plane_match = (piece.min[2] - region.spec.front).abs() < 1.0e-3;
+                    let style_ok = match region.spec.style {
+                        WallStyle::Brick => piece.material.pattern == 3,
+                        WallStyle::Plain => piece.material.pattern == 2,
+                        WallStyle::ShellBrick => false,
+                    };
+                    if thin_z && plane_match && style_ok {
+                        subtract_panel_rect(
+                            &piece,
+                            region.u0,
+                            region.u1,
+                            region.v0,
+                            region.v1,
+                            &mut next,
+                        );
+                    } else {
+                        next.push(piece);
+                    }
+                }
+                pieces = next;
+            }
+            out.extend(pieces);
+        }
+        out
+    }
+
+    /// Portals encoding lazily carved holes in room-shell faces (`level.rs`
+    /// shell builder cuts portals out of shell geometry). Pre-impact empty.
+    pub fn shell_portals(&self) -> Vec<Portal> {
+        let mut out = Vec::new();
+        for region in &self.regions {
+            match region.spec.plane {
+                WallPlane::X => {
+                    let x0 = region.spec.plane_min();
+                    let x1 = region.spec.plane_max();
+                    out.push(Portal {
+                        min: [x0, region.v0, region.u0],
+                        max: [x1, region.v1, region.u1],
+                        openness: 1.0,
+                        axis: PortalAxis::X,
+                    });
+                }
+                WallPlane::Z => {
+                    // Only shell-backed Z faces (side-room far wall / front shell)
+                    if region.spec.style == WallStyle::ShellBrick || region.spec.style == WallStyle::Plain {
+                        let z0 = region.spec.plane_min();
+                        let z1 = region.spec.plane_max();
+                        out.push(Portal {
+                            min: [region.u0, region.v0, z0],
+                            max: [region.u1, region.v1, z1],
+                            openness: 1.0,
+                            axis: PortalAxis::Z,
+                        });
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// Intact static wall segments as XZ boxes for player collision. Carved
+    /// local regions are removed (their still-`Bound` bricks are pushed out
+    /// separately by `push_out_bound`).
+    pub fn static_wall_solids(&self, y_min: f32, y_max: f32) -> Vec<([f32; 2], [f32; 2])> {
+        let mut out = Vec::new();
+        for spec in carvable_walls() {
+            if spec.v1 < y_min || spec.v0 > y_max {
+                continue;
+            }
+            let mut rects: Vec<(f32, f32, f32, f32)> = vec![(spec.u0, spec.u1, spec.v0, spec.v1)];
+            for region in &self.regions {
+                if region.spec.plane != spec.plane
+                    || (region.spec.front - spec.front).abs() > 1.0e-3
+                    || (region.spec.back() - spec.back()).abs() > 1.0e-3
+                {
+                    continue;
+                }
+                let (hu0, hu1) = (region.u0, region.u1);
+                let (hv0, hv1) = (region.v0, region.v1);
+                let mut next = Vec::new();
+                for (u0, u1, v0, v1) in rects {
+                    if hu1 <= u0 || hu0 >= u1 || hv1 <= v0 || hv0 >= v1 {
+                        next.push((u0, u1, v0, v1));
+                        continue;
+                    }
+                    if hu0 > u0 {
+                        next.push((u0, hu0.min(u1), v0, v1));
+                    }
+                    if hu1 < u1 {
+                        next.push((hu1.max(u0), u1, v0, v1));
+                    }
+                    let cu0 = hu0.max(u0);
+                    let cu1 = hu1.min(u1);
+                    if hv0 > v0 {
+                        next.push((cu0, cu1, v0, hv0.min(v1)));
+                    }
+                    if hv1 < v1 {
+                        next.push((cu0, cu1, hv1.max(v0), v1));
+                    }
+                }
+                rects = next;
+            }
+            for (u0, u1, v0, v1) in rects {
+                if v1 < y_min || v0 > y_max {
+                    continue;
+                }
+                match spec.plane {
+                    WallPlane::Z => out.push(([u0, spec.plane_min()], [u1, spec.plane_max()])),
+                    WallPlane::X => out.push(([spec.plane_min(), u0], [spec.plane_max(), u1])),
+                }
+            }
+        }
+        out
     }
 
     /// Push a player circle `(x, z, radius)` spanning `[y_min, y_max]` out of
@@ -292,13 +768,7 @@ impl MasonryBay {
         xz
     }
 
-    pub fn in_bay(p: [f32; 3], pad: f32) -> bool {
-        p[0] >= BAY_MIN_X - pad
-            && p[0] <= BAY_MAX_X + pad
-            && p[1] >= BAY_MIN_Y - pad
-            && p[1] <= BAY_MAX_Y + pad
-    }
-
+    #[allow(dead_code)]
     pub fn hits(&self) -> u32 {
         self.hits
     }
@@ -308,6 +778,11 @@ impl MasonryBay {
             .iter()
             .filter(|b| b.state == BrickState::Bound)
             .count()
+    }
+
+    #[allow(dead_code)]
+    pub fn total_count(&self) -> usize {
+        self.bricks.len()
     }
 
     pub fn free_count(&self) -> usize {
@@ -324,11 +799,16 @@ impl MasonryBay {
             .count()
     }
 
-    /// Seed one expanding implicate fracture wave from a cannonball impact.
-    /// Returns the number of bricks scheduled to unfold from the wall.
+    /// Seed one expanding implicate fracture wave from a projectile impact.
+    /// Resolves the nearest carvable wall face and lazily carves its impacted
+    /// local region if none exists yet. Returns scheduled brick count.
     pub fn strike(&mut self, origin: [f32; 3], direction: [f32; 3], speed: f32) -> usize {
+        let Some((spec, hit_u, hit_v)) = find_wall(origin, 0.35) else {
+            return 0;
+        };
         self.lifecycle.wake();
         self.hits += 1;
+        self.ensure_region(spec, hit_u, hit_v);
         let dlen = (direction[0] * direction[0]
             + direction[1] * direction[1]
             + direction[2] * direction[2])
@@ -337,19 +817,36 @@ impl MasonryBay {
         let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
         let wave_speed = 9.2f32;
         self.waves.push(FractureWave {
-            origin: [origin[0], origin[1], BAY_CENTER_Z],
+            origin: [hit_u, hit_v, 0.0],
+            plane: spec.plane,
+            center_plane: spec.center_plane(),
             age: 0.0,
             speed: wave_speed,
         });
-
+        let (u_dir, v_dir, n_dir) = match spec.plane {
+            WallPlane::Z => ([1.0f32, 0.0, 0.0], [0.0f32, 0.0, 0.0], [0.0f32, 0.0, 1.0]),
+            WallPlane::X => ([0.0f32, 0.0, 1.0], [0.0f32, 1.0, 0.0], [1.0f32, 0.0, 0.0]),
+        };
+        let n_speed = dir[0] * n_dir[0] + dir[1] * n_dir[1] + dir[2] * n_dir[2];
+        let n_sign = if n_speed < 0.0 { -1.0 } else { 1.0 };
         let mut scheduled = 0usize;
         let shot_scale = (speed / 17.0).clamp(0.6, 1.8);
         for brick in &mut self.bricks {
-            if brick.state != BrickState::Bound {
+            if brick.state != BrickState::Bound || brick.plane != spec.plane {
                 continue;
             }
-            let rx = brick.center[0] - origin[0];
-            let ry = brick.center[1] - origin[1];
+            let bp = match spec.plane {
+                WallPlane::Z => brick.center[2],
+                WallPlane::X => brick.center[0],
+            };
+            if (bp - spec.center_plane()).abs() > 0.45 {
+                continue;
+            }
+            let rx = match spec.plane {
+                WallPlane::Z => brick.center[0] - hit_u,
+                WallPlane::X => brick.center[2] - hit_u,
+            };
+            let ry = brick.center[1] - hit_v;
             // Running-bond anisotropy: cracks propagate slightly wider along
             // horizontal bed mortar joints than vertically across bricks.
             let aniso_r = ((rx * 0.86) * (rx * 0.86) + ry * ry).sqrt();
@@ -368,8 +865,6 @@ impl MasonryBay {
             let ux = rx / rlen;
             let uy = ry / rlen;
             let core_w = (1.0 - (aniso_r / threshold_r).clamp(0.0, 1.0)).powf(0.85);
-            // Core bricks blast cleanly forward into the lit chamber; outer
-            // stepped bricks spill both forward and back onto the main floor!
             let back_spill = aniso_r > 0.46 && j > 0.56;
             let z_sign = if back_spill { -1.0 } else { 1.0 };
             let thru = if back_spill {
@@ -378,16 +873,16 @@ impl MasonryBay {
                 (2.2 + 5.8 * core_w + 1.4 * j) * shot_scale
             };
             let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale;
+            let forward = [dir[0] * thru * z_sign, dir[1] * thru * z_sign, dir[2] * thru * z_sign];
             let vel = [
-                dir[0] * thru * z_sign + ux * radial,
-                dir[1] * thru * z_sign + uy * radial * 0.72 + 0.65 + 1.2 * core_w,
-                dir[2] * thru * z_sign,
+                forward[0] + u_dir[0] * ux * radial,
+                forward[1] + v_dir[1] * (uy * radial * 0.72 + 0.65 + 1.2 * core_w),
+                forward[2] + u_dir[2] * ux * radial,
             ];
-            // Pure PGA bivector torque: ω = κ (r × v̂) + small brick-corner asymmetry.
             let tscale = (2.6 + 5.2 * core_w) * shot_scale;
             let omega = [
-                (ry * dir[2] * z_sign) * tscale + (hash_f32(brick.seed ^ 0x31) - 0.5) * 3.8,
-                (-rx * dir[2] * z_sign) * tscale + (hash_f32(brick.seed ^ 0x73) - 0.5) * 3.8,
+                (ry * n_sign * z_sign) * tscale + (hash_f32(brick.seed ^ 0x31) - 0.5) * 3.8,
+                (-rx * n_sign * z_sign) * tscale + (hash_f32(brick.seed ^ 0x73) - 0.5) * 3.8,
                 (rx * uy - ry * ux) * 1.4 + (hash_f32(brick.seed ^ 0xa9) - 0.5) * 3.0,
             ];
             brick.pending_vel = vel;
@@ -396,22 +891,26 @@ impl MasonryBay {
             scheduled += 1;
         }
 
-        // Spawn fine mortar grit & brick chips ejected along the breach wave.
+        // Spawn fine mortar grit & chips ejected along the breach wave.
+        let n_off = match spec.plane {
+            WallPlane::Z => [0.0, 0.0, spec.inward * 0.14],
+            WallPlane::X => [spec.inward * 0.14, 0.0, 0.0],
+        };
+        let base = spec.center_of(hit_u, hit_v);
         for i in 0..24u32 {
             let s = hash_u32(i.wrapping_mul(0x27d4_eb2d) ^ self.hits.wrapping_mul(0x85eb_ca6b));
             let ang = hash_f32(s) * std::f32::consts::TAU;
             let sp = 0.9 + 3.2 * hash_f32(s ^ 0x17);
-            let side = if hash_f32(s ^ 0x29) > 0.38 { -1.0 } else { 1.0 };
             self.dust.push(DustPuff {
                 pos: [
-                    origin[0] + ang.cos() * 0.20,
-                    origin[1] + ang.sin() * 0.20,
-                    BAY_CENTER_Z + side * 0.14,
+                    base[0] + u_dir[0] * ang.cos() * 0.20 + n_off[0],
+                    base[1] + ang.sin() * 0.20,
+                    base[2] + u_dir[2] * ang.cos() * 0.20 + n_off[2],
                 ],
                 vel: [
-                    ang.cos() * sp * 0.90,
+                    u_dir[0] * ang.cos() * sp * 0.90 + n_off[0] * (1.2 + 2.8 * hash_f32(s ^ 0x41)),
                     ang.sin() * sp * 0.65 + 1.1,
-                    side * (1.2 + 2.8 * hash_f32(s ^ 0x41)),
+                    u_dir[2] * ang.cos() * sp * 0.90 + n_off[2] * (1.2 + 2.8 * hash_f32(s ^ 0x41)),
                 ],
                 radius: 0.016 + 0.018 * hash_f32(s ^ 0x55),
                 age: 0.0,
@@ -440,7 +939,20 @@ impl MasonryBay {
             }
             let mut glow = 0.0f32;
             for wave in &self.waves {
-                let rx = brick.center[0] - wave.origin[0];
+                if wave.plane != brick.plane {
+                    continue;
+                }
+                let bp = match wave.plane {
+                    WallPlane::Z => brick.center[2],
+                    WallPlane::X => brick.center[0],
+                };
+                if (bp - wave.center_plane).abs() > 0.45 {
+                    continue;
+                }
+                let rx = match wave.plane {
+                    WallPlane::Z => brick.center[0] - wave.origin[0],
+                    WallPlane::X => brick.center[2] - wave.origin[0],
+                };
                 let ry = brick.center[1] - wave.origin[1];
                 let d = ((rx * 0.86) * (rx * 0.86) + ry * ry).sqrt();
                 let front = wave.age * wave.speed;
@@ -468,24 +980,26 @@ impl MasonryBay {
 
                     // Core bricks cleave cleanly into 2 chipped half-bricks so
                     // the breach core feels shattered rather than purely whole blocks.
-                    if brick.cleave_on_release && brick.half[0] > 0.12 {
-                        let split_x = brick.half[0] * (0.42 + 0.18 * hash_f32(brick.seed ^ 0x99));
-                        let left_hx = split_x - 0.004;
-                        let right_hx = brick.half[0] - split_x - 0.004;
-                        if left_hx > 0.05 && right_hx > 0.05 {
-                            let orig_cx = brick.center[0];
-                            let orig_rcx = brick.rest_center[0];
+                    let split_axis = if brick.half[0] >= brick.half[2] { 0usize } else { 2usize };
+                    if brick.cleave_on_release && brick.half[split_axis] > 0.12 {
+                        let h = brick.half[split_axis];
+                        let split_c = h * (0.42 + 0.18 * hash_f32(brick.seed ^ 0x99));
+                        let left_h = split_c - 0.004;
+                        let right_h = h - split_c - 0.004;
+                        if left_h > 0.05 && right_h > 0.05 {
+                            let orig_c = brick.center[split_axis];
+                            let orig_rc = brick.rest_center[split_axis];
                             let mut shard = *brick;
-                            brick.half[0] = left_hx;
-                            let dl = (brick.half[0] + 0.008) * 0.5;
-                            brick.center[0] = orig_cx - dl;
-                            brick.rest_center[0] = orig_rcx - dl;
-                            brick.vel[0] -= 0.7;
-                            shard.half[0] = right_hx;
-                            let dr = (shard.half[0] + 0.008) * 0.5;
-                            shard.center[0] = orig_cx + dr;
-                            shard.rest_center[0] = orig_rcx + dr;
-                            shard.vel[0] += 0.85;
+                            brick.half[split_axis] = left_h;
+                            let dl = (brick.half[split_axis] + 0.008) * 0.5;
+                            brick.center[split_axis] = orig_c - dl;
+                            brick.rest_center[split_axis] = orig_rc - dl;
+                            brick.vel[split_axis] -= 0.7;
+                            shard.half[split_axis] = right_h;
+                            let dr = (shard.half[split_axis] + 0.008) * 0.5;
+                            shard.center[split_axis] = orig_c + dr;
+                            shard.rest_center[split_axis] = orig_rc + dr;
+                            shard.vel[split_axis] += 0.85;
                             shard.vel[1] += 0.45;
                             shard.omega[0] += 2.2;
                             shard.omega[2] -= 2.4;
@@ -618,16 +1132,21 @@ impl MasonryBay {
     }
 
     /// Pack all 3D bricks (Bound + Free + Settled) into a single `DynamicPiece`.
-    /// When `brick_material` is `Some(idx)`, every brick uses the exact same
-    /// `hit.synth` slot as the static wall and stores rest-space corners in
-    /// `corner_normals` (`corner0.w == 2.0`) for **0 px** wake-up seam.
-    pub fn dynamic_piece(&mut self, brick_material: Option<usize>) -> DynamicPiece {
-        let normal_w = brick_material.map_or(-1.0, |idx| -2.0 - idx as f32);
-        let use_rest = brick_material.is_some();
+    /// Each style selects its matching synthetic material slot (`MasonryMaterials`)
+    /// and stores rest-space corners in `corner_normals` (`corner0.w == 2.0`) so
+    /// unfolded bricks blend seamlessly with their host static wall.
+    pub fn dynamic_piece(&mut self, mats: MasonryMaterials) -> DynamicPiece {
         let mut tris = Vec::with_capacity(self.bricks.len() * 12);
         let mut bmin = [f32::INFINITY; 3];
         let mut bmax = [f32::NEG_INFINITY; 3];
         for brick in &self.bricks {
+            let mat = match brick.style {
+                WallStyle::Brick => mats.brick,
+                WallStyle::ShellBrick => mats.shell,
+                WallStyle::Plain => mats.plain,
+            };
+            let normal_w = mat.map_or(-1.0, |idx| -2.0 - idx as f32);
+            let use_rest = mat.is_some();
             let basis = quat_basis(brick.quat);
             let [hx, hy, hz] = brick.half;
             let c = brick.center;
@@ -744,22 +1263,28 @@ mod tests {
     #[test]
     fn masonry_bay_builds_running_bond_lattice_and_breaches_into_settling_3d_bricks() {
         let mut bay = MasonryBay::new();
-        let initial = bay.bound_count();
-        assert!(initial >= 100, "expected >= 100 running-bond bricks, got {initial}");
+        assert!(bay.is_empty(), "lazy carver starts fully enfolded");
+        assert_eq!(bay.bound_count(), 0);
         let scheduled = bay.strike([-6.0, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0);
         assert!(scheduled >= 12, "expected radial breach to schedule >= 12 bricks, got {scheduled}");
+        assert_eq!(bay.regions.len(), 1, "impact lazily unfolded one local patch");
+        let created = bay.bricks.len();
+        assert!(created >= 60, "expected >= 60 local running-bond bricks, got {created}");
         for _ in 0..240 {
             bay.step(1.0 / 120.0);
         }
-        assert!(bay.bound_count() < initial);
-        assert!(bay.bricks.len() > initial, "core bricks should cleave into half-bricks");
+        assert!(bay.bound_count() < created);
+        assert!(bay.bricks.len() > created, "core bricks should cleave into half-bricks");
         assert!(bay.settled_count() >= 6, "bricks should settle cleanly onto floor y=0");
         assert!(
             bay.bricks
                 .iter()
                 .all(|b| b.center[1] >= 0.04 && b.center.iter().all(|v| v.is_finite()))
         );
-        let piece = bay.dynamic_piece(Some(3));
+        let piece = bay.dynamic_piece(MasonryMaterials {
+            brick: Some(3),
+            ..Default::default()
+        });
         assert_eq!(piece.triangles.len(), bay.bricks.len() * 12);
         assert_eq!(piece.triangles[0].corner_normals[0][3], 2.0);
         assert_eq!(piece.triangles[0].normal[3], -5.0);
