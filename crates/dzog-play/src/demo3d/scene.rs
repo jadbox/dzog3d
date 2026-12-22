@@ -236,6 +236,14 @@ pub struct Scene {
     /// Cardinality of the authored static set the complex was built from. A
     /// cut removes a panel, and the observed support must follow it.
     authored_panels: usize,
+    /// Last masonry static panel/residual generation synced into the static
+    /// HolonComplex and FieldSupport overlay.
+    masonry_static_generation: u64,
+    /// Coarse cells currently blocked by re-enfolded rubble, with the prior
+    /// support/holon state restored on eviction or re-unfolding.
+    rubble_cell_counts: std::collections::HashMap<[i32; 3], u32>,
+    rubble_prior_support: std::collections::HashMap<[i32; 3], Occupancy>,
+    rubble_prior_holon: std::collections::HashMap<[i32; 3], Option<HolonRegion>>,
     pub optics: OpticalField,
     pub scatter: ParticipatingMedium,
     pub local_scatter: LocalScatter,
@@ -1017,6 +1025,10 @@ impl Scene {
             cloth_material: usize::MAX,
             authored_panels: 0,
             authored_portals: 0,
+            masonry_static_generation: 0,
+            rubble_cell_counts: std::collections::HashMap::new(),
+            rubble_prior_support: std::collections::HashMap::new(),
+            rubble_prior_holon: std::collections::HashMap::new(),
             optics,
             scatter,
             local_scatter,
@@ -1986,6 +1998,7 @@ impl Scene {
         if let Some(masonry) = &mut self.masonry {
             masonry.step(dt);
         }
+        self.sync_masonry_static()?;
         if let Some(door) = &mut self.door {
             if door.step(dt) {
                 self.sync_door_support();
@@ -2057,6 +2070,11 @@ impl Scene {
         }
         flying.previous = previous;
         flying.position = position;
+        if let Some(masonry) = &mut self.masonry
+            && masonry.has_residual_rubble()
+        {
+            masonry.unfold_rubble_at(position, flying.direction, flying.speed);
+        }
         let mut stopped = false;
 
         // The shaft's body overlaps the cloth for the time its length takes to
@@ -2722,9 +2740,116 @@ impl Scene {
             .map_or(0, |complex| complex.scene.field_frame().epoch)
     }
 
+    /// Project bounded re-enfolded masonry rubble into the static physics support
+    /// and the one `HolonComplex` (walkable static geometry, GI/shadows active).
+    fn sync_masonry_static(&mut self) -> Result<bool, String> {
+        let Some(masonry) = &self.masonry else {
+            return Ok(false);
+        };
+        let generation = masonry.static_generation();
+        if generation == self.masonry_static_generation {
+            return Ok(false);
+        }
+        let solids = masonry.settled_solids();
+        self.masonry_static_generation = generation;
+        if self.holons.is_none() {
+            return Ok(false);
+        }
+        let cell = self.projections.support.cell;
+        let origin = self.projections.support.origin;
+        let dims = self.projections.support.dims;
+        let mut new_counts: std::collections::HashMap<[i32; 3], u32> =
+            std::collections::HashMap::new();
+        for (min, max) in &solids {
+            let mut lo = [0usize; 3];
+            let mut hi = [0usize; 3];
+            for axis in 0..3 {
+                lo[axis] = (((min[axis] - origin[axis]) / cell).floor().max(0.0) as usize)
+                    .min(dims[axis].saturating_sub(1));
+                hi[axis] = (((max[axis] - origin[axis]) / cell).ceil().max(0.0) as usize)
+                    .min(dims[axis].saturating_sub(1));
+            }
+            for z in lo[2]..=hi[2] {
+                for y in lo[1]..=hi[1] {
+                    for x in lo[0]..=hi[0] {
+                        *new_counts
+                            .entry([x as i32, y as i32, z as i32])
+                            .or_insert(0) += 1;
+                    }
+                }
+            }
+        }
+        let old_cells: Vec<[i32; 3]> = self.rubble_cell_counts.keys().copied().collect();
+        for cell_key in old_cells {
+            let old = self.rubble_cell_counts.get(&cell_key).copied().unwrap_or(0);
+            let new = new_counts.get(&cell_key).copied().unwrap_or(0);
+            if old > 0 && new == 0 {
+                self.rubble_cell_counts.remove(&cell_key);
+                let [x, y, z] = [
+                    cell_key[0] as usize,
+                    cell_key[1] as usize,
+                    cell_key[2] as usize,
+                ];
+                if x < dims[0]
+                    && y < dims[1]
+                    && z < dims[2]
+                    && let Some(prior) = self.rubble_prior_support.remove(&cell_key)
+                {
+                    let index = (z * dims[1] + y) * dims[0] + x;
+                    self.projections.support.cells[index] = prior;
+                }
+                if let Some(holons) = &mut self.holons
+                    && let Some(prior) = self.rubble_prior_holon.remove(&cell_key)
+                {
+                    match prior {
+                        Some(region) => {
+                            let _ = holons.insert(cell_key, region);
+                        }
+                        None => {
+                            holons.remove(cell_key);
+                        }
+                    }
+                }
+            }
+        }
+        for (&cell_key, &count) in &new_counts {
+            let old = self.rubble_cell_counts.get(&cell_key).copied().unwrap_or(0);
+            if old == 0 {
+                let [x, y, z] = [
+                    cell_key[0] as usize,
+                    cell_key[1] as usize,
+                    cell_key[2] as usize,
+                ];
+                if x >= dims[0] || y >= dims[1] || z >= dims[2] {
+                    continue;
+                }
+                let index = (z * dims[1] + y) * dims[0] + x;
+                self.rubble_prior_support
+                    .insert(cell_key, self.projections.support.cells[index]);
+                self.projections.support.set_blocked([x, y, z], true);
+                if let Some(holons) = &mut self.holons {
+                    let prior = holons.get(cell_key).copied();
+                    self.rubble_prior_holon.insert(cell_key, prior);
+                    let plane = HolonPlane::new([0.0, 1.0, 0.0], 0.0, 1.0, 0.0)
+                        .ok_or("rubble plane")?;
+                    let region = HolonRegion::from_planes(&[plane], 0, Origin::Inferred)?;
+                    let _ = holons.insert(cell_key, region);
+                }
+            }
+            self.rubble_cell_counts.insert(cell_key, count);
+        }
+        if let Some(holons) = &self.holons {
+            self.holon_pack = Some(std::sync::Arc::new(holons.pack()));
+        }
+        Ok(true)
+    }
+
     pub fn prepare_room(
         &mut self,
     ) -> Result<(RoomScene, rheo_dzog_render::level::LevelFrame), String> {
+        if self.sync_masonry_static()? {
+            self.complex = None;
+        }
         let mut authored = self.room_scene();
         authored.options.holon_pack = self.holon_pack.clone();
         // The synthetic room authors its own baseboard; observed levels keep
@@ -3299,6 +3424,10 @@ impl Scene {
         }
         let mut masonry = super::masonry::MasonryBay::new();
         masonry.set_laws(masonry_cleavage_laws());
+        self.masonry_static_generation = masonry.static_generation();
+        self.rubble_cell_counts.clear();
+        self.rubble_prior_support.clear();
+        self.rubble_prior_holon.clear();
         self.masonry = Some(masonry);
         self.door = Some(super::door::ArticulatedDoor::new());
         self.grand_hall = Some(super::architecture::GrandHall::new());
@@ -3501,6 +3630,7 @@ impl Scene {
                 panels.remove(0);
                 if let Some(masonry) = &self.masonry {
                     panels = masonry.carve_static_panels(panels);
+                    panels.extend(masonry.settled_panels().iter().cloned());
                 } else if self.brick_is_boundary() {
                     panels.remove(0);
                 }
@@ -5330,8 +5460,8 @@ mod v28_tests {
                 "shot {idx} should release bound bricks"
             );
             assert!(
-                masonry.settled_count() >= 6,
-                "shot {idx} should produce settled debitage"
+                masonry.residual_count() >= 6,
+                "shot {idx} should produce settled residual debitage"
             );
             // Carved wall panel must be subtracted (no full original panel spanning the hole)
             let (hole_front, hole_u0, hole_u1, hole_v0, hole_v1) = {
@@ -5404,5 +5534,55 @@ mod v28_tests {
         );
         assert_eq!(scene.local_scatter_with_dust(), base);
         assert!(scene.dynamic_capsules().len() <= before_caps);
+    }
+
+    #[test]
+    fn settled_rubble_reenfolds_into_static_holons_and_reunfolds() -> Result<(), String> {
+        let mut scene = Scene::build(false)?;
+        scene.enable_showcase();
+        scene
+            .masonry
+            .as_mut()
+            .expect("masonry")
+            .strike([-6.4, 1.9, 19.96], [0.0, 0.0, 1.0], 26.0);
+        for _ in 0..240 {
+            scene
+                .masonry
+                .as_mut()
+                .expect("masonry")
+                .step(1.0 / 120.0);
+        }
+        let residual = scene.masonry.as_ref().expect("masonry").residual_count();
+        assert!(residual >= 6, "settled bricks become residual rubble");
+        assert_eq!(
+            scene.masonry.as_ref().expect("masonry").settled_panels().len(),
+            residual
+        );
+        let room = scene.room_scene();
+        assert!(room.panels.len() >= residual + 8);
+        let (_, _) = scene.prepare_room()?;
+        assert!(
+            !scene.rubble_cell_counts.is_empty(),
+            "residual rubble blocks static FieldSupport cells"
+        );
+        assert!(
+            scene.masonry_static_generation == scene.masonry.as_ref().expect("masonry").static_generation(),
+            "static generation synced"
+        );
+        let before_unfold = scene.masonry.as_ref().expect("masonry").residual_count();
+        let pose = scene.masonry.as_ref().expect("masonry").residual_rubble()[0].pose;
+        let unfolded = scene.masonry.as_mut().expect("masonry").unfold_rubble_at(
+            [pose[0], pose[1], pose[2]],
+            [0.0, 1.0, 0.0],
+            14.0,
+        );
+        assert!(unfolded >= 1, "shooting settled rubble unfolds bricks again");
+        assert!(scene.masonry.as_ref().expect("masonry").residual_count() < before_unfold);
+        let (_, _) = scene.prepare_room()?;
+        assert!(
+            scene.holons.is_some() && scene.holon_pack.is_some(),
+            "static HolonComplex remains the support authority"
+        );
+        Ok(())
     }
 }

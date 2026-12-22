@@ -80,11 +80,26 @@ impl SectionResidual {
     }
 }
 
+/// One compact re-enfolded rubble record: the minimal data needed to unfold a
+/// settled brick again. Geometry/shape/material details live in the template
+/// table keyed by `template_id`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RubbleRecord {
+    pub template_id: u32,
+    /// Current settled pose: `[x, y, z, qx, qy, qz, qw]`.
+    pub pose: [f32; 7],
+    /// Original rest anchor `[x, y, z]` for zero-seam re-unfolding.
+    pub rest_p: [f32; 3],
+    /// Material slot/style id shared by the template and wall relations.
+    pub material_id: u32,
+}
+
 /// The compact store. Bounded by cells, ordered by priority then key, so the
 /// same section keeps its place and the same section leaves first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResidualStore {
     records: Vec<Arc<SectionResidual>>,
+    rubble: Vec<RubbleRecord>,
     capacity: usize,
     clock: u64,
     dropped: u64,
@@ -94,10 +109,37 @@ impl ResidualStore {
     pub fn new(capacity: usize) -> Self {
         Self {
             records: Vec::new(),
+            rubble: Vec::new(),
             capacity: capacity.max(1),
             clock: 0,
             dropped: 0,
         }
+    }
+
+    /// Re-enfolded rubble records, oldest first. Bounded by the same capacity
+    /// budget; pushing past it evicts the oldest settled record.
+    pub fn rubble(&self) -> &[RubbleRecord] {
+        &self.rubble
+    }
+
+    pub fn rubble_len(&self) -> usize {
+        self.rubble.len()
+    }
+
+    pub fn push_rubble(&mut self, record: RubbleRecord) -> usize {
+        if self.rubble.len() >= self.capacity {
+            self.rubble.remove(0);
+        }
+        self.rubble.push(record);
+        self.rubble.len()
+    }
+
+    pub fn remove_rubble(&mut self, index: usize) -> Option<RubbleRecord> {
+        (index < self.rubble.len()).then(|| self.rubble.remove(index))
+    }
+
+    pub fn clear_rubble(&mut self) {
+        self.rubble.clear();
     }
 
     pub fn sections(&self) -> usize {
@@ -396,5 +438,27 @@ mod tests {
             wet < heat,
             "wetness ({wet}) must decay faster than heat ({heat})"
         );
+    }
+
+    #[test]
+    fn rubble_records_are_compact_and_bounded() {
+        let mut store = ResidualStore::new(2);
+        let record = |i: u32| RubbleRecord {
+            template_id: i,
+            pose: [i as f32; 7],
+            rest_p: [0.25; 3],
+            material_id: i % 3,
+        };
+        store.push_rubble(record(0));
+        store.push_rubble(record(1));
+        assert_eq!(store.rubble_len(), 2);
+        store.push_rubble(record(2));
+        assert_eq!(store.rubble_len(), 2, "oldest rubble evicted at capacity");
+        assert_eq!(store.rubble()[0].template_id, 1);
+        let removed = store.remove_rubble(0).expect("remove rubble");
+        assert_eq!(removed.template_id, 1);
+        assert_eq!(store.rubble_len(), 1);
+        store.clear_rubble();
+        assert!(store.rubble().is_empty());
     }
 }

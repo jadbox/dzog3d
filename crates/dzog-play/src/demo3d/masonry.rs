@@ -11,11 +11,12 @@
 //! - Free bricks resolve analytically against the single room floor `y = 0`
 //!   with bounce, friction, and broad-face flattening, settling cleanly.
 
+use rheo_dzog::residual::{ResidualStore, RubbleRecord};
 use rheo_dzog_render::field_scene::{
     DynamicPiece, FractureLawGpu, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
 };
 use rheo_dzog_render::room::{
-    ObservedTriangle, Panel, Portal, PortalAxis, MAX_SCATTER_PUFFS, ScatterPuff,
+    ObservedTriangle, Panel, PanelKind, Portal, PortalAxis, MAX_SCATTER_PUFFS, ScatterPuff,
 };
 
 use super::unfold::UnfoldHandle;
@@ -28,6 +29,12 @@ pub const BRICK_D: f32 = 0.22;
 /// draws the exact mortar joints so intact bricks vanish seamlessly into the wall.
 const MORTAR_GAP_X: f32 = 0.0;
 const MORTAR_GAP_Y: f32 = 0.0;
+
+/// Active dynamic debris ring bound (Free + Settled bricks). Above it settled
+/// bricks re-enfold immediately into bounded static memory.
+pub const MAX_ACTIVE_DEBRIS: usize = 256;
+/// Bounded residual rubble records kept for later re-unfolding.
+pub const MAX_RESIDUAL_RUBBLE: usize = 384;
 
 /// Legacy bay constants kept for regression assertions of the retired pre-cut bay.
 #[allow(dead_code)]
@@ -344,6 +351,8 @@ struct BrickHolon {
     cascade_scheduled: bool,
     /// Clock time the collapse released this brick (0 = wave-driven).
     cascade_at: f32,
+    /// Clock time a kicked settled-rubble brick re-unfolded (0 = not kicked).
+    kick_at: f32,
     /// Unit quaternion `[x, y, z, w]`.
     quat: [f32; 4],
     vel: [f32; 3],
@@ -376,6 +385,53 @@ struct DustCloud {
     seed: u32,
 }
 
+/// Geometry/appearance template referenced by compact `RubbleRecord`s.
+#[derive(Clone, Copy, Debug)]
+struct RubbleTemplate {
+    half: [f32; 3],
+    style: WallStyle,
+    law: FractureLawGpu,
+    plane: WallPlane,
+    grid_col: i32,
+    grid_row: i32,
+    seed: u32,
+    albedo: [f32; 3],
+}
+
+fn template_visual_half(template: &RubbleTemplate) -> [f32; 3] {
+    let s = template.law.shape;
+    match template.plane {
+        WallPlane::Z => [
+            template.half[0] * s[0],
+            template.half[1] * s[1],
+            template.half[2] * s[2],
+        ],
+        WallPlane::X => [
+            template.half[0] * s[2],
+            template.half[1] * s[1],
+            template.half[2] * s[0],
+        ],
+    }
+}
+
+fn residual_aabb(record: &RubbleRecord, template: &RubbleTemplate) -> ([f32; 3], [f32; 3]) {
+    let [x, y, z, qx, qy, qz, qw] = record.pose;
+    let basis = quat_basis([qx, qy, qz, qw]);
+    let h = template_visual_half(template);
+    let ext = [
+        basis[0][0].abs() * h[0]
+            + basis[1][0].abs() * h[1]
+            + basis[2][0].abs() * h[2],
+        basis[0][1].abs() * h[0]
+            + basis[1][1].abs() * h[1]
+            + basis[2][1].abs() * h[2],
+        basis[0][2].abs() * h[0]
+            + basis[1][2].abs() * h[1]
+            + basis[2][2].abs() * h[2],
+    ];
+    ([x - ext[0], y - ext[1], z - ext[2]], [x + ext[0], y + ext[1], z + ext[2]])
+}
+
 #[derive(Clone, Copy, Debug)]
 struct FractureWave {
     origin: [f32; 3],
@@ -397,6 +453,11 @@ pub struct MasonryBay {
     waves: Vec<FractureWave>,
     dust: Vec<DustCloud>,
     last_cascade_clock: f32,
+    residuals: ResidualStore,
+    rubble_templates: Vec<RubbleTemplate>,
+    settled_panels: Vec<Panel>,
+    static_generation: u64,
+    cleaved_events: usize,
     generation: u64,
     dirty: bool,
     hits: u32,
@@ -574,6 +635,11 @@ impl MasonryBay {
             waves: Vec::new(),
             dust: Vec::new(),
             last_cascade_clock: f32::NEG_INFINITY,
+            residuals: ResidualStore::new(MAX_RESIDUAL_RUBBLE),
+            rubble_templates: Vec::new(),
+            settled_panels: Vec::new(),
+            static_generation: 1,
+            cleaved_events: 0,
             generation: 1,
             dirty: true,
             hits: 0,
@@ -694,6 +760,7 @@ impl MasonryBay {
                     anchor: false,
                     cascade_scheduled: false,
                     cascade_at: 0.0,
+                    kick_at: 0.0,
                     quat: [0.0, 0.0, 0.0, 1.0],
                     vel: [0.0; 3],
                     omega: [0.0; 3],
@@ -1244,6 +1311,249 @@ impl MasonryBay {
         unsupported.len()
     }
 
+    /// Produce static AABBs of re-enfolded rubble for HolonComplex/FieldSupport.
+    pub fn settled_solids(&self) -> Vec<([f32; 3], [f32; 3])> {
+        self.residuals
+            .rubble()
+            .iter()
+            .filter_map(|record| {
+                let template = self.rubble_templates.get(record.template_id as usize)?;
+                Some(residual_aabb(record, template))
+            })
+            .collect()
+    }
+
+    pub fn residual_count(&self) -> usize {
+        self.residuals.rubble_len()
+    }
+
+    pub fn has_residual_rubble(&self) -> bool {
+        self.residuals.rubble_len() > 0
+    }
+
+    pub fn static_generation(&self) -> u64 {
+        self.static_generation
+    }
+
+    pub fn settled_panels(&self) -> &[Panel] {
+        &self.settled_panels
+    }
+
+    pub fn residual_rubble(&self) -> &[RubbleRecord] {
+        self.residuals.rubble()
+    }
+
+    pub fn cleaved_count(&self) -> usize {
+        self.cleaved_events
+    }
+
+    /// Free + settled dynamic bricks (the bounded ring's live occupancy).
+    pub fn active_debris_count(&self) -> usize {
+        self.bricks
+            .iter()
+            .filter(|b| matches!(b.state, BrickState::Free | BrickState::Settled))
+            .count()
+    }
+
+    fn rebuild_settled_panels(&mut self) {
+        use super::scene::{ROOM_MAX, ROOM_MIN};
+        self.settled_panels.clear();
+        for record in self.residuals.rubble() {
+            let Some(template) = self.rubble_templates.get(record.template_id as usize) else {
+                continue;
+            };
+            let (min, max) = residual_aabb(record, template);
+            let mut lo = [0.0; 3];
+            let mut hi = [0.0; 3];
+            for axis in 0..3 {
+                lo[axis] = min[axis].max(ROOM_MIN[axis]);
+                hi[axis] = max[axis].min(ROOM_MAX[axis]);
+            }
+            if (0..3).any(|axis| hi[axis] - lo[axis] < 1.0e-3) {
+                continue;
+            }
+            self.settled_panels.push(Panel::new(
+                lo,
+                hi,
+                PanelKind::Plain,
+                template.albedo,
+                template.albedo,
+                0.0,
+            ));
+        }
+        self.static_generation = self.static_generation.wrapping_add(1);
+    }
+
+    /// Re-enfold every settled brick into a compact `RubbleRecord` (+ template)
+    /// and static panels, freeing its active dynamic slot.
+    fn re_enfold_settled(&mut self) -> usize {
+        let mut removed = 0usize;
+        let mut index = 0usize;
+        while index < self.bricks.len() {
+            if self.bricks[index].state != BrickState::Settled {
+                index += 1;
+                continue;
+            }
+            let brick = self.bricks.remove(index);
+            let template_id = self.rubble_templates.len() as u32;
+            self.rubble_templates.push(RubbleTemplate {
+                half: brick.half,
+                style: brick.style,
+                law: brick.law,
+                plane: brick.plane,
+                grid_col: brick.grid_col,
+                grid_row: brick.grid_row,
+                seed: brick.seed,
+                albedo: brick.albedo,
+            });
+            let material_id = match brick.style {
+                WallStyle::Brick => 0,
+                WallStyle::ShellBrick => 1,
+                WallStyle::Plain => 2,
+            };
+            self.residuals.push_rubble(RubbleRecord {
+                template_id,
+                pose: [
+                    brick.center[0],
+                    brick.center[1],
+                    brick.center[2],
+                    brick.quat[0],
+                    brick.quat[1],
+                    brick.quat[2],
+                    brick.quat[3],
+                ],
+                rest_p: brick.rest_center,
+                material_id,
+            });
+            removed += 1;
+        }
+        if removed > 0 {
+            self.rebuild_settled_panels();
+            self.gpu_generation = self.gpu_generation.wrapping_add(1);
+            self.generation = self.generation.wrapping_add(1);
+            self.dirty = true;
+        }
+        removed
+    }
+
+    /// Re-contact settled rubble: remove matching compact residuals from storage
+    /// and unfold the bricks back into the active dynamic ring with a kick.
+    pub fn unfold_rubble_at(
+        &mut self,
+        position: [f32; 3],
+        direction: [f32; 3],
+        speed: f32,
+    ) -> usize {
+        if self.residuals.rubble_len() == 0 {
+            return 0;
+        }
+        let mut matches: Vec<(f32, usize)> = Vec::new();
+        for (index, record) in self.residuals.rubble().iter().enumerate() {
+            let Some(template) = self.rubble_templates.get(record.template_id as usize) else {
+                continue;
+            };
+            let (min, max) = residual_aabb(record, template);
+            let dx = position[0].clamp(min[0], max[0]) - position[0];
+            let dy = position[1].clamp(min[1], max[1]) - position[1];
+            let dz = position[2].clamp(min[2], max[2]) - position[2];
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 <= 0.80 * 0.80 {
+                matches.push((d2, index));
+            }
+        }
+        if matches.is_empty() {
+            return 0;
+        }
+        matches.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut chosen: Vec<usize> = matches.iter().take(6).map(|(_, i)| *i).collect();
+        chosen.sort_unstable_by(|a, b| b.cmp(a));
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-6);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+        let mut unfolded = 0usize;
+        let hit_seed = self.hits.wrapping_mul(0x9e37_79b9);
+        for index in chosen {
+            let Some(record) = self.residuals.remove_rubble(index) else {
+                continue;
+            };
+            let Some(template) = self.rubble_templates.get(record.template_id as usize).copied()
+            else {
+                continue;
+            };
+            let center = [record.pose[0], record.pose[1], record.pose[2]];
+            let quat = [record.pose[3], record.pose[4], record.pose[5], record.pose[6]];
+            let j = hash_f32(template.seed ^ hit_seed ^ index as u32);
+            self.bricks.push(BrickHolon {
+                center,
+                rest_center: center,
+                half: template.half,
+                plane: template.plane,
+                style: template.style,
+                wave_index: 0,
+                law: template.law,
+                grid_col: template.grid_col,
+                grid_row: template.grid_row,
+                anchor: false,
+                cascade_scheduled: false,
+                cascade_at: 0.0,
+                kick_at: self.clock,
+                quat,
+                vel: [
+                    dir[0] * speed * 0.22 + (hash_f32(template.seed ^ 0x31) - 0.5) * 0.9,
+                    1.35 + 1.35 * j + dir[1] * speed * 0.10,
+                    dir[2] * speed * 0.22 + (hash_f32(template.seed ^ 0x73) - 0.5) * 0.9,
+                ],
+                omega: [
+                    (hash_f32(template.seed ^ 0xa9) - 0.5) * 6.0,
+                    (hash_f32(template.seed ^ 0x5b) - 0.5) * 3.0,
+                    (hash_f32(template.seed ^ 0xdd) - 0.5) * 6.0,
+                ],
+                albedo: template.albedo,
+                state: BrickState::Free,
+                trigger_time: f32::INFINITY,
+                age: 0.0,
+                pending_vel: [0.0; 3],
+                pending_omega: [0.0; 3],
+                cleave_on_release: false,
+                emission: 0.42,
+                seed: template.seed,
+            });
+            unfolded += 1;
+            if unfolded == 1 {
+                let color = self.laws.dust_for_style(template.style);
+                let cloud_seed = hash_u32(hit_seed ^ index as u32 ^ 0x51a7_0f0f);
+                self.dust.push(DustCloud {
+                    pos: [center[0], center[1] + 0.15, center[2]],
+                    vel: [0.0, 0.35, 0.0],
+                    radius0: 0.24,
+                    growth: 0.30,
+                    density0: 0.45,
+                    age: 0.0,
+                    life: 1.15,
+                    color,
+                    seed: cloud_seed,
+                });
+                if self.dust.len() > MAX_SCATTER_PUFFS * 2 {
+                    let excess = self.dust.len() - MAX_SCATTER_PUFFS * 2;
+                    self.dust.drain(..excess);
+                }
+            }
+        }
+        if unfolded > 0 {
+            self.hits = self.hits.wrapping_add(1);
+            self.lifecycle.wake();
+            self.last_cascade_clock = self.clock;
+            self.rebuild_settled_panels();
+            self.gpu_generation = self.gpu_generation.wrapping_add(1);
+            self.generation = self.generation.wrapping_add(1);
+            self.dirty = true;
+        }
+        unfolded
+    }
+
     pub fn step(&mut self, dt: f32) {
         if dt <= 0.0 {
             return;
@@ -1339,6 +1649,7 @@ impl MasonryBay {
                             shard.seed = hash_u32(brick.seed ^ 0xdead_beef);
                             shard.albedo = shard.albedo.map(|c| (c * 0.86).max(0.05));
                             cleaved.push(shard);
+                            self.cleaved_events = self.cleaved_events.wrapping_add(1);
                         }
                         brick.cleave_on_release = false;
                     }
@@ -1428,9 +1739,35 @@ impl MasonryBay {
                     brick.vel = [0.0; 3];
                     brick.omega = [0.0; 3];
                     brick.emission = 0.0;
+                    // Snap to a broad-face flat yaw so the settled AABB maps
+                    // exactly onto its re-enfolded static panel.
+                    let yaw = (hash_f32(brick.seed ^ 0x555) * 4.0).floor()
+                        * std::f32::consts::FRAC_PI_2;
+                    brick.quat = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
                     brick.state = BrickState::Settled;
                 }
             }
+        }
+
+        // 2b. Bounded sedimentation: settled bricks re-enfold into compact
+        // ResidualStore records + static panels/Holons, freeing dynamic slots.
+        let settled_count = self
+            .bricks
+            .iter()
+            .filter(|b| b.state == BrickState::Settled)
+            .count();
+        let free_count = self
+            .bricks
+            .iter()
+            .filter(|b| b.state == BrickState::Free)
+            .count();
+        if settled_count > 0
+            && (free_count == 0
+                || settled_count >= MAX_ACTIVE_DEBRIS
+                || free_count + settled_count >= MAX_ACTIVE_DEBRIS)
+        {
+            self.re_enfold_settled();
+            any_moved = true;
         }
 
         // 3. Advect bounded analytic dust plumes (no mote geometry).
@@ -1493,7 +1830,9 @@ impl MasonryBay {
                 WallPlane::Z => 0.0,
                 WallPlane::X => 1.0,
             };
-            let cascade = if brick.cascade_at > 0.0 {
+            let cascade = if brick.kick_at > 0.0 {
+                -(brick.kick_at + 1.5)
+            } else if brick.cascade_at > 0.0 {
                 brick.cascade_at + 1.0
             } else {
                 0.0
@@ -1698,12 +2037,20 @@ mod tests {
             bay.step(1.0 / 120.0);
         }
         assert!(bay.bound_count() < created);
-        assert!(bay.bricks.len() > created, "core bricks should cleave into half-bricks");
-        assert!(bay.settled_count() >= 6, "bricks should settle cleanly onto floor y=0");
+        assert!(bay.cleaved_count() > 0, "core bricks should cleave into half-bricks");
+        assert!(
+            bay.residual_count() >= 6,
+            "bricks should settle and re-enfold into residual rubble"
+        );
         assert!(
             bay.bricks
                 .iter()
                 .all(|b| b.center[1] >= 0.04 && b.center.iter().all(|v| v.is_finite()))
+        );
+        assert!(
+            bay.residual_rubble()
+                .iter()
+                .all(|r| r.rest_p.iter().all(|v| v.is_finite()))
         );
         let piece = bay.dynamic_piece(MasonryMaterials {
             brick: Some(3),
@@ -1808,21 +2155,27 @@ mod tests {
         assert!(cut >= 12, "cut strip scheduled bricks: {cut}");
         assert!(!bay.ground_anchors().is_empty(), "bottom course anchors");
         let mut cascade_seen = false;
+        let mut gpu_collapse = false;
         for _ in 0..220 {
             bay.step(1.0 / 120.0);
             cascade_seen |= bay.bricks.iter().any(|b| b.cascade_at > 0.0);
+            if !gpu_collapse && bay.bricks.iter().any(|b| b.cascade_at > 0.0) {
+                if let Some(gpu) = bay.gpu_fracture(MasonryMaterials::default()) {
+                    gpu_collapse = gpu.shards.iter().any(|s| s.albedo[3] > 0.5);
+                }
+            }
         }
         assert!(cascade_seen, "upper span must detach through support flood-fill");
-        let upper_fell = bay
-            .bricks
+        assert!(gpu_collapse, "GPU carries collapse release clock");
+        let dropped = bay
+            .residual_rubble()
             .iter()
-            .filter(|b| b.rest_center[1] > 2.6 && b.state != BrickState::Bound)
+            .filter(|r| r.rest_p[1] > 2.6 && r.pose[1] < r.rest_p[1] - 0.2)
             .count();
-        assert!(upper_fell >= 8, "upper span should become falling rubble: {upper_fell}");
-        let dropped = bay.bricks.iter().any(|b| {
-            b.cascade_at > 0.0 && b.center[1] < b.rest_center[1] - 0.2
-        });
-        assert!(dropped, "cascade bricks should fall below their rest course");
+        assert!(
+            dropped >= 8,
+            "upper span should fall and re-enfold as settled rubble: {dropped}"
+        );
         let anchors_bound = bay
             .bricks
             .iter()
@@ -1832,10 +2185,77 @@ mod tests {
         let gpu = bay
             .gpu_fracture(MasonryMaterials::default())
             .expect("gpu fracture");
-        assert!(
-            gpu.shards.iter().any(|s| s.albedo[3] > 0.5),
-            "GPU carries collapse release clock"
-        );
         assert!(gpu.shards.iter().all(|s| s.half[3] == 0.0));
+    }
+
+    #[test]
+    fn bounded_sedimentation_and_reunfolding_survive_fifty_destructions() {
+        let mut bay = MasonryBay::new();
+        let mut first_shards = 0usize;
+        let mut last_shards = 0usize;
+        let mut peak_active = 0usize;
+        for cycle in 0..50 {
+            if cycle == 0 {
+                assert!(bay.strike([-6.0, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0) > 0);
+            } else {
+                let target = bay
+                    .residual_rubble()
+                    .first()
+                    .map(|record| [record.pose[0], record.pose[1], record.pose[2]])
+                    .expect("residual rubble to unfold");
+                assert!(
+                    bay.unfold_rubble_at(target, [0.0, 1.0, 0.0], 14.0) > 0,
+                    "cycle {cycle} should unfold settled rubble"
+                );
+            }
+            for _ in 0..600 {
+                bay.step(1.0 / 120.0);
+                peak_active = peak_active.max(
+                    bay.bricks
+                        .iter()
+                        .filter(|b| matches!(b.state, BrickState::Free | BrickState::Settled))
+                        .count(),
+                );
+                if !bay
+                    .bricks
+                    .iter()
+                    .any(|b| matches!(b.state, BrickState::Free | BrickState::Settled))
+                {
+                    break;
+                }
+            }
+            assert!(bay.residual_count() <= MAX_RESIDUAL_RUBBLE);
+            assert!(bay.settled_panels().len() <= MAX_RESIDUAL_RUBBLE);
+            assert!(bay.bricks.len() <= 512, "active bricks bounded: {}", bay.bricks.len());
+            assert!(
+                bay.bricks
+                    .iter()
+                    .all(|b| b.state == BrickState::Bound || b.state == BrickState::Free),
+                "settled bricks re-enfold when the cycle settles"
+            );
+            for record in bay.residual_rubble() {
+                assert!(record.template_id as usize <= bay.rubble_templates.len());
+                assert!(record.pose.iter().all(|v| v.is_finite()));
+                assert!(record.rest_p.iter().all(|v| v.is_finite()));
+                assert!(record.material_id <= 2);
+            }
+            let shards = bay
+                .gpu_fracture(MasonryMaterials {
+                    brick: Some(3),
+                    ..Default::default()
+                })
+                .map_or(0, |gpu| gpu.shards.len());
+            if cycle == 0 {
+                first_shards = shards;
+            } else if cycle == 49 {
+                last_shards = shards;
+            }
+        }
+        assert!(peak_active <= MAX_ACTIVE_DEBRIS, "peak active debris {peak_active}");
+        assert!(
+            last_shards <= first_shards + 16,
+            "destruction #50 shard count must stay bounded: #1 {first_shards}, #50 {last_shards}, peak {peak_active}"
+        );
+        assert!(bay.residual_count() >= 6);
     }
 }

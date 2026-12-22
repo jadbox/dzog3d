@@ -191,7 +191,57 @@ fn shard_pose(k: u32) -> ShardPose {
         if (cage > t_land) {
             let ts = cage - t_land;
             let blend = smoothstep(0.0, 0.35, ts);
-            let yaw = hash01(seed_bits ^ 0x555u) * 6.2831853;
+            let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
+            let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            quat = normalize(mix(quat, q_flat, blend));
+        }
+        let flash = law.fracture.w * exp(-cage * 2.5);
+        let emission = max(0.42 * clamp(1.0 - cage * 2.8, 0.0, 1.0), flash);
+        return ShardPose(pos, quat, emission, 1.0);
+    }
+
+    // Kicked-rubble mode: albedo.w < -0.5 carries -kick_clock - 1.5; settled
+    // rubble unfolds from its rest pose with an upward scatter impulse.
+    if (sh.albedo.w < -0.5) {
+        let release_clock = -sh.albedo.w - 1.5;
+        let cage = clock_t - release_clock;
+        if (cage <= 0.0) {
+            return ShardPose(rest, vec4<f32>(0.0, 0.0, 0.0, 1.0), 0.0, 0.0);
+        }
+        let j = hash01(seed_bits ^ 0x4b1c4b1cu);
+        let lateral = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), is_x);
+        let normal = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), is_x);
+        let side = (hash01(seed_bits ^ 0x9bu) - 0.5) * 1.8;
+        let vel = lateral * side
+            + normal * ((hash01(seed_bits ^ 0x37u) - 0.5) * 1.2)
+            + vec3<f32>(0.0, 1.45 + 1.35 * j, 0.0);
+        let floor = floor_y + sh.half.y;
+        let start_h = max(rest.y - floor, 0.0);
+        let disc = max(vel.y * vel.y + 2.0 * gravity * start_h, 0.0);
+        let t_land = max((vel.y + sqrt(disc)) / gravity, 0.0);
+        let tf = min(cage, t_land);
+        let drag_c = law.motion.y;
+        let drag = select(tf, (1.0 - exp(-drag_c * tf)) / max(drag_c, 1.0e-4), drag_c > 1.0e-4);
+        var pos = vec3<f32>(
+            rest.x + vel.x * drag,
+            rest.y + vel.y * tf - 0.5 * gravity * tf * tf,
+            rest.z + vel.z * drag,
+        );
+        pos.y = max(pos.y, floor);
+        var axis = vec3<f32>(
+            hash01(seed_bits ^ 0x23u) - 0.5,
+            (hash01(seed_bits ^ 0x61u) - 0.5) * 0.5,
+            hash01(seed_bits ^ 0xa7u) - 0.5,
+        );
+        if (dot(axis, axis) < 1.0e-6) {
+            axis = vec3<f32>(1.0, 0.0, 0.0);
+        }
+        let spin = (4.0 + 5.0 * j) * law.motion.z;
+        var quat = quat_axis_angle(axis, spin * tf);
+        if (cage > t_land) {
+            let ts = cage - t_land;
+            let blend = smoothstep(0.0, 0.35, ts);
+            let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
             let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
             quat = normalize(mix(quat, q_flat, blend));
         }
@@ -275,7 +325,7 @@ fn shard_pose(k: u32) -> ShardPose {
     if (age > t_land) {
         let ts = age - t_land;
         let blend = smoothstep(0.0, 0.35, ts);
-        let yaw = hash01(seed_bits ^ 0x555u) * 6.2831853;
+        let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
         let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
         quat = normalize(mix(quat, q_flat, blend));
     }

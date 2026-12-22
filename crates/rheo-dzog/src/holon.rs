@@ -368,6 +368,16 @@ impl HolonComplex {
         self.regions.get(&cell)
     }
 
+    /// Remove one region from the complex. Used when bounded settled rubble is
+    /// evicted or re-unfolded so the static support matches the residual set.
+    pub fn remove(&mut self, cell: [i32; 3]) -> Option<HolonRegion> {
+        let region = self.regions.remove(&cell);
+        if region.is_some() {
+            self.residency.remove(&cell);
+        }
+        region
+    }
+
     pub fn len(&self) -> usize {
         self.regions.len()
     }

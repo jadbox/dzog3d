@@ -959,7 +959,8 @@ pub struct ShardTemplateGpu {
     /// x = encoded material (`normal.w`), y = seed bits (f32), z = wave index,
     /// w = index into `GpuFractureSection::laws`.
     pub params: [f32; 4],
-    /// rgb base albedo, w = collapse release clock + 1 (0 = wave-driven).
+    /// rgb base albedo, w = collapse release clock + 1 (> 0.5), kicked-rubble
+    /// release clock encoded as `-(clock + 1.5)` (< -0.5), or 0 = wave-driven.
     pub albedo: [f32; 4],
 }
 

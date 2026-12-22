@@ -291,6 +291,115 @@ fn run_fracture_bench() -> Result<(), String> {
     Ok(())
 }
 
+fn run_destruction_bench() -> Result<(), String> {
+    let mut scene = Scene::new()?;
+    scene.enable_showcase();
+    scene.camera.position = [-4.55, 2.15, 12.6];
+    scene.aim([-5.55, 2.05, 19.96]);
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
+    let (w, h) = (1280u32, 720u32);
+    let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
+    // Warm the complex/renderer so both #1 and #50 measure steady state.
+    let _ = scene.prepare_room()?;
+    let (room0, frame0) = scene.prepare_room()?;
+    renderer.update_with_frame(&queue, &room0, &frame0.field)?;
+    target.render(&device, &queue, &mut renderer, &room0)?;
+
+    let mut early_ms = 0.0f64;
+    let mut late_ms = 0.0f64;
+    let mut first_ms = 0.0f64;
+    let mut last_ms = 0.0f64;
+    let mut active_shards = 0usize;
+    let mut residual_final = 0usize;
+    let cycles = 50usize;
+    for cycle in 0..cycles {
+        // Sync any settled/refolded static state outside the timed destruction
+        // frame so both #1 and #50 pay the same steady-state render cost.
+        let _ = scene.prepare_room()?;
+        {
+            let masonry = scene.masonry.as_mut().expect("showcase masonry");
+            if cycle == 0 {
+                masonry.strike([-6.4, 1.9, 19.96], [0.0, 0.0, 1.0], 26.0);
+            } else {
+                let target_pose = masonry
+                    .residual_rubble()
+                    .first()
+                    .map(|record| [record.pose[0], record.pose[1], record.pose[2]])
+                    .ok_or_else(|| format!("cycle {cycle}: no settled rubble to unfold"))?;
+                if masonry.unfold_rubble_at(target_pose, [0.0, 1.0, 0.0], 16.0) == 0 {
+                    return Err(format!("cycle {cycle}: residual rubble failed to unfold"));
+                }
+            }
+            for _ in 0..10 {
+                masonry.step(1.0 / 120.0);
+            }
+        }
+        let mut sum_ms = 0.0;
+        let iters = 3u32;
+        for _ in 0..iters {
+            let t0 = std::time::Instant::now();
+            let (room, frame) = scene.prepare_room()?;
+            renderer.set_pulse(scene.showcase_pulse());
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            target.render(&device, &queue, &mut renderer, &room)?;
+            sum_ms += t0.elapsed().as_secs_f64() * 1000.0;
+        }
+        let ms = sum_ms / f64::from(iters);
+        if cycle == 0 {
+            first_ms = ms;
+        } else if cycle + 1 == cycles {
+            last_ms = ms;
+        }
+        if cycle < 5 {
+            early_ms += ms;
+        }
+        if cycle >= cycles - 5 {
+            late_ms += ms;
+        }
+        active_shards = scene
+            .masonry
+            .as_ref()
+            .expect("masonry")
+            .gpu_fracture(crate::demo3d::masonry::MasonryMaterials::default())
+            .map_or(0, |gpu| gpu.shards.len());
+        // Settle and re-enfold before the next destruction.
+        {
+            let masonry = scene.masonry.as_mut().expect("showcase masonry");
+            for _ in 0..600 {
+                masonry.step(1.0 / 120.0);
+                if masonry.active_debris_count() == 0 {
+                    break;
+                }
+            }
+            residual_final = masonry.residual_count();
+        }
+    }
+    let early = early_ms / 5.0;
+    let late = late_ms / 5.0;
+    println!(
+        "destruction-bench {w}x{h}: #1 {first_ms:.2}ms ({:.1} FPS) #50 {last_ms:.2}ms ({:.1} FPS) early5 {early:.2}ms late5 {late:.2}ms ratio {:.2} shards {active_shards} residual {residual_final}",
+        1000.0 / first_ms,
+        1000.0 / last_ms,
+        late / early.max(1.0e-6),
+    );
+    if late > early * 1.25 {
+        return Err(format!(
+            "destruction #50 degrades FPS: late/early {:.2} > 1.25",
+            late / early
+        ));
+    }
+    Ok(())
+}
+
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
@@ -525,7 +634,7 @@ Field:   --fixture [--cut] [--fixture-reset], --emitters, --moment,
          --color-bleed, --corner[-gate], --thin-wall[-gi], --two-sided,
          --support, --debris, --holon, --partition, --sequence, --arrows,
          --prespace[-outdoor], --enfold, --contacts, --load, --stress N
-QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1
+QA:      --bench, --budget, --profile, --audit, --qa-fabric, --e1, --destruction-bench
 
 -h, --help  print this help and exit"
     );
@@ -569,6 +678,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d fracture-bench: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--destruction-bench") {
+        return match run_destruction_bench() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d destruction-bench: {error}");
                 ExitCode::from(1)
             }
         };
