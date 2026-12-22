@@ -14,7 +14,9 @@
 use rheo_dzog_render::field_scene::{
     DynamicPiece, FractureLawGpu, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
 };
-use rheo_dzog_render::room::{Capsule, ObservedTriangle, Panel, Portal, PortalAxis};
+use rheo_dzog_render::room::{
+    ObservedTriangle, Panel, Portal, PortalAxis, MAX_SCATTER_PUFFS, ScatterPuff,
+};
 
 use super::unfold::UnfoldHandle;
 
@@ -134,6 +136,9 @@ pub struct CleavageLaws {
     pub brick: FractureLawGpu,
     pub shell: FractureLawGpu,
     pub plain: FractureLawGpu,
+    pub dust_brick: [f32; 3],
+    pub dust_shell: [f32; 3],
+    pub dust_plain: [f32; 3],
 }
 
 impl CleavageLaws {
@@ -144,6 +149,14 @@ impl CleavageLaws {
             WallStyle::Plain => self.plain,
         }
     }
+
+    pub fn dust_for_style(&self, style: WallStyle) -> [f32; 3] {
+        match style {
+            WallStyle::Brick => self.dust_brick,
+            WallStyle::ShellBrick => self.dust_shell,
+            WallStyle::Plain => self.dust_plain,
+        }
+    }
 }
 
 impl Default for CleavageLaws {
@@ -152,6 +165,9 @@ impl Default for CleavageLaws {
             brick: FractureLawGpu::default(),
             shell: FractureLawGpu::default(),
             plain: FractureLawGpu::default(),
+            dust_brick: [0.62, 0.46, 0.36],
+            dust_shell: [0.62, 0.46, 0.36],
+            dust_plain: [0.74, 0.71, 0.64],
         }
     }
 }
@@ -339,13 +355,16 @@ struct BrickHolon {
 }
 
 #[derive(Clone, Copy, Debug)]
-struct DustPuff {
+struct DustCloud {
     pos: [f32; 3],
     vel: [f32; 3],
-    radius: f32,
+    radius0: f32,
+    growth: f32,
+    density0: f32,
     age: f32,
     life: f32,
     color: [f32; 3],
+    seed: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -367,7 +386,7 @@ pub struct MasonryBay {
     wave_seeds: Vec<WaveSeedGpu>,
     bricks: Vec<BrickHolon>,
     waves: Vec<FractureWave>,
-    dust: Vec<DustPuff>,
+    dust: Vec<DustCloud>,
     generation: u64,
     dirty: bool,
     hits: u32,
@@ -987,32 +1006,63 @@ impl MasonryBay {
             scheduled += 1;
         }
 
-        // Spawn fine mortar grit & chips ejected along the breach wave.
+        // Stamp O(1) analytic volumetric dust plumes into the local scatter
+        // chart (no mote geometry). Color comes from the same wall material.
+        let dust_color = self.laws.dust_for_style(spec.style);
         let n_off = match spec.plane {
-            WallPlane::Z => [0.0, 0.0, spec.inward * 0.14],
-            WallPlane::X => [spec.inward * 0.14, 0.0, 0.0],
+            WallPlane::Z => [0.0, 0.0, spec.inward],
+            WallPlane::X => [spec.inward, 0.0, 0.0],
         };
         let base = spec.center_of(hit_u, hit_v);
-        for i in 0..24u32 {
-            let s = hash_u32(i.wrapping_mul(0x27d4_eb2d) ^ self.hits.wrapping_mul(0x85eb_ca6b));
-            let ang = hash_f32(s) * std::f32::consts::TAU;
-            let sp = 0.9 + 3.2 * hash_f32(s ^ 0x17);
-            self.dust.push(DustPuff {
-                pos: [
-                    base[0] + u_dir[0] * ang.cos() * 0.20 + n_off[0],
-                    base[1] + ang.sin() * 0.20,
-                    base[2] + u_dir[2] * ang.cos() * 0.20 + n_off[2],
-                ],
-                vel: [
-                    u_dir[0] * ang.cos() * sp * 0.90 + n_off[0] * (1.2 + 2.8 * hash_f32(s ^ 0x41)),
-                    ang.sin() * sp * 0.65 + 1.1,
-                    u_dir[2] * ang.cos() * sp * 0.90 + n_off[2] * (1.2 + 2.8 * hash_f32(s ^ 0x41)),
-                ],
-                radius: 0.016 + 0.018 * hash_f32(s ^ 0x55),
-                age: 0.0,
-                life: 0.55 + 0.55 * hash_f32(s ^ 0x6b),
-                color: [0.68, 0.46, 0.30],
-            });
+        let cloud_seed = hash_u32(self.hits.wrapping_mul(0x85eb_ca6b) ^ 0x7d0f_4a11);
+        let lateral = [
+            u_dir[0] * (0.20 + 0.25 * hash_f32(cloud_seed)),
+            0.0,
+            u_dir[2] * (0.20 + 0.25 * hash_f32(cloud_seed)),
+        ];
+        // Main impact cloud + rising chalk/dust plume.
+        self.dust.push(DustCloud {
+            pos: [
+                base[0] + n_off[0] * 0.22,
+                base[1] + 0.05,
+                base[2] + n_off[2] * 0.22,
+            ],
+            vel: [
+                n_off[0] * 0.55 + lateral[0],
+                0.28,
+                n_off[2] * 0.55 + lateral[2],
+            ],
+            radius0: 0.30,
+            growth: 0.48,
+            density0: 0.85,
+            age: 0.0,
+            life: 1.75,
+            color: dust_color,
+            seed: cloud_seed,
+        });
+        self.dust.push(DustCloud {
+            pos: [
+                base[0] + n_off[0] * 0.16 - lateral[0] * 0.5,
+                base[1] + 0.22,
+                base[2] + n_off[2] * 0.16 - lateral[2] * 0.5,
+            ],
+            vel: [
+                -lateral[0] * 0.3 + n_off[0] * 0.25,
+                0.62,
+                -lateral[2] * 0.3 + n_off[2] * 0.25,
+            ],
+            radius0: 0.20,
+            growth: 0.34,
+            density0: 0.55,
+            age: 0.0,
+            life: 1.35,
+            color: dust_color,
+            seed: cloud_seed ^ 0x51a7,
+        });
+        // Bounded cloud ring: O(1) in mote count, never grows with hits.
+        if self.dust.len() > MAX_SCATTER_PUFFS * 2 {
+            let excess = self.dust.len() - MAX_SCATTER_PUFFS * 2;
+            self.dust.drain(..excess);
         }
         self.dirty = true;
         scheduled
@@ -1193,18 +1243,18 @@ impl MasonryBay {
             }
         }
 
-        // 3. Step fine mortar grit & chips under gravity.
+        // 3. Advect bounded analytic dust plumes (no mote geometry).
         if !self.dust.is_empty() {
             any_moved = true;
-            for puff in &mut self.dust {
-                puff.age += dt;
-                puff.vel[1] -= 7.8 * dt;
-                let d = (1.0 - 0.8 * dt).max(0.0);
-                puff.vel[0] *= d;
-                puff.vel[2] *= d;
-                puff.pos[0] += puff.vel[0] * dt;
-                puff.pos[1] = (puff.pos[1] + puff.vel[1] * dt).max(0.02);
-                puff.pos[2] += puff.vel[2] * dt;
+            for cloud in &mut self.dust {
+                cloud.age += dt;
+                cloud.pos[0] += cloud.vel[0] * dt;
+                cloud.pos[1] += cloud.vel[1] * dt;
+                cloud.pos[2] += cloud.vel[2] * dt;
+                let drag = (-1.1 * dt).exp();
+                cloud.vel[0] *= drag;
+                cloud.vel[2] *= drag;
+                cloud.vel[1] = cloud.vel[1] * (-0.6 * dt).exp() + 0.10 * dt;
             }
             self.dust.retain(|p| p.age < p.life);
         }
@@ -1284,19 +1334,24 @@ impl MasonryBay {
         })
     }
 
-    pub fn dust_capsules(&self) -> Vec<Capsule> {
+    /// Active volumetric dust plumes projected into the local scatter chart.
+    /// At most `MAX_SCATTER_PUFFS` newest clouds; analytic density, no motes.
+    pub fn dust_puffs(&self) -> Vec<ScatterPuff> {
         self.dust
             .iter()
+            .rev()
+            .take(MAX_SCATTER_PUFFS)
             .map(|p| {
-                let fade = (1.0 - p.age / p.life).clamp(0.0, 1.0);
-                Capsule::new(
-                    p.pos,
-                    p.pos,
-                    p.radius * (0.4 + 0.6 * fade),
-                    p.color,
-                    0.55 * fade * fade,
-                )
+                let t = (p.age / p.life).clamp(0.0, 1.0);
+                let fade = 1.0 - t;
+                ScatterPuff {
+                    center: p.pos,
+                    radius: p.radius0 + p.growth * p.age,
+                    density: p.density0 * fade * fade * (0.86 + 0.14 * hash_f32(p.seed ^ 0x5a5a)),
+                    albedo: p.color,
+                }
             })
+            .filter(|p| p.density > 0.01)
             .collect()
     }
 
@@ -1473,6 +1528,7 @@ mod tests {
             brick: FractureLawGpu::default(),
             shell: FractureLawGpu::default(),
             plain: drywall,
+            ..Default::default()
         });
         let scheduled = bay.strike([-2.5, 2.0, 23.9], [0.0, 0.0, 1.0], 26.0);
         assert!(
@@ -1490,5 +1546,43 @@ mod tests {
             .expect("gpu fracture");
         assert_eq!(gpu.laws, vec![drywall]);
         assert!(gpu.shards.iter().all(|s| s.params[3] == 0.0));
+    }
+
+    #[test]
+    fn masonry_dust_is_bounded_volumetric_puffs_with_material_colors() {
+        let mut bay = MasonryBay::new();
+        let laws = CleavageLaws::default();
+        let expected = laws.dust_brick;
+        bay.set_laws(laws);
+        assert!(bay.dust_puffs().is_empty());
+        bay.strike([-6.0, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0);
+        let puffs = bay.dust_puffs();
+        assert_eq!(puffs.len(), 2);
+        assert!(
+            puffs
+                .iter()
+                .all(|p| p.density > 0.0 && p.radius >= 0.2 && p.albedo == expected)
+        );
+        let before = puffs[0];
+        for _ in 0..30 {
+            bay.step(1.0 / 120.0);
+        }
+        let later = bay.dust_puffs();
+        assert!(later[0].radius > before.radius);
+        assert!(later[0].density < before.density);
+        // Many rapid impacts keep the ring bounded (O(1) puff count).
+        for hit in 0..12 {
+            let x = -6.0 + hit as f32 * 0.15;
+            bay.strike([x, 1.85, BAY_CENTER_Z], [0.0, 0.0, 1.0], 17.0);
+        }
+        assert!(bay.dust.len() <= MAX_SCATTER_PUFFS * 2);
+        assert!(bay.dust_puffs().len() <= MAX_SCATTER_PUFFS);
+        for _ in 0..320 {
+            bay.step(1.0 / 120.0);
+        }
+        assert!(
+            bay.dust_puffs().is_empty(),
+            "dust re-enfolds after its lifetime"
+        );
     }
 }

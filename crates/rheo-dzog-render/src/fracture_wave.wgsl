@@ -343,6 +343,10 @@ fn expand_fracture_shards(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let seed_bits = bitcast<u32>(sh.params.y);
     let released = pos.moving > 0.5;
+    // The two wall-facing box faces keep the exterior material; the four
+    // lateral faces are fresh fracture cuts (rest-anchored bit corner0.w = 3).
+    let fresh_cut = select(face >= 2u, face < 2u || face >= 4u, is_x);
+    let anchor_w = select(2.0, 3.0, fresh_cut);
     var la = box_corner(a, h);
     var lb = box_corner(b, h);
     var lc = box_corner(c, h);
@@ -378,7 +382,7 @@ fn expand_fracture_shards(@builtin(global_invocation_id) gid: vec3<u32>) {
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
         vec4<f32>(0.0, 0.0, 0.0, 0.0),
-        vec4<f32>(ra, 2.0),
+        vec4<f32>(ra, anchor_w),
         vec4<f32>(rb, 0.0),
         vec4<f32>(rc, 0.0),
     );

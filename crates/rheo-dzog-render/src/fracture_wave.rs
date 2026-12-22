@@ -755,6 +755,17 @@ mod tests {
         // First record: material encoded normal.w = -5.0 and rest-anchored corner0.w = 2.0.
         assert_eq!(record_f32[15], -5.0);
         assert_eq!(record_f32[35], 2.0);
+        // Lateral faces carry the fresh-cut bit (rest-anchor 3.0); the two
+        // wall-facing exterior faces keep 2.0.
+        for tri in 0..12usize {
+            let face = tri / 2;
+            let anchor = record_f32[tri * 44 + 35];
+            assert_eq!(
+                anchor,
+                if face >= 2 { 3.0 } else { 2.0 },
+                "face {face} fresh-cut bit"
+            );
+        }
         // Bound shard 1 (outside threshold) must emit a proper 12-triangle box:
         // every triangle lies in one face plane perpendicular to its axis normal.
         let rest1 = [-3.8f32, 2.0, 20.07];

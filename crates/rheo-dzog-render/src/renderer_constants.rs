@@ -182,6 +182,15 @@ camera_fields!(
     (PulseParams, pulse_params, "vec4<f32>"),
     (PulseColor, pulse_color, "vec4<f32>"),
     (ArchBvh, arch_bvh, "vec4<u32>"),
+    (DustParams, dust_params, "vec4<f32>"),
+    (Dust0A, dust0_a, "vec4<f32>"),
+    (Dust0B, dust0_b, "vec4<f32>"),
+    (Dust1A, dust1_a, "vec4<f32>"),
+    (Dust1B, dust1_b, "vec4<f32>"),
+    (Dust2A, dust2_a, "vec4<f32>"),
+    (Dust2B, dust2_b, "vec4<f32>"),
+    (Dust3A, dust3_a, "vec4<f32>"),
+    (Dust3B, dust3_b, "vec4<f32>"),
 );
 
 /// Byte size of the `Camera` uniform written by `room.rs::render`.
@@ -582,8 +591,8 @@ mod tests {
             "const MAX_PRESENTED_BILLBOARDS: u32 = {MAX_PRESENTED_BILLBOARDS}u;"
         )));
         assert!(prelude.contains("const ARCH_PROVENANCE_BASE: f32 = -4.0;"));
-        assert_eq!(CAMERA_BYTES, 960);
-        assert_eq!(CAMERA_FIELD_COUNT, 60);
+        assert_eq!(CAMERA_BYTES, 1104);
+        assert_eq!(CAMERA_FIELD_COUNT, 69);
         assert_eq!(CameraField::PositionTime.offset(), 0);
         assert_eq!(CameraField::ArchBvh.offset(), 944);
         assert_eq!(CameraField::ArchBvh.wgsl_type(), "vec4<u32>");

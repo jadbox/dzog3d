@@ -2145,12 +2145,29 @@ pub struct FieldChart {
     pub gi_albedo: [f32; 3],
 }
 
+/// Maximum number of analytic volumetric dust puffs a local scatter chart
+/// carries; the shader loops over at most this many: O(1) in mote count.
+pub const MAX_SCATTER_PUFFS: usize = 4;
+
+/// One analytic volumetric dust puff stamped into the local scatter chart.
+/// Density is a radial falloff modulated by 3-D noise; no mote geometry exists.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ScatterPuff {
+    pub center: [f32; 3],
+    pub radius: f32,
+    pub density: f32,
+    pub albedo: [f32; 3],
+}
+
 /// Local high-resolution scatter chart. The medium is the scene's global
-/// `ParticipatingMedium`; this only narrows the field to a thin-geometry region.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// `ParticipatingMedium`; this narrows the field to a thin-geometry region and
+/// optionally stamps up to `MAX_SCATTER_PUFFS` analytic dust plumes into it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LocalScatter {
     pub min: [f32; 3],
     pub max: [f32; 3],
+    pub puff_count: u32,
+    pub puffs: [ScatterPuff; MAX_SCATTER_PUFFS],
 }
 
 /// Sphere geometry with a physical material. Opaque, emissive and
@@ -8339,7 +8356,7 @@ impl ClassicalLimitProjection {
         });
         let camera = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("dzog room camera"),
-            size: 960,
+            size: CAMERA_BYTES as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -13091,15 +13108,33 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         {
             return Err("page snapshot size must be positive".into());
         }
-        if let Some(local) = &scene.local_scatter
-            && (!local
+        if let Some(local) = &scene.local_scatter {
+            if !local
                 .min
                 .iter()
                 .chain(local.max.iter())
                 .all(|value| value.is_finite())
-                || (0..3).any(|axis| local.min[axis] >= local.max[axis]))
-        {
-            return Err("local scatter bounds are invalid".into());
+                || (0..3).any(|axis| local.min[axis] >= local.max[axis])
+            {
+                return Err("local scatter bounds are invalid".into());
+            }
+            if local.puff_count as usize > MAX_SCATTER_PUFFS {
+                return Err("local scatter puff count is invalid".into());
+            }
+            for puff in &local.puffs[..local.puff_count as usize] {
+                if !puff
+                    .center
+                    .iter()
+                    .chain(puff.albedo.iter())
+                    .chain(std::iter::once(&puff.radius))
+                    .chain(std::iter::once(&puff.density))
+                    .all(|value| value.is_finite())
+                    || puff.radius <= 0.0
+                    || puff.density < 0.0
+                {
+                    return Err("local scatter puff is invalid".into());
+                }
+            }
         }
         // Bit 31 is the sky/sun source, valid for outdoor media.
         let source_limit = (if scene.lights.len() >= 32 {
@@ -16933,6 +16968,31 @@ fn build_architecture_bvh(
             [local_max[0], local_max[1], local_max[2], 0.0],
         );
         write_camera_vec4(&mut bytes, CameraField::LocalDims, local_dims);
+        let (dust_count, dust_puffs) = match &scene.local_scatter {
+            Some(local) => (
+                local.puff_count.min(MAX_SCATTER_PUFFS as u32),
+                local.puffs,
+            ),
+            None => (0, [ScatterPuff::default(); MAX_SCATTER_PUFFS]),
+        };
+        write_camera_vec4(
+            &mut bytes,
+            CameraField::DustParams,
+            [dust_count as f32, 0.0, 0.0, 0.0],
+        );
+        for i in 0..MAX_SCATTER_PUFFS {
+            let puff = dust_puffs[i];
+            let a = [puff.center[0], puff.center[1], puff.center[2], puff.radius];
+            let b = [puff.albedo[0], puff.albedo[1], puff.albedo[2], puff.density];
+            let (field_a, field_b) = match i {
+                0 => (CameraField::Dust0A, CameraField::Dust0B),
+                1 => (CameraField::Dust1A, CameraField::Dust1B),
+                2 => (CameraField::Dust2A, CameraField::Dust2B),
+                _ => (CameraField::Dust3A, CameraField::Dust3B),
+            };
+            write_camera_vec4(&mut bytes, field_a, a);
+            write_camera_vec4(&mut bytes, field_b, b);
+        }
         write_camera_vec4(&mut bytes, CameraField::GiDims,
             [
                 self.gi_dims[0] as f32,

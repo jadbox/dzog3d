@@ -407,6 +407,36 @@ fn masonry_wall_sections() -> [MaterialSection; 3] {
     [brick, shell, plain]
 }
 
+/// Powder/dust reflectance of a wall material: raw clay/mortar for brick and
+/// tile, gypsum chalk for plaster, aggregate for concrete, fiber for wood.
+fn masonry_dust_albedo(section: &MaterialSection) -> [f32; 3] {
+    let base = section.albedo;
+    let mix3 = |a: [f32; 3], b: [f32; 3], t: f32| {
+        [
+            a[0] + (b[0] - a[0]) * t,
+            a[1] + (b[1] - a[1]) * t,
+            a[2] + (b[2] - a[2]) * t,
+        ]
+    };
+    if section.transmission > 0.05 {
+        [0.76, 0.84, 0.82]
+    } else if section.metallic > 0.5 || section.form.kind == MaterialForm::CORRUGATED {
+        [0.48, 0.48, 0.50]
+    } else if section.form.kind == MaterialForm::WOOD || section.pattern == 0 {
+        [0.58, 0.45, 0.30]
+    } else if section.form.kind == MaterialForm::CONCRETE {
+        [0.54, 0.52, 0.47]
+    } else if section.form.kind == MaterialForm::BRICK
+        || section.form.kind == MaterialForm::TILE
+        || section.pattern == 3
+        || section.pattern == 4
+    {
+        mix3([0.64, 0.56, 0.48], base, 0.18)
+    } else {
+        mix3(base, [0.78, 0.76, 0.70], 0.75)
+    }
+}
+
 /// Cleavage laws projected from the canonical wall material records.
 fn masonry_cleavage_laws() -> super::masonry::CleavageLaws {
     let [brick, shell, plain] = masonry_wall_sections();
@@ -414,6 +444,9 @@ fn masonry_cleavage_laws() -> super::masonry::CleavageLaws {
         brick: FractureLawGpu::from_material(&brick),
         shell: FractureLawGpu::from_material(&shell),
         plain: FractureLawGpu::from_material(&plain),
+        dust_brick: masonry_dust_albedo(&brick),
+        dust_shell: masonry_dust_albedo(&shell),
+        dust_plain: masonry_dust_albedo(&plain),
     }
 }
 
@@ -961,6 +994,7 @@ impl Scene {
         let local_scatter = LocalScatter {
             min: [1.7, 1.0, 15.3],
             max: [2.7, 2.0, 16.3],
+            ..Default::default()
         };
 
         Ok(Self {
@@ -3086,11 +3120,6 @@ impl Scene {
             let avail = MAX_CAPSULES.saturating_sub(capsules.len());
             capsules.extend(extra.into_iter().take(avail));
         }
-        if let Some(masonry) = &self.masonry {
-            let dust = masonry.dust_capsules();
-            let avail = MAX_CAPSULES.saturating_sub(capsules.len());
-            capsules.extend(dust.into_iter().take(avail));
-        }
         capsules
     }
 
@@ -3398,6 +3427,31 @@ impl Scene {
         }
     }
 
+    /// Tight local scatter chart around active volumetric fracture dust; falls
+    /// back to the authored local chart when no dust is in flight.
+    fn local_scatter_with_dust(&self) -> LocalScatter {
+        let Some(masonry) = &self.masonry else {
+            return self.local_scatter;
+        };
+        let puffs = masonry.dust_puffs();
+        if puffs.is_empty() {
+            return self.local_scatter;
+        }
+        let mut local = self.local_scatter;
+        local.min = [f32::INFINITY; 3];
+        local.max = [f32::NEG_INFINITY; 3];
+        local.puff_count = 0;
+        for (slot, puff) in puffs.into_iter().take(local.puffs.len()).enumerate() {
+            local.puffs[slot] = puff;
+            local.puff_count += 1;
+            for axis in 0..3 {
+                local.min[axis] = local.min[axis].min(puff.center[axis] - puff.radius);
+                local.max[axis] = local.max[axis].max(puff.center[axis] + puff.radius);
+            }
+        }
+        local
+    }
+
     pub fn room_scene(&self) -> RoomScene {
         let mut capsules = self.posts.clone();
         // The pendant bulb hangs from the ceiling on its cord, not in mid-air.
@@ -3469,7 +3523,7 @@ impl Scene {
             } else {
                 Some(self.scatter)
             },
-            local_scatter: Some(self.local_scatter),
+            local_scatter: Some(self.local_scatter_with_dust()),
             field_charts: self.field_charts.clone(),
             options: RoomOptions {
                 shadow_light_budget: self.shadow_light_budget,
@@ -5254,6 +5308,10 @@ mod v28_tests {
                 scheduled >= expected_min,
                 "shot {idx} at {target:?} scheduled only {scheduled} bricks"
             );
+            assert!(
+                masonry.dust_puffs().len() >= 2,
+                "shot {idx} stamps volumetric dust plumes"
+            );
             if idx == 2 {
                 // Plain/plaster wall maps to the low-energy punch-through law,
                 // so its breach is smaller than a full brick-wall breach.
@@ -5291,5 +5349,60 @@ mod v28_tests {
             });
             assert!(!covered, "shot {idx} hole should cut the static wall panel");
         }
+    }
+
+    #[test]
+    fn fracture_dust_publishes_tight_local_scatter_volume() {
+        use rheo_dzog_render::room::MAX_SCATTER_PUFFS;
+        let mut scene = Scene::build(false).expect("build");
+        scene.enable_showcase();
+        let base = scene.local_scatter;
+        assert_eq!(scene.local_scatter_with_dust(), base);
+        scene
+            .masonry
+            .as_mut()
+            .expect("masonry")
+            .strike([-6.4, 1.9, 19.96], [0.0, 0.0, 1.0], 26.0);
+        let local = scene.local_scatter_with_dust();
+        assert!(local.puff_count >= 2, "strike stamps dust puffs");
+        assert!(local.puff_count as usize <= MAX_SCATTER_PUFFS);
+        let brick_dust = masonry_cleavage_laws().dust_brick;
+        for puff in &local.puffs[..local.puff_count as usize] {
+            assert!(puff.radius > 0.0 && puff.density > 0.0);
+            assert_eq!(puff.albedo, brick_dust);
+            for axis in 0..3 {
+                assert!(local.min[axis] <= puff.center[axis] - puff.radius + 1.0e-5);
+                assert!(local.max[axis] >= puff.center[axis] + puff.radius - 1.0e-5);
+            }
+        }
+        let extent = [
+            local.max[0] - local.min[0],
+            local.max[1] - local.min[1],
+            local.max[2] - local.min[2],
+        ];
+        assert!(
+            extent.iter().all(|e| *e < 4.0),
+            "tight dust AABB: {extent:?}"
+        );
+        assert_eq!(scene.room_scene().local_scatter, Some(local));
+        let before_caps = scene.dynamic_capsules().len();
+        for _ in 0..260 {
+            scene
+                .masonry
+                .as_mut()
+                .expect("masonry")
+                .step(1.0 / 120.0);
+        }
+        assert!(
+            scene
+                .masonry
+                .as_ref()
+                .expect("masonry")
+                .dust_puffs()
+                .is_empty(),
+            "dust re-enfolds after its lifetime"
+        );
+        assert_eq!(scene.local_scatter_with_dust(), base);
+        assert!(scene.dynamic_capsules().len() <= before_caps);
     }
 }

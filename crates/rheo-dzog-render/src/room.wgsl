@@ -245,6 +245,8 @@ struct Hit {
     page: u32,
     lm_uv: vec2<f32>,
     water: f32,
+    /// 1 when the triangle is a fresh fracture face (rest-anchored corner0.w == 3).
+    fresh_cut: bool,
     /// Bounded, dimensionless tilt of the normalized strain form's gradient.
     /// Zero when the surface carries no form.
     crease: vec3<f32>,
@@ -759,6 +761,7 @@ fn observed_intersect(hit: ptr<function, Hit>, tri: ObservedTri, ro: vec3<f32>, 
     );
     (*hit).color = tri.albedo.rgb;
     (*hit).water = tri.p0.w;
+    (*hit).fresh_cut = tri.corner0.w == 3.0;
     (*hit).page = 0xFFFFFFFFu;
     if (tri.p2.w >= 0.0) {
         (*hit).page = u32(tri.p2.w);
@@ -1094,6 +1097,7 @@ fn empty_hit(tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.fresh_cut = false;
     hit.crease = vec3<f32>(0.0);
     hit.thin = 0.0;
     hit.tex = 0xFFFFFFFFu;
@@ -1545,6 +1549,7 @@ fn observed_hit_blank(ro: vec3<f32>, tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.fresh_cut = false;
     hit.thin = 0.0;
     hit.tex = 0xFFFFFFFFu;
     hit.tex_uv = vec2<f32>(0.0);
@@ -1760,6 +1765,7 @@ fn intersected_room(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.fresh_cut = false;
     hit.thin = 0.0;
     hit.carrier = CARRIER_KIND_IMPLICIT_SHELL;
     hit.parity = hit_parity_for_ray(n, rd);
@@ -1892,6 +1898,7 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     hit.page = 0xFFFFFFFFu;
     hit.lm_uv = vec2<f32>(0.0);
     hit.water = 0.0;
+    hit.fresh_cut = false;
     hit.thin = 0.0;
     hit.carrier = CARRIER_KIND_EXACT_ARCHITECTURE_OBJECT;
     hit.parity = 0u;
@@ -4380,6 +4387,71 @@ fn concrete_surface(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
     return color;
 }
 
+/// Raw interior appearance of a fracture face, projected from the same
+/// material record as the exterior: raw clay from fired brick/tile, aggregate
+/// from concrete, fiber from wood, gypsum from plaster, shear-bright metal,
+/// frost from glass, loose threads from weave. `p` is the rest-space face
+/// position so the pattern never swims as shards tumble.
+fn fresh_cut_color(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
+    let kind = u32(material.base.w);
+    let form_kind = u32(material.form.x + 0.5);
+    let base = material.base.rgb;
+    let transmission = material.medium.x;
+    let metallic = material.medium.w;
+    if (transmission > 0.05) {
+        // Fresh glass fracture: pale conchoidal frost with glittering facets.
+        let facet = hash21(floor(p.xy * 64.0) + floor(p.z * 64.0) * vec2<f32>(1.3, 0.7));
+        return mix(
+            base * 0.50 + vec3<f32>(0.46, 0.53, 0.51),
+            vec3<f32>(0.86, 0.93, 0.92),
+            0.30 + 0.45 * facet,
+        );
+    }
+    if (metallic > 0.5 || form_kind == 5u) {
+        // Ductile metal tear: bright shear edge with brushed striation.
+        let brush = 0.5 + 0.5 * sin(p.y * 170.0 + sin(p.x * 27.0) * 1.9);
+        return base * (0.82 + 0.26 * brush) + vec3<f32>(0.07, 0.07, 0.08);
+    }
+    if (form_kind == 1u || kind == 0u) {
+        // Wood: pulled fibers along the grain.
+        let streak = 0.5 + 0.5 * sin(p.y * 150.0 + sin(p.x * 24.0 + p.z * 19.0) * 2.2);
+        let pull = value_noise2(vec2<f32>(p.y * 46.0, (p.x + p.z) * 6.0));
+        let fiber = mix(
+            base * 0.72 + vec3<f32>(0.075, 0.048, 0.022),
+            base * 0.46 + vec3<f32>(0.13, 0.085, 0.04),
+            streak,
+        );
+        return fiber * (0.84 + 0.30 * pull);
+    }
+    if (form_kind == 6u) {
+        // Concrete: grey matrix with exposed aggregate grains.
+        let grain = hash21(floor(p.xz * 40.0) + floor(p.y * 40.0) * vec2<f32>(2.3, 0.9));
+        let c = (base * 0.70 + vec3<f32>(0.07, 0.068, 0.062)) * (0.76 + 0.46 * grain);
+        let stone = mix(
+            vec3<f32>(0.40, 0.38, 0.34),
+            vec3<f32>(0.60, 0.57, 0.50),
+            hash21(floor(p.xy * 27.0)),
+        );
+        return mix(c, stone, step(0.84, grain) * 0.45);
+    }
+    if (form_kind == 3u || form_kind == 4u || kind == 3u || kind == 4u) {
+        // Brick/tile: raw clay interior, open pores and pale grog flecks.
+        let pore = hash21(floor(p.xy * 48.0) + floor(p.z * 48.0) * vec2<f32>(1.3, 2.7));
+        let clay = base * 0.80 + vec3<f32>(0.075, 0.038, 0.018);
+        let c = clay * (0.80 + 0.34 * pore);
+        let grog = step(0.86, pore);
+        return mix(c, c * 1.28 + vec3<f32>(0.05, 0.04, 0.025), grog * 0.5);
+    }
+    if (form_kind == 2u || kind == 1u) {
+        // Woven cloth: loose pale threads at the tear.
+        return base * 0.72 + vec3<f32>(0.16, 0.16, 0.15);
+    }
+    // Plaster / drywall / stone: gypsum chalk face with fine powder grain.
+    let grain = hash21(floor(p.xy * 44.0) + floor(p.z * 44.0) * vec2<f32>(0.6, 1.7));
+    let chalk = mix(base, vec3<f32>(0.78, 0.76, 0.70), 0.86);
+    return chalk * (0.86 + 0.24 * grain);
+}
+
 fn material_pattern_color(
     material: SynthMaterial,
     uv: vec2<f32>,
@@ -5269,7 +5341,7 @@ fn evaluate_micro_surface(
                 let tri_idx = hit.panel - 1u;
                 if (tri_idx < u32(camera.level_params.y)) {
                     let tri = observed_tris[tri_idx];
-                    if (tri.corner0.w == 2.0) {
+                    if (tri.corner0.w >= 2.0) {
                         // Rest-anchored shading: evaluate pattern in the
                         // triangle's rest frame so unfolded/moving holons match
                         // their static host with zero wake-up seam or swim.
@@ -5301,7 +5373,11 @@ fn evaluate_micro_surface(
                     }
                 }
             }
-            albedo = clamp(material_pattern_color(material, hit.tex_uv, pat_p, pat_n), vec3<f32>(0.0), vec3<f32>(1.5));
+            if (hit.fresh_cut) {
+                albedo = clamp(fresh_cut_color(material, pat_p), vec3<f32>(0.0), vec3<f32>(1.5));
+            } else {
+                albedo = clamp(material_pattern_color(material, hit.tex_uv, pat_p, pat_n), vec3<f32>(0.0), vec3<f32>(1.5));
+            }
             // The authored material pattern owns its own mortar/relief shading;
             // do not stack the generic band-lattice normal on top of it.
             normal = n;
@@ -7927,8 +8003,7 @@ fn source_form_focus(p: vec3<f32>, cell: vec3<f32>) -> f32 {
     return form_focus(value, lo, hi, cell);
 }
 
-fn scatter_source(p: vec3<f32>) -> vec3<f32> {
-    let density = camera.scatter_params.x;
+fn scatter_source_for(p: vec3<f32>, density: f32, albedo: vec3<f32>) -> vec3<f32> {
     var source = vec3<f32>(0.0);
     let shadow0 = scatter_shadow0(p);
     let light_count = min(u32(camera.resolution.z), u32(camera.light_split.x));
@@ -7936,9 +8011,65 @@ fn scatter_source(p: vec3<f32>) -> vec3<f32> {
         if (portal_visible(p, lights[i].position.xyz) <= 0.5) {
             continue;
         }
-        source += scatter_source_one(p, lights[i], i, shadow0, density, camera.scatter_albedo.rgb);
+        source += scatter_source_one(p, lights[i], i, shadow0, density, albedo);
     }
     return source;
+}
+
+fn scatter_source(p: vec3<f32>) -> vec3<f32> {
+    return scatter_source_for(p, camera.scatter_params.x, camera.scatter_albedo.rgb);
+}
+
+struct DustSample {
+    density: f32,
+    albedo: vec3<f32>,
+};
+
+/// Analytic volumetric dust density/albedo at `p` for at most four local
+/// scatter puffs: one radial falloff times 3-D noise. O(1) in puff count, zero
+/// mote geometry.
+fn local_dust_sample(p: vec3<f32>) -> DustSample {
+    let count = min(u32(camera.dust_params.x), 4u);
+    var density = 0.0;
+    var tint = vec3<f32>(0.0);
+    for (var i = 0u; i < 4u; i = i + 1u) {
+        if (i >= count) {
+            break;
+        }
+        var a: vec4<f32>;
+        var b: vec4<f32>;
+        if (i == 0u) {
+            a = camera.dust0_a;
+            b = camera.dust0_b;
+        } else if (i == 1u) {
+            a = camera.dust1_a;
+            b = camera.dust1_b;
+        } else if (i == 2u) {
+            a = camera.dust2_a;
+            b = camera.dust2_b;
+        } else {
+            a = camera.dust3_a;
+            b = camera.dust3_b;
+        }
+        if (a.w <= 0.0 || b.w <= 0.0) {
+            continue;
+        }
+        let q = (p - a.xyz) / a.w;
+        let r2 = dot(q, q);
+        if (r2 >= 1.0) {
+            continue;
+        }
+        let fall = 1.0 - r2;
+        let billow = value_noise3(p * 6.5 + vec3<f32>(f32(i) * 5.3, 1.7, 3.1));
+        let fine = 0.70 + 0.30 * value_noise3(p * 19.0 + vec3<f32>(0.0, f32(i) * 2.9, 0.0));
+        let d = b.w * fall * fall * (0.45 + 0.55 * billow) * fine;
+        density += d;
+        tint += b.rgb * d;
+    }
+    if (density <= 1.0e-5) {
+        return DustSample(0.0, vec3<f32>(0.0));
+    }
+    return DustSample(density, tint / density);
 }
 
 fn encode_scatter(source: vec3<f32>, scale: f32) -> vec4<f32> {
@@ -7986,10 +8117,17 @@ fn scatter_update_local(@builtin(global_invocation_id) id: vec3<u32>) {
     let p = camera.local_min.xyz
         + (vec3<f32>(id) + 0.5) / dims_f
             * (camera.local_max.xyz - camera.local_min.xyz);
+    var source = scatter_source(p);
+    if (camera.dust_params.x > 0.5) {
+        let dust = local_dust_sample(p);
+        if (dust.density > 0.0) {
+            source += scatter_source_for(p, dust.density, dust.albedo);
+        }
+    }
     textureStore(
         local_storage,
         id,
-        encode_scatter(scatter_source(p), camera.scatter_params.y),
+        encode_scatter(source, camera.scatter_params.y),
     );
 }
 
