@@ -139,7 +139,11 @@ mod tests {
             wide.push(Resident::new(ResidentKind::Chart, key, priority, 0));
         }
         let direct = wide.select(4);
-        assert_eq!(residency.select(4), direct, "re-projection after a narrow select");
+        assert_eq!(
+            residency.select(4),
+            direct,
+            "re-projection after a narrow select"
+        );
         assert_eq!(residency.fallback().len(), 0);
     }
 

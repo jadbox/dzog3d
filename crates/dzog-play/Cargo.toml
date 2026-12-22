@@ -15,8 +15,28 @@ path = "src/bin/breakout.rs"
 name = "demo3d"
 path = "src/bin/demo3d.rs"
 
+[[bin]]
+name = "dzog-play"
+path = "src/bin/dzog-play.rs"
+
+[[bin]]
+name = "dzog-gen"
+path = "src/bin/dzog_gen.rs"
+
 [dependencies]
+rheo-env = { path = "../rheo-env" }
 rheo-dzog = { path = "../rheo-dzog" }
+dzog-seed = { path = "../dzog-seed" }
+rheo-bundle = { path = "../rheo-bundle" }
+rheo-algebra.workspace = true
+rheo-evidence = { path = "../rheo-evidence" }
+rheo-geometry = { path = "../rheo-geometry" }
+rheo-relations = { path = "../rheo-relations" }
+rheo-track = { path = "../rheo-track" }
+serde.workspace = true
+ab_glyph = "0.2"
+serde_json.workspace = true
+sha2.workspace = true
 rheo-dzog-render = { path = "../rheo-dzog-render" }
 bevy.workspace = true
 wgpu.workspace = true
@@ -24,6 +44,8 @@ pollster.workspace = true
 image.workspace = true
 winit.workspace = true
 libc = "0.2"
+gilrs = "0.11"
+rayon = "1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 pprof = { version = "0.15", features = ["flamegraph"] }

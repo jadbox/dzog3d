@@ -10,7 +10,7 @@ use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, R
 const SIZE: u32 = 64;
 
 fn main() -> Result<(), String> {
-    let pages: usize = std::env::var("PAGES")
+    let pages: usize = rheo_env::var("PAGES")
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(1)
@@ -254,7 +254,12 @@ fn render(
 
 fn center_pixel(rgba: &[u8]) -> [u8; 4] {
     let center = ((SIZE / 2 * SIZE + SIZE / 2) * 4) as usize;
-    [rgba[center], rgba[center + 1], rgba[center + 2], rgba[center + 3]]
+    [
+        rgba[center],
+        rgba[center + 1],
+        rgba[center + 2],
+        rgba[center + 3],
+    ]
 }
 
 fn difference(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
@@ -274,11 +279,7 @@ fn difference(a: &[u8], b: &[u8]) -> (usize, u8, f64) {
             dark += 1;
         }
     }
-    (
-        changed,
-        max,
-        dark as f64 / (SIZE * SIZE) as f64 * 100.0,
-    )
+    (changed, max, dark as f64 / (SIZE * SIZE) as f64 * 100.0)
 }
 
 fn device() -> Result<(wgpu::Device, wgpu::Queue), String> {

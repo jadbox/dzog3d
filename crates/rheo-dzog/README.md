@@ -40,7 +40,7 @@ schemas, and fixtures, not the GPU pipeline.
 ## Field decision
 
 The primary local continuum is the complex field in `gpe`
-(`../../docs/dzogplan.md` §3.8):
+(`../../docs/whitepaper.md` §3.3):
 
 ```text
 i ∂ψ/∂t = -½ ∇²ψ + V(x) ψ - g |ψ|² / (1 + σ |ψ|²) ψ

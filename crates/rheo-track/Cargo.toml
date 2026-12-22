@@ -1,0 +1,16 @@
+[package]
+name = "rheo-track"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Block-matching video tracker with camera-motion compensation for ECRS"
+
+[dependencies]
+rheo-env = { path = "../rheo-env" }
+image.workspace = true
+rayon = "1"
+rheo-motion = { path = "../rheo-motion" }
+serde.workspace = true
+serde_json.workspace = true

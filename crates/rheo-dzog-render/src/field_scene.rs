@@ -8,8 +8,10 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
+use rheo_dzog::material::{MaterialForm, MaterialSection};
 use rheo_dzog::optics::OpticalField;
 use rheo_dzog::projection::FieldSupport;
+use rheo_dzog::volumetric::ParticipatingMedium;
 
 use crate::pages::{FieldPageTable, PageLod, PageProvenance};
 use crate::room::{
@@ -126,6 +128,8 @@ pub struct MediumSection {
     /// Active page-aligned cell ranges within the grid.
     pub bricks: Vec<MediumBrick>,
     pub provenance: MediumProvenance,
+    /// The scattering medium, on the same section as the optical grid.
+    pub scatter: Option<ParticipatingMedium>,
 }
 
 /// One page-aligned brick of the medium grid. `start`/`end` are cell indices,
@@ -540,11 +544,44 @@ pub struct DynamicSection {
     pub frame: u32,
 }
 
+/// The one clock's stamp on a frame: the simulation step and its duration.
+/// `None` is a labelled absence where a caller has no clock (observed bundles,
+/// isolated examples); the cadence never invents a step.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameMoment {
+    pub step: u64,
+    pub dt: f32,
+}
+
+/// One sparse per-region provenance record. It is the enfolded source for the
+/// per-pixel provenance projection: where the region came from, which page
+/// generation produced it, how recently it was used, and its parent relation
+/// when one is known. No per-pixel history is stored.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProvenanceRecord {
+    pub key: [i32; 3],
+    /// `None` is an unknown region, a labelled absence.
+    pub origin: Option<SectionProvenance>,
+    /// The page-table generation that produced this record.
+    pub generation: u64,
+    /// The last generation that used the page; `0` when no table entry exists.
+    pub last_used: u64,
+    /// `generation - last_used` for known regions; `None` for an absence.
+    pub age: Option<u64>,
+    /// The region this record unfolds from, when known. `None` is not yet
+    /// populated; it is not an inferred parent.
+    pub parent: Option<[i32; 3]>,
+}
+
 /// One prepared frame: one support, one active set, one chart set, and one
 /// page/provenance projection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreparedFrame {
     pub frame: crate::pages::FieldFrame,
+    /// The one clock's stamp for this unfolding, when the caller supplies it.
+    pub moment: Option<FrameMoment>,
+    /// The sparse per-region provenance record this frame unfolds from.
+    pub records: Vec<ProvenanceRecord>,
     pub support: Vec<u8>,
     pub support_counts: [usize; 3],
     /// The one fine support section, when the caller published it. Optics and
@@ -582,9 +619,256 @@ pub struct PreparedFrame {
     /// One dynamic mesh section (deforming shell/fragments), refit through a
     /// fixed page root in the same observed BVH.
     pub dynamic_mesh: Option<DynamicMesh>,
+    /// GPU-expanded cloth section (v3 P4): indexed sheet topology + per-sample
+    /// position/rest/form arrays the renderer expands into dynamic records
+    /// on-GPU, replacing per-step CPU triangle emission for the sheet
+    /// surface. Rim triangles (interpolated corners) remain CPU pieces in
+    /// `dynamic_mesh`. `None` on the CPU emission path.
+    pub gpu_cloth: Option<GpuClothSection>,
+    /// GPU-expanded closed-form fracture-wave debris section. `None` when no
+    /// impact has carved/unfolded shards on the GPU fracture path.
+    pub gpu_fracture: Option<GpuFractureSection>,
     /// The support's aperture transmission per GI cell: 0 wall, 1 free,
     /// (0,1) a partial breach. A dedicated channel, not mask bits.
     pub aperture: Vec<f32>,
+}
+
+/// The enfolded structural state of one frame: observed pages, provenance,
+/// active set, support, and the one clock. The explicate frame is its
+/// unfolding; observation sections (lights, medium, materials, dynamic,
+/// shadow, meshes) attach to the unfolded frame and are not part of the
+/// structural record.
+#[derive(Clone, Debug, PartialEq)]
+pub struct EnfoldedFrame {
+    /// The one clock: the production frame the page keys are expressed in.
+    pub clock: crate::pages::FieldFrame,
+    /// The clock cadence for this unfolding, when supplied.
+    pub moment: Option<FrameMoment>,
+    pub support: Vec<u8>,
+    pub support_counts: [usize; 3],
+    pub aperture: Vec<f32>,
+    pub page_snapshot: PageSnapshot,
+    pub brick_stats: crate::room::GiBrickStats,
+    pub active: ActiveSet,
+    pub probes: Option<ProbeSection>,
+    /// Sparse per-region provenance. The per-pixel channel is its unfolding.
+    pub records: Vec<ProvenanceRecord>,
+    pub resident_pages: usize,
+    pub pending_pages: usize,
+    pub stale_pages: usize,
+}
+
+impl EnfoldedFrame {
+    /// Unfold the structural record into the explicate frame. A section the
+    /// record does not carry is absent (`None`), not defaulted to authored
+    /// data. Attach lights/medium/materials/dynamic after this step.
+    pub fn unfold(&self) -> PreparedFrame {
+        PreparedFrame {
+            frame: self.clock.clone(),
+            moment: self.moment,
+            records: self.records.clone(),
+            support: self.support.clone(),
+            support_counts: self.support_counts,
+            support_section: None,
+            active: self.active.clone(),
+            brick_stats: self.brick_stats,
+            page_snapshot: self.page_snapshot.clone(),
+            resident_pages: self.resident_pages,
+            pending_pages: self.pending_pages,
+            stale_pages: self.stale_pages,
+            probes: self.probes.clone(),
+            lights: Vec::new(),
+            light_provenance: Vec::new(),
+            source_order: Vec::new(),
+            stale_lights: 0,
+            lights_active: false,
+            medium: None,
+            materials: Vec::new(),
+            materials_active: false,
+            dynamic: None,
+            shadow: None,
+            dynamic_mesh: None,
+            gpu_cloth: None,
+            gpu_fracture: None,
+            aperture: self.aperture.clone(),
+        }
+    }
+}
+
+impl PreparedFrame {
+    /// Enfold the frame's structural state. This is the inverse of
+    /// `EnfoldedFrame::unfold` for every section the record owns; attached
+    /// observation sections are deliberately not copied.
+    pub fn enfold(&self) -> EnfoldedFrame {
+        EnfoldedFrame {
+            clock: self.frame.clone(),
+            moment: self.moment,
+            support: self.support.clone(),
+            support_counts: self.support_counts,
+            aperture: self.aperture.clone(),
+            page_snapshot: self.page_snapshot.clone(),
+            brick_stats: self.brick_stats,
+            active: self.active.clone(),
+            probes: self.probes.clone(),
+            records: self.records.clone(),
+            resident_pages: self.resident_pages,
+            pending_pages: self.pending_pages,
+            stale_pages: self.stale_pages,
+        }
+    }
+}
+
+impl EnfoldedFrame {
+    /// The per-pixel channel's sparse source: page key and evidence rank.
+    pub fn provenance(&self) -> Vec<([i32; 3], Option<SectionProvenance>)> {
+        self.records
+            .iter()
+            .map(|record| (record.key, record.origin))
+            .collect()
+    }
+}
+
+fn provenance_records(
+    snapshot: &PageSnapshot,
+    generation: u64,
+    last_used: impl Fn([i32; 3]) -> Option<u64>,
+) -> Vec<ProvenanceRecord> {
+    snapshot
+        .pages
+        .iter()
+        .map(|(key, state, _)| {
+            let origin = match state {
+                crate::room::PageState::Resident => Some(SectionProvenance::Observed),
+                crate::room::PageState::Stale => Some(SectionProvenance::Stale),
+                crate::room::PageState::Unknown => None,
+            };
+            let used = last_used(*key).unwrap_or(0);
+            ProvenanceRecord {
+                key: *key,
+                origin,
+                generation,
+                last_used: used,
+                age: origin.map(|_| generation.saturating_sub(used)),
+                parent: None,
+            }
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod enfold_tests {
+    use super::*;
+
+    #[test]
+    fn unfold_enfold_round_trips_clock_provenance_and_active_set() {
+        let clock = crate::pages::FieldFrame::default();
+        let active = ActiveSet {
+            generation: 7,
+            frame_epoch: clock.epoch,
+            pages: Vec::new(),
+            bricks: Vec::new(),
+            charts: Vec::new(),
+            strata: vec![FieldStratum::Support, FieldStratum::Gi],
+            lights: Vec::new(),
+            optics: Vec::new(),
+            materials: Vec::new(),
+            dynamic: Vec::new(),
+            shadow: false,
+        };
+        let record = EnfoldedFrame {
+            clock: clock.clone(),
+            moment: Some(FrameMoment {
+                step: 7,
+                dt: 1.0 / 120.0,
+            }),
+            support: vec![1, 0, 2, 1],
+            support_counts: [2, 1, 2],
+            aperture: vec![1.0, 0.0, 0.5, 1.0],
+            page_snapshot: PageSnapshot::default(),
+            brick_stats: crate::room::GiBrickStats::default(),
+            active,
+            probes: Some(ProbeSection {
+                pages: vec![[0, 0, 0]],
+                bricks: Vec::new(),
+                provenance: SectionProvenance::Inferred,
+            }),
+            records: Vec::new(),
+            resident_pages: 1,
+            pending_pages: 0,
+            stale_pages: 0,
+        };
+        let frame = record.unfold();
+        assert_eq!(frame.frame, record.clock);
+        assert_eq!(frame.moment, record.moment);
+        assert_eq!(frame.active, record.active);
+        assert_eq!(frame.enfold(), record);
+        assert!(frame.medium.is_none());
+        assert!(frame.dynamic.is_none());
+        assert!(frame.shadow.is_none());
+        assert!(!frame.lights_active);
+    }
+
+    #[test]
+    fn an_absent_clock_and_sections_stay_labelled_absent() {
+        let record = EnfoldedFrame {
+            clock: crate::pages::FieldFrame::default(),
+            moment: None,
+            support: vec![1],
+            support_counts: [1, 0, 0],
+            aperture: vec![1.0],
+            page_snapshot: PageSnapshot::default(),
+            brick_stats: crate::room::GiBrickStats::default(),
+            active: ActiveSet {
+                generation: 0,
+                frame_epoch: 0,
+                pages: Vec::new(),
+                bricks: Vec::new(),
+                charts: Vec::new(),
+                strata: Vec::new(),
+                lights: Vec::new(),
+                optics: Vec::new(),
+                materials: Vec::new(),
+                dynamic: Vec::new(),
+                shadow: false,
+            },
+            probes: None,
+            records: Vec::new(),
+            resident_pages: 0,
+            pending_pages: 0,
+            stale_pages: 0,
+        };
+        let frame = record.unfold();
+        assert!(frame.moment.is_none(), "an absent clock must stay absent");
+        assert!(frame.medium.is_none());
+        assert!(frame.dynamic.is_none());
+        assert!(frame.shadow.is_none());
+        assert!(!frame.lights_active);
+        assert_eq!(frame.enfold(), record);
+    }
+
+    #[test]
+    fn page_provenance_maps_resident_to_observed_and_unknown_to_absence() {
+        let snapshot = PageSnapshot {
+            page_size: 1.0,
+            frame: crate::pages::FieldFrame::default(),
+            pages: vec![
+                ([0, 0, 0], crate::room::PageState::Resident, crate::pages::PageLod::Near),
+                ([1, 0, 0], crate::room::PageState::Stale, crate::pages::PageLod::Mid),
+                ([2, 0, 0], crate::room::PageState::Unknown, crate::pages::PageLod::Far),
+            ],
+        };
+        let records = provenance_records(&snapshot, 12, |key| match key {
+            [0, 0, 0] => Some(12),
+            [1, 0, 0] => Some(7),
+            _ => None,
+        });
+        assert_eq!(records[0].origin, Some(SectionProvenance::Observed));
+        assert_eq!(records[0].age, Some(0));
+        assert_eq!(records[1].origin, Some(SectionProvenance::Stale));
+        assert_eq!(records[1].age, Some(5));
+        assert_eq!(records[2].origin, None);
+        assert_eq!(records[2].age, None);
+    }
 }
 
 /// The light-probe section: the active brick cluster of the one field with the
@@ -608,6 +892,190 @@ pub struct DynamicMesh {
     /// Changes when any piece changes.
     pub generation: u64,
     pub provenance: SectionProvenance,
+}
+
+/// Indexed sheet section expanded on-GPU (v3 P4): the held/free partitions
+/// of one shell as sample-index topology plus per-sample position, rest
+/// position, and strain-form arrays. `generation` hashes content+topology
+/// (positions, failed-link set, material) — the renderer's upload key.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuClothSection {
+    pub positions: Vec<[f32; 3]>,
+    pub rest: Vec<[f32; 3]>,
+    pub forms: Vec<[f32; 3]>,
+    pub held_indices: Vec<u32>,
+    pub free_indices: Vec<u32>,
+    pub held_bounds: ([f32; 3], [f32; 3]),
+    pub free_bounds: ([f32; 3], [f32; 3]),
+    /// Stable body identities (same minting as the CPU cloth pieces).
+    pub held_body: u64,
+    pub free_body: u64,
+    /// Cut-rim topology (v3 P4): severed structural links as endpoint pairs,
+    /// grouped by component key ascending then link order (the CPU
+    /// `rim_tris_keyed` order), split held/free. Records are expanded on
+    /// GPU from positions/forms; per-tri bounds ride along for the block
+    /// tree the renderer builds on generation change.
+    pub rim_held_links: Vec<[u32; 2]>,
+    pub rim_free_links: Vec<[u32; 2]>,
+    pub rim_held_bounds: Vec<([f32; 3], [f32; 3])>,
+    pub rim_free_bounds: Vec<([f32; 3], [f32; 3])>,
+    pub rim_normal: [f32; 3],
+    pub rim_thickness: f32,
+    pub rim_held_body: u64,
+    pub rim_free_body: u64,
+    pub generation: u64,
+    pub material_index: f32,
+    pub cloth_min: [f32; 2],
+    pub cloth_extent: [f32; 2],
+    pub albedo: [f32; 3],
+}
+
+/// Compact 64-byte fracture wave seed: `(origin, direction, energy, material,
+/// t0, seed, wall plane)`. One record per impact; all shard transforms are
+/// evaluated closed-form from these seeds and the frame clock on GPU.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct WaveSeedGpu {
+    /// xyz origin, w = projectile speed / energy scale.
+    pub origin_energy: [f32; 4],
+    /// xyz unit direction, w = t0 (clock time of impact).
+    pub dir_t0: [f32; 4],
+    /// x = material id, y = seed bits (f32), z = wall plane (0=Z,1=X), w = plane coord.
+    pub material_seed: [f32; 4],
+    /// x = wave speed, y = gravity, z = floor y, w = optional spread radius override.
+    pub params: [f32; 4],
+}
+
+/// One static debris template (64 B): rest box, material/seed/wave binding,
+/// and albedo. The GPU derives current `(pos, quat)` closed-form from the
+/// bound `WaveSeedGpu`, clock time and template seed — zero CPU integration.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ShardTemplateGpu {
+    /// xyz rest center, w = wall style (0 brick, 1 shell brick, 2 plain stone).
+    pub rest: [f32; 4],
+    /// xyz half extents, w = wall plane (0 = Z, 1 = X).
+    pub half: [f32; 4],
+    /// x = encoded material (`normal.w`), y = seed bits (f32), z = wave index,
+    /// w = index into `GpuFractureSection::laws`.
+    pub params: [f32; 4],
+    /// rgb base albedo, w = collapse release clock + 1 (> 0.5), kicked-rubble
+    /// release clock encoded as `-(clock + 1.5)` (< -0.5), or 0 = wave-driven.
+    pub albedo: [f32; 4],
+}
+
+/// Data-driven cleavage law derived from one `MaterialSection` (64 B). The
+/// compute shader reads this table instead of branching on material identity;
+/// every field is a projection of the shared material record (pattern, form,
+/// metallic, transmission, anisotropy, fracture energy).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct FractureLawGpu {
+    /// x radial weight along wall u, y along v, z forward scale, w radial scale.
+    pub radial: [f32; 4],
+    /// x gravity scale, y drag coefficient, z spin scale, w wave speed scale.
+    pub motion: [f32; 4],
+    /// x threshold base, y threshold jitter, z corner jitter, w flash emission.
+    pub fracture: [f32; 4],
+    /// x shape scale along wall u, y along v, z along wall normal, w reserved.
+    pub shape: [f32; 4],
+}
+
+pub const FRACTURE_LAW_BRICK: FractureLawGpu = FractureLawGpu {
+    radial: [0.86, 1.0, 1.0, 1.0],
+    motion: [1.0, 0.20, 1.0, 1.0],
+    fracture: [0.94, 0.34, 0.0, 0.0],
+    shape: [1.0, 1.0, 1.0, 0.0],
+};
+
+impl Default for FractureLawGpu {
+    fn default() -> Self {
+        FRACTURE_LAW_BRICK
+    }
+}
+
+impl FractureLawGpu {
+    /// Classify a material into one cleavage law purely from its record.
+    pub fn from_material(material: &MaterialSection) -> Self {
+        let aniso = material.form.anisotropy.clamp(0.0, 1.0);
+        if material.transmission > 0.0 {
+            // Dielectric glass: radial/concentric spiderweb shards + caustic flash.
+            Self {
+                radial: [1.0, 1.0, 0.65, 1.25],
+                motion: [0.85, 0.12, 1.7, 1.6],
+                fracture: [1.15, 0.35, 0.12, 0.28],
+                shape: [0.75, 1.15, 0.25, 0.0],
+            }
+        } else if material.metallic > 0.5 || material.form.kind == MaterialForm::CORRUGATED {
+            // Metal: ductile plastic petals, low forward flight, high torque.
+            Self {
+                radial: [1.0, 1.0, 0.28, 0.60],
+                motion: [1.0, 0.50, 1.4, 0.8],
+                fracture: [0.40, 0.18, 0.08, 0.04],
+                shape: [1.15, 0.85, 0.45, 0.0],
+            }
+        } else if material.form.kind == MaterialForm::CONCRETE {
+            // Concrete: radial jagged chunks + spall cone on exit face.
+            Self {
+                radial: [1.0, 1.0, 0.78, 1.35],
+                motion: [1.0, 0.22, 1.35, 0.95],
+                fracture: [1.05, 0.42, 0.28, 0.0],
+                shape: [1.0, 1.0, 1.0, 0.0],
+            }
+        } else if material.form.kind == MaterialForm::WOOD || material.pattern == 0 {
+            // Wood: grain-aligned splinters & snapped planks.
+            Self {
+                radial: [1.0 - 0.35 * aniso, 1.0 + 0.45 * aniso, 0.72, 0.8],
+                motion: [0.95, 0.25, 0.65, 1.15],
+                fracture: [0.85, 0.38, 0.04, 0.0],
+                shape: [
+                    1.55 + 0.35 * aniso,
+                    0.55 - 0.15 * aniso,
+                    0.85,
+                    0.0,
+                ],
+            }
+        } else if material.form.kind == MaterialForm::BRICK
+            || material.form.kind == MaterialForm::TILE
+            || material.pattern == 3
+            || material.pattern == 4
+        {
+            FRACTURE_LAW_BRICK
+        } else if material.form.kind == MaterialForm::WEAVE || material.pattern == 1 {
+            // Fabric: soft billowing membrane; existing Shell handles sheet tears.
+            Self {
+                radial: [1.0, 1.0, 0.25, 0.55],
+                motion: [0.15, 1.8, 0.4, 0.7],
+                fracture: [0.80, 0.30, 0.05, 0.0],
+                shape: [1.0, 1.0, 0.5, 0.0],
+            }
+        } else {
+            // Drywall / plaster: low-energy cross-section punch-through + chalk flakes.
+            Self {
+                radial: [1.0, 1.0, 0.85, 1.1],
+                motion: [0.48, 0.75, 1.2, 1.5],
+                fracture: [0.50, 0.16, 0.30, 0.0],
+                shape: [0.65, 0.70, 0.45, 0.0],
+            }
+        }
+    }
+}
+
+/// GPU fracture-wave debris section: a compact wave-seed list, static shard
+/// templates, and the material-law table. `clock_t` advances every frame; the
+/// renderer dispatches `fracture_wave.wgsl` to expand `ObservedTri` records and
+/// refit BVH nodes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuFractureSection {
+    pub waves: Vec<WaveSeedGpu>,
+    pub shards: Vec<ShardTemplateGpu>,
+    /// Cleavage law table derived from `MaterialSection`; shard templates index it.
+    pub laws: Vec<FractureLawGpu>,
+    pub clock_t: f32,
+    /// True while any wave still has shards in flight; false lets the static
+    /// guard keep the last computed records/nodes without re-dispatching.
+    pub active: bool,
+    pub generation: u64,
 }
 
 /// One connected component of a dynamic mesh section.
@@ -667,9 +1135,9 @@ pub struct FieldScene {
 }
 
 impl FieldScene {
-    pub fn new(page_size: f32, budget: usize) -> Result<Self, String> {
+    pub fn new(page_size: f32, budget: usize, frame: crate::pages::FieldFrame) -> Result<Self, String> {
         Ok(Self {
-            pages: FieldPageTable::new(page_size, budget)?,
+            pages: FieldPageTable::new(page_size, budget, frame)?,
             dynamic_section: None,
             dynamic_stability: SectionStability::Stable,
             dynamic_capsules: Vec::new(),
@@ -951,7 +1419,7 @@ impl FieldScene {
 
     /// Build the one support, active brick set, and chart set for this frame.
     pub fn prepare(&self, room: &RoomScene, gi_dims: [usize; 3]) -> PreparedFrame {
-        let (support, support_counts, support_aperture) = build_gi_support(SupportSpec {
+        let (mut support, _, mut support_aperture) = build_gi_support(SupportSpec {
             room_min: room.room_min,
             room_max: room.room_max,
             sectors: &room.sectors,
@@ -962,7 +1430,18 @@ impl FieldScene {
             enabled: room.options.gi_support,
             aperture: room.options.gi_aperture,
             apertures: &room.options.apertures,
+            fractional_apertures: &room.options.fractional_apertures,
         });
+        crate::room::mark_panel_distinctions(
+            &mut support,
+            &mut support_aperture,
+            &room.panels,
+            room.room_min,
+            room.room_max,
+            gi_dims,
+            &room.sectors,
+        );
+        let support_counts = crate::room::gi_support_counts(&support);
         let charts = field_chart_order(&room.field_charts);
         let mut frame = self.frame_from_support(
             support,
@@ -973,6 +1452,7 @@ impl FieldScene {
             room.room_max,
             charts,
             room.camera.position,
+            None,
         );
         frame.set_lights(&room.lights, room.camera.position);
         if let Some(optics) = &room.optics {
@@ -982,6 +1462,7 @@ impl FieldScene {
                 MediumProvenance::Observed,
             );
         }
+        frame.set_scatter(room.scatter);
         frame
     }
 
@@ -1006,6 +1487,7 @@ impl FieldScene {
             room_max,
             charts,
             [0.0; 3],
+            None,
         )
     }
 
@@ -1022,6 +1504,7 @@ impl FieldScene {
         table: Vec<[u32; 3]>,
         stats: GiBrickStats,
         view: [f32; 3],
+        moment: Option<FrameMoment>,
     ) -> PreparedFrame {
         self.frame_from_table(
             support,
@@ -1034,6 +1517,7 @@ impl FieldScene {
             table,
             stats,
             view,
+            moment,
         )
     }
 
@@ -1047,6 +1531,7 @@ impl FieldScene {
         room_max: [f32; 3],
         charts: Vec<usize>,
         view: [f32; 3],
+        moment: Option<FrameMoment>,
     ) -> PreparedFrame {
         let (table, stats) = build_gi_brick_table(&support, gi_dims);
         self.frame_from_table(
@@ -1060,6 +1545,7 @@ impl FieldScene {
             table,
             stats,
             view,
+            moment,
         )
     }
 
@@ -1075,6 +1561,7 @@ impl FieldScene {
         table: Vec<[u32; 3]>,
         mut brick_stats: GiBrickStats,
         view: [f32; 3],
+        moment: Option<FrameMoment>,
     ) -> PreparedFrame {
         let snapshot = self.page_snapshot();
         let candidate_bricks = table.len();
@@ -1132,31 +1619,25 @@ impl FieldScene {
             bricks: bricks.clone(),
             provenance: SectionProvenance::Inferred,
         };
-        PreparedFrame {
-            frame: self.pages.field_frame(),
+        let records = provenance_records(&snapshot, self.pages.frame(), |key| {
+            self.pages.last_used(key)
+        });
+        EnfoldedFrame {
+            clock: self.pages.field_frame(),
+            moment,
             support,
             support_counts,
-            support_section: None,
-            active,
-            brick_stats,
+            aperture,
             page_snapshot: snapshot,
+            brick_stats,
+            active,
+            probes: Some(probes),
+            records,
             resident_pages: self.pages.resident().len(),
             pending_pages: self.pages.pending_count(),
             stale_pages: stale_pages.max(self.pages.stale().len()),
-            probes: Some(probes),
-            lights: Vec::new(),
-            light_provenance: Vec::new(),
-            source_order: Vec::new(),
-            stale_lights: 0,
-            lights_active: false,
-            medium: None,
-            materials: Vec::new(),
-            materials_active: false,
-            dynamic: None,
-            shadow: None,
-            dynamic_mesh: None,
-            aperture,
         }
+        .unfold()
     }
 }
 
@@ -1259,7 +1740,16 @@ impl PreparedFrame {
             pages: self.active.optics.clone(),
             bricks,
             provenance,
+            scatter: None,
         });
+    }
+
+    /// Attach the scattering medium to the one medium section. The optical
+    /// grid and the scatter are the same section; no second medium record.
+    pub fn set_scatter(&mut self, scatter: Option<ParticipatingMedium>) {
+        if let Some(medium) = self.medium.as_mut() {
+            medium.scatter = scatter;
+        }
     }
 
     /// Attach the frame's synthetic material section. The renderer reads this
@@ -1440,9 +1930,25 @@ mod tests {
     }
 
     #[test]
+    fn medium_section_carries_the_scatter() {
+        let mut room = scene();
+        room.optics = Some(
+            rheo_dzog::optics::OpticalField::new([0.0; 3], [4.0; 3], [4, 4, 4]).expect("optics"),
+        );
+        let scatter = rheo_dzog::volumetric::ParticipatingMedium {
+            density: 0.1,
+            albedo: [0.5; 3],
+        };
+        room.scatter = Some(scatter);
+        let field = crate::field_scene::FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).expect("field");
+        let frame = field.prepare(&room, [8, 6, 12]);
+        assert_eq!(frame.medium.expect("medium section").scatter, Some(scatter));
+    }
+
+    #[test]
     fn frame_audit_checks_the_one_active_set() {
         let room = scene();
-        let field = crate::field_scene::FieldScene::new(4.0, 8).unwrap();
+        let field = crate::field_scene::FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [8, 6, 12]);
         let mut report = RenderReport {
             width: 64,
@@ -1487,6 +1993,10 @@ mod tests {
             roughness: 0.0,
             two_sided: true,
             back_albedo: [0.5; 3],
+            form: [0.0; 4],
+            dispersion: 0.0,
+            evidence_gain: 1.0,
+            evidence_ref: 0.0,
         };
         // One table: the cloth's two materials (intact + debris).
         frame.materials.push(debris_material);
@@ -1531,7 +2041,7 @@ mod tests {
     #[test]
     fn bricks_and_charts_are_frame_keyed() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let p = [4.0, 3.0, 2.0];
         let before = field.brick_key_at(p, [0.0; 3], [8.0, 6.0, 12.0], [16, 12, 24], [4, 4, 4]);
         let chart = &room.field_charts[0];
@@ -1549,7 +2059,7 @@ mod tests {
     #[test]
     fn page_snapshot_reads_world_points_through_the_frame() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 32.0);
         field.flush_pending();
         let before = field.page_snapshot();
@@ -1582,7 +2092,7 @@ mod tests {
                 room: 0,
             })
             .collect();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let frame = field.prepare(&room, [16, 10, 20]);
         assert!(frame.lights_active);
         assert_eq!(frame.lights.len(), 40);
@@ -1596,7 +2106,7 @@ mod tests {
     #[test]
     fn light_order_is_stable_when_the_set_fits() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         let base = room.lights[0].clone();
         let near_dim = crate::room::RoomLight {
@@ -1618,7 +2128,7 @@ mod tests {
     #[test]
     fn chart_sources_remap_through_the_active_order() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         frame.source_order = vec![1, 0];
         let mut chart = crate::room::FieldChart {
@@ -1640,7 +2150,7 @@ mod tests {
     #[test]
     fn light_pool_evicts_with_stale_label() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
         let base = room.lights[0].clone();
         let lights: Vec<_> = (0..300)
@@ -1662,7 +2172,7 @@ mod tests {
             OpticalField::new([1.0, 1.0, 1.0], [7.0, 5.0, 11.0], [6, 4, 8]).expect("optics");
         optics.sigma[0] = [0.5, 0.2, 0.1];
         room.optics = Some(optics.clone());
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let frame = field.prepare(&room, [16, 10, 20]);
         let medium = frame.medium.as_ref().expect("medium section");
         assert_eq!(medium.provenance, MediumProvenance::Observed);
@@ -1696,8 +2206,14 @@ mod tests {
 
     #[test]
     fn dynamic_section_wakes_when_its_pose_changes() {
-        let mut field = FieldScene::new(8.0, 8).unwrap();
-        let still = vec![crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.1, [0.5; 3], 0.0)];
+        let mut field = FieldScene::new(8.0, 8, crate::pages::FieldFrame::default()).unwrap();
+        let still = vec![crate::room::Capsule::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            0.1,
+            [0.5; 3],
+            0.0,
+        )];
         // First projection establishes the section; the second is stillness.
         let _ = field.update_dynamic(&still);
         let frozen = field.update_dynamic(&still);
@@ -1793,8 +2309,9 @@ mod tests {
 
     #[test]
     fn dynamic_section_freezes_and_wakes() {
-        let capsule = crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.2, [1.0, 0.5, 0.2], 0.0);
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let capsule =
+            crate::room::Capsule::new([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.2, [1.0, 0.5, 0.2], 0.0);
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let first = field.update_dynamic(&[capsule]);
         assert_eq!(first.stability, SectionStability::Dynamic);
         assert_eq!(field.dynamic_active(), vec![0]);
@@ -1819,9 +2336,15 @@ mod tests {
     #[test]
     fn dynamic_capsules_are_one_section() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [16, 10, 20]);
-        let capsules = [crate::room::Capsule::new([2.0, 1.0, 3.0], [2.0, 3.0, 3.0], 0.2, [1.0, 0.8, 0.4], 0.0)];
+        let capsules = [crate::room::Capsule::new(
+            [2.0, 1.0, 3.0],
+            [2.0, 3.0, 3.0],
+            0.2,
+            [1.0, 0.8, 0.4],
+            0.0,
+        )];
         frame.set_dynamic_capsules(&capsules);
         let section = frame.dynamic.as_ref().expect("dynamic section");
         assert_eq!(section.provenance, DynamicProvenance::Dynamic);
@@ -1832,7 +2355,7 @@ mod tests {
     #[test]
     fn views_union_into_one_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         let single = field.prepare(&room, [16, 10, 20]);
@@ -1859,7 +2382,7 @@ mod tests {
     #[test]
     fn probes_are_a_projection_of_the_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 8.0);
         field.flush_pending();
@@ -1879,7 +2402,7 @@ mod tests {
     #[test]
     fn material_and_light_sections_stream_in_the_active_set() {
         let room = scene();
-        let field = FieldScene::new(4.0, 8).unwrap();
+        let field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut frame = field.prepare(&room, [8, 6, 12]);
         // Many lights: the section keeps the frame budget and labels the rest.
         let lights: Vec<crate::room::RoomLight> = (0..300)
@@ -1915,6 +2438,10 @@ mod tests {
                 roughness: 0.0,
                 two_sided: false,
                 back_albedo: [0.0; 3],
+                form: [0.0; 4],
+                dispersion: 0.0,
+                evidence_gain: 1.0,
+                evidence_ref: 0.0,
             })
             .collect();
         frame.set_materials(materials);
@@ -2004,7 +2531,7 @@ mod tests {
     #[test]
     fn per_view_residency_is_a_subset_of_the_one_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let views = ViewSet::new(vec![
             FieldView {
                 position: [4.0, 3.0, 2.0],
@@ -2049,7 +2576,7 @@ mod tests {
     #[test]
     fn one_active_set_stays_inside_its_budgets() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let views = ViewSet::new(vec![
             FieldView {
                 position: [4.0, 3.0, 2.0],
@@ -2101,7 +2628,7 @@ mod tests {
     #[test]
     fn split_screen_views_share_one_active_set() {
         let room = scene();
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let views = ViewSet::new(vec![
             FieldView {
                 position: [4.0, 3.0, 2.0],
@@ -2147,7 +2674,7 @@ mod tests {
     fn one_active_set_projects_the_frame() {
         let room = scene();
         assert!(room.validate().is_ok());
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 24.0);
         field.update_pages([4.0, 3.0, 2.0], [0.0, 0.0, 1.0], 24.0);
         let frame = field.prepare(&room, [16, 10, 20]);
@@ -2268,10 +2795,16 @@ mod tests {
     #[test]
     fn intermediate_activity_rebakes_at_the_cadence() {
         let capsule = |x: f32| {
-            vec![crate::room::Capsule::new([x, 1.0, 0.0], [x, 1.0, 0.0], 0.1, [0.8, 0.2, 0.2], 0.0)]
+            vec![crate::room::Capsule::new(
+                [x, 1.0, 0.0],
+                [x, 1.0, 0.0],
+                0.1,
+                [0.8, 0.2, 0.2],
+                0.0,
+            )]
         };
         // Slow: below the rebake band but above the freeze tolerance.
-        let mut field = FieldScene::new(4.0, 8).unwrap();
+        let mut field = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         field.set_rebake_cadence(4);
         assert_eq!(field.rebake_cadence(), 4);
         let first = field.update_dynamic(&capsule(0.0));
@@ -2312,18 +2845,20 @@ mod tests {
         );
 
         // Moving: every frame is dynamic, no skips.
-        let mut fast = FieldScene::new(4.0, 8).unwrap();
+        let mut fast = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let mut x = 0.0f32;
         let mut section = fast.update_dynamic(&capsule(x));
+        assert_eq!(section.stability, SectionStability::Dynamic);
         for _ in 0..10 {
             x += 0.02;
             section = fast.update_dynamic(&capsule(x));
             assert_eq!(section.stability, SectionStability::Dynamic);
         }
+        assert_eq!(section.stability, SectionStability::Dynamic);
         assert_eq!(fast.rebake_skips(), 0);
 
         // Still: zero activity freezes at its pose.
-        let mut still = FieldScene::new(4.0, 8).unwrap();
+        let mut still = FieldScene::new(4.0, 8, crate::pages::FieldFrame::default()).unwrap();
         let start = still.update_dynamic(&capsule(1.0));
         for _ in 0..10 {
             let section = still.update_dynamic(&capsule(1.0));

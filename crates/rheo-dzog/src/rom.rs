@@ -8,6 +8,7 @@
 use rheo_algebra::spectral::{DenseOperator, power_iteration};
 use serde::{Deserialize, Serialize};
 
+use crate::fnv::fnv_u64;
 use crate::topology::TopologySignature;
 
 /// Rational Krylov ROM for a SISO LTI system.
@@ -281,13 +282,6 @@ impl RationalKrylovMode {
             Self::Packed(pack) => pack.approx_bytes(),
             Self::Regenerate(training) => training.approx_bytes(),
         }
-    }
-}
-
-fn fnv_u64(hash: &mut u64, value: u64) {
-    for byte in value.to_le_bytes() {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(0x100_0000_01b3);
     }
 }
 

@@ -1,0 +1,22 @@
+{
+  "name": "q1_long16",
+  "evidence": "/mnt/storage/opencode/q1long_w30/evidence.json",
+  "primitives": "/tmp/opencode/q1_prims_16.json",
+  "frames": "/mnt/storage/opencode/q1long_w30/frames",
+  "pages": {
+    "panels": [
+      0,
+      1,
+      2,
+      3,
+      5,
+      6,
+      7
+    ],
+    "texels": 512,
+    "high_pass_radius": 0.0
+  },
+  "exposure_passes": 2,
+  "notes": "Quake 1 level with a 16-plane budget (the arch needs more than six planes).",
+  "sky_anchor": false
+}

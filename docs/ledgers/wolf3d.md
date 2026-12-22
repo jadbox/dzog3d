@@ -1,0 +1,965 @@
+treating a truncated answer as a confirmation.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 31-1038 of 1038; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223dffba4001muleSloNhD5d1p.out]
+## Level feel on the current build: a clean Yes
+
+`out/580` (two enemies, ITEMS slot) read with the qualified wording and a one-line answer, so it
+cannot be truncated:
+
+> "Ignoring pixel art versus modern shading: does this read as a Wolfenstein 3D style level?"
+> -- **Yes**.
+
+That replaces the cut-off read from the previous turn. The plain wording still says No; the
+qualified one is the question this project asks, and it is now answered on the build that has the
+content additions.
+
+## The door: there is no doorway to put it in (measured, and a correction)
+
+The ledger has said "4 portals, brick-framed doorways" since the seed verification. Scanning the
+generated room's wall geometry for gaps:
+
+```
+21 wall planes, panels grouped by plane
+gaps between 0.5 and 2.0 m:  0
+the only gap found: 17.59 m  (the room's open side)
+```
+
+So the "brick-framed doorways" are **the page and form pattern on a continuous wall**, not
+openings. Anything that looked like a doorway in a render is painted, not cut. The ledger's
+"4 portals" was wrong, and that is worth correcting explicitly because a door was about to be
+placed in a hole that does not exist.
+
+A door therefore cannot be attached to an aperture. It requires the generator to **cut** one:
+split a wall panel into two panels around a 1.0-1.2 m opening, register that opening as a
+boundary relation, and put the leaf in it. That is a generator feature -- one split, one
+relation, one leaf -- and it is the honest next step rather than a free-standing door dropped in
+the middle of a wall to satisfy a checklist.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 35-1045 of 1045; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223e39b90001qFpJXqaBVKapp7.out]
+## The aperture is cut, and the door opens (measured)
+
+The world had no opening to put a door in, so the generator now **cuts** one: the wall nearest
+the observer that is wide enough is split into two jambs around a 1.2 m gap, and the opening is
+registered as a door relation.
+
+```
+aperture: 1.2 m cut into a 4.7 m wall at [2.36, 0.0, -7.65]
+doors: [{position, span 1.2, axis 2, provenance "inferred: aperture cut into the nearest wall"}]
+```
+
+The session reads that relation (`load_doors`) and gets a leaf:
+
+```
+interactable 0 Pickup at [-1.97, 0.0, 0.70] radius 1.20
+bot interaction 1/2 at frame 57     (the pickup)
+bot interaction 2/2 at frame 196    (the door)
+```
+
+`out/581_wolf3d_door.mp4` shows the leaf closed, then lifted clear of the sill as the body
+passes -- the door is a boundary the field can pass through, not a picture on a wall.
+
+**One defect found by the HUD, and fixed:** the door incremented `ITEMS` (it read 2 after a
+pickup and a door). What a body carries is what it *took*: the slot now counts active pickups
+only, and reads `ITEMS 1` with the door opened.
+
+**Qualified level-feel read on this build, one line so it cannot truncate:**
+
+> "Ignoring pixel art versus modern shading: does this read as a Wolfenstein 3D style level?"
+> -- **Yes**.
+
+## What the door is not
+
+The leaf's colour is the style's default door red and reads very bright under the lamp. It is a
+relation that works, not yet an observed appearance: there is no door in the footage to take a
+colour from, so it stays labelled as an inference.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 37-1051 of 1051; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223e49601001gT5ogwyg5xW2L2.out]
+## The hand-off is now one command (built, tested)
+
+The item cannot be named from this footage, so the next input is the owner's. To make that
+input cheap, the whole chain behind it is a script:
+
+```
+python3 scripts/pickup_from_box.py --frame FRAME.png --box x0,y0,x1,y1
+```
+
+It runs the floor cue on the box, cuts the silhouette from the crop, writes the body record and
+prints what it measured before anything is rendered. Two runs, same frame, boxes of different
+size:
+
+```
+--box 433,372,528,429   support 4.65 m, 0.563 m tall   sprite 95x57 px, 27.0% opaque
+--box 450,380,512,420   support 4.93 m, 0.418 m tall   sprite 62x40 px, 51.1% opaque
+```
+
+So the box alone decides the support and the sprite, and both are reported back for checking. A
+hand-marked box on any registered frame -- or a frame with the pickup drawn on it -- is all that
+is needed.
+
+## Blocked, and asking
+
+The item's identity is the one element the footage cannot supply. The scan is recorded: 72 frames,
+21 wall planes, no nameable pickup among the largest floor-band candidates (door, wall, door,
+screen), and the region used for the item most consistent with a guard's body.
+
+**What I need:** one frame where a pickup is unmistakable -- close to the camera, on open floor,
+not against a busy wall -- or the same box on a frame you know holds one. With either, the item is
+placed, silhouetted, measured, taken and named in one pass.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 23-1050 of 1050; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223e7677b00125xyGCCPzcMiPm.out]
+## Two footage-free levers tested, both closed with a number
+
+**The display curve.** The residual was 1.11x dark at a contrast gap of 0.119, and the gap grows
+with gain because the top end clips. Two shoulder shapes were built and measured in encoded
+space, where a gain is contrast-preserving by construction:
+
+| shape | gain | mean | contrast gap |
+| --- | --- | --- | --- |
+| clip (shipped) | 2.45 | 0.137 | **0.113** |
+| exponential lift | 2.45 | 0.160 | 0.187 |
+| cubic roll-off | 2.60 | 0.143 | 0.136 |
+| cubic roll-off | 3.40 | 0.183 | 0.157 |
+
+Both shoulders are **worse than the hard clip**. Compressing the top end removes exactly the
+spread the contrast ratio measures, so a curve cannot buy brightness here: the render's own
+dynamic range is narrower than the source's at the same mean, which is a lighting-distribution
+fact, not a tone-curve one. Reverted to the clip; measured after the revert: mean 0.137
+(1.10x), contrast gap 0.113, gate PASS.
+
+**Pages, forced on.** With the coverage gate opened and the atlas enabled:
+
+```
+mean 0.586   (0.26x the source -- 3.9x too bright)
+chroma_r 0.175   chroma_b 0.206   coherence 0.152   distance 0.7085
+```
+
+Pages are not a tiling problem either: a page carries the **radiance** it saw, and the renderer
+then lights it as a **reflectance**. That is the same confusion that tinted the floor cyan from
+observed points, at four times the magnitude. Tiling can repeat a patch at its own scale; it
+cannot divide out the light already baked into it.
+
+So the page lever is closed until the radiance/reflectance split is handled -- and that is a
+material law, not a scale.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 31-1065 of 1065; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223ee06fe001fxvFMQhl9RSsMi.out]
+## Level polish: the aperture now opens into the level (verified)
+
+The door had been cut into the room's *boundary*, so opening it revealed nothing. Two changes,
+both measured on a still aimed at the aperture from 4.2 m:
+
+1. **An aperture belongs in an interior wall.** The selection now rejects any panel within 0.5 m
+   of the generated room's own bounds -- and reads those bounds from the *generated* room, not
+   the seed's box, which is a different box and was why the first attempt still chose the
+   boundary.
+2. **A leaf is a slab, not a row of capsules.** Nine capsules merge into a rounded lozenge that
+   reads as a red pill; the leaf is now a panel the frame loop places in the aperture, lifting
+   clear when the door is opened.
+
+```
+aperture: 1.2 m cut into a 5.2 m interior wall at [9.37, 0.0, 0.0]
+```
+
+`out/583_wolf3d_doorway.png` is that aperture from 4.2 m: a 1.2 m opening in the brick wall with
+a **corridor and a second brick wall beyond it**. The level now has two spaces joined by a
+doorway, which is what a Wolfenstein level is made of, and it is the first geometry in this work
+that is a *passage* rather than a decorated box.
+
+**Not yet right:** the leaf's colour is the style default (dark red), and at 13 m in the lamp
+light it does not read as a door. That is the next polish -- and it is a colour with no
+observation behind it, so it will be labelled an inference either way.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 31-1064 of 1064; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223f365c7001FD4kvpT6c7Llrx.out]
+## Polish: the light's hue belongs to the surface, not to the light (measured)
+
+The floor was **nine times too saturated**: source `[0.425, 0.418, 0.427]` at 0.07, render
+`[0.325, 0.753, 0.862]` at 0.62. Two causes, both the same error at different scales.
+
+**1. The illuminant estimate was the walls' hue.** `rheo_ingest::illuminant::chroma` reads a
+tint from the frame; in this room that is the walls' blue, so every neutral surface was tinted
+twice. The footage refutes a tinted light on its own evidence: its floor is neutral while its
+walls are deep blue, so the surfaces differ and the light is not what makes them differ. The
+light is now neutral, labelled `inferred-from-field`.
+
+**2. A grazing face took its colour from a lit point cloud.** The floor's points were lit by the
+room and were being used as its albedo. Walls, seen face on, still take theirs; horizontal faces
+keep the fitted albedo.
+
+**The display gain is a calibration, not a constant:** neutralising the light raised the render's
+mean, so the gain fell from 2.45 to **2.01** (`source mean / render mean`, measured on the same
+corpus).
+
+| | before | after |
+| --- | --- | --- |
+| mean | 0.137 (1.10x dark) | **0.153 (0.99x)** |
+| contrast gap | 0.113 | **0.071** |
+| distance | 0.373 | 0.447 |
+| gate | PASS | **PASS**, all gaps under 0.12 |
+
+`out/587_wolf3d_polish.png` and `out/588_wolf3d_polish_walk.mp4` are the build. The walls now
+read as lit blue brick with their courses visible; the level's absolute brightness is exact.
+
+**Still wrong, and named:** the floor remains blue `[0.233, 0.349, 0.556]` because its *albedo*
+comes from the generator's fitted palette, which is fitted from a room whose walls are blue. That
+is a material-fit question, not a light one, and it is the next polish.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 43-1070 of 1070; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223f6bbf0001xbpgXyfjUDtUM0.out]
+## A surface class carries its own hue (measured, and the gate disagrees)
+
+The floor was blue because it inherited the walls' colour twice: first from the illuminant
+estimate, then from the generator's fitted palette. The second is the one fixed here.
+
+**The measurement that decides it:** the source's floor *regions* are `[0.425, 0.418, 0.427]` -- a
+neutral grey at 0.07 saturation -- while its walls are deep blue. A floor seen at a grazing angle
+gives its colour to the light, not to the material, so the class keeps its **fitted level** and
+takes the **neutral hue its own regions show**.
+
+```
+floor before   [0.325, 0.753, 0.862]  saturation 0.62
+floor after    [0.565, 0.570, 0.573]  saturation 0.06   (source 0.425, 0.418, 0.427 at 0.07)
+```
+
+Close to the source in hue, brighter in level by the class's own measured ratio (0.62), and the
+display gain recalibrated to 2.33 so the scene mean stays exact.
+
+| | blue floor | neutral floor |
+| --- | --- | --- |
+| mean | 0.152 | **0.152** |
+| contrast gap | 0.071 | 0.123 |
+| chroma_b gap | **0.093** | 0.136 |
+| coherence gap | 0.062 | **0.047** |
+| distance | **0.447** | 0.577 |
+
+**The gate prefers the wrong floor, and the reason is legible.** `chroma_b` is an aggregate ratio:
+the source's blue share is high because its *walls* are blue, so a blue floor moves the aggregate
+toward the source while being locally wrong. Measured as a surface instead: the neutral floor is
+**twice as close** to the source's floor (sum of channel differences 0.44 against 0.87).
+
+The local measurement is kept. This is the same failure signature the ledger records three times --
+an aggregate metric rewarding a local defect -- and the reason the VLM is the judge of appearance
+rather than the distance.
+
+`out/589_wolf3d_floor_neutral.png` and `out/590_wolf3d_neutral_floor_walk.mp4` are the build: a
+neutral grey floor, blue brick walls with courses, a dark ceiling, a doorway.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 39-1069 of 1069; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_223f82c97001ywePbEnLwEQRie.out]
+## Polish, measured: the floor has no pattern, and the guard's phase is blocked on a spec
+
+**The floor.** Autocorrelation over the source's floor regions, both frames:
+
+| region | horizontal peak | vertical peak |
+| --- | --- | --- |
+| f_0001 floor | 62 px at **0.154** | 46 px at 0.004 |
+| f_0020 floor | 42 px at 0.176 | 52 px at 0.236 |
+
+Nothing above 0.24. The source floor is a **plain neutral surface with a gradient**, not a tiled
+one: what reads as texture there is shading, not a pattern. So adding a plate or tile form would
+be inventing detail the footage does not carry -- the same error as a form scale the measurement
+does not support. The floor stays plain, and its remaining work is ambient shading, not geometry.
+
+**The guard.** He stands still because the session passes `phase = 0` to `enemy_body`, and that is
+a structural block, not a missing call: the body's `CreatureSpec` -- the unfolded plan and the
+observed palette -- is computed inside `parse_scene` and dies there. `BodyTrack` carries the
+capsule index, height, floor flag and track, but not the spec, so nothing downstream can rebuild
+the pose with a phase.
+
+The minimal clean fix, recorded rather than half-built: the spec belongs on `BodyTrack`, and the
+frame loop then replaces the static body's capsules with a phase-posed rebuild. Rebuilding from
+`style.creature` instead would compile, but it would dress the guard in the default palette and
+throw away the observed one -- a regression that looks like progress.
+
+## The build, read again
+
+`out/589_wolf3d_floor_neutral.png` -- neutral grey floor, blue brick walls with courses, dark
+ceiling, doorway:
+
+> "Ignoring pixel art versus modern shading: does this read as a Wolfenstein 3D style level?"
+> -- **Yes**.
+
+Suites: 83 play, 19 + 5 CLI.
+
+[showing lines 50-1067 of 1067; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22414942b001CDNUANa4yG01C7.out]
+## The enemy, measured: the observation is the weapon, and the eye is not the field
+
+The guard read as "blocky, obviously made from shades". Chasing that produced four
+measurements and two fixes, and it ends on an engine defect rather than a data one.
+
+**The actor's observed crop is the player's weapon.** Unpacking `scene.bin` and
+viewing the crop: a grey pistol held in an orange hand, with wall behind. Its
+palette (brown hand) and its mask (a piece of the pistol) are the "observed
+silhouette" both guards wear. So the guard's form is a labelled prior and its
+2.53 m height is the floor cue of that crop.
+
+**A silhouette's aspect is its figure's, not its crop's.** The mask is a 48x48
+square crop; measuring it as a square body made every candidate fat and every
+score meaningless. After trimming to the observed bounds and passing
+`aspect = h/w`:
+
+| hypothesis | IoU before | IoU after |
+| --- | --- | --- |
+| HumanoidParametric | 0.225 | **0.496** |
+
+**One view cannot choose topology.** With the aspect fixed the solver ranks:
+FractalHolon 0.868 (IoU 0.805, edge 0.970), MedialUnfold 0.827, Humanoid 0.628,
+Sculpted 0.601, Orb 0.531. Rendered, the FractalHolon is a column with floating
+spheres: a smooth column matches a 48-px blob's *edges* very well. The aggregate
+score is the same failure the floor's `chroma_b` and the item's box were. So the
+form is now **composed, not chosen**:
+
+- anatomy is inference (the humanoid, labelled), because one view cannot see
+  depth, the far limbs, or what stands behind;
+- proportions are observation: `fit_to_silhouette` bands the mask by height,
+  measures the observed half-width per band, and scales the plan's radii and
+  lateral offsets by that ratio, clamped to 0.75-1.35, two passes, and bands with
+  no observed pixels keep the plan. Tests: narrowing is applied and clamped; an
+  empty mask leaves the plan untouched.
+
+On this crop the ratios land inside the clamp, so the guard barely moves: the
+observation adds nothing it can support.
+
+**Fixed alongside:** a tracked actor was placed twice (the screen-projected unfold
+*and* its track), and the unfolded body drew over the figure as a faceted mass;
+now one support, one placement. The guard build also leaked the default demon
+values (spikes 0.5, horn 0.10, jaw 1.0) because only three fields were set; it now
+uses `HumanoidBuild::guard()`. The helmet is the uniform's material (it was
+`Dark`, which made a grey body wear a brown pointed cap) and a cranium is widest
+mid-skull, not at the crown. Eyes emit only their measured excess over the face
+(was `score > 0.45 -> 2.6`), so a guard's eyes no longer blaze white.
+
+**Open, and the reason the enemy still reads as blocks.** The visible capsule
+surface's material is *not* the traced hit's material. Probes that set the traced
+colour red (field path, `trace_holon_field`) and green (rigid path,
+`implicit_capsule_hit`) changed nothing on screen; setting the actor's palette
+magenta changed the whole figure, and shifting the capsules 50 m removed it. A
+sentinel proves cargo embeds the edited WGSL (the string is in the binary, with or
+without touching the crate), so the probes ran and were overridden. The engine's
+one-field `smin` surface is therefore not what the eye sees: some other route
+re-derives the visible surface (material/deferred). Until the visible pass shades
+the field hit itself -- one surface, one hit -- the field's softness cannot reach
+the screen, and the enemy will keep reading as shaded blocks. Reproduce: put
+`hit.color = vec3(1.0, 0.0, 0.0)` in `trace_holon_field`; the guard does not turn
+red.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
+
+Suites: 85 play (2 new), 19 + 5 CLI.
+
+[showing lines 77-1084 of 1084; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2242968ff001jPfG0hV0J6BlXR.out]
+## The body is the field, and a join is a relation (measured)
+
+**What the eye saw was the level's mesh.** A probe that coloured the visible hit
+by kind made every pixel of the frame kind 9 -- observed triangle -- including the
+guard. The level complex is built from the scene *with* the actor bodies in it, so
+each body was baked into the level pages and drawn as its coarse projection. The
+analytic paths (`trace_holon_field`, `implicit_capsule_hit`) were never reached:
+a red `hit.color` in the field path changed nothing, while the palette changed the
+figure and shifting its capsules removed it.
+
+The renderer takes capsules **only** from `PreparedFrame.dynamic`. Three changes
+follow, and they are one law -- one surface, one hit:
+
+1. the level complex is built from the scene **without** the bodies
+   (`belongs_to_body`, a body's own reach: 0.35 x its measured height);
+2. the body capsules are added to the frame's **dynamic section** (the mode used
+   here never called `set_dynamic`, so the frame had no dynamic section at all);
+3. `scene.capsules` stays authoring-only and is cleared as before.
+
+**Acceptance probe passes.** `hit.color = vec3(1,0,0)` in `trace_holon_field`
+inside `trace_holon_field` now turns the whole guard red; with the probe removed
+the same figure is a smooth manifold. The wedge, the facets and the conical head
+were the mesh, not the plan.
+
+**A join is a relation of identity, not a magnitude.** With the field finally
+visible the bodies were "standing marshmallow men": one soft mass with no
+distinctions. Two magnitude rules were tried and rejected -- a fillet of half,
+then a sixth, of the smaller radius; both argue a shape into existence. The law
+that works reads the plan's provenance: a segment whose role matches its parent's
+is the same mass and keeps its authored fillet; a segment whose role differs is a
+*distinction* and its union is hard. Material superposition shares the same
+`smin` weight, so the colour changes exactly at the crease. Measured: the helmet
+rim, the boot tops, the hands and the weapon are distinct; the masses stay smooth.
+Test: `a_join_is_a_relation_of_identity_not_a_magnitude`.
+
+| | baked mesh | field + relational joins |
+| --- | --- | --- |
+| guard's surface | faceted triangles, conical head | smooth manifold |
+| gate mean | 0.155 (0.98x) | **0.162 (0.93x)** |
+| contrast gap | 0.102 | **0.045** |
+| gate | PASS | **PASS** |
+
+VLM on `out/591`: "The enemy figures are **smooth, not faceted**, with rounded,
+egg-like heads that appear to be helmets. They lack distinct facial features,
+wearing a simple white uniform with brown boots. In one render, one figure holds a
+wooden bat-like weapon." On the walk frame: "Yes, it reads as a Wolfenstein 3D
+style level."
+
+**Still wrong, named:** the face has no features (the helmet covers the skull and
+the face capsule does not clear it); the rifle reads as a wooden club (it wears
+`BodyRole::Bone`, a pale material); the uniform is pale against the source's dark
+grey. The learned enemy's mesh is still baked through `set_dynamic_mesh` -- the
+same defect, one actor further out.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
+
+Suites: 86 play (1 new), 19 + 5 CLI.
+
+[showing lines 68-1067 of 1067; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224357a960018AwvryryEpEP5Z.out]
+## The marshmallow was the fit compounding; a body now faces its observer
+
+**The proportion fit was the marshmallow.** `fit_to_silhouette` clamped each of
+its two passes to [0.75, 1.35], so a band could take 1.35 twice -- a head inflated
+by 1.82 -- and the mask it was fitting was the player's weapon crop. Measured by
+disabling the fit: fitted (left) is a big-headed, fat-limbed blob; unfitted is a
+slender figure with human proportions. Two fixes, both laws:
+
+1. **The clamp bounds the total move, not each pass.** Applied scale is tracked
+   per band; the target is `applied * observed / planned` clamped once.
+2. **A disagreement is refused, not averaged.** `SilhouetteFit` reports the bands
+   the mask supports and the bands that demanded more than the anatomy allows; a
+   majority of clamped bands means the mask is not this body, so the inferred plan
+   is kept and the refusal is printed. Observed never upgrades.
+
+**A body faces its observer.** The actor's yaw was set once from the seed camera,
+so a posed camera saw the body's side and the face was never in view. A body
+observed from one side can only present that side, so each body is turned about
+its support to the observer each frame (`faced_bodies`). Measured: the same
+close-up before was a smooth helmet with a lump at the right; after, two eyes on a
+broad face. VLM: "the enemy has **visible eyes** but no helmet."
+
+**The observed palette is radiance, not reflectance.** The crop was already lit
+when it was photographed, so using its colours as albedo lit the figure twice: the
+uniform rendered at 0.75 display against the footage's own 0.39. The conversion is
+that relation in the display curve (0.24), applied to every role. VLM before:
+"simple white uniform"; after: "a grey uniform with brown boots".
+
+**The rifle's barrel was `BodyRole::Bone`** -- a pale, wood-coloured role, which
+the VLM read as a "wooden bat". It is metal now (Armor), and reads as a thin bar.
+
+**The face plate was `BodyLayer::Mass`,** which the connectivity law reads as a
+limb and rejects 0.164 m from its parent joint. It is a surface feature of the
+skull, so it is `Surface`; the plan is connected again.
+
+| | marshmallow | now |
+| --- | --- | --- |
+| head | inflated by the compounding clamp | plan's own width |
+| face | never faced the camera | eyes visible to the VLM |
+| uniform | 0.75 display (white) | 0.39 relation (grey) |
+| weapon | pale wood | metal |
+| gate mean | 0.162 (0.93x) | **0.151 (1.01x)** |
+| contrast gap | 0.045 | 0.141 |
+| gate | PASS | **PASS** |
+
+**The contrast gap rose (0.045 -> 0.141) and that is a real trade:** a uniform at
+the footage's own grey is darker than the prior's, so the corpus contrast falls
+away from the source's. Absolute brightness is now exact (1.01x). The aggregate
+disagrees with the observed surface again; the surface is kept and the number is
+recorded.
+
+**Still wrong, per the instrument:** on the two-figure still the VLM reads "no
+visible face ... unusually long torso and short limbs ... goggles ... a baton".
+At close range it sees the eyes; at gameplay distance it does not. The face is
+therefore solved as geometry and not yet as *legibility*, and the limb lengths are
+the next measured target. The learned enemy's baked `set_dynamic_mesh` is also
+still there -- the same one-surface defect, one actor further out.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`, `out/592_wolf3d_guard_field.mp4`.
+
+Suites: 86 play, 19 + 5 CLI.
+
+[showing lines 74-1063 of 1063; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2243cc168001NrMuog70AcHOPg.out]
+## The enemy's ceiling: the observation cannot make a soldier
+
+The instrument is consistent across the last four builds: "cartoonish enemy with a
+large nose", "featureless helmet ... two small yellow eyes", "a stylized,
+cartoonish enemy". The changes landed -- helmet shell, brow, eyes, nose, uniform
+at the footage's grey, bodies facing the observer, the learned enemy no longer
+baked -- and the reading does not move, because what is being read is an
+**invented mannequin**, not the source.
+
+**The measurement that decides it.** The guard in the footage sits at the far
+doorway. A colour threshold around it returns a bbox 48 x 22 px whose width grows
+monotonically to 48 px -- the floor and a muzzle flash, not a figure. The warm
+pixels are not the guard; the figure is 41 px of blur. There is no width profile
+to fit, so the limb lengths remain a labelled prior (human ratios), not an
+observation. This is the refusal law applied to the reference itself: a mask that
+cannot be identified cannot be fitted.
+
+So the next step is not another proportion tweak. Tuning a prior converges to a
+better prior -- which is exactly what the VLM keeps calling "cartoonish".
+
+**What would be revolutionary, and why it is also the faithful thing.** In the
+source, an enemy *is* a sprite: 64 x 64 px of drawn art, seen from the front and
+turned. Our engine already carries observed sprites correctly -- the player's
+weapon is the highest-resolution, unmistakable thing in every frame, and the item
+billboard reads as an object. The same law should carry the enemy: **the enemy's
+explicate face is the source's own art, and the field supplies its support, depth
+and lighting** -- not a substitute anatomy. "Many lawful projections, one
+reconstruction": the sprite is *reconstructed* from every frame that sees it, not
+sculpted from a prior.
+
+The blocker is the asset, and it is one the owner can supply in a minute:
+either the Wolf3D sprite sheet (the guard frames), or a capture with a guard at
+1-2 m. With either, the enemy becomes the source instead of a guess.
+
+Until then, the honest state is: a helmeted humanoid the field draws correctly,
+whose face, proportions and uniform are inference. Labelled as such.
+
+Artifacts: `out/591_wolf3d_guard_forms.png`. Suites: 86 play, 19 + 5 CLI. Gate
+PASS at mean 0.151 (1.01x), contrast gap 0.141, distance 0.584.
+
+### Fixed this pass, and worth keeping
+
+- **A distinction divided by zero.** The relational join law set `blend = 0` for
+  a different-role part, and the shader's `if (k > 0) ... else ...` sent zero into
+  the carve branch, where `h = 0.5 - 0.5*(d+dc)/0`. Zero is a hard union
+  (`min`), not a zero-radius carve. Both the distance and the material functions
+  now branch three ways.
+- **The helmet is a shell.** At 1.10 x the skull it sat inside the head, so the
+  head's skin won the union and the head read as an egg. At 1.30 x with the brim,
+  the helmet reads (VLM: "a gray helmet").
+- **The learned enemy is no longer baked.** `set_dynamic_mesh` is gone from both
+  play paths; the combat enemy is drawn from its own capsules, the same surface
+  law as every body.
+
+[showing lines 71-1045 of 1045; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2248d5b3e0010zWRweE037J2bB.out]
+## Remaster pass: online plan loop, cloth volume, and a soldier the instrument accepts
+
+The goal changed from replica to **remaster**: dzog's GI and shading carrying
+Wolf3D's silhouette, kit and gameplay. Three things landed.
+
+**The plan is data (online generator).** `--export-plan PATH` writes the 45-segment
+body plan as JSON; `--plan PATH` loads it; `scripts/plan_iterate.sh` renders one
+still from a plan in **1.0 s**. Measured response with no compiler: scaling every
+radius by 1.12 changed **7,355 / 204,000 px**. Incremental build when code changes:
+**7.7 s**. This is the loop the ten-source programme needs.
+
+**Cloth is volume.** The uniform was body-tight and read as a naked figure. The
+tunic is now a shell (0.190 -> 0.205 m) from the chest past the hips with a hem;
+sleeves are a second shell over the upper arms ending at a cuff.
+
+**The kit** (collar, webbing, buckle, pouches, boot cuffs) is each a different
+role, so each is a hard union and reads as equipment. Webbing was thinned from
+0.024 to 0.013 m after the VLM read it as an "absurdly oversized suspender".
+
+**The item's billboard was removed from this build.** The crop behind it is the
+player's weapon; the VLM read it as a "tiny, floating child-like figure". An
+invalid observation is worse than none, so the remaster bundle carries the two
+guards only (`bodies_guards.json`). The pickup demo returns when a real item
+frame exists.
+
+Reads, in order:
+| build | VLM |
+| --- | --- |
+| pre-tunic | "completely naked except for their helmets and boots" |
+| tunic + sleeves | "a soldier wearing a tunic, boots, and helmet ... a uniformed combatant" |
+
+Gate: PASS, mean 0.151 (1.00x), contrast gap 0.141, distance 0.586. Suites: 86
+play, 19 + 5 CLI. Artifact: `out/593_wolf3d_remaster_silhouette.png`.
+
+[showing lines 43-1010 of 1010; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_22499db15001AlqzecScpnKmxS.out]
+## Remaster pass: the rifle is a field body, cloth is a role, and the plan reloads live
+
+**The weapon is one field body with five parts and its own optics.** Stock, receiver,
+barrel, magazine and sight are segments; the receiver, barrel and sight carry steel
+(metallic 0.55, roughness 0.52), the stock wood (0.0, 0.62), the magazine a dark
+steel. The optics are **data on the segment** (`metallic`/`roughness`), so a plan
+written before they existed still means what it meant ("take the role's value"); a
+test pins the round trip (an omitted optic must read -1, not 0). Carried across the
+body rather than down the lens -- a weapon aimed at the observer foreshortens to a
+blob -- the VLM moved from "wooden baton" to "**pistols**".
+
+**Cloth is a role.** The tunic, sleeves, torso and limbs are `BodyRole::Cloth`
+(14 segments) with cloth optics (metallic 0, roughness 0.78), not metal. The optics
+probe confirms the surface reports the right material at the hit: metallic ~0,
+roughness ~0.78.
+
+**But the response does not read yet, and that is measured, not guessed.** The
+shader now perturbs the shading normal by the material: a 10-20 cm drape with the
+weave riding on it for cloth, a brushed streak for steel. Forcing the normal flat
+changes 43,830 px, so the normal is the one used; the micro-pattern itself still
+leaves the still essentially unchanged (3 px on a 0.055 -> 0.10 amplitude change).
+The VLM still reads "clay or rough, molded plastic". So the *material record* is
+right and the *response function* is the gap: cloth at 2 m needs fold geometry, not
+a normal perturbation on a smooth surface.
+
+**The plan reloads live: no restart.** `poll_actor_plan` watches the plan file's
+mtime each frame and reprojects the bodies from the spec already in memory. Measured
+mid-run, one fixed pose: editing the plan 2 s into a 5.3 s run changed **8,440 px**
+between frame 10 and frame 590, and two post-edit frames are **identical**. The loop
+is now: edit JSON, see the frame.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.143, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Artifacts: `out/594_wolf3d_remaster_rifle.png`.
+
+[showing lines 43-1003 of 1003; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2249c80e2001FVWKcMSs5hWfLA.out]
+## Cloth folds as data: visible, and still not cloth
+
+Folds were added the way the plan demands -- **as data**, through the online loop:
+`scripts/plan_folds.py` finds the tunic (the widest cloth shell on the body's axis)
+and hangs irregular capsules on its surface (2-5 cm proud, 10-25 cm long, leaning,
+with compression creases at the waist). Twelve variants were tried through the 1 s
+loop, no compiler.
+
+| variant | what the VLM said |
+| --- | --- |
+| 12 uniform folds | "clay or plastic -- smooth, molded" |
+| 8 irregular folds | "clay or plastic" |
+| 24 / 36 dense folds | fluting: a ribbed skirt |
+| 28 leaning folds + creases | "clay/plastic ... visible seams and molded details" |
+
+The folds are *there* -- the last read names "seams and molded details" -- and the
+material verdict does not move. **The bottleneck is not fold geometry at this
+distance; it is the fabric's own response** (albedo/roughness/normal at the 1-10 mm
+scale, i.e. a texture), which the body has none of: the field carries one albedo per
+role and a normal perturbation that averages away at 2 m. That is the "textures"
+half of the objective, and it is now the single measured gap on characters.
+
+Two things are now cheap and proven: a new garment idea costs **1 s** to see, and a
+fold script is the whole "generator" -- no rebuild, no restart. What is missing is a
+texture to put *on* the folds.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.143, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Artifacts: `out/595_wolf3d_cloth_folds.png`,
+`scripts/plan_folds.py`.
+
+[showing lines 38-992 of 992; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_2249f8243001KXhVARW20TjY9Q.out]
+## The fabric page: the character material now reads as cloth
+
+The gap the last pass measured -- "fold geometry visible, texture absent" -- was
+closed with one rule, and it is the level's page law applied to a body without UVs:
+**a fabric in world space, band-limited by the camera's own pixel angle.**
+
+- Cloth is selected by the optics the part carries (dielectric, roughness > 0.55);
+  nothing branches on what the object is.
+- The pattern is a 9 mm thread (warp x weft) over a 10-20 cm drape, with the thread
+  amplitude faded by `fp = distance * 2 tan(fov/2) / height`. Scale without a mip
+  chain: where a pixel cannot resolve the thread, the pattern fades to its mean.
+  This is also why it works in every stage -- no derivatives, so the shadow and GI
+  passes evaluate the same field.
+- The thread also modulates roughness (+0.16), so the sheen breaks up rather than
+  sitting flat.
+
+| | before | after |
+| --- | --- | --- |
+| changed px vs no page | 3 | **24,596** (max 34) |
+| VLM, wide pose | "clay or plastic" | "**cloth with a woven texture** ... the soft, fibrous look of fabric" |
+| VLM, close pose | "clay" | "**made of cloth, with a textured, fabric-like surface** ... holding a weapon" |
+
+The folds from the previous pass (28 leaning capsules, waist creases) are kept as
+plan data; the page is what makes them read as fabric rather than as moulded
+ridges.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Artifacts: `out/595_wolf3d_cloth_folds.png` (folds), the page is in
+`room.wgsl`.
+
+[showing lines 35-986 of 986; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224a17a35001R3EKOKgK9KavYH.out]
+## A second source game, and the fabric that reads as cloth
+
+**Cloth (the character-material gap) is closed** -- see the previous entry: the
+world-space fabric page, band-limited by the camera's pixel angle, took the VLM from
+"clay or plastic" to "cloth with a woven texture ... the soft, fibrous look of
+fabric", at two poses, moving 24,596 px.
+
+**A second source game runs on the same binary and the same generator, with data
+only.** Quake 1's seed (`q1walk_w15/seed.rheob`) plus the planned bodies:
+
+```
+rheo generate field --bundle q1walk_w15/seed.rheob --seed 33 \
+    --bodies bodies_guards.json --out q1_plan.rheob
+rheo-play --bundle q1_plan.rheob --plan guard_plan.json
+```
+
+No code changed between the Wolf3D run and this one. The result is a green-brick
+corridor with two figures standing in it; the VLM reads "a first-person shooter
+level with a narrow, brightly lit corridor ... the figures ahead are enemies".
+Artifact: `out/596_quake1_scene.png`.
+
+**What the second game does and does not show.** It shows the *engine and generator*
+are source-agnostic: a new seed, a new palette, a plan, no rebuild. It does not show
+an *observed* enemy for Quake 1: that bundle carries no actor records, so the body
+is dressed from the fallback palette. The ten-game programme needs, per game, the
+same two inputs Wolf3D had -- frames plus an actor observation -- and that is the
+observation pipeline's job (priority a), not the plan's.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI.
+
+[showing lines 39-984 of 984; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224a6cdc5001z6wnnyVeqHwaAZ.out]
+## The player's weapon is a field body; Q1's observation refuses a body
+
+**The viewmodel was a glow, not a weapon.** The default weapon had `parts: empty`,
+so `weapon_capsules_at` produced only the muzzle flash; the visible gun was the
+observed sprite overlay. Two data changes -- a five-part body (grip, receiver,
+barrel, sight, accent strip) on the `WeaponSpec`, and a view height that clears the
+frame at a 1.6 m eye (1.2 -> 1.38, side 0.25 -> 0.22) -- and the weapon is drawn by
+the same capsule field as the enemies and the room. Measured with the overlay off
+(`RHEO_NO_OVERLAY=1 --combat`): VLM, "a weapon is visible in the lower right corner,
+and it appears to be part of the 3D scene -- rendered with perspective, has a
+glowing blue tip, and is positioned as if held by the player". Artifact:
+`out/597_wolf3d_weapon_field.png`.
+
+The test that pinned the old three-capsule stick now pins the law: the weapon's body
+is its parts, and the strike adds exactly one capsule -- the flash.
+
+**Q1's observation runs, and refuses a body.** The pipeline consumed 36 frames and
+the discovery report's 4 creatures:
+
+```
+rheo scene from-evidence --evidence q1walk_w15/evidence.json \
+    --frames q1walk_w15/frames --actors q1walk_w15/entities.json --out q1_actors.rheob
+scene: 17 discovered tracks: 0 3-D-consistent bodies, 17 fragments by the floor test
+```
+
+So the second game's *observed actor* is blocked at the same gate as Wolf3D's item:
+the lift's floor/parallax test rejects every track in this capture. The pipeline is
+source-agnostic and ran without a rebuild; the capture is what does not carry a
+body. This is priority (a) evidence, not a plan/palette problem.
+
+**Still not unified: the level.** The room is the baked observed triangle mesh
+(kind 9) with its own page appearance; the bodies and the weapon are the analytic
+`smin` field. They share the frame, the light and the optics rule for the bodies,
+but the level is not yet traced as the field. That is the remaining half of "one
+unified field for all things", and it is a renderer change, not a data one.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI.
+
+[showing lines 46-986 of 986; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224ad3edb001IODB0Jn0xSdrV4.out]
+## A VLM baseline: the same question, the same crop, source against engine
+
+The owner's tip -- compare the instrument's read of the source frame with its read
+of the engine's frame -- is now a tool: `scripts/vlm_baseline.py` crops both images
+to the same box scale, upscales with nearest neighbour so each subject has the same
+number of pixels, and asks the same question of both.
+
+Same prompt, "Describe this game enemy in one sentence: helmet, uniform colour,
+weapon."
+
+| build | source | engine |
+| --- | --- | --- |
+| rifle, view height 1.2 | dark helmet, grey uniform, **glowing orange energy weapon** | grey helmet, grey uniform, **sword** |
+| rifle, longer barrel | (same) | **sword** |
+| pistol silhouette + emissive muzzle | (same) | **knife** |
+
+The baseline separates the two kinds of difference, which no single read did:
+
+- **Agreement** on helmet and on the grey uniform -- the shape and the surface now
+  match what the instrument sees in the footage.
+- **Disagreement on the weapon** is a *state*: the source frame catches the guard
+  firing (a glowing muzzle), ours is idle at rest. Wolf3D's guard carries a knife;
+  our idle silhouette now reads as a knife, so the remaining difference is the
+  action, not the object.
+
+That is the first time the comparison has separated "our shape is wrong" from "the
+source is mid-action", and it is the baseline to run for each of the ten games:
+one prompt, one crop scale, two answers.
+
+**Emission is now part of a segment's optics**, like metallic and roughness: a
+muzzle, a lamp or a glowing eye is data on the part, defaulting to the role. The
+guard's muzzle emits; the plan round trip still passes.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.142, distance 0.580. Suites: 86 play,
+19 + 5 CLI. Tools: `scripts/vlm_baseline.py`.
+
+[showing lines 42-978 of 978; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b1bf39002B8MIIt7VSKgd2M.out]
+## One material rule for room, body and weapon; and the lift refuses two games
+
+**The room now obeys the same rule as the bodies and the weapon.**
+`material_micro(p, family, base)` is one function: it band-limits by the camera's
+pixel angle, and selects the pattern from the material record -- 0 stone (fine
+grain inside the page's own bands), 1 cloth (warp/weft over a drape), 2 metal
+(brush). Bodies pass the family their optics select; the observed room passes the
+family its synth material selects; the weapon is a body, so it already did. One
+surface law, three records.
+
+Measured: the room's surfaces move **136 px** when the rule is added -- small, and
+correctly so: at 2-10 m the 3 mm grain is below the pixel and fades to its mean. The
+rule is in the shader and reaches the frame; it does not alias.
+
+Baseline on a brick crop, same prompt both sides:
+
+| | |
+| --- | --- |
+| source | "deep, saturated blue with a textured, block-like pattern" |
+| engine | "textured, staggered brick pattern in a palette of deep blues, grays, and blacks" |
+
+Agreement on the pattern and the hue; the difference the instrument names is
+**saturation** (ours greyer), which is a palette/lighting term, not a rule term.
+
+**The body lift refuses both second games.** With discovery reports built from
+their own frames:
+
+```
+Q1  q1walk_w15   36 frames, 4 creatures  -> 17 tracks, 0 bodies, 17 fragments
+Q2  q2_enemy     60 frames, 7 creatures  -> 24 tracks, 0 bodies, 24 fragments
+```
+
+The pipeline runs source-agnostically and finds the creatures; the *lift* -- the
+floor/parallax test that turns a track into a body -- rejects every one. This is not
+a plan or palette problem and not specific to Wolf3D: it is the gate that the
+ten-game programme depends on, and it is now the single measured blocker for
+observed actors beyond game one.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576. Suites: 86 play,
+19 + 5 CLI. Artifact: `out/599_wolf3d_one_rule.png`.
+
+[showing lines 44-979 of 979; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b378f30012E6pn2iNagt9u4.out]
+### The three classes, same prompt both sides
+
+| surface | source | engine |
+| --- | --- | --- |
+| brick | "deep, saturated blue ... block-like pattern" | "staggered brick pattern in deep blues, grays, and blacks" |
+| floor | "plain, solid gray ... smooth concrete or painted tile" | "dark grey, smooth ... concrete or stone with a subtle sheen" |
+| ceiling | "dark gray ... smooth, non-reflective ... drywall" | "dark, uniform black ... matte ... painted drywall" |
+
+All three agree on **material**; the bias the instrument names is **level**: our
+floor sits a little darker, our ceiling reads black where the source is dark grey.
+That is the class-level calibration, not the rule -- the rule put the right pattern
+on all three, and the palette/lighting term is the next measured adjustment.
+
+[showing lines 16-950 of 950; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b571af0015VVdAELS3Fm07V.out]
+## The body gate was blind, not wrong: Q1/Q2 residuals measured
+
+The lift's trajectory witness -- the check that a track moves like one rigid body in
+3-D -- was gated on the discovery's **motion class**:
+
+```
+let trajectory_rms = if translating || local_support.is_some() { ... } else { None };
+```
+
+Q1's and Q2's tracks are `Unknown` (the discovery cannot tell a walk from a pan at
+320x180), so the witness never ran, `trajectory_ok` was `false` for want of a
+measurement, and the ride gate rejected every track *untested*. The code's own
+comment already said the witness is "data, not a label".
+
+**Fix: run it whenever the support has four or more samples.** The class may say
+nothing; the pixels can. Consequence, measured on the same captures:
+
+| capture | before | after |
+| --- | --- | --- |
+| Q1 `q1walk_w15` | 17 tracks, 0 bodies, no residual | 17 tracks, **residuals 40.7 / 13.2 / 19.9 / 18.1 px** |
+| Q2 `q2_enemy` | 24 tracks, 0 bodies, no residual | 24 tracks, residual carried per track |
+
+So the gate was **blind** and is now **informative** -- and it still rejects these
+tracks, because their residuals are 10-40 px against a 2 px body gate. One Q2 track
+sits at 13.2 px with 26 local-support inliers, i.e. near the `near_body` band
+(12 px) but outside it.
+
+**What that means for the ten-game programme (priority a).** The body lift is not
+miscalibrated; the captures are: 36-60 frames at 320x180 and 4-6 fps give 5-9
+support hits and a 6-16 px parallax, and the trajectory residual follows. A second
+game needs either more samples (a longer, faster capture) or a tracker that holds a
+sub-2 px track over them. That is the input requirement, now quantified instead of
+guessed.
+
+Suites: 86 play, 19 + 5 CLI. No render change this pass.
+
+[showing lines 36-972 of 972; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224b9cb92001LtF36G1hAfT25J.out]
+## Two attempts, measured and reverted: the level bias is a loop, the room is not a field
+
+**The level bias is not a factor.** Measured on the whole bands, not crops: source
+floor 0.435 / ceiling 0.212, engine floor 0.141 / ceiling 0.110. The floor and
+ceiling shared one albedo (0.139) and one class level; the source's classes differ
+(floor 2.6x the walls, ceiling 1.3x).
+
+Two changes were built and measured:
+
+| attempt | floor | ceiling |
+| --- | --- | --- |
+| shared class level (shipped) | 0.141 | 0.110 |
+| class levels 2.6 / 1.3 | 0.561 | 0.482 |
+| calibrated 1.50 / 0.21 | 0.345 | 0.286 |
+| calibrated 2.50 / 0.11 | 0.537 | 0.463 |
+
+The last step went *backwards*: the horizontal class albedo feeds the palette fit
+("floor albedo 0.47 -> 1.05"), the palette feeds the class factor, and the pair
+oscillates. **Reverted** -- a fix that is not stable is not landed.
+
+The correct shape is now clear: the class's reflectance must come from the
+**source's own regions**, measured in `scene from-evidence` (which has the frames)
+and carried in the seed as data (`class_levels`), so the class level no longer
+multiplies a fitted palette. That removes the loop by construction.
+
+**The room has no field to trace.** The renderer's `field_index` is a lookup grid
+(point -> chart), not geometry; there is no field march in the primary path. Tracing
+the observed room as a field means voxelising it into an occupancy/SDF grid,
+adding `trace_field`, and carrying the page's UV in the cell so the brick survives
+-- a new renderer feature, not a hook-up. It was not attempted this pass.
+
+Gate after the revert: PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576.
+Suites: 86 play, 19 + 5 CLI. Tree clean.
+
+[showing lines 33-972 of 972; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224bbdf510016hkctAXHjUdOJn.out]
+## The class level is not the lever: the room's inferred surfaces take one albedo
+
+The previous pass left the level bias open and guessed the cause. This pass closed
+the guess with a direct experiment.
+
+**Experiment.** The top ceiling panel's albedo was tripled in the generator
+(0.211 -> 0.369; the bundle's palette diagnostic moved 0.1393 -> 0.3694). The render
+did not move by a single step: ceiling median 0.110 before and after, floor 0.141
+before and after.
+
+**So panel albedo does not reach the visible room.** The level's visible surfaces are
+the field complex's inferred geometry, generated at play time, and its colour is one
+scalar: the field program's floor albedo (0.1393). The panels' materials are carved
+into the pages and the field's chart, but the surface colour the eye sees on the
+floor and ceiling is that single inferred value -- which is also why the walls
+(observed geometry, with their own appearance) match the source at 0.145 against
+0.165, while the floor (0.141) and ceiling (0.110) do not.
+
+**Consequence for the class law.** Floor 0.435, ceiling 0.212, walls 0.165 in the
+source are three classes; our inferred room has one colour. Closing the bias
+requires the field's surface to carry a per-class albedo -- the same class-levels
+idea, applied where the field's surface colour is chosen (the field program's floor
+albedo and its per-face class), not on the panels.
+
+Reverted: an unmeasured change is not a fix. Gate PASS, mean 0.150 (1.01x), contrast
+gap 0.138, distance 0.576. Suites: 86 play, 19 + 5 CLI. Tree clean.
+
+[showing lines 35-968 of 968; full output saved to /home/jdunlap/.local/share/opencode/shell/eb8f48970ac54aeaafc1a3c4308425c029e39bd0/sh_224be0f7b001L8PsudekkXb192.out]
+## Two more measured negatives: the level's colour is baked deeper, and a third capture refuses a body
+
+**The level's colour lever is not any of the three tried.** In order:
+
+1. the generated panel albedo (tripled: bundle 0.211 -> 0.369) -- render unchanged;
+2. the field program's floor/ceiling albedo (doubled behind a flag) -- the generated
+   panels stayed 0.211 because the CLI's horizontal-class block rewrites them;
+3. the CLI class block itself -- already tried in the previous pass, render unchanged.
+
+So the colour the eye sees on the floor and ceiling is neither the panel record nor
+the field program's class albedos: it is baked inside the field complex at play time.
+The next probe has to go into that bake (the complex's section albedo -> field
+storage), not the generator's outputs. That is a GPU-side investigation, and I
+stopped rather than guess a fourth time.
+
+**A third capture fails the same gate.** Q2 `q2nr_w40`: 60 frames, 8 creatures,
+`24 discovered tracks: 0 3-D-consistent bodies, 24 fragments`, and its evidence is
+degenerate -- 41 cameras and 1018 points reconstruct a room 0.8 x 0.8 m. Q1 and
+Q2 `q2_enemy` failed the same way. Three 3-D captures, zero liftable bodies: the
+Wolf3D actor remains the only one, and it was hand-built from crops.
+
+So the ten-game priority's blocker is the input corpus: the available captures are
+320x180, 30 fps windows whose tracks hold 10-40 px residuals and whose rooms
+reconstruct at sub-metre scale. A capture with a translating observer, a textured
+floor and a body over 1-2 m is what the lift needs; no tuning of the 2 px gate will
+substitute for it.
+
+Gate PASS, mean 0.150 (1.01x), contrast gap 0.138, distance 0.576. Suites: 86 play,
+19 + 5 CLI. Tree clean.

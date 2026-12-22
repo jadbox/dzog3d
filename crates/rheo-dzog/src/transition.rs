@@ -86,7 +86,8 @@ impl TransitionLaw {
                         field.set(Channel::Heat, at, heat);
                     }
                     if charge.fuel > 0.0 {
-                        let fuel = (field.get(Channel::Fuel, at) + charge.fuel).min(RESIDUAL_CEILING);
+                        let fuel =
+                            (field.get(Channel::Fuel, at) + charge.fuel).min(RESIDUAL_CEILING);
                         field.set(Channel::Fuel, at, fuel);
                     }
                     if charge.wetness > 0.0 {
@@ -147,8 +148,7 @@ impl TransitionLaw {
                         (z + 1 < nz).then(|| (x, y, z + 1)),
                     ];
                     for neighbour in neighbours.into_iter().flatten() {
-                        let neighbour_index =
-                            (neighbour.2 * ny + neighbour.1) * nx + neighbour.0;
+                        let neighbour_index = (neighbour.2 * ny + neighbour.1) * nx + neighbour.0;
                         heat_delta[neighbour_index] += self.spread_gain.max(0.0) * dt;
                     }
                 }
@@ -164,8 +164,8 @@ impl TransitionLaw {
             let z = i / (nx * ny);
             let cell = [x, y, z];
             if heat_delta[i] != 0.0 {
-                let heat = (field.get(Channel::Heat, cell) + heat_delta[i])
-                    .clamp(0.0, RESIDUAL_CEILING);
+                let heat =
+                    (field.get(Channel::Heat, cell) + heat_delta[i]).clamp(0.0, RESIDUAL_CEILING);
                 field.set(Channel::Heat, cell, heat);
             }
             if fuel_delta[i] != 0.0 {
@@ -191,7 +191,12 @@ impl TransitionLaw {
 
 /// One clock step: transport, then transitions. Transport moves the residuals;
 /// transitions read them and write the next state. This is the whole order.
-pub fn step(field: &mut ChannelField, laws: ChannelLaws, transitions: TransitionLaw, dt: f32) -> TransitionReport {
+pub fn step(
+    field: &mut ChannelField,
+    laws: ChannelLaws,
+    transitions: TransitionLaw,
+    dt: f32,
+) -> TransitionReport {
     field.step(dt, laws);
     transitions.step(field, dt)
 }

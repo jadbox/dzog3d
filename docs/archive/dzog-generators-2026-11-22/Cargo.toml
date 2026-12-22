@@ -1,0 +1,28 @@
+[package]
+name = "dzog-generators"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Image-constrained procedural world generator for the Dzog renderer"
+
+[dependencies]
+rheo-algebra = { path = "../rheo-algebra" }
+rheo-dzog = { path = "../rheo-dzog" }
+rheo-dzog-render = { path = "../rheo-dzog-render" }
+image = { workspace = true, features = ["jpeg", "png"] }
+serde.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+pollster.workspace = true
+winit.workspace = true
+libc = "0.2"
+
+[[bin]]
+name = "dzog-generators-demo"
+path = "src/bin/demo.rs"
+
+[[bin]]
+name = "dzog-generators-walk"
+path = "src/bin/walk.rs"

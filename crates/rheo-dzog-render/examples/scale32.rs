@@ -310,7 +310,7 @@ fn count_changed(a: &[u8], b: &[u8], threshold: u8) -> usize {
 }
 
 fn main() -> Result<(), String> {
-    let moving = std::env::var("MOVING_LIGHTS").is_ok();
+    let moving = rheo_env::var("MOVING_LIGHTS").is_ok();
     let authored = scene();
     let active = field_chart_order(&authored.field_charts).len();
     // One complex: the shell is observed geometry. The 32 lamp markers are an
@@ -413,14 +413,7 @@ fn main() -> Result<(), String> {
     let mut no_lamps = evidence_room.clone();
     no_lamps.spheres.clear();
     renderer.update_with_frame(&queue, &no_lamps, &frame.field)?;
-    let shell_only = render_image(
-        &device,
-        &queue,
-        &mut renderer,
-        &no_lamps,
-        width,
-        height,
-    )?;
+    let shell_only = render_image(&device, &queue, &mut renderer, &no_lamps, width, height)?;
     let lamp_pixels = count_changed(&rgba, &shell_only, 6);
     let bright = rgba
         .chunks_exact(4)

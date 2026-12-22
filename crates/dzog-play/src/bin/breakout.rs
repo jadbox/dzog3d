@@ -94,13 +94,8 @@ struct BreakoutState {
     // `FieldComplex` holds a `RefCell` frame cache, so it is Send but not
     // Sync; the Bevy resource needs both. One mutex, no contention (the main
     // thread is the only writer).
-    cached: std::sync::Mutex<
-        Option<(
-            FieldComplex,
-            rheo_dzog_render::level::LevelFrame,
-            RoomScene,
-        )>,
-    >,
+    cached:
+        std::sync::Mutex<Option<(FieldComplex, rheo_dzog_render::level::LevelFrame, RoomScene)>>,
     cached_key: Option<u64>,
 }
 
@@ -116,10 +111,19 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         apply_limit_buckets: false,
     }))
     .map_err(|error| format!("no GPU adapter: {error}"))?;
+    // The room renderer's content-addressed pipeline cache needs this; without
+    // it every pipeline is recompiled in every process.
+    let features = if adapter.features().contains(wgpu::Features::PIPELINE_CACHE) {
+        wgpu::Features::PIPELINE_CACHE
+    } else {
+        wgpu::Features::empty()
+    };
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("rheo-breakout"),
-        required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        required_features: features,
+        // The room renderer needs 17 sampled textures in one stage; the
+        // default limits expose 16. Ask for what the adapter actually reports.
+        required_limits: adapter.limits(),
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
@@ -132,7 +136,8 @@ fn new_state(options: &Options) -> Result<BreakoutState, String> {
     let width = options.width;
     let height = options.height;
     let (device, queue) = headless_device()?;
-    let renderer = RoomRenderer::new(
+    // Product path: the deferred set only; diagnostics are opt-in.
+    let renderer = RoomRenderer::new_sparse(
         &device,
         &queue,
         wgpu::TextureFormat::Rgba8UnormSrgb,
@@ -207,10 +212,24 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
             continue;
         }
         let color = ROW_COLORS[(index / BRICK_COLS).min(ROW_COLORS.len() - 1)];
-        panels.push(Panel::new([brick.min[0], world_y(brick.max[1]), 19.97], [brick.max[0], world_y(brick.min[1]), 20.03], PanelKind::Plain, color, color, 0.0));
+        panels.push(Panel::new(
+            [brick.min[0], world_y(brick.max[1]), 19.97],
+            [brick.max[0], world_y(brick.min[1]), 20.03],
+            PanelKind::Plain,
+            color,
+            color,
+            0.0,
+        ));
     }
     // Dark board behind the bricks so the field lighting reads.
-    panels.push(Panel::new([0.0, 0.0, 23.9], [WORLD_W, WORLD_H, 24.0], PanelKind::Plain, [0.04, 0.06, 0.14], [0.04, 0.06, 0.14], 0.0));
+    panels.push(Panel::new(
+        [0.0, 0.0, 23.9],
+        [WORLD_W, WORLD_H, 24.0],
+        PanelKind::Plain,
+        [0.04, 0.06, 0.14],
+        [0.04, 0.06, 0.14],
+        0.0,
+    ));
 
     let ball = [game.ball[0], world_y(game.ball[1])];
     let paddle_center = game.paddle_x + PADDLE_W / 2.0;
@@ -306,10 +325,26 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
     // The trail is one tapering capsule chain, not a row of sub-pixel
     // spheres: consecutive positions are joined, so the streak stays smooth at
     // any resolution instead of breaking into blocky dots.
-    let mut capsules = vec![Capsule::new([game.paddle_x, paddle_y, 19.7], [game.paddle_x + PADDLE_W, paddle_y, 19.7], 0.18, [0.2, 0.65, 1.0], 0.0)];
+    let mut capsules = vec![Capsule::new(
+        [game.paddle_x, paddle_y, 19.7],
+        [game.paddle_x + PADDLE_W, paddle_y, 19.7],
+        0.18,
+        [0.2, 0.65, 1.0],
+        0.0,
+    )];
     for (index, pair) in trail.windows(2).enumerate() {
         let fade = (index + 1) as f32 / trail.len().max(2) as f32;
-        capsules.push(Capsule::new([pair[0][0], world_y(pair[0][1]), 19.45], [pair[1][0], world_y(pair[1][1]), 19.45], 0.012 + 0.05 * fade, [0.3, 0.75, 1.0], if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 * fade * fade } else { 0.0 }));
+        capsules.push(Capsule::new(
+            [pair[0][0], world_y(pair[0][1]), 19.45],
+            [pair[1][0], world_y(pair[1][1]), 19.45],
+            0.012 + 0.05 * fade,
+            [0.3, 0.75, 1.0],
+            if EMIT.load(std::sync::atomic::Ordering::Relaxed) {
+                4.0 * fade * fade
+            } else {
+                0.0
+            },
+        ));
     }
     let mut spheres = Vec::with_capacity(2);
     spheres.push(Sphere {
@@ -317,7 +352,11 @@ fn room_scene(game: &Breakout, flash: f32, flash_pos: [f32; 2], trail: &[[f32; 2
         radius: 0.16,
         material: PhysicalMaterial {
             albedo: [0.75, 0.92, 1.0],
-            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) { 4.0 } else { 0.0 },
+            emission: if EMIT.load(std::sync::atomic::Ordering::Relaxed) {
+                4.0
+            } else {
+                0.0
+            },
             transmission: 0.0,
             ior: 1.0,
             metallic: 0.0,
@@ -422,22 +461,23 @@ fn static_geometry_hash(scene: &RoomScene) -> u64 {
             mix(panel.max[axis].to_bits() as u64);
         }
     }
-    for chart in &scene.field_charts {
-        for axis in 0..3 {
-            mix(chart.min[axis].to_bits() as u64);
-            mix(chart.max[axis].to_bits() as u64);
-        }
-        mix(chart.sources as u64);
-    }
+    // Field charts are a dynamic emitter/medium relation (the score flash
+    // appears and fades). They must not rebuild the static complex; the chart
+    // table is updated on the cached complex each frame.
     mix(scene.panels.len() as u64);
-    mix(scene.field_charts.len() as u64);
     hash
 }
 
 fn dynamic_capsules(scene: &RoomScene) -> Vec<Capsule> {
     let mut capsules = scene.capsules.clone();
     for sphere in &scene.spheres {
-        capsules.push(Capsule::new(sphere.center, sphere.center, sphere.radius, sphere.material.albedo, sphere.material.emission));
+        capsules.push(Capsule::new(
+            sphere.center,
+            sphere.center,
+            sphere.radius,
+            sphere.material.albedo,
+            sphere.material.emission,
+        ));
     }
     capsules
 }
@@ -464,7 +504,7 @@ fn build_complex(
 fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), String> {
     let width = state.width;
     let height = state.height;
-    let phases = std::env::var("BREAKOUT_PHASES").is_ok();
+    let phases = rheo_env::var("BREAKOUT_PHASES").is_ok();
     let started = Instant::now();
     let authored = room_scene(&state.game, state.flash, state.flash_pos, &state.trail);
     // The static complex is the shell and the block layout; the ball, trail,
@@ -486,7 +526,12 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
         return Err("breakout cache missing".into());
     };
     scene.lights = authored.lights;
-    scene.field_charts = authored.field_charts;
+    scene.field_charts = authored.field_charts.clone();
+    // Update the one chart table on the cached complex, then prepare the frame.
+    // This is the same relation demo3d uses; it replaces the static rebuild
+    // that the score flash used to trigger.
+    complex.set_field_charts(authored.field_charts.clone());
+    *level_frame = complex.prepare(authored.camera.position);
     complex.set_dynamic(level_frame, &dynamic);
     level_frame
         .field
@@ -505,7 +550,7 @@ fn render_frame(state: &mut BreakoutState) -> Result<(Vec<u8>, RenderReport), St
         scene,
     )?;
     let render = render_start.elapsed().as_secs_f64() * 1000.0;
-    if std::env::var("BREAKOUT_NO_READBACK").is_ok() {
+    if rheo_env::var("BREAKOUT_NO_READBACK").is_ok() {
         // Product shape: present waits for the GPU, the harness does not copy
         // 8 MB to the CPU. Black is checked by a separate short capture run.
         state
@@ -681,9 +726,13 @@ fn update_breakout(
             if let Some(dir) = state.record.as_ref() {
                 let _ = std::fs::create_dir_all(dir);
                 let path = format!("{dir}/frame_{:04}.png", state.frames);
-                if let Err(error) =
-                    ::image::save_buffer(&path, &rgba, state.width, state.height, ::image::ColorType::Rgba8)
-                {
+                if let Err(error) = ::image::save_buffer(
+                    &path,
+                    &rgba,
+                    state.width,
+                    state.height,
+                    ::image::ColorType::Rgba8,
+                ) {
                     eprintln!("breakout record: {error}");
                 }
             }
@@ -695,17 +744,21 @@ fn update_breakout(
                         .parent()
                         .unwrap_or(std::path::Path::new(".")),
                 );
-                if let Err(error) =
-                    ::image::save_buffer(&path, &rgba, state.width, state.height, ::image::ColorType::Rgba8)
-                {
+                if let Err(error) = ::image::save_buffer(
+                    &path,
+                    &rgba,
+                    state.width,
+                    state.height,
+                    ::image::ColorType::Rgba8,
+                ) {
                     eprintln!("breakout capture: {error}");
                 }
-                if std::env::var("BREAKOUT_AB_NEAR").is_ok() {
+                if rheo_env::var("BREAKOUT_AB_NEAR").is_ok() {
                     // Park the ball beside a brick row so the same-frame A/B
                     // measures a close emitter, not a distant one.
                     state.game.ball = [4.0, 19.0];
                 }
-                if std::env::var("BREAKOUT_AB").is_ok() {
+                if rheo_env::var("BREAKOUT_AB").is_ok() {
                     EMIT.store(false, std::sync::atomic::Ordering::Relaxed);
                     if let Ok((no_emit, _)) = render_frame(&mut *state) {
                         let alt = path.replace(".png", "_noemit.png");
@@ -718,7 +771,7 @@ fn update_breakout(
                         );
                         let w = state.width as usize;
                         let h = state.height as usize;
-                        let mut stats = |x0: usize, x1: usize, y0: usize, y1: usize| {
+                        let stats = |x0: usize, x1: usize, y0: usize, y1: usize| {
                             let mut sum = 0.0f64;
                             let mut strong = 0usize;
                             let mut count = 0usize;
@@ -1026,6 +1079,100 @@ fn run_split() -> Result<(), String> {
 
 static EMIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// Deterministic QA/record path: the same game law and renderer as the Bevy
+/// window, without a compositor. `--bot --headless --record <dir>` writes one
+/// PNG per simulation frame; encode them to MP4 outside the loop.
+fn run_headless(options: &Options) -> Result<(), String> {
+    let mut state = new_state(options)?;
+    let frames = if options.frames > 0 {
+        options.frames
+    } else {
+        300
+    };
+    let mut samples = Vec::with_capacity(frames as usize);
+    for index in 0..frames {
+        let before = state.game.score;
+        let input = if state.bot {
+            bot_input(&state.game)
+        } else {
+            PaddleInput {
+                direction: 0.0,
+                launch: true,
+            }
+        };
+        if let Err(error) = state.game.step(input) {
+            state.last_error = Some(error);
+            break;
+        }
+        if state.game.score > before {
+            state.flash = 1.0;
+            state.flash_pos = state.game.ball;
+        }
+        state.flash = (state.flash - DT * 4.0).max(0.0);
+        if state.game.phase == Phase::Playing {
+            state.trail.push(state.game.ball);
+            if state.trail.len() > 9 {
+                state.trail.remove(0);
+            }
+        } else {
+            state.trail.clear();
+        }
+        state.frames = index;
+        let started = Instant::now();
+        let (rgba, report) = render_frame(&mut state)?;
+        samples.push(started.elapsed().as_secs_f64() * 1000.0);
+        state.last_report = Some(report);
+        if let Some(dir) = state.record.as_ref() {
+            std::fs::create_dir_all(dir).map_err(|error| format!("record dir: {error}"))?;
+            let path = format!("{dir}/frame_{index:04}.png");
+            ::image::save_buffer(
+                &path,
+                &rgba,
+                state.width,
+                state.height,
+                ::image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("record png: {error}"))?;
+        }
+        if let Some(path) = state.capture.as_ref()
+            && index + 1 == frames
+        {
+            if let Some(parent) = std::path::Path::new(path).parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            ::image::save_buffer(
+                path,
+                &rgba,
+                state.width,
+                state.height,
+                ::image::ColorType::Rgba8,
+            )
+            .map_err(|error| format!("capture png: {error}"))?;
+        }
+    }
+    samples.sort_by(f64::total_cmp);
+    let p95 = samples
+        .get(((samples.len().saturating_sub(1)) as f64 * 0.95).round() as usize)
+        .copied()
+        .unwrap_or(0.0);
+    let live = state.game.bricks.iter().filter(|brick| brick.alive).count();
+    println!(
+        "breakout headless: frames {} score {} lives {} bricks {} phase {:?} bounces {} p95 {p95:.2} ms {}x{}",
+        state.frames + 1,
+        state.game.score,
+        state.game.lives,
+        live,
+        state.game.phase,
+        state.game.bounces,
+        state.width,
+        state.height,
+    );
+    if let Some(error) = state.last_error {
+        return Err(error);
+    }
+    Ok(())
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|arg| arg == "--split") {
@@ -1056,6 +1203,13 @@ fn main() {
         .and_then(|index| args.get(index + 1))
         .and_then(|value| value.parse::<u32>().ok())
         .unwrap_or(0);
+    if args.iter().any(|arg| arg == "--headless") {
+        match run_headless(&options) {
+            Ok(()) => {}
+            Err(error) => eprintln!("breakout headless: {error}"),
+        }
+        return;
+    }
     let state = match new_state(&options) {
         Ok(state) => state,
         Err(error) => {

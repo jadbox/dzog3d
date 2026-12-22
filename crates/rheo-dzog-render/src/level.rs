@@ -10,15 +10,15 @@ use std::collections::BTreeSet;
 
 use crate::bvh::Bvh;
 use crate::caustic::RefractiveChart;
-use crate::field_scene::{FieldScene, PreparedFrame};
+use crate::field_scene::{EnfoldedFrame, FieldScene, FrameMoment, PreparedFrame};
 use crate::pages::PageLod;
 use crate::q2::{LevelMaterial, LevelTriangle, Q2Level};
+use crate::room::RoomScene;
 use crate::room::{
     GiBrickStats, MAX_OBSERVED_LIGHTMAPS, MAX_OBSERVED_NODES, MAX_OBSERVED_TRIS,
     OBSERVED_TEXTURE_SIZE, ObservedGeometry, ObservedNode, ObservedTexture, ObservedTriangle,
     build_gi_brick_table,
 };
-use crate::room::RoomScene;
 use rheo_dzog::projection::FieldSupport;
 
 pub const LIGHTMAP_PAGE: usize = 128;
@@ -130,6 +130,16 @@ pub struct SyntheticMaterial {
     /// back albedo is the appearance seen from behind, not a shaded guess.
     pub two_sided: bool,
     pub back_albedo: [f32; 3],
+    /// Analytic micro-form: kind, depth, scale, anisotropy.
+    pub form: [f32; 4],
+    /// Spectral spread of the dielectric IOR.
+    pub dispersion: f32,
+    /// Contrast gain on the direct term, derived per frame from the scene's
+    /// observed class. `1` is the identity: an observed material, or any scene
+    /// with no observed class to calibrate against.
+    pub evidence_gain: f32,
+    /// Reference irradiance the gain compresses about, so the mean is kept.
+    pub evidence_ref: f32,
 }
 
 impl SyntheticMaterial {
@@ -150,6 +160,10 @@ impl SyntheticMaterial {
             roughness: section.roughness,
             two_sided: section.two_sided,
             back_albedo: section.back_albedo,
+            form: section.form.packed(),
+            dispersion: section.dispersion,
+            evidence_gain: 1.0,
+            evidence_ref: 0.0,
         }
     }
 }
@@ -161,6 +175,9 @@ pub const BASE_PAGE_KEY: [i32; 3] = [i32::MAX, i32::MAX, i32::MAX];
 #[derive(Clone, Debug)]
 pub struct LevelFrame {
     pub field: PreparedFrame,
+    /// The structural record the field was unfolded from. Optional observation
+    /// sections attach to `field` after this record is enfolded.
+    pub record: EnfoldedFrame,
     pub active_triangles: Vec<u32>,
     pub resident_lightmap_pages: Vec<u32>,
     pub resident_bytes: usize,
@@ -254,6 +271,77 @@ struct FrameCache {
 
 /// Compatibility alias. New code should name `FieldComplex`.
 pub type LevelAdapter = FieldComplex;
+
+/// Mean and contrast of the direct irradiance over one panel's face, using the
+/// same law the shader applies (`intensity * ndotl / (0.6 + d^2)`).
+///
+/// Returns `(mean, p95/p5)`. The face normal is the panel's thinnest axis: a
+/// slab is one surface, and `|ndotl|` avoids inventing a facing the fit does not
+/// know.
+fn panel_irradiance(scene: &RoomScene, min: [f32; 3], max: [f32; 3]) -> (f32, f32) {
+    let extent = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
+    let axis = (0..3)
+        .min_by(|a, b| extent[*a].total_cmp(&extent[*b]))
+        .unwrap_or(1);
+    let (u_axis, v_axis) = match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        _ => (0, 1),
+    };
+    let mut values = Vec::with_capacity(25);
+    for u in 0..5 {
+        for v in 0..5 {
+            let mut p = [0.0f32; 3];
+            p[axis] = (min[axis] + max[axis]) * 0.5;
+            p[u_axis] = min[u_axis] + extent[u_axis] * (u as f32 + 0.5) / 5.0;
+            p[v_axis] = min[v_axis] + extent[v_axis] * (v as f32 + 0.5) / 5.0;
+            let mut e = 0.0f32;
+            for light in &scene.lights {
+                let d = [
+                    light.position[0] - p[0],
+                    light.position[1] - p[1],
+                    light.position[2] - p[2],
+                ];
+                let d2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).max(0.25);
+                let ndotl = (d[axis] / d2.sqrt()).abs();
+                e += light.intensity * ndotl / (0.6 + d2);
+            }
+            values.push(e);
+        }
+    }
+    values.sort_by(f32::total_cmp);
+    let n = values.len();
+    let mean = values.iter().sum::<f32>() / n as f32;
+    let lo = values[n / 20].max(1.0e-3);
+    let hi = values[(n * 19) / 20].max(lo);
+    (mean, hi / lo)
+}
+
+/// The contrast the scene's **observed** panels exhibit. `None` when nothing in
+/// the scene was observed: the rule then has no evidence and does nothing.
+fn observed_contrast(scene: &RoomScene) -> Option<f32> {
+    let mut contrasts: Vec<f32> = scene
+        .panels
+        .iter()
+        .filter(|panel| panel.material.evidence >= 0.5)
+        .map(|panel| panel_irradiance(scene, panel.min, panel.max).1)
+        .collect();
+    if contrasts.is_empty() {
+        return None;
+    }
+    contrasts.sort_by(f32::total_cmp);
+    Some(contrasts[contrasts.len() / 2])
+}
+
+/// The surface's own coordinate. One unit is the panel's v extent, so the field
+/// page maps with square texels on any rectangular face. A normalized 0..1
+/// stretches the page by the face's aspect on every panel that is not square
+/// -- the tall bricks on the side walls.
+fn panel_uv(size: [f32; 3], axis: usize) -> [[f32; 2]; 4] {
+    let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+    let aspect = size[u] / size[v].max(1.0e-4);
+    [[0.0, 0.0], [aspect, 0.0], [aspect, 1.0], [0.0, 1.0]]
+}
 
 impl FieldComplex {
     pub fn new(level: Q2Level) -> Result<Self, String> {
@@ -386,7 +474,13 @@ impl FieldComplex {
                 texture.height,
             ));
         }
-        let mut scene = FieldScene::new(page_size, page_budget)?;
+        let level_center = [
+            0.5 * (level.bounds_min[0] + level.bounds_max[0]),
+            0.5 * (level.bounds_min[1] + level.bounds_max[1]),
+            0.5 * (level.bounds_min[2] + level.bounds_max[2]),
+        ];
+        let frame = crate::pages::frame_at_origin(level_center)?;
+        let mut scene = FieldScene::new(page_size, page_budget, frame)?;
         scene.set_stream_latency(3);
         let page_extent = (page_size * 0.5).max(1.0);
         let mut triangle_pages = Vec::with_capacity(level.triangles.len());
@@ -621,7 +715,20 @@ impl FieldComplex {
         page_budget: usize,
         gi_dims: [usize; 3],
     ) -> Result<Self, String> {
-        Self::from_scene_sections_with_support(scene, page_size, page_budget, gi_dims, None)
+        Self::build_complex(scene, &[], page_size, page_budget, gi_dims, None)
+    }
+
+    /// The same complex with the generator's facet complex: boundary planes
+    /// clipped to the room and triangulated into the one triangle store. The
+    /// facets are the program's distinctions; the box panels stay the proxy.
+    pub fn from_scene_sections_with_facets(
+        scene: &RoomScene,
+        facets: &[FacetPlane],
+        page_size: f32,
+        page_budget: usize,
+        gi_dims: [usize; 3],
+    ) -> Result<Self, String> {
+        Self::build_complex(scene, facets, page_size, page_budget, gi_dims, None)
     }
 
     /// Project the scene into the one complex, optionally consuming the one
@@ -634,22 +741,75 @@ impl FieldComplex {
         gi_dims: [usize; 3],
         support: Option<&FieldSupport>,
     ) -> Result<Self, String> {
+        Self::build_complex(scene, &[], page_size, page_budget, gi_dims, support)
+    }
+
+    fn build_complex(
+        scene: &RoomScene,
+        facets: &[FacetPlane],
+        page_size: f32,
+        page_budget: usize,
+        gi_dims: [usize; 3],
+        support: Option<&FieldSupport>,
+    ) -> Result<Self, String> {
         let mut triangles = Vec::new();
         let mut materials = Vec::new();
         let mut emissions = Vec::new();
         let mut synthetic = Vec::new();
         let glass = Vec::new();
-        let mut add_material = |section: &crate::material::MaterialSection| {
+        // Shared sections share one material slot. A cage's dozens of bars are
+        // one material relation, not dozens of copies; the shader table stays
+        // bounded while the geometry gets finer.
+        let mut added_sections: Vec<crate::material::MaterialSection> = Vec::new();
+        // Observed panel samples: the footage's own pixels, one texture per
+        // sampled panel. A sampled panel is its own material slot because its
+        // appearance is a field sample, not the shared section relation.
+        let mut sample_textures: std::collections::BTreeMap<String, crate::q2::WalTexture> =
+            std::collections::BTreeMap::new();
+        let mut add_material = |section: &crate::material::MaterialSection,
+                                bound: Option<(f32, f32)>,
+                                texture: Option<&str>| {
+            if texture.is_none() {
+                if let Some(index) = added_sections
+                    .iter()
+                    .position(|existing| existing == section)
+                {
+                    return index as u32;
+                }
+            }
             let index = materials.len() as u32;
+            let probe_albedo = if rheo_env::var("RHEO_SECTION_RED").is_ok() {
+                [0.80, 0.0, 0.0]
+            } else {
+                section.albedo
+            };
             materials.push(LevelMaterial {
-                texture: "synthetic".into(),
+                texture: texture.unwrap_or("synthetic").into(),
                 flags: 0,
-                albedo: section.albedo,
-                watery: false,
+                albedo: probe_albedo,
+                // Pattern 5 is the water distinction: the shader applies the
+                // water boundary normal. It is a pattern, not a type.
+                watery: section.pattern == 5,
                 sky: false,
             });
             emissions.push(section.emission);
             synthetic.push(SyntheticMaterial::from_section(section));
+            // A new section takes the provenance bound of the panel that
+            // introduced it. A shared section keeps the first, because a
+            // section is one relation and one slot.
+            if let Some((gain, reference)) = bound {
+                if let Some(slot) = synthetic.get_mut(index as usize) {
+                    slot.evidence_gain = gain;
+                    slot.evidence_ref = reference;
+                    if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() {
+                        eprintln!(
+                            "bound: applied slot {} gain {:.3} ref {:.3}",
+                            index, gain, reference
+                        );
+                    }
+                }
+            }
+            added_sections.push(*section);
             index
         };
         // The section publishes its own corner ids: a primitive's tessellation
@@ -713,6 +873,7 @@ impl FieldComplex {
             room_max[1] - room_min[1],
             room_max[2] - room_min[2],
         ];
+        if !scene.options.no_shell {
         for axis in 0..3 {
             if size[axis] < 1.0e-5 {
                 continue;
@@ -729,13 +890,22 @@ impl FieldComplex {
                 // Checker on horizontal faces, brick on vertical faces; the
                 // shader's kind 3/4 evaluate from world position.
                 let kind = if axis == 1 { 4 } else { 3 };
-                let base = [0.30, 0.30, 0.30];
-                let material = add_material(&crate::material::MaterialSection {
-                    albedo: base,
-                    accent: base,
-                    pattern: kind,
-                    ..Default::default()
-                });
+                // PROBE: is the shell the colour the eye sees on the floor?
+                let base = if rheo_env::var("RHEO_SHELL_RED").is_ok() {
+                    [0.80, 0.0, 0.0]
+                } else {
+                    [0.30, 0.30, 0.30]
+                };
+                let material = add_material(
+                    &crate::material::MaterialSection {
+                        albedo: base,
+                        accent: base,
+                        pattern: kind,
+                        ..Default::default()
+                    },
+                    None,
+                    None,
+                );
                 // Cut open apertures out of the shell face. A portal is a
                 // rectangle on this plane; openness 0 keeps the wall solid.
                 let tolerance = 1.0e-3;
@@ -799,16 +969,75 @@ impl FieldComplex {
             }
         }
 
+        }
         primitive.set(primitive.get() + 1);
-        for panel in &scene.panels {
-            let material = add_material(&panel.material);
+        // One bound for the scene, read off the panels that were observed. With
+        // none, nothing is compressed: the rule has no evidence to calibrate.
+        let observed = observed_contrast(scene);
+        if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() {
+            eprintln!(
+                "bound: observed class {:?}, {} panels ({} observed)",
+                observed,
+                scene.panels.len(),
+                scene.panels.iter().filter(|p| p.material.evidence >= 0.5).count()
+            );
+        }
+        for (panel_index, panel) in scene.panels.iter().enumerate() {
+            // An inferred material may not be painted at a contrast its
+            // evidence never licensed: compress its direct term about its own
+            // mean until its contrast matches the observed class.
+            let force = rheo_env::var("RHEO_BOUND_FORCE").is_ok();
+            let bound = if panel.material.evidence < 0.5 || force {
+                observed.map(|observed| {
+                    let (mean, contrast) = panel_irradiance(scene, panel.min, panel.max);
+                    let gain = if contrast > observed + 1.0e-4 {
+                        ((observed - 1.0) / (contrast - 1.0)).clamp(0.0, 1.0)
+                    } else {
+                        1.0
+                    };
+                    // Diagnostic: force the extreme so the wire can be seen.
+                    if rheo_env::var("RHEO_BOUND_FORCE").is_ok() {
+                        (0.0, 0.0)
+                    } else {
+                        (gain, mean)
+                    }
+                })
+            } else {
+                None
+            };
+            if rheo_env::var("RHEO_BOUND_DEBUG").is_ok() {
+                let (mean, contrast) = panel_irradiance(scene, panel.min, panel.max);
+                eprintln!(
+                    "bound: panel ev {:.0} mean {:.3} contrast {:.2} gain {:?}",
+                    panel.material.evidence, mean, contrast, bound.map(|b| b.0)
+                );
+            }
+            let sample_key = panel.sample.as_ref().map(|sample| {
+                let name = format!("panel-sample/{panel_index}");
+                sample_textures.insert(
+                    name.clone(),
+                    crate::q2::WalTexture {
+                        width: sample.width,
+                        height: sample.height,
+                        rgba: (*sample.rgba).clone(),
+                    },
+                );
+                name
+            });
+            let material = add_material(&panel.material, bound, sample_key.as_deref());
             let min = panel.min;
             let max = panel.max;
             let size = [max[0] - min[0], max[1] - min[1], max[2] - min[2]];
             let thin = (0..3)
                 .min_by(|a, b| size[*a].total_cmp(&size[*b]))
                 .unwrap_or(2);
-            let flat = size[thin] <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
+        // A panel marked solid is a full box; only thin sheets collapse to
+            // their two large faces.
+            let flat = !panel.solid
+                && size[thin] <= 0.25 * size.iter().copied().fold(0.0, f32::max).max(1.0e-4);
+            // A two-sided flat panel is a sheet: one face plus the material's
+            // back albedo, not two coincident faces that would both be front.
+            let sheet = flat && panel.material.two_sided;
             for axis in 0..3 {
                 // A flat panel has no extent on its thin axis, but that is the
                 // axis whose two faces are the visible front and back. The
@@ -821,7 +1050,8 @@ impl FieldComplex {
                     continue;
                 }
                 let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
-                for sign in [0, 1] {
+                let signs: &[usize] = if sheet { &[1] } else { &[0, 1] };
+                for &sign in signs {
                     let plane = if sign == 0 { min[axis] } else { max[axis] };
                     let mut corners = [[0.0f32; 3]; 4];
                     for (corner, (du, dv)) in
@@ -833,12 +1063,21 @@ impl FieldComplex {
                     }
                     let mut normal = [0.0f32; 3];
                     normal[axis] = if sign == 0 { -1.0 } else { 1.0 };
-                    quad(
-                        corners,
-                        [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                        normal,
-                        material,
-                    );
+                    // A sampled panel's uv is in texels: the adapter scales
+                    // by 1/texture size. An inferred panel keeps panel-local
+                    // 0..1, which the shader's form evaluation reads.
+                    // The sample is the field as the footage framed it: image
+                    // row 0 is the top of the view and the viewer stands on the
+                    // panel's +normal side, so both uv axes run opposite the
+                    // panel's in-plane axes. One rotation, no per-face branch.
+                    let uv = match panel.sample.as_ref() {
+                        Some(sample) => {
+                            let (w, h) = (sample.width as f32, sample.height as f32);
+                            [[w, h], [0.0, h], [0.0, 0.0], [w, 0.0]]
+                        }
+                        None => panel_uv(size, axis),
+                    };
+                    quad(corners, uv, normal, material);
                 }
             }
         }
@@ -851,8 +1090,10 @@ impl FieldComplex {
             }
             let mut section = sphere.material;
             section.pattern = if transmissive { 5 } else { 2 };
-            let material = add_material(&section);
+            let material = add_material(&section, None, None);
             // Small lamps and candles do not need the large-prop tessellation.
+            // Large opaque spheres (e.g. chrome mirrors) match near-optical
+            // smoothness instead of showing coarse 8×16 facets.
             let (stacks, slices) = if transmissive {
                 // Refraction reads this surface, not only its shading. A
                 // coarse mesh plus a face normal makes the interior angular.
@@ -860,7 +1101,7 @@ impl FieldComplex {
             } else if sphere.radius < 0.2 {
                 (6usize, 8usize)
             } else {
-                (8usize, 16usize)
+                (28usize, 56usize)
             };
             let point = |stack: usize, slice: usize| {
                 let theta = std::f32::consts::PI * stack as f32 / stacks as f32;
@@ -929,7 +1170,7 @@ impl FieldComplex {
             if capsule.radius <= 0.0 {
                 return Err("capsule radius must be positive".into());
             }
-            let material = add_material(&capsule.material);
+            let material = add_material(&capsule.material, None, None);
             let axis = [
                 capsule.b[0] - capsule.a[0],
                 capsule.b[1] - capsule.a[1],
@@ -1004,6 +1245,50 @@ impl FieldComplex {
             }
         }
 
+        // The facet complex: the generator's boundary planes, clipped to the
+        // room and triangulated. One material, inward normals; the box panels
+        // remain the proxy where they coincide.
+        if !facets.is_empty() {
+            let section = crate::material::MaterialSection {
+                albedo: [0.30, 0.27, 0.25],
+                accent: [0.30, 0.27, 0.25],
+                pattern: 3,
+                ..Default::default()
+            };
+            let facet_material = add_material(&section, None, None);
+            let centre = [
+                0.5 * (scene.room_min[0] + scene.room_max[0]),
+                0.5 * (scene.room_min[1] + scene.room_max[1]),
+                0.5 * (scene.room_min[2] + scene.room_max[2]),
+            ];
+            for (a, b, c) in facet_triangles(facets, scene.room_min, scene.room_max) {
+                let edge1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+                let edge2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+                let mut normal = [
+                    edge1[1] * edge2[2] - edge1[2] * edge2[1],
+                    edge1[2] * edge2[0] - edge1[0] * edge2[2],
+                    edge1[0] * edge2[1] - edge1[1] * edge2[0],
+                ];
+                let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
+                    .sqrt()
+                    .max(1e-9);
+                for value in &mut normal {
+                    *value /= length;
+                }
+                let toward = [centre[0] - a[0], centre[1] - a[1], centre[2] - a[2]];
+                if normal[0] * toward[0] + normal[1] * toward[1] + normal[2] * toward[2] < 0.0 {
+                    for value in &mut normal {
+                        *value = -*value;
+                    }
+                }
+                push_triangle(
+                    [a, b, c],
+                    [[0.0; 2]; 3],
+                    normal,
+                    facet_material,
+                );
+            }
+        }
         if triangles.is_empty() {
             return Err("scene has no synthetic sections".into());
         }
@@ -1016,7 +1301,7 @@ impl FieldComplex {
             lighting: Vec::new(),
             entities: String::new(),
             leafs: Vec::new(),
-            textures: std::collections::BTreeMap::new(),
+            textures: sample_textures,
         };
         let mut complex = Self::new_with_lod_window_and_support(
             level,
@@ -1072,7 +1357,14 @@ impl FieldComplex {
         for (index, triangle) in triangles.iter_mut().enumerate() {
             let material = per_triangle.get(index).copied().unwrap_or(u32::MAX) as usize;
             if let Some(slot) = self.synthetic_slots.get(material) {
-                if *slot >= 0 {
+                // Appearance is a field sample or a fitted form. A material
+                // with a resident observed sample keeps its texture encoding;
+                // only an unsampled material is re-encoded as a synthetic form.
+                let textured = self
+                    .texture_slots
+                    .get(material)
+                    .is_some_and(|texture| *texture >= 0);
+                if *slot >= 0 && !textured {
                     triangle.normal[3] = -(*slot as f32 + 2.0);
                     if self.synthetic_materials[*slot as usize].transmission > 0.0 {
                         triangle.p2[3] = -2.0;
@@ -1135,6 +1427,13 @@ impl FieldComplex {
     }
 
     pub fn prepare(&self, camera: [f32; 3]) -> LevelFrame {
+        self.prepare_at(camera, None)
+    }
+
+    /// Unfold one frame stamped by the one clock. `moment` is `None` where the
+    /// caller has no clock; the record then labels the cadence absent rather
+    /// than inventing a step.
+    pub fn prepare_at(&self, camera: [f32; 3], moment: Option<FrameMoment>) -> LevelFrame {
         let mut field = self.scene.prepare_observed_frozen(
             self.support.clone(),
             self.support_counts,
@@ -1145,7 +1444,10 @@ impl FieldComplex {
             self.brick_table.clone(),
             self.brick_stats,
             camera,
+            moment,
         );
+        // The structural record is the source; the frame below is its unfolding.
+        let record = field.enfold();
         field.support_section = self.one_support.clone();
         field.set_materials(self.synthetic_materials.clone());
         field.active.shadow = true;
@@ -1209,8 +1511,11 @@ impl FieldComplex {
             )
         };
         let _ = camera;
+        // `record` is the structural source captured before observation
+        // sections attach; sections extend the frame's active set afterwards.
         LevelFrame {
             field,
+            record,
             active_triangles,
             resident_lightmap_pages,
             resident_bytes,
@@ -1306,7 +1611,7 @@ impl FieldComplex {
                     .is_none_or(|state| *state == crate::room::PageState::Resident),
             );
         }
-        if std::env::var("LOD_DEBUG").is_ok() {
+        if rheo_env::var("LOD_DEBUG").is_ok() {
             eprintln!(
                 "LOD selected {} coarse of {} pages",
                 coarse_selected,
@@ -1479,7 +1784,13 @@ impl FieldComplex {
                     triangle.normal[0],
                     triangle.normal[1],
                     triangle.normal[2],
-                    if let Some(synthetic) = self.synthetic_slots.get(material_index) {
+                    // Appearance is a field sample or a fitted form. A material
+                    // with a resident sample names its texture (positive
+                    // material index); only an unsampled material falls through
+                    // to the synthetic form record.
+                    if slot >= 0 {
+                        material_index as f32
+                    } else if let Some(synthetic) = self.synthetic_slots.get(material_index) {
                         if *synthetic >= 0 {
                             -(*synthetic as f32 + 2.0)
                         } else {
@@ -1998,6 +2309,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inferred_panel_uv_is_physical_so_a_page_cannot_stretch() {
+        // A side wall 6.0 m along u and 2.9 m along v (normal on z). The page
+        // must cover the same number of metres per uv unit on both axes, or a
+        // square page is painted as tall bricks.
+        let size = [6.0f32, 2.9, 0.1];
+        let uv = panel_uv(size, 2);
+        let per_unit_u = size[0] / uv[1][0];
+        let per_unit_v = size[1] / uv[2][1];
+        assert!(
+            (per_unit_u - per_unit_v).abs() < 1.0e-5,
+            "u {per_unit_u} m/unit vs v {per_unit_v} m/unit"
+        );
+        assert!(uv[1][0] > 1.5, "the wide face must carry more u units");
+    }
+
+    #[test]
     fn synthetic_material_is_a_projection_of_the_one_record() {
         let section = crate::material::MaterialSection {
             albedo: [0.10, 0.32, 0.38],
@@ -2017,7 +2344,10 @@ mod tests {
         assert_eq!(packed.density, section.optical_density);
         assert_eq!(packed.absorption, section.absorption);
         assert_eq!(packed.roughness, section.roughness);
-        assert_ne!(packed.density, section.density, "mass is not optical density");
+        assert_ne!(
+            packed.density, section.density,
+            "mass is not optical density"
+        );
     }
 
     #[test]
@@ -2262,7 +2592,8 @@ mod tests {
                 zenith_color: [0.2, 0.3, 0.5],
                 ground_color: [0.1, 0.1, 0.1],
                 haze: 0.0,
-            }),
+                radiance_scale: 1.0,
+        }),
             terrain: None,
             page_snapshot: None,
             observed: None,
@@ -2273,7 +2604,14 @@ mod tests {
     fn validation_names_the_first_broken_relation() {
         // A panel outside the room is named before upload.
         let mut scene = gi_scene([0.0; 3]);
-        scene.panels.push(crate::room::Panel::new([-200.0, 0.0, -1.0], [-190.0, 4.0, 1.0], crate::room::PanelKind::Plain, [0.5; 3], [0.5; 3], 0.0));
+        scene.panels.push(crate::room::Panel::new(
+            [-200.0, 0.0, -1.0],
+            [-190.0, 4.0, 1.0],
+            crate::room::PanelKind::Plain,
+            [0.5; 3],
+            [0.5; 3],
+            0.0,
+        ));
         let error = scene.validate().expect_err("outside panel");
         assert!(error.contains("outside the room"), "{error}");
 
@@ -2290,7 +2628,14 @@ mod tests {
 
         // An observed triangle with no support relation is named.
         let mut scene = gi_scene([0.0; 3]);
-        scene.panels.push(crate::room::Panel::new([-2.0, 1.0, 0.0], [2.0, 3.0, 0.0], crate::room::PanelKind::Plain, [0.5; 3], [0.5; 3], 0.0));
+        scene.panels.push(crate::room::Panel::new(
+            [-2.0, 1.0, 0.0],
+            [2.0, 3.0, 0.0],
+            crate::room::PanelKind::Plain,
+            [0.5; 3],
+            [0.5; 3],
+            0.0,
+        ));
         let mut complex =
             FieldComplex::from_scene_sections(&scene, 8.0, 8, [16, 16, 16]).expect("projection");
         complex.support.fill(0);
@@ -2345,6 +2690,74 @@ mod tests {
         }
         println!(
             "direct_gi_translation offset {offset:?} max_delta {max_delta:.3e} origin {origin:?} moved {moved:?}"
+        );
+    }
+
+    #[test]
+    fn a_sampled_panel_gets_its_own_texture_slot_and_normalized_uvs() {
+        // An observed panel carries the footage's pixels; the adapter must give
+        // it its own texture slot and fold its texel uv back to 0..1.
+        let scene = RoomScene {
+            residual: None,
+            observed: None,
+            camera: crate::room::RoomCamera {
+                position: [1.0, 1.0, 0.0],
+                yaw: std::f32::consts::PI,
+                pitch: 0.0,
+                fov_deg: 70.0,
+            },
+            room_min: [0.0, 0.0, -2.0],
+            room_max: [2.0, 3.0, 0.0],
+            lights: Vec::new(),
+            panels: vec![crate::room::Panel {
+                min: [0.0, 0.0, -2.0],
+                max: [2.0, 3.0, -1.9],
+                material: crate::material::MaterialSection {
+                    albedo: [0.5; 3],
+                    pattern: 2,
+                    evidence: 1.0,
+                    ..Default::default()
+                },
+                sample: Some(crate::room::ObservedSample {
+                    width: 4,
+                    height: 2,
+                    rgba: std::sync::Arc::new(vec![200u8; 4 * 2 * 4]),
+                }),
+                solid: false,
+            }],
+            optics: None,
+            scatter: None,
+            local_scatter: None,
+            field_charts: Vec::new(),
+            options: crate::room::RoomOptions::default(),
+            spheres: Vec::new(),
+            capsules: Vec::new(),
+            side_room: None,
+            portal: None,
+            sectors: vec![([0.0, 0.0, -2.0], [2.0, 3.0, 0.0])],
+            portals: Vec::new(),
+            sky: None,
+            terrain: None,
+            page_snapshot: None,
+        };
+        let complex = FieldComplex::from_scene_sections(&scene, 4.0, 8, [8, 8, 8]).expect("complex");
+        let frame = complex.prepare([1.0, 1.0, 0.0]);
+        let observed = complex.observed_geometry_pages(&frame);
+        assert_eq!(observed.textures.len(), 1, "the sample must reach the atlas");
+        assert!(
+            observed.material_textures.iter().any(|slot| *slot >= 0),
+            "a sampled panel material must name a texture slot: {:?}",
+            observed.material_textures
+        );
+        let sampled = observed
+            .triangles
+            .iter()
+            .find(|triangle| triangle.uv1[0] > 0.0 || triangle.uv1[1] > 0.0)
+            .expect("a textured triangle");
+        assert!(
+            sampled.uv1[2] <= 1.0 + 1.0e-5 && sampled.uv1[2] >= -1.0e-5,
+            "texel uv must fold to 0..1, got {:?}",
+            sampled.uv1
         );
     }
 
@@ -2471,8 +2884,9 @@ mod tests {
         let complex =
             FieldComplex::from_scene_sections(&scene, 4.0, 8, [8, 6, 12]).expect("projection");
         assert_eq!(complex.transmissive_spheres().len(), 0);
-        // Six shell materials plus wood, cloth, brick, and the glass section.
-        assert_eq!(complex.synthetic_materials.len(), 10);
+        // Identical sections share one material slot. This scene has six
+        // unique synthetic records after dedup, including the glass section.
+        assert_eq!(complex.synthetic_materials.len(), 6);
         let glass = complex
             .synthetic_materials
             .iter()
@@ -2520,7 +2934,14 @@ mod tests {
             room_min: [0.0, 0.0, 0.0],
             room_max: [8.0, 6.0, 12.0],
             lights: Vec::new(),
-            panels: vec![crate::room::Panel::new([1.0, 1.0, 3.0], [3.0, 3.0, 3.05], crate::room::PanelKind::Plain, [0.4, 0.6, 0.8], [0.4, 0.6, 0.8], 0.0)],
+            panels: vec![crate::room::Panel::new(
+                [1.0, 1.0, 3.0],
+                [3.0, 3.0, 3.05],
+                crate::room::PanelKind::Plain,
+                [0.4, 0.6, 0.8],
+                [0.4, 0.6, 0.8],
+                0.0,
+            )],
             optics: None,
             scatter: None,
             local_scatter: None,
@@ -2536,7 +2957,13 @@ mod tests {
                 },
                 surface: None,
             }],
-            capsules: vec![crate::room::Capsule::new([2.0, 1.0, 8.0], [6.0, 1.0, 8.0], 0.2, [0.2, 0.7, 1.0], 0.0)],
+            capsules: vec![crate::room::Capsule::new(
+                [2.0, 1.0, 8.0],
+                [6.0, 1.0, 8.0],
+                0.2,
+                [0.2, 0.7, 1.0],
+                0.0,
+            )],
             side_room: None,
             portal: None,
             sectors: Vec::new(),
@@ -2547,8 +2974,8 @@ mod tests {
         };
         let mut complex =
             FieldComplex::from_scene_sections(&scene, 4.0, 8, [8, 6, 12]).expect("projection");
-        // Six shell materials plus the panel, sphere, and capsule.
-        assert_eq!(complex.emission_slots.len(), 9);
+        // Identical sections share one material slot; five unique records.
+        assert_eq!(complex.emission_slots.len(), 5);
         assert!(complex.emission_slots.iter().any(|value| *value == 4.0));
         assert!(
             complex
@@ -3166,6 +3593,7 @@ pub fn observe_scene(
             crate::field_scene::MediumProvenance::Observed,
         );
     }
+    frame.field.set_scatter(authored.scatter);
     let observed = complex.observed_geometry_pages(&frame);
     let mut scene = authored.clone();
     scene.observed = Some(observed);
@@ -3350,5 +3778,254 @@ mod producer_id_tests {
             observed.vertex_indices.iter().any(|ids| *ids == [5, 6, 7]),
             "the producer's ids did not reach the observed geometry"
         );
+    }
+}
+
+/// One boundary facet: a plane, optionally bounded to a rectangle in the
+/// plane's canonical tangent frame. An unbounded facet spans the room; a
+/// bounded one is an opening's lintel or jamb, not a mid-room ledge.
+#[derive(Clone, Copy, Debug)]
+pub struct FacetPlane {
+    pub normal: [f32; 3],
+    pub offset: f32,
+    /// In-plane bounds `[umin, umax, vmin, vmax]`; `f32::INFINITY` is unbounded.
+    pub bounds: [f32; 4],
+}
+
+impl FacetPlane {
+    pub fn unbounded(normal: [f32; 3], offset: f32) -> Self {
+        Self {
+            normal,
+            offset,
+            bounds: [
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+                f32::NEG_INFINITY,
+                f32::INFINITY,
+            ],
+        }
+    }
+}
+
+fn facet_basis(normal: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let reference = if normal[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let u = unit(cross(normal, reference));
+    let v = cross(normal, u);
+    (u, v)
+}
+
+/// Clip a polygon to a facet's in-plane bounds (Sutherland–Hodgman, four
+/// half-planes).
+fn clip_to_bounds(polygon: Vec<[f32; 3]>, facet: &FacetPlane) -> Vec<[f32; 3]> {
+    if facet.bounds.iter().any(|value| value.is_infinite()) {
+        return polygon;
+    }
+    let (u, v) = facet_basis(facet.normal);
+    let project = |point: [f32; 3]| -> [f32; 2] {
+        [
+            point[0] * u[0] + point[1] * u[1] + point[2] * u[2],
+            point[0] * v[0] + point[1] * v[1] + point[2] * v[2],
+        ]
+    };
+    let mut points: Vec<[f32; 3]> = polygon;
+    for edge in 0..4 {
+        // Edges are (u >= umin, u <= umax, v >= vmin, v <= vmax).
+        let axis = edge / 2;
+        let limit = facet.bounds[edge];
+        let keep_above = edge == 0 || edge == 2;
+        let mut clipped = Vec::new();
+        for index in 0..points.len() {
+            let a = points[index];
+            let b = points[(index + 1) % points.len()];
+            let pa = project(a)[axis];
+            let pb = project(b)[axis];
+            let inside = |value: f32| if keep_above { value >= limit } else { value <= limit };
+            if inside(pa) {
+                clipped.push(a);
+            }
+            if inside(pa) != inside(pb) {
+                let t = (limit - pa) / (pb - pa);
+                clipped.push([
+                    a[0] + (b[0] - a[0]) * t,
+                    a[1] + (b[1] - a[1]) * t,
+                    a[2] + (b[2] - a[2]) * t,
+                ]);
+            }
+        }
+        points = clipped;
+        if points.is_empty() {
+            return Vec::new();
+        }
+    }
+    points
+}
+
+/// The polygon a boundary plane cuts through the room box: the facet's
+/// visible extent. Exact edge-plane intersections, ordered around the
+/// centroid, so a generated oblique distinction can be triangulated into the
+/// level's one triangle store.
+pub fn plane_box_polygon(
+    normal: [f32; 3],
+    offset: f32,
+    min: [f32; 3],
+    max: [f32; 3],
+) -> Vec<[f32; 3]> {
+    let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
+    if length <= 1.0e-6 {
+        return Vec::new();
+    }
+    let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
+    let offset = offset / length;
+    let mut points: Vec<[f32; 3]> = Vec::new();
+    // The 12 box edges: vary one axis, fix the other two at either bound.
+    for axis in 0..3 {
+        let (u, v) = ((axis + 1) % 3, (axis + 2) % 3);
+        for i in 0..2 {
+            for j in 0..2 {
+                let mut a = [0.0f32; 3];
+                let mut b = [0.0f32; 3];
+                a[axis] = min[axis];
+                b[axis] = max[axis];
+                a[u] = if i == 0 { min[u] } else { max[u] };
+                b[u] = a[u];
+                a[v] = if j == 0 { min[v] } else { max[v] };
+                b[v] = a[v];
+                let da = normal[0] * a[0] + normal[1] * a[1] + normal[2] * a[2] + offset;
+                let db = normal[0] * b[0] + normal[1] * b[1] + normal[2] * b[2] + offset;
+                if da == 0.0 && db == 0.0 {
+                    points.push(a);
+                    points.push(b);
+                } else if da * db < 0.0 {
+                    let t = da / (da - db);
+                    points.push([
+                        a[0] + (b[0] - a[0]) * t,
+                        a[1] + (b[1] - a[1]) * t,
+                        a[2] + (b[2] - a[2]) * t,
+                    ]);
+                }
+            }
+        }
+    }
+    // Deduplicate and order around the centroid in the plane.
+    points.dedup_by(|a, b| {
+        (a[0] - b[0]).abs() < 1.0e-5 && (a[1] - b[1]).abs() < 1.0e-5 && (a[2] - b[2]).abs() < 1.0e-5
+    });
+    if points.len() < 3 {
+        return Vec::new();
+    }
+    let centroid = points.iter().fold([0.0f32; 3], |sum, point| {
+        [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]]
+    });
+    let centroid = [
+        centroid[0] / points.len() as f32,
+        centroid[1] / points.len() as f32,
+        centroid[2] / points.len() as f32,
+    ];
+    let reference = if normal[2].abs() < 0.9 {
+        [0.0, 0.0, 1.0]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let unit = |a: [f32; 3]| {
+        let n = (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt().max(1e-9);
+        [a[0] / n, a[1] / n, a[2] / n]
+    };
+    let basis_u = unit(cross(normal, reference));
+    let basis_v = cross(normal, basis_u);
+    points.sort_by(|a, b| {
+        let angle = |point: &[f32; 3]| {
+            let rel = [point[0] - centroid[0], point[1] - centroid[1], point[2] - centroid[2]];
+            (rel[0] * basis_v[0] + rel[1] * basis_v[1] + rel[2] * basis_v[2])
+                .atan2(rel[0] * basis_u[0] + rel[1] * basis_u[1] + rel[2] * basis_u[2])
+        };
+        angle(a).total_cmp(&angle(b))
+    });
+    points
+}
+
+/// Fan-triangulate a facet polygon into the level's triangle store.
+pub fn facet_triangles(
+    facets: &[FacetPlane],
+    min: [f32; 3],
+    max: [f32; 3],
+) -> Vec<([f32; 3], [f32; 3], [f32; 3])> {
+    let mut triangles = Vec::new();
+    for facet in facets {
+        let polygon = plane_box_polygon(facet.normal, facet.offset, min, max);
+        let raw = polygon.len();
+        let polygon = clip_to_bounds(polygon, facet);
+        if rheo_env::var("RHEO_FACET_DEBUG").is_ok() {
+            let (mut lx, mut hx) = (f32::INFINITY, f32::NEG_INFINITY);
+            let (mut lz, mut hz) = (f32::INFINITY, f32::NEG_INFINITY);
+            for point in &polygon {
+                lx = lx.min(point[0]); hx = hx.max(point[0]);
+                lz = lz.min(point[2]); hz = hz.max(point[2]);
+            }
+            eprintln!(
+                "facet n [{:+.2},{:+.2},{:+.2}] d {:+.2} bounds {:?} raw {raw} clipped {} x [{lx:.2},{hx:.2}] z [{lz:.2},{hz:.2}]",
+                facet.normal[0], facet.normal[1], facet.normal[2], facet.offset, facet.bounds, polygon.len()
+            );
+        }
+        for index in 1..polygon.len().saturating_sub(1) {
+            triangles.push((polygon[0], polygon[index], polygon[index + 1]));
+        }
+    }
+    triangles
+}
+
+
+#[cfg(test)]
+mod facet_geometry_tests {
+    use super::*;
+
+    #[test]
+    fn a_plane_through_the_box_cuts_its_polygon() {
+        let min = [-1.0, -1.0, -1.0];
+        let max = [1.0, 1.0, 1.0];
+        let axis = plane_box_polygon([0.0, 0.0, 1.0], 0.0, min, max);
+        assert_eq!(axis.len(), 4);
+        // A corner-to-corner diagonal cuts four edges; an offset diagonal
+        // cuts more. The polygon is planar and convex, so a fan is exact.
+        let diagonal = plane_box_polygon([1.0, 0.0, 1.0], 0.0, min, max);
+        assert_eq!(diagonal.len(), 4);
+        let oblique = plane_box_polygon([1.0, 0.0, 1.0], -0.5, min, max);
+        assert!(oblique.len() >= 4, "polygon {}", oblique.len());
+        let mut bounded = FacetPlane::unbounded([1.0, 0.0, 1.0], -0.5);
+        bounded.bounds = [-0.2, 0.2, -0.1, 0.1];
+        let triangles = facet_triangles(&[bounded], min, max);
+        assert!(triangles.len() >= 2, "bounded {}", triangles.len());
+        // Every vertex lies inside the facet's in-plane bounds: the clip
+        // applies each half-plane to its own axis.
+        let (u, v) = facet_basis(bounded.normal);
+        for (a, b, c) in &triangles {
+            for point in [a, b, c] {
+                let pu = point[0] * u[0] + point[1] * u[1] + point[2] * u[2];
+                let pv = point[0] * v[0] + point[1] * v[1] + point[2] * v[2];
+                assert!(pu >= -0.2001 && pu <= 0.2001, "u {pu}");
+                assert!(pv >= -0.1001 && pv <= 0.1001, "v {pv}");
+            }
+        }
     }
 }

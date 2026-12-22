@@ -1,10 +1,23 @@
 [workspace]
 resolver = "3"
 members = [
-    "crates/rheo-algebra",
+    "crates/rheo-env",
+    "crates/rheo-holomovement",
     "crates/rheo-dzog",
     "crates/rheo-dzog-render",
     "crates/dzog-play",
+    "crates/rheo-bundle",
+    "crates/rheo-metrics",
+    "crates/dzog-tool",
+    "crates/rheo-evidence",
+    "crates/rheo-ingest",
+    "crates/rheo-bench",
+    "crates/rheo-geometry",
+    "crates/rheo-relations",
+    "crates/rheo-motion",
+    "crates/rheo-track",
+    "crates/rheo-solver",
+    "crates/dzog-seed",
 ]
 
 [workspace.package]
@@ -15,13 +28,19 @@ license = "MIT OR Apache-2.0"
 authors = ["Jonathan Dunlap <https://www.linkedin.com/in/jonathandunlap/>"]
 
 [workspace.dependencies]
-# The engine's algebra: one frame, material, and groupoid record. Vendored so
-# the algebra can grow with the engine.
-rheo-algebra = { path = "crates/rheo-algebra" }
-image = { version = "0.25", default-features = false, features = ["png", "pnm"] }
+# The engine's algebra: one frame, material, and groupoid record. Published
+# from the sibling standalone repo (../rheo-algebra, jadbox/rheo-algebra-rs)
+# as crates.io rheo-algebra 0.2.0 (ledger 8.65); path dep retired.
+rheo-algebra = "0.2.0"
+# Game frame captures arrive as png, jpeg, bmp, tga, webp and gif. A clip
+# must not fail on its container: the format is not game knowledge.
+image = { version = "0.25", default-features = false, features = ["png", "pnm", "jpeg", "bmp", "tga", "webp", "gif"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
 bytemuck = { version = "1.25", features = ["derive"] }
+sha2 = "0.10"
+zstd = { version = "0.13", default-features = false }
+ruzstd = "0.9"
 wgpu = "30"
 winit = "0.30"
 pollster = "1.0"
@@ -30,13 +49,13 @@ bevy = { version = "0.20.1", default-features = false, features = ["2d", "bevy_u
 [profile.dev]
 opt-level = 2
 debug = "line-tables-only"
-incremental = false
+incremental = true
 strip = "debuginfo"
 
 [profile.test]
 opt-level = 2
 debug = "line-tables-only"
-incremental = false
+incremental = true
 strip = "debuginfo"
 
 # Use `--profile fast` for demos and gate measurements.
@@ -46,3 +65,10 @@ opt-level = 1
 debug = 0
 lto = false
 codegen-units = 256
+incremental = true
+
+# rheo-algebra's `reference` backend cross-checks against the local
+# Clifford fork (~/github/clifford): PGA bug fixes land there first.
+# Workspace patch only — the published rheo-algebra crate is unaffected.
+[patch.crates-io]
+clifford = { path = "../../../clifford/crates/clifford" }

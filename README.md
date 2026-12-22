@@ -1,168 +1,240 @@
 # Dzog3d
 
-A GPU continuum field renderer built on the Rheo evidence model, with a small
-archery range and a playable Breakout as its demos.
+Dzog is a single-field renderer: every observed view enfolds its radiance and occupancy into one support, and every frame is that field unfolded along the observer's rays — geometry and light are two faces of the same field, and provenance alone separates what was seen from what was inferred.
 
-> One evolving field, many lawful projections: one `FieldFrame`, one
-> `FieldSupport`, one active set, one provenance channel, one clock. Form, not
-> magnitude. Memory on the one support, not per-object timers. Composition by
-> relation, not per-game branches. Identity is provenance, not type. Observed
-> never upgrades; inference is labelled.
+A GPU **field–region renderer**: light and matter are projections of one
+field living on one set of regions, not two systems glued together. Rust +
+wgpu/WGSL. Branch `v3`; design truth is [`docs/whitepaper.md`](./docs/whitepaper.md),
+execution plan [`plan.md`](./plan.md), measured evidence [`tasks.md`](./tasks.md).
 
-Dzog3d is not a second game runtime. It is one field over the observed bundle:
-one `FieldFrame`, one `FieldSupport`, one `MaterialSection`, one active set, one
-provenance channel, one clock. The base appearance always comes from the
-bundle; the field adds dynamic light, material response, and failure. The
-renderer is optional, and a field failure falls back to the base frame.
+> **One undivided pre-space, one generative pair, many lawful projections.**
+> One frame, one Field–Region Complex, one active set, one provenance channel,
+> one clock. Geometry and light are dual explicate faces: a surface is a
+> distinction, a field is its flux, a camera is an observer idempotent.
+> Form, not magnitude. Identity is provenance, not type. Observed never
+> upgrades; inference is labelled.
 
-The current tree is the engine and renderer harness, not the finished
-production level path. The demos are the acceptance pair; the 1080p60
-production gate remains open.
+## What this is
 
-## The renderer
+Dzog is a **deferred hybrid visibility/ray-cast field renderer**:
 
-**Dzog is a deferred, hybrid visibility/ray-cast field renderer.** Visibility
-is resolved once over the one observed geometry — a raster probe for static
-observed pages and BVH traces for implicit and dynamic sections — then a
-per-pixel field resolve shades the frame. It is not a path tracer, a Gaussian
-point-splat renderer, or a raster-only pipeline.
+1. **Visibility is resolved once** against the one observed geometry — a
+   raster probe over static observed pages, BVH traces for dynamic and
+   implicit sections.
+2. **A per-pixel field resolve then shades the frame** from that same
+   support: structural shadow rays for direct light, a Neumann/radiosity GI
+   cascade, Beer–Lambert colored media, single-scattering volumetrics,
+   refractive caustics from the inverse ray-bundle Jacobian, one mirror ray
+   for metals.
 
-- **Observed geometry is the authority.** Cards, surfels, sectors, and terrain
-  are projected into one structural complex. The same complex emits support
-  samples and the ray geometry the renderer traces. A dynamic section (cloth,
-  debris, a projectile) refits into that BVH; there is no second cloth
-  renderer and no full-scene rebuild per frame.
-- **Light is a field relation.** Direct light traces structural shadows; the
-  diffuse response is a Neumann/radiosity cascade on the same support. Local
-  `FieldChart` sections refine emitters and thin geometry and compose by a
-  normalized partition of unity. Colored media are Beer–Lambert, volumetrics
-  are single-scattering, caustics are the inverse ray-bundle Jacobian of the
-  refractive boundary, and metals take one mirror ray. The frame loop has no
-  path tracer and no shadow-map atlas.
-- **Material is one record.** Density, elastic tensor, plastic state, yield,
-  hardening, fracture energy, dissipation, damage, and the optical boundary
-  live in one `MaterialSection`. Bulk solids, thin shells, and coherent
-  projectiles are projections of that record, not separate solvers. Holes,
-  dents, and tears are material state; they are never scripted.
-- **Provenance is the boundary.** A field value is `Observed`, `Inferred`,
-  `Stale`, or `Unknown`. The field never writes `Observed` and never invents
-  base colour. A zero-contribution field sample does not taint an observed
-  pixel.
+There is no path tracer in the frame loop and no shadow-map atlas. One
+`MaterialSection`, one clock (1/120 s), and one provenance channel serve
+bulk solids, cloth shells, projectiles, light, and sound probes alike.
 
-### What makes it unusual
+Final colour is a provenance join: `L_base + L_field_dynamic`. The observed
+base image is the authority for appearance; the field adds dynamic light,
+material response, and failure — and never writes an `Observed` pixel. If
+the field fails, the base frame stands.
 
-- **One field contract, many projections.** Light, matter, GI, optics,
-  scatter, material response, and acoustics probes share one `FieldFrame`, one
-  `FieldSupport`, one active set, one provenance channel, and one clock. The
-  equations differ; the world does not.
-- **No conventional global-illumination machinery.** There is no path tracer
-  in the frame loop, no per-room GI solve, and no shadow-map atlas. Shadows
-  trace the same observed geometry the camera sees; a breach or an open door
-  changes the field's support, not a renderer mode.
-- **Apertures are support relations.** Portals, doors, and holes are one
-  `Aperture(f32)` occupancy record read by GI, optics, scatter, and the
-  structural shadow ray. A room id is a label, not a transport partition.
-- **Form, not magnitude.** Response is degree-0 in amplitude: a caustic is the
-  inverse ray-bundle Jacobian, a crease follows strain, a crack follows stress.
-  A display gain is not a form.
-- **Active, deterministic, labelled.** Sparse pages, bricks, and charts are
-  selected by one residency manager at a fixed step. Evicted regions are
-  `Stale`; unloaded regions are `Unknown`; a field failure falls back to the
-  base frame instead of a black one.
+## How it differs from other renderers
 
-### A talk description
+| Family | How it gets pixels | Strength | Dzog contrast |
+|---|---|---|---|
+| **Clear-and-raster** (classic triangle pipeline, incl. deferred) | Clear colour/depth, project triangles, depth-test; light from shadow maps and per-light loops in separate caches | Fast, exact for opaque triangles, huge tooling | Raster is only a visibility probe here. Shadows trace the same geometry the camera sees; a door or breach changes the field's support, not five caches. Dynamic cloth expands and refits on GPU into the *same* BVH — no second cloth renderer |
+| **Ray casting / tracing** (grid raycasts to full path tracing) | Cast rays per pixel — or per light bounce, stochastically | Correct visibility and transport for arbitrary paths | Rays are used structurally only (shadow, mirror, caustic Jacobian); GI is a deterministic cascade solve on the region support, not sampled paths. No noise, no denoiser, no per-bounce bookkeeping |
+| **Gaussian splatting** | Fit soft 3D primitives to captured images; alpha-blend them per view | Superb novel-view synthesis from photos/video | Dzog keeps exact observed leaf geometry and an observed appearance page; primitives here are regions of one complex, and light is *causal* — move a lamp, open a door, tear the cloth, and the field answers. A splat cannot relight, shadow, or collide |
+| **Neural renderers/denoisers** | Learned reconstruction of missing light/samples | Hides noise and missing data well | Analytic transport with labelled provenance: every non-observed contribution is `Inferred` or `Stale`, never silently upgraded |
 
-> Dzog is a GPU ray-cast field renderer. Visibility is resolved once against
-> the one observed geometry — raster for the static pages, traced for implicit
-> and dynamic sections — and the effects that normally push a renderer toward
-> path tracing are projected from one sparse field instead: a Neumann GI
-> cascade on active probes, Beer–Lambert colored media, single-scattering
-> volumetrics, and refractive caustics from the inverse ray-bundle Jacobian.
-> Shadows are structural rays, not maps; GI is a cascade, not a path trace; and
-> one provenance channel keeps observed pixels observed while every inferred
-> response is labelled. The discipline is *one evolving field, many lawful
-> projections*: one `FieldFrame`, one `FieldSupport`, one active set, one
-> clock. A breach, a tear, a lamp, or a viewpoint is a boundary or source
-> change on that field, not a new renderer path. That is the unusual part:
-> physically coupled light and matter without a second world, and performance
-> held as a measured budget rather than a fixed look.
+The short version: splats blend fitted primitives, raycasters march rays,
+rasterizers clear-and-project triangles. Dzog resolves visibility once over
+observed geometry, then evaluates *one field* — defined on the same regions
+that define the geometry — for everything that normally needs a separate
+pass, a separate cache, or a separate renderer.
 
-## Demos
+## What makes it special
+
+- **One field, many projections.** Light, GI, media, caustics, material
+  response, and guidance read the same `FieldFrame`, support, active set,
+  and clock. The equations differ; the world does not.
+- **Apertures are relations, not room ids.** Doors, breaches, and tears are
+  one two-sided aperture record read by light, GI, collision, and sound.
+  There is no per-room or per-game branch: the renderer branches on
+  geometry, appearance, and provenance — never on actor type.
+- **One material record.** Density, elasticity, damage, fracture energy,
+  dissipation, and the optical boundary live in a single `MaterialSection`.
+  Cloth, wood, brick, and projectiles are projections of it; holes and
+  tears are material state, never scripted events. One strike law governs
+  capture and fracture for every target kind.
+- **Matter from the field.** The arrow flies a 3D soliton mode of the
+  Gross–Pitaevskii field (the linear control disperses; the soliton holds
+  over the 26 m range). Agents follow the phase gradient ∇S — the nav
+  distance field is just the S = distance slice. A shared-phase swarm
+  settles into a carrier field's nodal valleys with zero per-agent steering
+  (`--swarm`, rendered).
+- **Algebra live, not decorative.** The camera orientation motor in
+  Cl(3,0,1) is uploaded per frame and consumed in-shader at every basis
+  site; topology derivation is a single cached read keyed by the
+  failed-link set.
+- **The implicate order, honestly.** The one field is a *representation* of
+  the implicate order, not the implicate itself. The implicate is the
+  undivided whole; the field's phase/`Q` is the subtle representation; the
+  caustic, refraction, and geometry are explicate projections. The elevation:
+  the pre-space (regions/contact/apertures) primary — now the demo renderer's
+  support authority, bit-exact indoors and outdoors (0 / 921,600 px); an
+  explicit `EnfoldedFrame` record whose unfold/enfold round-trips the clock
+  (step/dt), pages, per-region provenance, active set and support; the pilot
+  wave (`∇S`/`Q`) guiding matter as well as light — one 3D `PilotField` law for
+  capsules, projectiles, bulk/cloth and the swarm (`--pilot-body` 1.000 vs 0.000);
+  provenance as the enfolded record — a sparse per-region record (origin,
+  generation, age) that unfolds into the per-pixel channel (`--bot` mismatch 0);
+  the whole's consistency as an invariant — contacts derived from the one
+  complex (24273 fine, 6008 coarse), one clock cadence, and no local evidence
+  upgrade. The demo shows the relationship — whole → subtle form →
+  explicate forms — and is honest that a visible form is already explicate.
+- **Measured, not asserted.** GPU-timestamp bench at native 1080p measures
+  p95 ≈ 12.2–13.8 ms ≤ 16.7 ms on the reference scene. Every v3 phase
+  (P0–P7, [`plan.md`](./plan.md)) carries a falsifier and a ledger row in
+  [`tasks.md`](./tasks.md); remaining open work is listed honestly in the
+  whitepaper's Progress/Open section.
+
+## The theory under it (the short version)
+
+The engine follows Bohm & Hiley's implicate order: the field is primary,
+surfaces and cameras are explicate projections of it. Three ideas do real
+work:
+
+- **Guidance by form (p = ∇S).** Bodies ride the phase gradient the way
+  Bohmian trajectories ride the wavefunction's phase. The field carries
+  phase only; bodies book their own power. Doubling the field's amplitude
+  must change no path — that invariance is an automated gate.
+- **Form, not magnitude.** Responses are degree-0 in amplitude: a caustic
+  is a Jacobian ratio, a crease follows strain direction, a crack follows
+  stress. Brightness is not structure.
+- **Capture and fission as one lifecycle.** Pickup, breach, and anneal are
+  one law (capture / fission / recapture), the same way shared phase
+  coherence defines a "whole" — e.g. the swarm — without any member
+  steering the others.
+
+Honest structure: this is a classical field system using that formalism.
+It does not claim quantum simulation.
+
+## Try it
 
 ```bash
-# Archery range: cloth, wood, brick, arrows, GI, outdoor doorway
+# Archery range: cloth tear, wood, brick fracture, soliton arrow, GI, doorway
 cargo run -p dzog-play --profile fast --bin demo3d
-cargo run -p dzog-play --profile fast --bin demo3d -- --bench
-cargo run -p dzog-play --profile fast --bin demo3d -- --outdoor
 
-# Frozen parity fixture (fixed camera on the observed wall; --cut to cut it)
-cargo run -p dzog-play --profile fast --bin demo3d -- --fixture
+# Probes (each prints its measured verdict)
+cargo run -p dzog-play --profile fast --bin demo3d -- --bench    # GPU-timestamp p95
+cargo run -p dzog-play --profile fast --bin demo3d -- --cloth    # tear + GPU emission
+cargo run -p dzog-play --profile fast --bin demo3d -- --bot      # gameplay bot run
+cargo run -p dzog-play --profile fast --bin demo3d -- --swarm    # shared-phase formation, rendered
+cargo run -p dzog-play --profile fast --bin demo3d -- --fixture  # frozen parity fixture
 
-# Pass partition: one-feature-off p95 at the close 1080p view
-cargo run -p dzog-play --profile fast --bin demo3d -- --partition
-
-# E1 split: merged vs base/visibility p95 at the same view
-cargo run -p dzog-play --profile fast --bin demo3d -- --e1
+# Procedural night forest from a holon blueprint (renders out/1049_forest.mp4)
+./forest.sh
 
 # Breakout: Bevy window over the same field renderer
 cargo run -p dzog-play --profile fast --bin rheo-breakout
-cargo run -p dzog-play --profile fast --bin rheo-breakout -- --bot
-
-# Local shortcuts (ignored, copied from the old out/)
-./out/demo3d.sh --bench
-./out/demo-breakout.sh --bot
 ```
 
-`demo3d` is the material/light test: an arrow pulls and tears the cloth target,
-sinks into wood, and a cannonball fractures brick. `rheo-breakout` is the
-gameplay test: Bevy owns the window, input, HUD, and presentation; the game law
-lives in `rheo-dzog`; `rheo-dzog-render` owns the field.
+`demo3d` is the material/light acceptance test; `rheo-breakout` is the
+gameplay test (Bevy owns window/input/presentation; game law lives in
+`rheo-dzog`, the field in `rheo-dzog-render`). The demo3d window opens at
+1080p with a slow attract *tour* of the features (overview → glass/caustic
+→ cloth target → terrace portal → waterfall; any input takes over
+instantly, `DEMO3D_NO_ATTRACT=1` disables it). Recordings land in `out/`
+as indexed MP4s.
 
-The `rheo-dzog-render` examples are the controlled probes: `portal_chain`,
-`scale32`, `gi_parity`, `chart_overlap`, `palette2d`, `shadow_reference`,
-`fallback_tiers`, and the Q2/Doom3/terrain scenes. They are diagnostics, not
-product modes.
+## Video → world (`dzog-gen` + `dzog-play`)
 
-## Philosophy
+Any walkthrough video becomes a playable world bundle — one field on one
+support, unfolded by the same renderer (the generator is an iterative
+solver: the support evolves against multi-view measurements and is
+scored only on held-out camera projections):
 
-- **Field first, not lattice first.** A lattice is an explication, not the
-  definition. The observed complex and its relations are primary; the local
-  wave field is an optional continuous response.
-- **One process, several projections.** Light and matter share support,
-  material, apertures, sources, active set, provenance, and clock. Their
-  propagators differ because the mathematics differs. One process contract is
-  not one scalar equation.
-- **Identity is provenance, not type.** The renderer branches on geometry,
-  appearance, and provenance, never on `Actor`/`Cell`/`Sprite`. A game
-  difference is data, a dynamics class, or a section.
-- **Form, not glow.** The field earns its place by causal attachment: the wake
-  bends, the crack follows stress, the room answers the door. `form_gain` and
-  the three-axis fitness verdict keep the claim measurable.
-- **Honest structure.** The groupoid is event/section composition; the soliton
-  is a named stable pattern where the local equation supplies one; an MPM
-  particle is a quadrature sample, not an atom; a rigid projectile is a
-  measured effective limit. The engine is a classical field system and does not
-  claim quantum simulation.
-- **One GPU pipeline.** CPU code is reference, offline bake, fit, or
-  diagnostic. The product target is 1080p60, p95 ≤16.7 ms.
+```bash
+# 1) Generate: SfM poses/tracks (COLMAP) -> evidence -> upright/gauge ->
+#    primitives -> seeded bundle. --dense adds DepthPro2 metric depth
+#    fused into the support (needs ~/.venvs/depthpro, see below).
+cargo run -p dzog-play --profile fast --bin dzog-gen -- \
+  sources/film-run.mp4 out/filmrun.lvl --work /tmp/filmrun_work
+
+# 2) Play / free-roam / record
+cargo run -p dzog-play --profile fast --bin dzog-play -- \
+  --bundle out/filmrun.lvl --play --window
+cargo run -p dzog-play --profile fast --bin dzog-play -- \
+  --bundle out/filmrun.lvl --play --frames 120 --record-video out/filmrun_walk.mp4
+```
+
+The field's own support is also the walking surface (`--walk`): the seed's
+horizontal planes propose floor heights, the density section chooses the one
+it observed, and the plane is filled across the recorded camera envelope. A
+kinematic body tours it and the gate line reports path length, clearance,
+apertures and return:
+
+```bash
+cargo run -p dzog-play --profile fast --bin dzog-play -- \
+  --bundle out/filmrun.lvl --play --walk --frames 240
+```
+
+The champion recipe travels with the bundle: `scripts/recipe_provenance.py
+record` writes the stage commands, environment and per-stage SHA-256 beside
+the packed file; `rebuild --check` replays it and compares the digest.
+
+**Generator CLI, the control file for no-recompile experiments, environment
+reference, and screenshot/MP4 recipes:**
+[`crates/dzog-play/README.md`](crates/dzog-play/README.md).
+
+Requirements: `ffmpeg` + `colmap` on PATH (SfM). The optional dense path
+uses DepthPro2 (`~/.venvs/depthpro/bin/python`, torch CUDA; research-only
+weights — scaffolding for the field, not a shipped dependency). The
+scripted equivalent of the whole chain is
+`scripts/reconstruct_video.sh`; measured evidence for every stage lives
+in `tasks.md`'s ledger.
+
+## QA, review and storage tooling
+
+One warm entrypoint for day-to-day work (`scripts/qa.py`):
+
+```bash
+python3 scripts/qa.py build                 # fast dzog-gen / dzog-play / dzog-tool
+python3 scripts/qa.py warm                  # demo3d --fixture warms the GPU shader cache
+python3 scripts/qa.py test                  # warm cargo tests for product crates
+python3 scripts/qa.py test --packages rheo-dzog,dzog-seed --no-warm
+python3 scripts/qa.py gates --only lawful_projection_gate.py
+python3 scripts/qa.py gates                 # wholeness, biome, observation, observed-contact, conformance, diversity
+python3 scripts/qa.py clip out/<clip>.mp4 --out /tmp/opencode/review --ref source.png
+python3 scripts/qa.py storage               # /mnt/storage/opencode usage + prune candidates
+python3 scripts/rebuild_world.py --name q2 --bundle <bundle.lvl> --work <work> --out-dir /mnt/storage/opencode/world_build/q2 --clip
+python3 scripts/world_contact_sheets.py --name q2 --report report.json --diagnostics diag.json --frames-dir work/level_frames
+```
+
+`scripts/review_clip.py` emits media metadata, luma/clip/frame-delta metrics
+(JSON), a frame sheet, an optional source-vs-render pair, and a short preview
+clip. `scripts/world_contact_sheets.py` renders structured source-region and
+closed-chamber contact sheets; `scripts/rebuild_world.py` is the manifest
+driven rebuild (observed world/report, `seed build`, unfold diagnostics,
+contact sheets, optional clip with `--manifest/--trace`). `dzog-play` writes
+`rheo-run-manifest/1` via `--manifest` and `rheo-play-trace/1` JSONL via
+`--trace`. `scripts/storage_status.py` is dry-run only; heavy artifacts stay
+under `/mnt/storage/opencode` (< 10 GB). Gates run sequentially without shell
+pipes, so the real script exit code is preserved.
 
 ## Layout
 
 ```text
-crates/rheo-dzog          field state, equations, sparse bricks, material process
-crates/rheo-dzog-render   observed-field renderer, GI cascade, dynamic sections
-crates/dzog-play          Bevy player binaries, including rheo-breakout
+crates/rheo-dzog          field state and equations: GPE/Madelung, shells, material process
+crates/rheo-dzog-render   the renderer: observed pages, BVH, GI cascade, GPU cloth expansion/refit
+crates/dzog-play          player binaries: demo3d range, rheo-breakout, dzog-play, dzog-gen
+crates/rheo-{evidence,bundle,ingest,track,motion,geometry,relations,metrics,cli,bench}
+                          offline evidence pipeline (video → observed pages/support)
 ```
 
-`rheo-algebra` remains in the `implicatemodel` workspace and is linked here by
-path. Both projects read the same algebra and the same material record.
+`rheo-algebra` (the Clifford/PGA algebra) is the sibling standalone repo
+at `../rheo-algebra` (https://github.com/jadbox/rheo-algebra-rs), consumed
+as the published crates.io `rheo-algebra 0.2.0`.
 
-Design, philosophy, and tasks are local; evidence stays with the main project:
-
-- `docs/dzogplan.md`
-- `docs/philosophy.md`
-- `tasks.md`
-- `../implicatemodel/docs/ledgers/`
-
-Review media stays in `../implicatemodel/out/`; new captures go to the ignored
-local `out/`.
+More: [`docs/whitepaper.md`](./docs/whitepaper.md) (design truth),
+[`docs/philosophy.md`](./docs/philosophy.md), [`tasks.md`](./tasks.md)
+(measured evidence).

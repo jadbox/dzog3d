@@ -8,22 +8,35 @@
 //! The headless wgpu backend lives in [`gpu`]; `dzog-play` owns the window and
 //! presentation. This crate owns the renderer; the engine names no pipeline.
 
+pub mod blueprint;
+pub mod unfold_forms;
+pub mod pavilion;
 pub mod budget;
 pub mod bvh;
+pub mod bvh_refit;
 pub mod caustic;
+pub mod fracture_wave;
 pub mod deferred;
 pub mod doom3;
 pub mod field_scene;
 pub mod geometry;
 pub mod gpu;
+pub mod core_transport;
+pub mod holomovement_atlas;
+pub mod holomovement_texture_projection;
+pub mod holon_upload;
 pub mod level;
 pub mod material;
 pub mod pages;
+pub mod presentation_transport;
 pub mod probe;
 pub mod q2;
+pub mod renderer_constants;
 pub mod residency;
 pub mod room;
 pub mod shade3d;
+pub mod surface_query;
+pub mod topology;
 pub mod terrain;
 
 pub use deferred::{
@@ -35,13 +48,29 @@ pub use gpu::{FieldChannel, GpuComposite, gpe_field_values};
 pub use material::MaterialSection;
 pub use pages::FieldFrame;
 pub use pages::{FieldPage, FieldPageTable, PageLod, PageProvenance};
+pub use presentation_transport::{
+    COMPOSITION_ADDITIVE, COMPOSITION_BLEND, COMPOSITION_CUTOUT, COMPOSITION_OPAQUE,
+    MAX_PRESENTED_BILLBOARDS, MAX_SCREEN_LAYERS, PROCESS_METADATA_NONE,
+    PROCESS_METADATA_ROW_BYTES, PROCESS_METADATA_SLOTS, PROCESS_PRIMITIVE_CAPSULE,
+    PROCESS_PRIMITIVE_PANEL, PROCESS_PRIMITIVE_SPHERE, PresentationRecord,
+    PresentationRecordKind, ProcessMetadataGpu, ProcessPrimitiveKind, ScreenComposite,
+    composite_screen_layers, composition_code, composition_from_code,
+    presentation_form_placeholder, process_metadata_bytes, process_metadata_rows,
+    process_metadata_upload_bytes, validate_process_metadata_rows,
+};
 pub use probe::{RailHit, RailProbe, RailSample, WolfRoom, rail_cast, ray_aabb, room_certificate};
 pub use room::{
     Capsule, MAX_CAPSULES, MAX_PANELS, Panel, PanelKind, RenderReport, RoomCamera, RoomLight,
-    RoomRenderer, RoomScene,
+    RoomRenderer, RoomScene, RoomSurfaceDispatch, upload_process_metadata_table,
+    upload_surface_carrier_table,
 };
 pub use shade3d::{
     BrickShadeGpu, GBuffer, ShadeCamera, ShadeFrame, ShadeParams, gbuffer_cpu, shade_cpu,
+};
+pub use surface_query::{
+    SURFACE_CARRIER_GPU_ROW_BYTES, SURFACE_CARRIER_KIND_COUNT, SURFACE_QUERY_SCHEMA, SupportDigest,
+    SupportKey, SurfaceCarrier, SurfaceCarrierGpu, SurfaceCarrierGpuTable, SurfaceCarrierRecord,
+    SurfaceHit, SurfaceQuery, SurfaceRay, carrier_form_placeholder, join_provenance,
 };
 
 /// Plugin identity carried by the renderer adapter.

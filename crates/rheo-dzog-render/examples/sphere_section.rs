@@ -101,7 +101,9 @@ fn main() -> Result<(), String> {
     complex.update(authored.camera.position, authored.camera.forward(), 32.0);
     complex.flush();
     let mut frame = complex.prepare(authored.camera.position);
-    frame.field.set_lights(&authored.lights, authored.camera.position);
+    frame
+        .field
+        .set_lights(&authored.lights, authored.camera.position);
     let geometry = complex.observed_geometry_pages(&frame);
     let triangles = geometry.triangles.len();
 

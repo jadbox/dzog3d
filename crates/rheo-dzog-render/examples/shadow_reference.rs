@@ -10,12 +10,7 @@ const CAPSULE_A: [f32; 3] = [1.0, 1.0, 2.0];
 const CAPSULE_B: [f32; 3] = [1.0, 4.0, 2.0];
 const CAPSULE_RADIUS: f32 = 0.25;
 
-fn ray_segment_distance(
-    ro: [f32; 3],
-    rd: [f32; 3],
-    a: [f32; 3],
-    b: [f32; 3],
-) -> (f32, f32) {
+fn ray_segment_distance(ro: [f32; 3], rd: [f32; 3], a: [f32; 3], b: [f32; 3]) -> (f32, f32) {
     let ba = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let pa = [ro[0] - a[0], ro[1] - a[1], ro[2] - a[2]];
     let rba = rd[0] * ba[0] + rd[1] * ba[1] + rd[2] * ba[2];
@@ -33,15 +28,16 @@ fn ray_segment_distance(
     let t = (d[0] * rd[0] + d[1] * rd[1] + d[2] * rd[2]).max(0.0);
     let closest = [ro[0] + rd[0] * t, ro[1] + rd[1] * t, ro[2] + rd[2] * t];
     let off = [closest[0] - q[0], closest[1] - q[1], closest[2] - q[2]];
-    ((off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt(), t)
+    (
+        (off[0] * off[0] + off[1] * off[1] + off[2] * off[2]).sqrt(),
+        t,
+    )
 }
 
 fn occluded(p: [f32; 3]) -> bool {
     let to_light = [LIGHT[0] - p[0], LIGHT[1] - p[1], LIGHT[2] - p[2]];
-    let length = (to_light[0] * to_light[0]
-        + to_light[1] * to_light[1]
-        + to_light[2] * to_light[2])
-        .sqrt();
+    let length =
+        (to_light[0] * to_light[0] + to_light[1] * to_light[1] + to_light[2] * to_light[2]).sqrt();
     if length <= 1.0e-6 {
         return false;
     }

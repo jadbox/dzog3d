@@ -1,0 +1,29 @@
+[package]
+name = "dzog-tool"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Dzog low-level bundle/ingest/fit/evaluate tool for the ECRS generator"
+
+[[bin]]
+name = "dzog-tool"
+path = "src/main.rs"
+
+[dependencies]
+rheo-env = { path = "../rheo-env" }
+rheo-algebra = { path = "../../../rheo-algebra" }
+rheo-bundle = { path = "../rheo-bundle" }
+rheo-dzog = { path = "../rheo-dzog" }
+rheo-dzog-render = { path = "../rheo-dzog-render" }
+dzog-seed = { path = "../dzog-seed" }
+rheo-evidence = { path = "../rheo-evidence" }
+rheo-ingest = { path = "../rheo-ingest" }
+rheo-metrics = { path = "../rheo-metrics" }
+rheo-motion = { path = "../rheo-motion" }
+rheo-geometry = { path = "../rheo-geometry" }
+rheo-relations = { path = "../rheo-relations" }
+rheo-track = { path = "../rheo-track" }
+serde_json.workspace = true
+image.workspace = true

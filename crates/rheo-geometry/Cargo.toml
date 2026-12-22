@@ -1,0 +1,12 @@
+[package]
+name = "rheo-geometry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Primitive geometry, pose covariance and BA residuals for ECRS"
+
+[dependencies]
+rheo-evidence = { path = "../rheo-evidence" }
+serde.workspace = true

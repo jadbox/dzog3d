@@ -7,6 +7,8 @@
 //! only — no roots, no selection, no second active set — and it is bounded by a
 //! cell budget, evicting the lowest priority first.
 
+use std::sync::Arc;
+
 use crate::heat::{Channel, ChannelLaws};
 
 /// When a cell starts to burn: enough heat, a dry enough surface, and fuel.
@@ -78,11 +80,26 @@ impl SectionResidual {
     }
 }
 
+/// One compact re-enfolded rubble record: the minimal data needed to unfold a
+/// settled brick again. Geometry/shape/material details live in the template
+/// table keyed by `template_id`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RubbleRecord {
+    pub template_id: u32,
+    /// Current settled pose: `[x, y, z, qx, qy, qz, qw]`.
+    pub pose: [f32; 7],
+    /// Original rest anchor `[x, y, z]` for zero-seam re-unfolding.
+    pub rest_p: [f32; 3],
+    /// Material slot/style id shared by the template and wall relations.
+    pub material_id: u32,
+}
+
 /// The compact store. Bounded by cells, ordered by priority then key, so the
 /// same section keeps its place and the same section leaves first.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ResidualStore {
-    records: Vec<SectionResidual>,
+    records: Vec<Arc<SectionResidual>>,
+    rubble: Vec<RubbleRecord>,
     capacity: usize,
     clock: u64,
     dropped: u64,
@@ -92,10 +109,37 @@ impl ResidualStore {
     pub fn new(capacity: usize) -> Self {
         Self {
             records: Vec::new(),
+            rubble: Vec::new(),
             capacity: capacity.max(1),
             clock: 0,
             dropped: 0,
         }
+    }
+
+    /// Re-enfolded rubble records, oldest first. Bounded by the same capacity
+    /// budget; pushing past it evicts the oldest settled record.
+    pub fn rubble(&self) -> &[RubbleRecord] {
+        &self.rubble
+    }
+
+    pub fn rubble_len(&self) -> usize {
+        self.rubble.len()
+    }
+
+    pub fn push_rubble(&mut self, record: RubbleRecord) -> usize {
+        if self.rubble.len() >= self.capacity {
+            self.rubble.remove(0);
+        }
+        self.rubble.push(record);
+        self.rubble.len()
+    }
+
+    pub fn remove_rubble(&mut self, index: usize) -> Option<RubbleRecord> {
+        (index < self.rubble.len()).then(|| self.rubble.remove(index))
+    }
+
+    pub fn clear_rubble(&mut self) {
+        self.rubble.clear();
     }
 
     pub fn sections(&self) -> usize {
@@ -118,6 +162,21 @@ impl ResidualStore {
         self.records
             .iter()
             .find(|record| record.section == section)
+            .map(|record| record.as_ref())
+    }
+
+    /// A counterfactual branch. Records are shared until the branch writes one
+    /// section; `Arc::make_mut` then copies only that section.
+    pub fn branch(&self) -> Self {
+        self.clone()
+    }
+
+    /// Number of records still structurally shared with another branch.
+    pub fn shared_sections(&self, other: &Self) -> usize {
+        self.records
+            .iter()
+            .filter(|record| other.records.iter().any(|other| Arc::ptr_eq(record, other)))
+            .count()
     }
 
     fn record_mut(&mut self, section: u64, priority: f32) -> &mut SectionResidual {
@@ -126,11 +185,13 @@ impl ResidualStore {
             .iter()
             .position(|record| record.section == section)
         {
-            self.records[index].priority = priority;
-            return &mut self.records[index];
+            let record = Arc::make_mut(&mut self.records[index]);
+            record.priority = priority;
+            return record;
         }
-        self.records.push(SectionResidual::new(section, priority));
-        self.records.last_mut().expect("just pushed")
+        self.records
+            .push(Arc::new(SectionResidual::new(section, priority)));
+        Arc::make_mut(self.records.last_mut().expect("just pushed"))
     }
 
     /// Write one cell's residual. Observing a section clears its `Stale` label.
@@ -170,12 +231,14 @@ impl ResidualStore {
             .iter_mut()
             .find(|record| record.section == section)
         {
-            record.stale = true;
+            Arc::make_mut(record).stale = true;
         }
     }
 
     pub fn is_stale(&self, section: u64) -> bool {
-        self.record(section).map(|record| record.stale).unwrap_or(true)
+        self.record(section)
+            .map(|record| record.stale)
+            .unwrap_or(true)
     }
 
     /// One clock step over every record, evicted or not: the analytic decay is
@@ -190,6 +253,7 @@ impl ResidualStore {
         });
         self.clock = self.clock.wrapping_add(1);
         for record in &mut self.records {
+            let record = Arc::make_mut(record);
             for (channel, _, value) in &mut record.cells {
                 *value *= keep[channel.as_index()];
             }
@@ -251,6 +315,21 @@ mod tests {
         store.deposit(7, 1.0, Channel::Heat, 42, kept);
         assert!(!store.is_stale(7));
         assert!((store.sample(7, Channel::Heat, 42) - kept).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn cow_branch_shares_until_a_section_is_touched() {
+        let mut base = ResidualStore::new(64);
+        base.deposit(1, 1.0, Channel::Heat, 10, 0.8);
+        base.deposit(2, 1.0, Channel::Heat, 20, 0.6);
+        let mut branch = base.branch();
+        assert_eq!(base.shared_sections(&branch), 2);
+        branch.deposit(1, 1.0, Channel::Heat, 10, 0.2);
+        assert_eq!(base.sample(1, Channel::Heat, 10), 0.8);
+        assert_eq!(branch.sample(1, Channel::Heat, 10), 0.2);
+        assert_eq!(base.sample(2, Channel::Heat, 20), 0.6);
+        assert_eq!(branch.sample(2, Channel::Heat, 20), 0.6);
+        assert_eq!(base.shared_sections(&branch), 1);
     }
 
     #[test]
@@ -355,6 +434,31 @@ mod tests {
         store.step(1.0, ChannelLaws::default());
         let heat = store.sample(1, Channel::Heat, 5);
         let wet = store.sample(1, Channel::Wetness, 5);
-        assert!(wet < heat, "wetness ({wet}) must decay faster than heat ({heat})");
+        assert!(
+            wet < heat,
+            "wetness ({wet}) must decay faster than heat ({heat})"
+        );
+    }
+
+    #[test]
+    fn rubble_records_are_compact_and_bounded() {
+        let mut store = ResidualStore::new(2);
+        let record = |i: u32| RubbleRecord {
+            template_id: i,
+            pose: [i as f32; 7],
+            rest_p: [0.25; 3],
+            material_id: i % 3,
+        };
+        store.push_rubble(record(0));
+        store.push_rubble(record(1));
+        assert_eq!(store.rubble_len(), 2);
+        store.push_rubble(record(2));
+        assert_eq!(store.rubble_len(), 2, "oldest rubble evicted at capacity");
+        assert_eq!(store.rubble()[0].template_id, 1);
+        let removed = store.remove_rubble(0).expect("remove rubble");
+        assert_eq!(removed.template_id, 1);
+        assert_eq!(store.rubble_len(), 1);
+        store.clear_rubble();
+        assert!(store.rubble().is_empty());
     }
 }

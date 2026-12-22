@@ -1,0 +1,21 @@
+{
+  "name": "q2_strict",
+  "evidence": "/mnt/storage/opencode/q2_local/evidence_strict.json",
+  "primitives": "/mnt/storage/opencode/q2_local/primitives.json",
+  "frames": "/mnt/storage/opencode/q2_loop_sfm/frames",
+  "pages": {
+    "panels": [
+      0
+    ],
+    "texels": 512,
+    "high_pass_radius": 3.0
+  },
+  "exposure_passes": 2,
+  "notes": "Q2, 60 frames registered, strict triangulation (1 px reprojection, 4 deg min angle): 3444 points, 0.289 px mean. The 72-frame model is refused (its extra poses rest on 2.8 deg/1 px triangulated points that the strict filter rejects).",
+  "sky_anchor": true,
+  "discovery": {
+    "fps": 4.0,
+    "width": 320,
+    "height": 180
+  }
+}

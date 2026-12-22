@@ -8,6 +8,7 @@
 //! class cannot win, a field-off row cannot win, and an all-field-off corpus
 //! always fails. At least one supported field-on form_gain win is required.
 
+use crate::fnv::fnv_u64;
 use serde::{Deserialize, Serialize};
 
 pub const CORPUS_SCHEMA: &str = "rheo.corpus/1";
@@ -107,13 +108,6 @@ impl CorpusReport {
             return Err("a winning decision must carry the Win reason".into());
         }
         Ok(())
-    }
-}
-
-fn fnv_u64(hash: &mut u64, value: u64) {
-    for byte in value.to_le_bytes() {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(0x100_0000_01b3);
     }
 }
 

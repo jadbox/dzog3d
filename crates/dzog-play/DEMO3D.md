@@ -98,7 +98,7 @@ requires a measurable halo difference.
 
 ## Plan fit
 
-`docs/dzogplan.md` §3.9 describes base appearance + field shading. The room is
+`docs/whitepaper.md` §3.4 describes the modular base + field resolve. The room is
 a synthetic **base appearance** (procedural brick/checker, wood/cloth panels);
 the field layer adds GI, seven flickering lamp posts, real-time structural
 shadows, colored optical transport, a refractive wavy glass sphere, a polished

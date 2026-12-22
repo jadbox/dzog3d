@@ -1,0 +1,22 @@
+{
+  "name": "q1_long_hp3",
+  "evidence": "/mnt/storage/opencode/q1long_w30/evidence.json",
+  "primitives": "/tmp/opencode/q1_primitives.json",
+  "frames": "/mnt/storage/opencode/q1long_w30/frames",
+  "pages": {
+    "panels": [
+      0,
+      1,
+      2,
+      3,
+      5,
+      6,
+      7
+    ],
+    "texels": 512,
+    "high_pass_radius": 3.0
+  },
+  "exposure_passes": 2,
+  "notes": "Quake 1 level, observed pages (correct projection), high-pass reflectance detail (radius 3).",
+  "sky_anchor": false
+}

@@ -1,0 +1,17 @@
+[package]
+name = "dzog-seed"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Enfold observed evidence into the Implicate Seed"
+
+[dependencies]
+rheo-env = { path = "../rheo-env" }
+rheo-bundle = { path = "../rheo-bundle" }
+rheo-dzog = { path = "../rheo-dzog" }
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

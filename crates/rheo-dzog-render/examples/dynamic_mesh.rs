@@ -75,11 +75,7 @@ fn cloth(frame: u32) -> (Vec<ObservedTriangle>, [f32; 3], [f32; 3], usize) {
             let v = row as f32 / (GRID - 1) as f32;
             let phase = frame as f32 * 0.12;
             let wave = 0.25 * (u * 6.0 + phase).sin() * (v * 3.0).cos();
-            let p = [
-                -SIZE * 0.5 + u * SIZE,
-                0.3 + v * SIZE,
-                1.0 + wave,
-            ];
+            let p = [-SIZE * 0.5 + u * SIZE, 0.3 + v * SIZE, 1.0 + wave];
             for axis in 0..3 {
                 min[axis] = min[axis].min(p[axis]);
                 max[axis] = max[axis].max(p[axis]);
@@ -102,7 +98,12 @@ fn cloth(frame: u32) -> (Vec<ObservedTriangle>, [f32; 3], [f32; 3], usize) {
             p0: [p[0][0], p[0][1], p[0][2], 0.0],
             p1: [p[1][0], p[1][1], p[1][2], 0.0],
             p2: [p[2][0], p[2][1], p[2][2], -1.0],
-            normal: [n[0] / length, n[1] / length, n[2] / length, -2.0 - synth as f32],
+            normal: [
+                n[0] / length,
+                n[1] / length,
+                n[2] / length,
+                -2.0 - synth as f32,
+            ],
             albedo: [0.82, 0.18, 0.16, 0.0],
             uv0: [0.0, 0.0, 0.0, 0.0],
             uv1: [0.0, 0.0, 1.0, 0.0],
@@ -220,6 +221,10 @@ fn main() -> Result<(), String> {
         roughness: 0.0,
         two_sided: false,
         back_albedo: [0.0; 3],
+        form: [0.0; 4],
+        dispersion: 0.0,
+        evidence_gain: 1.0,
+        evidence_ref: 0.0,
     });
     frame.field.set_materials(materials);
     // Patch the synth index into the dynamic triangles.
@@ -232,9 +237,7 @@ fn main() -> Result<(), String> {
     };
     let (triangles, min, max) = build(0);
     let triangle_count = triangles.len();
-    frame
-        .field
-        .set_dynamic_mesh(triangles, min, max, 1)?;
+    frame.field.set_dynamic_mesh(triangles, min, max, 1)?;
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new(
         &device,
@@ -302,11 +305,12 @@ fn main() -> Result<(), String> {
     let _ = (rebuilt_scene, rebuilt_frame);
     println!(
         "dynamic_mesh: tris {triangle_count} static_gen {static_generation} image_changed {image_changed} px refit_p95 {refit_p95:.3} ms full_rebuild {rebuild_ms:.2} ms dynamic_bytes {dynamic_bytes} static_bytes {static_bytes} report dynamic {}/{} gen {}",
-        report.dynamic_mesh_triangles,
-        report.dynamic_mesh_refits,
-        report.dynamic_mesh_generation,
+        report.dynamic_mesh_triangles, report.dynamic_mesh_refits, report.dynamic_mesh_generation,
     );
-    println!("dynamic_mesh provenance {:?}", report.dynamic_mesh_provenance);
+    println!(
+        "dynamic_mesh provenance {:?}",
+        report.dynamic_mesh_provenance
+    );
     if image_changed < 500 {
         return Err("the dynamic mesh refit did not change the image".into());
     }
@@ -318,7 +322,8 @@ fn main() -> Result<(), String> {
     if report.dynamic_mesh_triangles != triangle_count || report.dynamic_mesh_refits == 0 {
         return Err("the report did not record the dynamic section".into());
     }
-    if report.dynamic_mesh_provenance != rheo_dzog_render::field_scene::SectionProvenance::Inferred {
+    if report.dynamic_mesh_provenance != rheo_dzog_render::field_scene::SectionProvenance::Inferred
+    {
         return Err("the dynamic section wrote evidence".into());
     }
     if scene

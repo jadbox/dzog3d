@@ -52,7 +52,7 @@ pub struct ShellLink {
     pub failed: bool,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct Shell {
     pub material: MaterialSection,
     pub cols: usize,
@@ -72,6 +72,33 @@ pub struct Shell {
     /// Solver sweep cap; the loop exits earlier when the membrane residual is
     /// below its elastic resolution.
     pub iterations: usize,
+    /// The one connectivity read, cached by `topology_key`: the failed
+    /// structural set, the clamps, and the grid — never positions, so motion
+    /// alone does not bust it and a cut always does. Interior because every
+    /// consumer reads connectivity through `&self`.
+    connectivity_cache: std::cell::RefCell<Option<(u64, Connectivity)>>,
+}
+
+/// Equality is over the section's records, never its cache: two shells with
+/// the same material, samples, and links are the same section however often
+/// each has been read.
+impl PartialEq for Shell {
+    fn eq(&self, other: &Self) -> bool {
+        self.material == other.material
+            && self.cols == other.cols
+            && self.rows == other.rows
+            && self.spacing == other.spacing
+            && self.thickness == other.thickness
+            && self.positions == other.positions
+            && self.previous == other.previous
+            && self.rest == other.rest
+            && self.clamped == other.clamped
+            && self.boundary == other.boundary
+            && self.links == other.links
+            && self.damping == other.damping
+            && self.crack_form == other.crack_form
+            && self.iterations == other.iterations
+    }
 }
 
 /// One load-path read over the section's own structural graph. A component is
@@ -102,6 +129,7 @@ impl Support {
 /// One read of a shell's structural connectivity. Labels are per sample;
 /// `held` is per component. The solver, the surface walk, the fragment set and
 /// the release path all read this record.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Connectivity {
     pub components: Vec<Vec<usize>>,
     pub labels: Vec<usize>,
@@ -204,6 +232,7 @@ impl Shell {
             damping: material.damping,
             crack_form: true,
             iterations: 16,
+            connectivity_cache: std::cell::RefCell::new(None),
         }
     }
 
@@ -458,73 +487,94 @@ impl Shell {
         report
     }
 
+    /// Project free samples out of the one support. The segment is marched at
+    /// a quarter cell and the crossed cell face is the exit, so a fast sample
+    /// cannot tunnel through a wall or floor.
     fn resolve_support(&mut self, support: &crate::projection::FieldSupport) {
         for index in 0..self.positions.len() {
             if self.clamped[index] {
                 continue;
             }
             let point = self.positions[index];
-            let cell = [
-                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
-                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
-                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
-            ];
-            if cell.iter().any(|value| *value < 0)
-                || cell[0] as usize >= support.dims[0]
-                || cell[1] as usize >= support.dims[1]
-                || cell[2] as usize >= support.dims[2]
-            {
-                continue;
-            }
-            if !support.blocked(cell) {
-                continue;
-            }
-            let min = [
-                support.origin[0] + cell[0] as f32 * support.cell,
-                support.origin[1] + cell[1] as f32 * support.cell,
-                support.origin[2] + cell[2] as f32 * support.cell,
-            ];
-            let t = [
-                (point[0] - min[0]) / support.cell,
-                (point[1] - min[1]) / support.cell,
-                (point[2] - min[2]) / support.cell,
-            ];
-            // Leave through the face the sample entered: the motion's own
-            // axis. Nearest-face projection lets a fast sample tunnel past the
-            // entry face and exit the far side.
             let previous = self.previous[index];
-            let velocity = [
+            let travel = [
                 point[0] - previous[0],
                 point[1] - previous[1],
                 point[2] - previous[2],
             ];
-            let axis = (0..3)
-                .max_by(|left, right| velocity[*left].abs().total_cmp(&velocity[*right].abs()))
-                .unwrap_or(1);
-            let skin = support.cell * 1.0e-3;
-            let mut pushed = point;
-            if velocity[axis].abs() > 1.0e-9 {
-                pushed[axis] = if velocity[axis] < 0.0 {
+            let distance = travel
+                .iter()
+                .fold(0.0f32, |worst, axis| worst.max(axis.abs()));
+            // A fast sample can cross a whole cell between frames. March the
+            // segment at a quarter cell and stop at the first blocked sample,
+            // so the boundary is seen even when the endpoint is already
+            // outside the support.
+            let steps = ((distance / (support.cell * 0.24)).ceil() as usize).clamp(1, 128);
+            let cell_of = |point: [f32; 3]| {
+                [
+                    ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                    ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                    ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+                ]
+            };
+            let mut last_cell = cell_of(previous);
+            for step in 1..=steps {
+                let fraction = step as f32 / steps as f32;
+                let probe = [
+                    previous[0] + travel[0] * fraction,
+                    previous[1] + travel[1] * fraction,
+                    previous[2] + travel[2] * fraction,
+                ];
+                let cell = cell_of(probe);
+                let inside = !cell.iter().any(|value| *value < 0)
+                    && (cell[0] as usize) < support.dims[0]
+                    && (cell[1] as usize) < support.dims[1]
+                    && (cell[2] as usize) < support.dims[2];
+                if !inside || !support.blocked(cell) {
+                    last_cell = cell;
+                    continue;
+                }
+                let min = [
+                    support.origin[0] + cell[0] as f32 * support.cell,
+                    support.origin[1] + cell[1] as f32 * support.cell,
+                    support.origin[2] + cell[2] as f32 * support.cell,
+                ];
+                // The face is the one the segment crossed, read from the cell
+                // index change since the last free probe. Nearest-face
+                // projection fails on a wide floor: a sample near the cell's
+                // side exits sideways and stays below the ground. The crossed
+                // face is exact and independent of the cell's aspect.
+                let mut axis = 1;
+                let mut entered = 0i32;
+                let mut best = 0i32;
+                for candidate in 0..3 {
+                    let delta = cell[candidate] - last_cell[candidate];
+                    if delta != 0 && delta.abs() >= best {
+                        best = delta.abs();
+                        axis = candidate;
+                        entered = delta;
+                    }
+                }
+                let skin = support.cell * 1.0e-3;
+                let mut pushed = probe;
+                pushed[axis] = if entered < 0 {
                     min[axis] + support.cell + skin
-                } else {
+                } else if entered > 0 {
                     min[axis] - skin
-                };
-            } else {
-                let faces = [t[0], 1.0 - t[0], t[1], 1.0 - t[1], t[2], 1.0 - t[2]];
-                let (face, _) = faces
-                    .iter()
-                    .enumerate()
-                    .min_by(|left, right| left.1.total_cmp(right.1))
-                    .expect("six faces");
-                let fallback = face / 2;
-                pushed[fallback] = if face % 2 == 0 {
-                    min[fallback] - skin
                 } else {
-                    min[fallback] + support.cell + skin
+                    // The previous probe was already inside: leave by the
+                    // nearest face.
+                    let t = (probe[axis] - min[axis]) / support.cell;
+                    if t < 0.5 {
+                        min[axis] - skin
+                    } else {
+                        min[axis] + support.cell + skin
+                    }
                 };
+                self.positions[index] = pushed;
+                self.previous[index] = pushed;
+                break;
             }
-            self.positions[index] = pushed;
-            self.previous[index] = pushed;
         }
     }
 
@@ -559,6 +609,298 @@ impl Shell {
         cleared
     }
 
+    /// Inject a smooth Gaussian momentum wave into unclamped samples of a
+    /// membrane through Verlet inertia, letting the shell's own constraint
+    /// solver and damage law propagate ripples, folds, and secondary strain.
+    pub fn impulse_wave(
+        &mut self,
+        center: [f32; 3],
+        direction: [f32; 3],
+        radius: f32,
+        speed_impulse: f32,
+        dt: f32,
+    ) -> usize {
+        if radius <= 1.0e-6 || dt <= 0.0 || speed_impulse <= 0.0 {
+            return 0;
+        }
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-9);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+        let inv_r2 = 1.0 / (radius * radius);
+        let max_step = 0.24 * self.spacing.max(1.0e-4);
+        let mut touched = 0usize;
+        for index in 0..self.positions.len() {
+            if self.clamped[index] {
+                continue;
+            }
+            let p = self.positions[index];
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dz = p[2] - center[2];
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 >= radius * radius {
+                continue;
+            }
+            let w = (1.0 - d2 * inv_r2).max(0.0);
+            let gaussian = w * w * (-2.6 * d2 * inv_r2).exp();
+            let step = (speed_impulse * dt * gaussian).min(max_step);
+            // Pure forward Verlet wave pulse (no radial blow-out or position teleport).
+            for axis in 0..3 {
+                self.previous[index][axis] -= dir[axis] * step;
+            }
+            touched += 1;
+        }
+        // Deposit purely elastic strain onto links inside the wave front so
+        // the Active Information needles and shader strain form track the real
+        // ripple without shattering the entire sheet into a ring.
+        let elastic_cap = (self.material.damage.yield_strain * 0.72).max(0.008);
+        for link in &mut self.links {
+            if link.failed || link.kind == LinkKind::Bending {
+                continue;
+            }
+            let mx = (self.positions[link.a][0] + self.positions[link.b][0]) * 0.5 - center[0];
+            let my = (self.positions[link.a][1] + self.positions[link.b][1]) * 0.5 - center[1];
+            let mz = (self.positions[link.a][2] + self.positions[link.b][2]) * 0.5 - center[2];
+            let d2 = mx * mx + my * my + mz * mz;
+            if d2 >= radius * radius {
+                continue;
+            }
+            let w = (1.0 - d2 * inv_r2).max(0.0);
+            let pulse_strain = ((speed_impulse * dt / self.spacing.max(1.0e-4)) * w * w * 0.25)
+                .min(elastic_cap);
+            link.state.strain = link.state.strain.max(pulse_strain);
+        }
+        touched
+    }
+
+    /// Nucleate a jagged stress rip across a tensioned membrane centered at
+    /// `center`, oriented along `axis` in the shell plane, parting the lips
+    /// slightly so the rip reads as an open tear with curling flaps.
+    pub fn nucleate_tear(
+        &mut self,
+        center: [f32; 3],
+        direction: [f32; 3],
+        axis: [f32; 3],
+        slit_half_len: f32,
+        seed: u32,
+        dt: f32,
+    ) -> usize {
+        if slit_half_len <= 1.0e-6 {
+            return 0;
+        }
+        let alen = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
+            .sqrt()
+            .max(1.0e-9);
+        let ax = [axis[0] / alen, axis[1] / alen, axis[2] / alen];
+        let n = self.rest_normal();
+        let perp = [
+            n[1] * ax[2] - n[2] * ax[1],
+            n[2] * ax[0] - n[0] * ax[2],
+            n[0] * ax[1] - n[1] * ax[0],
+        ];
+        let plen = (perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2])
+            .sqrt()
+            .max(1.0e-9);
+        let perp = [perp[0] / plen, perp[1] / plen, perp[2] / plen];
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-9);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+
+        let side_of = |p: [f32; 3]| -> (f32, f32) {
+            let rx = p[0] - center[0];
+            let ry = p[1] - center[1];
+            let rz = p[2] - center[2];
+            let along = rx * ax[0] + ry * ax[1] + rz * ax[2];
+            let phase = (along * 6.5 + (seed as f32) * 0.73).sin() * self.spacing * 0.35;
+            let across = rx * perp[0] + ry * perp[1] + rz * perp[2] - phase;
+            (along, across)
+        };
+
+        let mut failed = 0usize;
+        for link in &mut self.links {
+            if link.failed || link.kind == LinkKind::Bending {
+                continue;
+            }
+            let (sa, ca) = side_of(self.positions[link.a]);
+            let (sb, cb) = side_of(self.positions[link.b]);
+            let mid_along = (sa + sb) * 0.5;
+            if mid_along.abs() > slit_half_len {
+                continue;
+            }
+            // Sever only links actually crossing the jagged slit line so no
+            // wide comb of orphan vertices forms or stretches into ribbons.
+            if ca * cb <= 0.0 && (ca.abs() + cb.abs()) <= self.spacing * 2.2 {
+                link.failed = true;
+                link.state.failed = true;
+                link.state.damage = 1.0;
+                failed += 1;
+            }
+        }
+        // Gentle lip separation purely through Verlet inertia — the taut
+        // membrane's own constraint solver pulls the slit smoothly open into
+        // an almond-shaped rip without stretching any strip to the floor.
+        let lip_cap = 0.14 * self.spacing.max(1.0e-4);
+        for index in 0..self.positions.len() {
+            if self.clamped[index] {
+                continue;
+            }
+            let (along, across) = side_of(self.positions[index]);
+            if along.abs() > slit_half_len * 1.15 || across.abs() > self.spacing * 3.0 {
+                continue;
+            }
+            let along_w = (1.0 - (along.abs() / (slit_half_len * 1.15)).min(1.0)).max(0.0);
+            let across_w = (1.0 - (across.abs() / (self.spacing * 3.0)).min(1.0)).max(0.0);
+            let sign = if across >= 0.0 { 1.0 } else { -1.0 };
+            let sep = lip_cap * along_w * along_w * across_w;
+            let billow = (1.1 * dt * along_w * across_w).min(0.18 * self.spacing);
+            for axis_i in 0..3 {
+                self.previous[index][axis_i] -=
+                    perp[axis_i] * sign * sep + dir[axis_i] * billow;
+            }
+        }
+        if failed > 0 {
+            *self.connectivity_cache.borrow_mut() = None;
+        }
+        failed
+    }
+
+    /// Brittle wall spall fracture: clears a jagged inner breach aperture and
+    /// splits the surrounding fracture ring along radial & concentric crack
+    /// lines into connected shards that detach and carry Verlet momentum out
+    /// of the wall through the one support law.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fracture_spall(
+        &mut self,
+        center: [f32; 3],
+        direction: [f32; 3],
+        hole_radius: f32,
+        spall_radius: f32,
+        push: [f32; 3],
+        eject_speed: f32,
+        seed: u32,
+        dt: f32,
+    ) -> usize {
+        let count = self.positions.len();
+        let dlen = (direction[0] * direction[0]
+            + direction[1] * direction[1]
+            + direction[2] * direction[2])
+            .sqrt()
+            .max(1.0e-9);
+        let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+        let mut inside_hole = vec![false; count];
+        let mut cleared = 0usize;
+        let radial_mod = |dx: f32, dy: f32| -> f32 {
+            let ang = dy.atan2(dx);
+            let s = seed as f32 * 0.17;
+            1.0 + 0.18 * (ang * 5.0 + s).sin() + 0.11 * (ang * 9.0 - s * 1.4).cos()
+        };
+        for index in 0..count {
+            let p = self.positions[index];
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dz = p[2] - center[2];
+            let dist = (dx * dx + dy * dy + dz * dz).sqrt();
+            let rmod = radial_mod(dx, dy);
+            if dist <= hole_radius * rmod {
+                inside_hole[index] = true;
+                cleared += 1;
+                self.clamped[index] = false;
+                for axis in 0..3 {
+                    self.positions[index][axis] += push[axis];
+                    self.previous[index][axis] += push[axis];
+                }
+            } else if dist <= spall_radius * rmod {
+                // Spall zone breaks free of the clamped frame so its connected
+                // radial/ring sectors detach into falling masonry shards.
+                self.clamped[index] = false;
+            }
+        }
+        // Fail links entering the inner aperture AND radial/concentric crack
+        // seams across the spall ring so intact multi-triangle masonry chunks
+        // cleanly break loose around the jagged rim instead of turning to dust.
+        let sectors = 7.0f32;
+        let spall_mid = (hole_radius + spall_radius) * 0.5;
+        let crack_sector = |p: [f32; 3]| -> (i32, i32) {
+            let dx = p[0] - center[0];
+            let dy = p[1] - center[1];
+            let dist = (dx * dx + dy * dy).sqrt();
+            let ang = dy.atan2(dx) + std::f32::consts::PI;
+            let s = (ang / std::f32::consts::TAU * sectors + (seed as f32 * 0.031)).floor() as i32;
+            let ring = if dist < spall_mid * radial_mod(dx, dy) {
+                0
+            } else if dist < spall_radius * radial_mod(dx, dy) {
+                1
+            } else {
+                2
+            };
+            (s, ring)
+        };
+        for link in &mut self.links {
+            if link.failed {
+                continue;
+            }
+            if inside_hole[link.a] || inside_hole[link.b] {
+                link.failed = true;
+                link.state.failed = true;
+                link.state.damage = 1.0;
+                continue;
+            }
+            let (sa, ra) = crack_sector(self.positions[link.a]);
+            let (sb, rb) = crack_sector(self.positions[link.b]);
+            if (ra < 2 || rb < 2) && (sa != sb || ra != rb) {
+                link.failed = true;
+                link.state.failed = true;
+                link.state.damage = 1.0;
+            }
+        }
+        *self.connectivity_cache.borrow_mut() = None;
+        self.release_detached_components();
+        // Seed outward/forward ejection inertia on detached spall chunks so
+        // they physically burst away from the impact along the shot momentum.
+        if dt > 0.0 && eject_speed > 0.0 {
+            let connectivity = self.connectivity();
+            for (component, held) in connectivity.components.iter().zip(&connectivity.held) {
+                if *held || component.len() < 2 {
+                    continue;
+                }
+                let mut com = [0.0f32; 3];
+                for &idx in component {
+                    for axis in 0..3 {
+                        com[axis] += self.positions[idx][axis];
+                    }
+                }
+                let inv = 1.0 / component.len() as f32;
+                for axis in 0..3 {
+                    com[axis] *= inv;
+                }
+                let rdx = com[0] - center[0];
+                let rdy = com[1] - center[1];
+                let rlen = (rdx * rdx + rdy * rdy).sqrt().max(1.0e-3);
+                let hash = ((component[0] as u32).wrapping_mul(2654435761) ^ seed) as f32
+                    / u32::MAX as f32;
+                let side_sign = if hash > 0.35 { 1.0 } else { -0.45 };
+                let speed = eject_speed * (0.55 + 0.65 * hash);
+                let vel = [
+                    dir[0] * speed * side_sign + (rdx / rlen) * (1.2 + 0.8 * hash),
+                    dir[1] * speed * side_sign + (rdy / rlen) * (0.8 + 0.6 * hash) + 0.8,
+                    dir[2] * speed * side_sign,
+                ];
+                for &idx in component {
+                    for axis in 0..3 {
+                        self.previous[idx][axis] = self.positions[idx][axis] - vel[axis] * dt;
+                    }
+                }
+            }
+        }
+        cleared
+    }
+
     /// Sever every structural link that crosses a plane. A cut divides the
     /// section; it does not erase the cut line. The plane is the cut's
     /// geometry, not a material or a game event.
@@ -566,11 +908,7 @@ impl Shell {
         let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2])
             .sqrt()
             .max(1.0e-9);
-        let normal = [
-            normal[0] / length,
-            normal[1] / length,
-            normal[2] / length,
-        ];
+        let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
         let offset = point[0] * normal[0] + point[1] * normal[1] + point[2] * normal[2];
         let side = |index: usize| {
             self.positions[index][0] * normal[0]
@@ -786,10 +1124,36 @@ impl Shell {
         });
     }
 
+    fn for_each_face_with(
+        &self,
+        connectivity: &Connectivity,
+        mut visit: impl FnMut(bool, usize, [[f32; 3]; 3]),
+    ) {
+        self.for_each_face_indices_with(connectivity, |fragment, anchor, corners| {
+            visit(
+                fragment,
+                anchor,
+                corners.map(|sample| self.positions[sample]),
+            );
+        });
+    }
+
     /// Visit every emitted face with its corner sample indices. The indices let
     /// a consumer read the rest configuration, so a material coordinate stays
     /// attached to the section instead of to its deformed world position.
     fn for_each_face_indices(&self, mut visit: impl FnMut(bool, usize, [usize; 3])) {
+        self.with_connectivity(|connectivity| {
+            self.for_each_face_indices_with(connectivity, |fragment, anchor, corners| {
+                visit(fragment, anchor, corners);
+            });
+        });
+    }
+
+    fn for_each_face_indices_with(
+        &self,
+        connectivity: &Connectivity,
+        mut visit: impl FnMut(bool, usize, [usize; 3]),
+    ) {
         let mut severed = vec![false; self.cols * self.rows * 2];
         for link in &self.links {
             if !link.failed || link.kind != LinkKind::Structural {
@@ -804,7 +1168,11 @@ impl Shell {
         }
         // The same record the solver reads: a component with a clamped
         // sample is held by the scene, a component without one is torn free.
-        let connectivity = self.connectivity();
+        // The same record the solver reads: a component with a clamped
+        // sample is held by the scene, a component without one is torn free.
+        // The cut-rim band is emitted only for a link whose bodies are still
+        // one component (see `rim_tris_keyed_with`); a band across a separated
+        // cut stretched into a fan of slivers (the cannonball tear).
         for row in 0..self.rows - 1 {
             for column in 0..self.cols - 1 {
                 let a = row * self.cols + column;
@@ -963,10 +1331,22 @@ impl Shell {
         normal: [f32; 3],
         thickness: f32,
     ) -> Vec<(usize, Vec<[[f32; 3]; 3]>)> {
+        self.with_connectivity(|connectivity| {
+            self.rim_tris_keyed_with(connectivity, normal, thickness)
+        })
+    }
+
+    /// `rim_tris_keyed` over a connectivity the caller already read: one
+    /// topology read serves the partition, the rims, and the face walk.
+    pub fn rim_tris_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+        normal: [f32; 3],
+        thickness: f32,
+    ) -> Vec<(usize, Vec<[[f32; 3]; 3]>)> {
         if thickness <= 1.0e-6 {
             return Vec::new();
         }
-        let connectivity = self.connectivity();
         let mut rims: std::collections::BTreeMap<usize, Vec<[[f32; 3]; 3]>> =
             std::collections::BTreeMap::new();
         for link in &self.links {
@@ -974,7 +1354,10 @@ impl Shell {
                 continue;
             }
             let label = connectivity.labels[link.a];
-            if label == usize::MAX {
+            if label == usize::MAX || label != connectivity.labels[link.b] {
+                // A link whose two bodies have separated is an open cut, not a
+                // thickness band. Spanning the gap with a rim quad stretched it
+                // into a fan of slivers when the ball dragged the flap away.
                 continue;
             }
             let key = connectivity.components[label]
@@ -1004,7 +1387,14 @@ impl Shell {
     /// `piece_tris` with each piece's component key (its lowest sample index),
     /// so a consumer can bind state to a piece without matching bounds.
     pub fn piece_tris_keyed(&self) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
-        let connectivity = self.connectivity();
+        self.with_connectivity(|connectivity| self.piece_tris_keyed_with(connectivity))
+    }
+
+    /// `piece_tris_keyed` over a connectivity the caller already read.
+    pub fn piece_tris_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+    ) -> Vec<(usize, Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> {
         let components = &connectivity.components;
         let label = &connectivity.labels;
         let mut pieces: Vec<(Vec<[[f32; 3]; 3]>, ([f32; 3], [f32; 3]))> = components
@@ -1014,7 +1404,7 @@ impl Shell {
         // Every component is a piece: a held body and a free shard are both
         // regions of the same section. Holes are already absent from the face
         // walk, so no piece carries a face that the material lost.
-        self.for_each_face(|_fragment, anchor, triangle| {
+        self.for_each_face_with(connectivity, |_fragment, anchor, triangle| {
             let piece = label[anchor];
             if piece == usize::MAX {
                 return;
@@ -1043,31 +1433,35 @@ impl Shell {
     /// material coordinate read from the rest corner stays on the fabric when
     /// a flap tears and rotates; the current corner still carries the normal
     /// and the bounds.
-    pub fn piece_rest_tris_keyed(
+    /// Each piece's faces as sample indices (the same walk
+    /// `piece_rest_tris_keyed` uses, without copying corners): the indexed
+    /// topology a GPU expansion consumes directly. Bounds are over the
+    /// current positions of the indexed corners.
+    pub fn piece_face_indices_keyed(&self) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
+        self.with_connectivity(|connectivity| self.piece_face_indices_keyed_with(connectivity))
+    }
+
+    /// `piece_face_indices_keyed` over a connectivity the caller already
+    /// read: the face walk and the partition share the one record.
+    pub fn piece_face_indices_keyed_with(
         &self,
-    ) -> Vec<(
-        usize,
-        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
-        ([f32; 3], [f32; 3]),
-    )> {
-        let connectivity = self.connectivity();
+        connectivity: &Connectivity,
+    ) -> Vec<(usize, Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> {
         let components = &connectivity.components;
         let label = &connectivity.labels;
-        let mut pieces: Vec<(Vec<([[f32; 3]; 3], [[f32; 3]; 3])>, ([f32; 3], [f32; 3]))> =
-            components
-                .iter()
-                .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
-                .collect();
-        self.for_each_face_indices(|_fragment, anchor, corners| {
+        let mut pieces: Vec<(Vec<[usize; 3]>, ([f32; 3], [f32; 3]))> = components
+            .iter()
+            .map(|_| (Vec::new(), ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3])))
+            .collect();
+        self.for_each_face_indices_with(connectivity, |_fragment, anchor, corners| {
             let piece = label[anchor];
             if piece == usize::MAX {
                 return;
             }
-            let world = corners.map(|sample| self.positions[sample]);
-            let rest = corners.map(|sample| self.rest[sample]);
             let (faces, (min, max)) = &mut pieces[piece];
-            faces.push((world, rest));
-            for point in world {
+            faces.push(corners);
+            for &sample in corners.iter() {
+                let point = self.positions[sample];
                 for axis in 0..3 {
                     min[axis] = min[axis].min(point[axis]);
                     max[axis] = max[axis].max(point[axis]);
@@ -1085,11 +1479,121 @@ impl Shell {
             .collect()
     }
 
+    pub fn piece_rest_tris_keyed(
+        &self,
+    ) -> Vec<(
+        usize,
+        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
+        ([f32; 3], [f32; 3]),
+    )> {
+        self.with_connectivity(|connectivity| self.piece_rest_tris_keyed_with(connectivity))
+    }
+
+    /// `piece_rest_tris_keyed` over a connectivity the caller already read.
+    pub fn piece_rest_tris_keyed_with(
+        &self,
+        connectivity: &Connectivity,
+    ) -> Vec<(
+        usize,
+        Vec<([[f32; 3]; 3], [[f32; 3]; 3])>,
+        ([f32; 3], [f32; 3]),
+    )> {
+        self.piece_face_indices_keyed_with(connectivity)
+            .into_iter()
+            .map(|(key, faces, bounds)| {
+                let mapped = faces
+                    .into_iter()
+                    .map(|corners| {
+                        (
+                            corners.map(|sample| self.positions[sample]),
+                            corners.map(|sample| self.rest[sample]),
+                        )
+                    })
+                    .collect();
+                (key, mapped, bounds)
+            })
+            .collect()
+    }
+
+    /// The topology key: everything connectivity reads and nothing it does
+    /// not — grid, sample count, boundary, the clamp set, and every link's
+    /// endpoints, kind, and failed flag. Positions are absent on purpose:
+    /// motion is not topology, so a moving section keeps its cached read
+    /// and a cut (or a healed link, or a clamp edit) always busts it.
+    pub fn topology_key(&self) -> u64 {
+        let mut hash = 1469598103934665603u64;
+        let mix = |value: u64, hash: &mut u64| {
+            *hash ^= value;
+            *hash = hash.wrapping_mul(1099511628211);
+        };
+        mix(self.cols as u64, &mut hash);
+        mix(self.rows as u64, &mut hash);
+        mix(self.positions.len() as u64, &mut hash);
+        mix(self.links.len() as u64, &mut hash);
+        mix(
+            match self.boundary {
+                Boundary::Rigid => 0,
+                Boundary::Membrane => 1,
+            },
+            &mut hash,
+        );
+        for &clamped in &self.clamped {
+            mix(clamped as u64, &mut hash);
+        }
+        for link in &self.links {
+            mix(link.a as u64, &mut hash);
+            mix(link.b as u64, &mut hash);
+            mix(
+                match link.kind {
+                    LinkKind::Structural => 0,
+                    LinkKind::Shear => 1,
+                    LinkKind::Bending => 2,
+                },
+                &mut hash,
+            );
+            mix(link.failed as u64, &mut hash);
+        }
+        hash
+    }
+
+    /// Read connectivity, serving the cached record while the topology key
+    /// is unchanged. A cut is a key change, never a stale hit.
+    pub fn connectivity(&self) -> Connectivity {
+        let key = self.topology_key();
+        if let Some((cached, connectivity)) = self.connectivity_cache.borrow().as_ref() {
+            if *cached == key {
+                return connectivity.clone();
+            }
+        }
+        let connectivity = self.connectivity_uncached();
+        *self.connectivity_cache.borrow_mut() = Some((key, connectivity.clone()));
+        connectivity
+    }
+
+    /// Run `read` over the one connectivity record without cloning it: the
+    /// cache is borrowed for the call, so `read` must go through the
+    /// `*_with` walks, never back into `connectivity()`.
+    fn with_connectivity<R>(&self, read: impl FnOnce(&Connectivity) -> R) -> R {
+        let key = self.topology_key();
+        {
+            let cache = self.connectivity_cache.borrow();
+            if let Some((cached, connectivity)) = cache.as_ref() {
+                if *cached == key {
+                    return read(connectivity);
+                }
+            }
+        }
+        let connectivity = self.connectivity_uncached();
+        let result = read(&connectivity);
+        *self.connectivity_cache.borrow_mut() = Some((key, connectivity));
+        result
+    }
+
     /// The section's one connectivity record: the structural components, a
     /// label per sample, and whether each component is held by a clamped
     /// sample. Every consumer reads this, so the solver and the surface cannot
     /// disagree about a cut.
-    pub fn connectivity(&self) -> Connectivity {
+    fn connectivity_uncached(&self) -> Connectivity {
         let components = self.components();
         let mut labels = vec![usize::MAX; self.positions.len()];
         let mut held = vec![false; components.len()];
@@ -1189,11 +1693,7 @@ impl Shell {
                 count += 1;
             }
         }
-        if count == 0 {
-            0.0
-        } else {
-            sum / count as f32
-        }
+        if count == 0 { 0.0 } else { sum / count as f32 }
     }
 
     /// One sparse load/connectivity relation: intact structural links carry
@@ -1474,6 +1974,99 @@ mod tests {
     }
 
     #[test]
+    fn fast_fall_rests_on_the_support_floor() {
+        let mut support =
+            crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support");
+        for x in 0..8 {
+            for z in 0..8 {
+                support.set_blocked([x, 0, z], true);
+            }
+        }
+        let mut shell = Shell::slab(cloth(), [2, 2], [0.1, 0.1], 0.01);
+        for point in &mut shell.positions {
+            *point = [0.5, 0.10, 0.5];
+        }
+        for point in &mut shell.previous {
+            *point = [0.5, 0.30, 0.5];
+        }
+        shell.resolve_support(&support);
+        for point in &shell.positions {
+            assert!(
+                point[1] >= 0.25 - 1.0e-4,
+                "sample tunneled through the floor to {point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn wall_entry_leaves_through_the_near_face() {
+        let mut support =
+            crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 0.25).expect("support");
+        for y in 0..8 {
+            for z in 0..8 {
+                support.set_blocked([2, y, z], true);
+            }
+        }
+        let mut shell = Shell::slab(cloth(), [2, 2], [0.1, 0.1], 0.01);
+        for point in &mut shell.positions {
+            *point = [0.62, 0.5, 0.5];
+        }
+        for point in &mut shell.previous {
+            *point = [0.46, 0.5, 0.5];
+        }
+        shell.resolve_support(&support);
+        for point in &shell.positions {
+            assert!(
+                point[0] <= 0.5,
+                "sample crossed the wall instead of stopping at {point:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn connectivity_cache_tracks_the_failed_set_and_the_clamps() {
+        let mut shell = Shell::hanging_rect(cloth(), [8, 6], [1.0, 1.0]);
+        let whole = shell.connectivity();
+        assert_eq!(whole.components.len(), 1);
+        assert!(whole.held[0]);
+        // A second read is the cache serving the same record.
+        assert_eq!(shell.connectivity(), whole);
+        // Motion is not topology: moving every sample changes no component.
+        for point in &mut shell.positions {
+            point[0] += 0.25;
+        }
+        assert_eq!(shell.connectivity().components, whole.components);
+        // A cut across the sheet busts the cache: the lower piece holds no
+        // clamp and is debris, so `held` flips with the components.
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 3 && high / cols >= 3 {
+                link.failed = true;
+            }
+        }
+        let cut = shell.connectivity();
+        assert_eq!(cut.components.len(), 2);
+        assert_eq!(cut.held.iter().filter(|held| **held).count(), 1);
+        // Healing the cut restores the one piece — no stale half-cut record.
+        for link in &mut shell.links {
+            link.failed = false;
+        }
+        assert_eq!(shell.connectivity().components.len(), 1);
+        // The clamp set is topology too: releasing every clamp releases the
+        // held body without touching a single link.
+        shell.clamped.fill(false);
+        let released = shell.connectivity();
+        assert_eq!(released.components.len(), 1);
+        assert!(!released.held[0]);
+        // The threaded walk agrees with the standalone read it replaces.
+        assert_eq!(
+            shell.piece_face_indices_keyed_with(&released),
+            shell.piece_face_indices_keyed()
+        );
+    }
+
+    #[test]
     fn a_torn_cell_opens_a_face_sized_hole_and_keeps_the_rest() {
         let mut shell = Shell::hanging(cloth(), 12, 0.4);
         shell.clamp_columns();
@@ -1565,10 +2158,12 @@ mod tests {
             shell.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
         }
         assert_eq!(shell.failed_links(), 0);
-        assert!(shell
-            .positions
-            .iter()
-            .all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(
+            shell
+                .positions
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()))
+        );
     }
 
     #[test]
@@ -1580,9 +2175,10 @@ mod tests {
             link.state.strain = 0.01 * column * column;
         }
         let a = shell.strain_form();
-        assert!(a
-            .iter()
-            .any(|value| value[0].abs() + value[1].abs() > 1.0e-4));
+        assert!(
+            a.iter()
+                .any(|value| value[0].abs() + value[1].abs() > 1.0e-4)
+        );
         for link in &mut shell.links {
             link.state.strain *= 2.0;
         }
@@ -1599,10 +2195,12 @@ mod tests {
         for link in &mut shell.links {
             link.state.strain = 0.01;
         }
-        assert!(shell
-            .strain_form()
-            .iter()
-            .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
+        assert!(
+            shell
+                .strain_form()
+                .iter()
+                .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5))
+        );
     }
 
     #[test]
@@ -1613,9 +2211,10 @@ mod tests {
             link.state.damage = 0.1 + 0.05 * column * column;
         }
         let a = shell.damage_form();
-        assert!(a
-            .iter()
-            .any(|value| value[0].abs() + value[1].abs() > 1.0e-4));
+        assert!(
+            a.iter()
+                .any(|value| value[0].abs() + value[1].abs() > 1.0e-4)
+        );
         for link in &mut shell.links {
             link.state.damage *= 2.0;
         }
@@ -1631,10 +2230,12 @@ mod tests {
         for link in &mut shell.links {
             link.state.damage = 0.4;
         }
-        assert!(shell
-            .damage_form()
-            .iter()
-            .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5)));
+        assert!(
+            shell
+                .damage_form()
+                .iter()
+                .all(|value| value.iter().all(|axis| axis.abs() < 1.0e-5))
+        );
     }
 
     #[test]
@@ -1643,10 +2244,12 @@ mod tests {
         for _ in 0..400 {
             shell.step(1.0e-3, [0.0, -9.81, 0.0]);
         }
-        assert!(shell
-            .positions
-            .iter()
-            .all(|p| p.iter().all(|v| v.is_finite())));
+        assert!(
+            shell
+                .positions
+                .iter()
+                .all(|p| p.iter().all(|v| v.is_finite()))
+        );
         let bottom = &shell.positions[0];
         assert!(bottom[1] < 0.0, "cloth did not sag: {bottom:?}");
         assert!(bottom[1] > -0.4, "cloth fell through its clamp: {bottom:?}");
@@ -1784,6 +2387,24 @@ mod tests {
             "the slab's ranges cover its emitted tessellation"
         );
         assert!(published <= 8192);
+    }
+
+    #[test]
+    fn a_separated_cut_is_an_open_edge_with_no_spanning_rim() {
+        let mut shell = Shell::hanging_rect(cloth(), [12, 10], [2.0, 1.6]);
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 5 && high / cols >= 5 {
+                link.failed = true;
+            }
+        }
+        assert_eq!(shell.components().len(), 2, "the cut separates the sheet");
+        let rims = shell.rim_tris_keyed(shell.rest_normal(), shell.thickness);
+        assert!(
+            rims.is_empty(),
+            "a cut whose bodies have separated is an open edge, not a band across the gap"
+        );
     }
 
     #[test]
@@ -2065,6 +2686,265 @@ mod tests {
         assert_eq!(
             elsewhere.positions, still.positions,
             "a chart away from the sheet changed it"
+        );
+    }
+
+    /// Phase 9.1 prototype: the coherence field as a density source. ρ at a
+    /// sample is its anchored coherence (1 − damage while held, 0 in
+    /// debris); splatting ρ onto a coarse grid should recover the intact
+    /// mesh's silhouette — hole and debris exclusion included — without
+    /// any triangle tests. This is the CPU reference a GPU ρ trace (the
+    /// `trace_holon_field` seed) would render against.
+    #[test]
+    fn density_silhouette_tracks_mesh_coverage() {
+        let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 12 && high / cols >= 12 {
+                link.failed = true;
+            }
+        }
+        let anchors = shell.clamped_anchors();
+        let rho = shell.coherence(&anchors);
+        // Density splat: max coherence within one cell of each sample.
+        let (gx, gy) = (48usize, 40usize);
+        let (x_max, y_max) = (3.0f32, 2.5f32);
+        let mut density = vec![0.0f32; gx * gy];
+        for (index, value) in rho.iter().enumerate() {
+            if *value <= 0.0 {
+                continue;
+            }
+            let p = shell.positions[index];
+            let cx = (p[0] / x_max * gx as f32) as i32;
+            let cy = (p[1] / y_max * gy as f32) as i32;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (qx, qy) = (cx + dx, cy + dy);
+                    if qx >= 0 && qy >= 0 && (qx as usize) < gx && (qy as usize) < gy {
+                        let cell = &mut density[qy as usize * gx + qx as usize];
+                        *cell = cell.max(*value);
+                    }
+                }
+            }
+        }
+        let tris = shell.surface_tris();
+        let inside = |p: [f32; 2], tri: &[[f32; 3]; 3]| -> bool {
+            let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            };
+            let d = bary(
+                [tri[0][0], tri[0][1]],
+                [tri[1][0], tri[1][1]],
+                [tri[2][0], tri[2][1]],
+            );
+            if d.abs() < 1.0e-12 {
+                return false;
+            }
+            let u = bary(p, [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]) / d;
+            let v = bary([tri[0][0], tri[0][1]], p, [tri[2][0], tri[2][1]]) / d;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0
+        };
+        let (mut both, mut either) = (0usize, 0usize);
+        for gy_i in 0..gy {
+            for gx_i in 0..gx {
+                let center = [
+                    (gx_i as f32 + 0.5) / gx as f32 * x_max,
+                    (gy_i as f32 + 0.5) / gy as f32 * y_max,
+                ];
+                let mesh_hit = tris.iter().any(|tri| inside(center, tri));
+                let density_hit = density[gy_i * gx + gx_i] > 0.5;
+                if mesh_hit || density_hit {
+                    either += 1;
+                }
+                if mesh_hit && density_hit {
+                    both += 1;
+                }
+            }
+        }
+        let iou = both as f32 / either.max(1) as f32;
+        println!("density silhouette: IoU {iou:.3} (both {both}, either {either})");
+        assert!(
+            iou > 0.75,
+            "density silhouette IoU {iou:.3} vs mesh coverage"
+        );
+    }
+
+    /// Phase 9.1c shading-parity prerequisite: a density field that only
+    /// carries occupancy cannot shade a sheet. Splat per-sample surface
+    /// normals (central differences on the section grid) weighted by the
+    /// same coherence, and compare against averaged mesh face normals at
+    /// covered cells — mean cosine is the shading-parityulp number a GPU
+    /// density trace would have to beat to replace triangle shading.
+    #[test]
+    fn density_normals_track_mesh_normals() {
+        let mut shell = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        for p in &mut shell.positions {
+            p[2] = 0.15 * (p[0] * 2.0).sin() * (p[1] * 1.3).cos();
+        }
+        let cols = shell.cols;
+        for link in &mut shell.links {
+            let (low, high) = (link.a.min(link.b), link.a.max(link.b));
+            if low / cols < 12 && high / cols >= 12 {
+                link.failed = true;
+            }
+        }
+        let rho = shell.coherence(&shell.clamped_anchors());
+        let rows = shell.rows;
+        let sample_normal = |index: usize| -> [f32; 3] {
+            let row = index / cols;
+            let col = index % cols;
+            let left = shell.positions[row * cols + col.saturating_sub(1)];
+            let right = shell.positions[row * cols + (col + 1).min(cols - 1)];
+            let down = shell.positions[row.saturating_sub(1) * cols + col];
+            let up = shell.positions[(row + 1).min(rows - 1) * cols + col];
+            let dx = [right[0] - left[0], right[1] - left[1], right[2] - left[2]];
+            let dy = [up[0] - down[0], up[1] - down[1], up[2] - down[2]];
+            // dy x dx: matches the face winding ([a,c,b] / [b,c,d]) the
+            // mesh normals use — measured cos was -0.9998 before alignment.
+            let n = [
+                dy[1] * dx[2] - dy[2] * dx[1],
+                dy[2] * dx[0] - dy[0] * dx[2],
+                dy[0] * dx[1] - dy[1] * dx[0],
+            ];
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+                .sqrt()
+                .max(1.0e-12);
+            [n[0] / len, n[1] / len, n[2] / len]
+        };
+        let (gx, gy) = (48usize, 40usize);
+        let (x_max, y_max) = (3.0f32, 2.5f32);
+        let mut normal_sum = vec![[0.0f32; 3]; gx * gy];
+        let mut weight_sum = vec![0.0f32; gx * gy];
+        for (index, value) in rho.iter().enumerate() {
+            if *value <= 0.0 {
+                continue;
+            }
+            let p = shell.positions[index];
+            let n = sample_normal(index);
+            let cx = (p[0] / x_max * gx as f32) as i32;
+            let cy = (p[1] / y_max * gy as f32) as i32;
+            for dy in -1..=1 {
+                for dx in -1..=1 {
+                    let (qx, qy) = (cx + dx, cy + dy);
+                    if qx >= 0 && qy >= 0 && (qx as usize) < gx && (qy as usize) < gy {
+                        let cell = qy as usize * gx + qx as usize;
+                        for axis in 0..3 {
+                            normal_sum[cell][axis] += n[axis] * value;
+                        }
+                        weight_sum[cell] += value;
+                    }
+                }
+            }
+        }
+        let tris = shell.surface_tris();
+        let inside = |p: [f32; 2], tri: &[[f32; 3]; 3]| -> bool {
+            let bary = |a: [f32; 2], b: [f32; 2], c: [f32; 2]| {
+                (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])
+            };
+            let d = bary(
+                [tri[0][0], tri[0][1]],
+                [tri[1][0], tri[1][1]],
+                [tri[2][0], tri[2][1]],
+            );
+            if d.abs() < 1.0e-12 {
+                return false;
+            }
+            let u = bary(p, [tri[1][0], tri[1][1]], [tri[2][0], tri[2][1]]) / d;
+            let v = bary([tri[0][0], tri[0][1]], p, [tri[2][0], tri[2][1]]) / d;
+            u >= 0.0 && v >= 0.0 && u + v <= 1.0
+        };
+        let (mut dot_sum, mut compared) = (0.0f64, 0usize);
+        for gy_i in 0..gy {
+            for gx_i in 0..gx {
+                let cell = gy_i * gx + gx_i;
+                if weight_sum[cell] <= 0.0 {
+                    continue;
+                }
+                let center = [
+                    (gx_i as f32 + 0.5) / gx as f32 * x_max,
+                    (gy_i as f32 + 0.5) / gy as f32 * y_max,
+                ];
+                let mut mesh_n = [0.0f32; 3];
+                let mut hits = 0usize;
+                for tri in &tris {
+                    if inside(center, tri) {
+                        let e1 = [
+                            tri[1][0] - tri[0][0],
+                            tri[1][1] - tri[0][1],
+                            tri[1][2] - tri[0][2],
+                        ];
+                        let e2 = [
+                            tri[2][0] - tri[0][0],
+                            tri[2][1] - tri[0][1],
+                            tri[2][2] - tri[0][2],
+                        ];
+                        mesh_n[0] += e1[1] * e2[2] - e1[2] * e2[1];
+                        mesh_n[1] += e1[2] * e2[0] - e1[0] * e2[2];
+                        mesh_n[2] += e1[0] * e2[1] - e1[1] * e2[0];
+                        hits += 1;
+                    }
+                }
+                if hits == 0 {
+                    continue;
+                }
+                let mlen = (mesh_n[0] * mesh_n[0] + mesh_n[1] * mesh_n[1] + mesh_n[2] * mesh_n[2])
+                    .sqrt()
+                    .max(1.0e-12);
+                let slen = (normal_sum[cell][0] * normal_sum[cell][0]
+                    + normal_sum[cell][1] * normal_sum[cell][1]
+                    + normal_sum[cell][2] * normal_sum[cell][2])
+                    .sqrt()
+                    .max(1.0e-12);
+                let dot: f64 = (0..3)
+                    .map(|axis| (normal_sum[cell][axis] / slen * (mesh_n[axis] / mlen)) as f64)
+                    .sum();
+                dot_sum += dot;
+                compared += 1;
+            }
+        }
+        let mean_dot = dot_sum / compared.max(1) as f64;
+        println!("density normals: mean cos vs mesh {mean_dot:.4} over {compared} cells");
+        assert!(compared > 100, "too few comparable cells: {compared}");
+        assert!(mean_dot > 0.85, "density normal mean cos {mean_dot:.4}");
+    }
+
+    #[test]
+    fn impulse_wave_and_nucleate_tear_disturb_and_open_membrane() {
+        let mut sheet = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let center = [1.5, 1.25, 0.0];
+        let touched = sheet.impulse_wave(center, [0.0, 0.0, 1.0], 0.85, 14.0, 1.0 / 120.0);
+        assert!(touched > 20, "expected wave to couple many samples, got {touched}");
+        let failed = sheet.nucleate_tear(center, [0.0, 0.0, 1.0], [0.15, 1.0, 0.0], 0.45, 7, 1.0 / 120.0);
+        assert!(failed > 4, "expected jagged rip links to fail, got {failed}");
+        for _ in 0..30 {
+            sheet.step(1.0 / 120.0, [0.0, -9.81, 0.0]);
+        }
+        assert!(sheet.max_displacement(2) > 0.05, "membrane should visibly billow");
+        assert!(sheet.positions.iter().all(|p| p.iter().all(|v| v.is_finite())));
+    }
+
+    #[test]
+    fn fracture_spall_opens_jagged_hole_and_detaches_chunks() {
+        let mut wall = Shell::hanging_rect(cloth(), [24, 16], [6.0, 4.0]);
+        wall.clamped.fill(true);
+        let center = [3.0, 2.0, 0.0];
+        let cleared = wall.fracture_spall(
+            center,
+            [0.0, 0.0, 1.0],
+            0.55,
+            1.25,
+            [0.0, 0.0, 0.6],
+            4.5,
+            42,
+            1.0 / 120.0,
+        );
+        assert!(cleared > 4, "expected breach aperture vertices cleared, got {cleared}");
+        let released = wall.released_components();
+        let multi_vertex = released.iter().filter(|c| c.len() >= 3).count();
+        assert!(
+            multi_vertex >= 4,
+            "expected multiple connected masonry chunks detached, got {multi_vertex}"
         );
     }
 }

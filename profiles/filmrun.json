@@ -1,0 +1,11 @@
+{
+  "name": "filmrun",
+  "evidence": "/mnt/storage/opencode/filmrun_sfm/evidence.json",
+  "primitives": "/tmp/opencode/filmrun_primitives.json",
+  "frames": "/mnt/storage/opencode/filmrun_sfm/frames",
+  "exposure_passes": 2,
+  "sky_anchor": false,
+  "observed_views": true,
+  "dense": "/mnt/storage/opencode/filmrun_sfm/dense",
+  "notes": "Real-life camera footage (1920x1080 video, 2-18 s). SfM: 96/96 cameras, 20,410 points. Generality test: the same field generator with no game-specific code."
+}

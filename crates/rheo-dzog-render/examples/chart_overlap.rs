@@ -122,9 +122,27 @@ fn scene(charts: Vec<FieldChart>) -> RoomScene {
         })
         .collect();
     let capsules = vec![
-        rheo_dzog_render::room::Capsule::new([0.4, 0.8, 1.4], [0.4, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
-        rheo_dzog_render::room::Capsule::new([0.8, 0.8, 1.4], [0.8, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
-        rheo_dzog_render::room::Capsule::new([1.2, 0.8, 1.4], [1.2, 2.2, 1.4], 0.03, [0.18, 0.19, 0.21], 0.0),
+        rheo_dzog_render::room::Capsule::new(
+            [0.4, 0.8, 1.4],
+            [0.4, 2.2, 1.4],
+            0.03,
+            [0.18, 0.19, 0.21],
+            0.0,
+        ),
+        rheo_dzog_render::room::Capsule::new(
+            [0.8, 0.8, 1.4],
+            [0.8, 2.2, 1.4],
+            0.03,
+            [0.18, 0.19, 0.21],
+            0.0,
+        ),
+        rheo_dzog_render::room::Capsule::new(
+            [1.2, 0.8, 1.4],
+            [1.2, 2.2, 1.4],
+            0.03,
+            [0.18, 0.19, 0.21],
+            0.0,
+        ),
     ];
     RoomScene {
         residual: None,

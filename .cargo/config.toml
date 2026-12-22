@@ -1,8 +1,9 @@
 [build]
-incremental = false
-rustc-wrapper = "sccache"
+incremental = true
 
 [env]
+# sccache is not a rustc wrapper: when its server wedged, every rustc call
+# failed through it and nothing was cached, so builds silently ran cold.
 SCCACHE_CACHE_SIZE = "30G"
 
 [target.x86_64-unknown-linux-gnu]

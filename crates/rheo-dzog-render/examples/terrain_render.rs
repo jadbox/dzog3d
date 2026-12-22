@@ -41,6 +41,7 @@ fn main() -> Result<(), String> {
         zenith_color: [0.18, 0.38, 0.72],
         ground_color: [0.22, 0.26, 0.20],
         haze: 0.00005,
+        radiance_scale: 1.0,
     };
     let scene = RoomScene {
         residual: None,

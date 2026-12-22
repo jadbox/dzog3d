@@ -10,6 +10,7 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::fnv::{fnv_f32, fnv_u64};
 use crate::gpe::{GpeField, GpeIntegrator};
 use crate::provenance::Origin;
 
@@ -234,17 +235,6 @@ impl TeacherDataset {
         }
         hash
     }
-}
-
-fn fnv_u64(hash: &mut u64, value: u64) {
-    for byte in value.to_le_bytes() {
-        *hash ^= u64::from(byte);
-        *hash = hash.wrapping_mul(0x100_0000_01b3);
-    }
-}
-
-fn fnv_f32(hash: &mut u64, value: f32) {
-    fnv_u64(hash, u64::from(value.to_bits()));
 }
 
 fn apply_action(field: &mut GpeField, action: &TeacherAction) -> Result<(), String> {

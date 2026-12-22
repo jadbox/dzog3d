@@ -58,7 +58,7 @@ fn main() -> Result<(), String> {
                 forward[2] + right[2] * ndc_x * tan * aspect + up[2] * ndc_y * tan,
             ]);
             let color = trace(&adapter, bvh, origin, dir);
-            if x == WIDTH / 2 && y == HEIGHT / 2 && std::env::var("Q2_DEBUG").is_ok() {
+            if x == WIDTH / 2 && y == HEIGHT / 2 && rheo_env::var("Q2_DEBUG").is_ok() {
                 if let Some(hit) = bvh.hit(&adapter.level.triangles, origin, dir, 1.0e5) {
                     let tri = adapter.level.triangles[hit.triangle as usize];
                     println!(

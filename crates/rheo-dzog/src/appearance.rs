@@ -94,7 +94,8 @@ pub fn apply(appearance: Appearance, albedo: [f32; 3], emission: f32) -> ([f32; 
             (albedo[1] * appearance.albedo[1]).clamp(0.0, 1.0),
             (albedo[2] * appearance.albedo[2]).clamp(0.0, 1.0),
         ],
-        (emission + (appearance.emission[0] + appearance.emission[1] + appearance.emission[2]) / 3.0)
+        (emission
+            + (appearance.emission[0] + appearance.emission[1] + appearance.emission[2]) / 3.0)
             .clamp(0.0, 64.0),
     )
 }
@@ -116,7 +117,11 @@ mod tests {
         let warm = project(0.5, law);
         let hot = project(1.0, law);
         assert!(hot.emission[0] > warm.emission[0]);
-        assert_eq!(project(2.0, law), project(1.0, law), "residual above one saturates");
+        assert_eq!(
+            project(2.0, law),
+            project(1.0, law),
+            "residual above one saturates"
+        );
         assert!(hot.albedo[0] < 1.0, "the tint darkens toward the law");
     }
 

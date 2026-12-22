@@ -1,0 +1,12 @@
+[package]
+name = "rheo-evidence"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Typed observed/inferred evidence for the ECRS inverse projection"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

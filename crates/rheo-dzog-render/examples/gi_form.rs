@@ -36,12 +36,47 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
 fn scene(mesh: bool) -> RoomScene {
     let panels = vec![
         // White receiver wall at z = 0.
-        Panel::new([-4.0, 0.0, -0.05], [4.0, 4.0, 0.05], PanelKind::Plain, [0.8, 0.8, 0.8], [0.8, 0.8, 0.8], 0.0),
+        Panel::new(
+            [-4.0, 0.0, -0.05],
+            [4.0, 4.0, 0.05],
+            PanelKind::Plain,
+            [0.8, 0.8, 0.8],
+            [0.8, 0.8, 0.8],
+            0.0,
+        ),
         // Grey floor and side walls keep the field enclosed.
-        Panel::new([-4.0, 0.0, -3.0], [4.0, 0.05, 4.0], PanelKind::Plain, [0.55, 0.55, 0.55], [0.55, 0.55, 0.55], 0.0),
-        Panel::new([-4.05, 0.0, -3.0], [-4.0, 4.0, 4.0], PanelKind::Plain, [0.6, 0.6, 0.6], [0.6, 0.6, 0.6], 0.0),
-        Panel::new([4.0, 0.0, -3.0], [4.05, 4.0, 4.0], PanelKind::Plain, [0.6, 0.6, 0.6], [0.6, 0.6, 0.6], 0.0),
-        Panel::new([-4.0, 0.0, 4.0], [4.0, 4.0, 4.05], PanelKind::Plain, [0.6, 0.6, 0.6], [0.6, 0.6, 0.6], 0.0),
+        Panel::new(
+            [-4.0, 0.0, -3.0],
+            [4.0, 0.05, 4.0],
+            PanelKind::Plain,
+            [0.55, 0.55, 0.55],
+            [0.55, 0.55, 0.55],
+            0.0,
+        ),
+        Panel::new(
+            [-4.05, 0.0, -3.0],
+            [-4.0, 4.0, 4.0],
+            PanelKind::Plain,
+            [0.6, 0.6, 0.6],
+            [0.6, 0.6, 0.6],
+            0.0,
+        ),
+        Panel::new(
+            [4.0, 0.0, -3.0],
+            [4.05, 4.0, 4.0],
+            PanelKind::Plain,
+            [0.6, 0.6, 0.6],
+            [0.6, 0.6, 0.6],
+            0.0,
+        ),
+        Panel::new(
+            [-4.0, 0.0, 4.0],
+            [4.0, 4.0, 4.05],
+            PanelKind::Plain,
+            [0.6, 0.6, 0.6],
+            [0.6, 0.6, 0.6],
+            0.0,
+        ),
     ];
     let spheres = if mesh {
         // One red boundary only: the sphere. A red backing panel would be a
@@ -118,7 +153,13 @@ fn measure(
     let authored = scene(mesh);
     let (scene, mut frame) = observe_scene(&authored, 16.0, 8, GI_DIMS)?;
     if !mesh {
-        frame.field.set_dynamic_capsules(&[Capsule::new([0.0, 2.0, 1.2], [0.0, 2.0, 1.2], 1.0, RED, 0.0)]);
+        frame.field.set_dynamic_capsules(&[Capsule::new(
+            [0.0, 2.0, 1.2],
+            [0.0, 2.0, 1.2],
+            1.0,
+            RED,
+            0.0,
+        )]);
     }
     let mut renderer = RoomRenderer::new(
         device,
@@ -225,8 +266,7 @@ fn measure(
 fn main() -> Result<(), String> {
     let (device, queue) = headless_device()?;
     let (_, mesh, mesh_count, mesh_form, mesh_cells) = measure(&device, &queue, true)?;
-    let (_, capsule, capsule_count, capsule_form, capsule_cells) =
-        measure(&device, &queue, false)?;
+    let (_, capsule, capsule_count, capsule_form, capsule_cells) = measure(&device, &queue, false)?;
     let mesh_ratio = mesh[0] / mesh[2].max(1.0e-6);
     let capsule_ratio = capsule[0] / capsule[2].max(1.0e-6);
     // The red channel is the injected boundary form. Green/blue can be mixed

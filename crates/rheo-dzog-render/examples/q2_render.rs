@@ -2,9 +2,15 @@
 //!
 //! `cargo run -p rheo-dzog-render --profile fast --example q2_render -- [pak] [map] [out.png]`
 
+use rheo_dzog::appearance::AppearanceLaw;
+use rheo_dzog::heat::{Channel, ChannelField, ChannelLaws};
+use rheo_dzog::transition::{self, TransitionLaw};
 use rheo_dzog_render::level::{LevelAdapter, parse_lights};
 use rheo_dzog_render::q2::Q2Level;
-use rheo_dzog_render::room::{RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene};
+use rheo_dzog_render::room::{
+    PhysicalMaterial, ResidualProjection, RoomCamera, RoomLight, RoomOptions, RoomRenderer,
+    RoomScene, Sphere,
+};
 
 const WIDTH: u32 = 960;
 const HEIGHT: u32 = 540;
@@ -18,10 +24,13 @@ fn headless_device() -> Result<(wgpu::Device, wgpu::Queue), String> {
         apply_limit_buckets: false,
     }))
     .map_err(|error| format!("no GPU adapter: {error}"))?;
+    // The one field binds every support its sections read at once; ask the
+    // adapter for the limits it reports rather than the downlevel default.
+    let limits = adapter.limits();
     pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
         label: Some("q2_render"),
         required_features: wgpu::Features::empty(),
-        required_limits: wgpu::Limits::default(),
+        required_limits: limits,
         experimental_features: wgpu::ExperimentalFeatures::disabled(),
         memory_hints: wgpu::MemoryHints::Performance,
         trace: wgpu::Trace::Off,
@@ -74,11 +83,131 @@ fn main() -> Result<(), String> {
     }
     adapter.flush();
     let frame = adapter.prepare(camera);
-    let observed = if std::env::var("Q2_PAGES").is_ok() {
+    let mut observed = if rheo_env::var("Q2_PAGES").is_ok() || rheo_env::var("Q2_DESTROY").is_ok() {
         adapter.observed_geometry_pages(&frame)
     } else {
         adapter.observed_geometry(&frame)
     };
+    let mut debris = Vec::new();
+    if rheo_env::var("Q2_DESTROY").is_ok() {
+        let hit = adapter
+            .bvh
+            .hit(&adapter.level.triangles, camera, forward, 4096.0);
+        let point = hit
+            .map(|hit| {
+                [
+                    camera[0] + forward[0] * hit.t,
+                    camera[1] + forward[1] * hit.t,
+                    camera[2] + forward[2] * hit.t,
+                ]
+            })
+            .unwrap_or(camera);
+        let mut active = frame.field.active.pages.clone();
+        active.sort_unstable();
+        let page_size = adapter.page_size.max(1.0e-3);
+        let nearest = active
+            .iter()
+            .enumerate()
+            .min_by(|(_, a), (_, b)| {
+                let center = |key: &[i32; 3]| {
+                    [
+                        (key[0] as f32 + 0.5) * page_size,
+                        (key[1] as f32 + 0.5) * page_size,
+                        (key[2] as f32 + 0.5) * page_size,
+                    ]
+                };
+                let da = center(a);
+                let db = center(b);
+                let da = (da[0] - point[0]).powi(2)
+                    + (da[1] - point[1]).powi(2)
+                    + (da[2] - point[2]).powi(2);
+                let db = (db[0] - point[0]).powi(2)
+                    + (db[1] - point[1]).powi(2)
+                    + (db[2] - point[2]).powi(2);
+                da.total_cmp(&db)
+            })
+            .map(|(index, _)| index);
+        let base = usize::from(observed.base_page);
+        let target_key = adapter.scene.key_at(point);
+        let position = active.iter().position(|key| *key == target_key).or(nearest);
+        if let Some(position) = position {
+            let page = base + position;
+            if page < observed.page_roots.len() && page < observed.page_tri_count.len() {
+                let tri_base = observed.page_tri_base[page] as usize;
+                let tri_count = observed.page_tri_count[page] as usize;
+                let root = observed.page_roots[page] as usize;
+                let radius = 128.0f32;
+                let mut kept = 0usize;
+                let mut removed = 0usize;
+                let triangles = std::sync::Arc::make_mut(&mut observed.triangles);
+                for index in 0..tri_count {
+                    let triangle = triangles[tri_base + index];
+                    let center = [
+                        (triangle.p0[0] + triangle.p1[0] + triangle.p2[0]) / 3.0,
+                        (triangle.p0[1] + triangle.p1[1] + triangle.p2[1]) / 3.0,
+                        (triangle.p0[2] + triangle.p1[2] + triangle.p2[2]) / 3.0,
+                    ];
+                    let delta = [
+                        center[0] - point[0],
+                        center[1] - point[1],
+                        center[2] - point[2],
+                    ];
+                    if delta[0] * delta[0] + delta[1] * delta[1] + delta[2] * delta[2]
+                        <= radius * radius
+                    {
+                        removed += 1;
+                        continue;
+                    }
+                    triangles[tri_base + kept] = triangle;
+                    kept += 1;
+                }
+                observed.page_tri_count[page] = kept as u32;
+                let nodes = std::sync::Arc::make_mut(&mut observed.nodes);
+                if root < nodes.len() {
+                    // One leaf over the kept page triangles; the shader adds
+                    // page_tri_base to this local first index.
+                    nodes[root].first = 0;
+                    nodes[root].count = kept as u32;
+                    nodes[root].right = 0;
+                }
+                observed.generation = observed.generation.wrapping_add(1);
+                observed.geometry_generation = observed.geometry_generation.wrapping_add(1);
+                let key = active[position];
+                println!(
+                    "q2_destroy: page {:?} local hole at hit {:?}: removed {removed}/{tri_count} triangles, kept {kept}",
+                    key, point
+                );
+                let material = PhysicalMaterial {
+                    albedo: [0.24, 0.20, 0.16],
+                    emission: 0.0,
+                    transmission: 0.0,
+                    ior: 1.5,
+                    metallic: 0.0,
+                    roughness: 0.85,
+                    absorption: [0.0; 3],
+                    density: 0.0,
+                    ..Default::default()
+                };
+                for offset in [
+                    [0.35, 0.0, 0.15],
+                    [-0.25, 0.2, 0.4],
+                    [0.1, -0.15, -0.35],
+                    [0.55, 0.35, 0.05],
+                ] {
+                    debris.push(Sphere {
+                        center: [
+                            point[0] + offset[0],
+                            point[1] + offset[1],
+                            point[2] + offset[2],
+                        ],
+                        radius: 0.22 + offset[1].abs() * 0.3,
+                        material,
+                        surface: None,
+                    });
+                }
+            }
+        }
+    }
     let lights: Vec<RoomLight> = parse_lights(&adapter.level.entities, 16)
         .into_iter()
         .map(|light| RoomLight {
@@ -94,7 +223,7 @@ fn main() -> Result<(), String> {
             room: 0,
         })
         .collect();
-    let scene = RoomScene {
+    let mut scene = RoomScene {
         residual: None,
         observed: Some(observed),
         camera: RoomCamera {
@@ -117,7 +246,7 @@ fn main() -> Result<(), String> {
             gi_threshold: 0.004,
             ..RoomOptions::default()
         },
-        spheres: Vec::new(),
+        spheres: debris,
         capsules: Vec::new(),
         side_room: None,
         portal: None,
@@ -127,6 +256,83 @@ fn main() -> Result<(), String> {
         terrain: None,
         page_snapshot: None,
     };
+    if rheo_env::var("Q2_FIRE").is_ok() {
+        let dims = adapter.gi_dims;
+        let min = adapter.gi_min;
+        let max = adapter.gi_max;
+        let cell = ((max[0] - min[0]) / dims[0] as f32
+            + (max[1] - min[1]) / dims[1] as f32
+            + (max[2] - min[2]) / dims[2] as f32)
+            / 3.0;
+        let mut field = ChannelField::new(dims, min, cell)?;
+        let hit = adapter
+            .bvh
+            .hit(&adapter.level.triangles, camera, forward, 4096.0);
+        let point = hit
+            .map(|hit| {
+                [
+                    camera[0] + forward[0] * hit.t,
+                    camera[1] + forward[1] * hit.t,
+                    camera[2] + forward[2] * hit.t,
+                ]
+            })
+            .unwrap_or([camera[0], camera[1], camera[2] - 100.0]);
+        let cell_of = |p: [f32; 3]| {
+            [
+                (((p[0] - min[0]) / cell).floor() as isize).clamp(0, dims[0] as isize - 1) as usize,
+                (((p[1] - min[1]) / cell).floor() as isize).clamp(0, dims[1] as isize - 1) as usize,
+                (((p[2] - min[2]) / cell).floor() as isize).clamp(0, dims[2] as isize - 1) as usize,
+            ]
+        };
+        let at = cell_of(point);
+        field.set(Channel::Heat, at, 1.0);
+        field.set(Channel::Fuel, at, 1.0);
+        let neighbors = [
+            [at[0].saturating_sub(1), at[1], at[2]],
+            [(at[0] + 1).min(dims[0] - 1), at[1], at[2]],
+            [at[0], at[1], (at[2] + 1).min(dims[2] - 1)],
+        ];
+        for neighbor in neighbors {
+            field.set(Channel::Fuel, neighbor, 0.8);
+        }
+        let laws = ChannelLaws::default();
+        let tlaw = TransitionLaw::default();
+        for _ in 0..240 {
+            transition::step(&mut field, laws, tlaw, 1.0 / 60.0);
+        }
+        let appearance = AppearanceLaw::heat([3.2, 1.15, 0.35], [0.95, 0.9, 0.85]);
+        let mut values = Vec::with_capacity(dims[0] * dims[1] * dims[2]);
+        for z in 0..dims[2] {
+            for y in 0..dims[1] {
+                for x in 0..dims[0] {
+                    values.push([
+                        field.get(Channel::Heat, [x, y, z]),
+                        field.get(Channel::Wetness, [x, y, z]),
+                    ]);
+                }
+            }
+        }
+        println!(
+            "q2_fire: cell {:?} heat {:.3} fuel {:.3}",
+            at,
+            field.get(Channel::Heat, at),
+            field.get(Channel::Fuel, at)
+        );
+        scene.residual = Some(ResidualProjection {
+            dims,
+            min,
+            max,
+            values,
+            heat_emission: appearance.emission,
+            heat_floor: appearance.floor,
+            heat_tint: appearance.tint,
+            heat_gain: 1.0,
+            wet_emission: [0.0, 0.0, 0.04],
+            wet_floor: 0.05,
+            wet_tint: [0.72, 0.80, 1.0],
+            wet_gain: 1.0,
+        });
+    }
     let (device, queue) = headless_device()?;
     let mut renderer = RoomRenderer::new(
         &device,

@@ -1,0 +1,21 @@
+{
+  "name": "q2_registered",
+  "evidence": "/mnt/storage/opencode/q2_local/evidence_registered.json",
+  "primitives": "/mnt/storage/opencode/q2_local/primitives.json",
+  "frames": "/mnt/storage/opencode/q2_loop_sfm/frames",
+  "pages": {
+    "panels": [
+      0
+    ],
+    "texels": 512,
+    "high_pass_radius": 3.0
+  },
+  "exposure_passes": 2,
+  "notes": "Q2 with 10 frames re-registered from the recovered evidence model (frames 59-63, 71-75; 60/80 total). Discovery carries the footage's entities and lifts every body with >=2 registered samples. Old-pose gate: fit 33.73 / 0.324, holdout 58.26 / 0.327 (50-camera seed: 34.23 / 0.353, 61.10 / 0.357). The 72-frame triangulated model is rejected: its far points inflated the room.",
+  "sky_anchor": true,
+  "discovery": {
+    "fps": 4.0,
+    "width": 320,
+    "height": 180
+  }
+}

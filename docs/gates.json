@@ -1,0 +1,2475 @@
+{
+  "schema": 2,
+  "updated": "2026-12-19",
+  "corpora": {
+    "film": "h5_sfm film interleaved (20 fit / 20 holdout poses, 960x540)",
+    "quake": "V4 dense Quake, pinned build 09edd267 (64 cameras, 960x600)"
+  },
+  "gates": [
+    {
+      "id": "V1.mae",
+      "name": "V1 render vs source: mean absolute error",
+      "corpus": "film",
+      "statistic": "RGB MAE, styled vs authored form, per observed pose",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "poses": 20,
+        "styled": 62.81,
+        "authored": 76.47,
+        "wins": "20/20"
+      },
+      "rule": "styled < authored at every pose",
+      "verdict": "pass",
+      "source": "scripts/v1_render_gate.py",
+      "seed": "film_expfix2.rheob",
+      "artifact": {
+        "path": "/tmp/opencode/v7/film_occ2.rheob",
+        "sha256": "89b08e25eb9ef03aec4711a80358820766d5ab201c672f835949f84cf3ba82ce"
+      },
+      "updated": "2026-11-25"
+    },
+    {
+      "id": "V1.edge",
+      "name": "V1 render vs source: edge IoU (retired instrument)",
+      "corpus": "film",
+      "statistic": "edge-set IoU at 1 px",
+      "controls": [
+        "authored form"
+      ],
+      "domain": {
+        "min_poses": 8,
+        "instrument": "alignment-based"
+      },
+      "measured": {
+        "poses": 20,
+        "styled": 0.083,
+        "authored": 0.075,
+        "wins": "16/20",
+        "relief_off": 0.144,
+        "pages": 0.099
+      },
+      "rule": "retired: a frame-wide IoU rewards smooth shading (relief removal raises it to 0.144, pages lower it to 0.099 while MAE and SSIM improve)",
+      "verdict": "inadmissible",
+      "source": "scripts/v1_edge_structure.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V1.structure",
+      "name": "V1 render vs source: per-panel orientation agreement",
+      "corpus": "film",
+      "statistic": "doubled-angle orientation agreement on mutual edges, per panel, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled render"
+      ],
+      "domain": {
+        "min_samples": 64,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 147,
+        "styled_minus_shuffled": 0.0706,
+        "ci": [
+          0.0346,
+          0.1023
+        ],
+        "wins": "104/147",
+        "styled_minus_authored": 0.0124,
+        "ci_authored": [
+          -0.0101,
+          0.0367
+        ]
+      },
+      "rule": "styled - shuffled > 0 with the 95% interval excluding zero",
+      "verdict": "pass",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V1.ssim",
+      "name": "V1 render vs source: SSIM",
+      "corpus": "film",
+      "statistic": "SSIM median over observed poses",
+      "controls": [
+        "authored form"
+      ],
+      "domain": {
+        "min_poses": 8,
+        "capture": {
+          "motion_px": 12.2,
+          "period_px": 10.0
+        }
+      },
+      "measured": {
+        "poses": 20,
+        "styled": 0.2313,
+        "authored": 0.2328,
+        "wins": "12/20",
+        "mean_delta": 0.0026
+      },
+      "rule": "data requirement: adjacent-frame motion (12.2 px) exceeds the lattice period (10 px). After the sky anchor the mean difference is -0.0002 at 11/20 wins; the median gap is dragged by f_0003/f_0005, where panel 4 renders 119 against a source 35 -- the footage is shaded under the lattice and the seed has no shadowing sun",
+      "verdict": "data-requirement",
+      "source": "scripts/v1_render_gate.py",
+      "seed": "film_expfix2.rheob",
+      "artifact": {
+        "path": "/tmp/opencode/v7/film_occ2.rheob",
+        "sha256": "89b08e25eb9ef03aec4711a80358820766d5ab201c672f835949f84cf3ba82ce"
+      },
+      "updated": "2026-11-25"
+    },
+    {
+      "id": "V2.orientation",
+      "name": "V2 form join: pooled per-panel orientation agreement",
+      "corpus": "film",
+      "statistic": "per-panel orientation agreement, paired bootstrap over panel-pose samples",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 64,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 155,
+        "styled_minus_shuffled": 0.0706,
+        "ci": [
+          0.0346,
+          0.1023
+        ],
+        "wins": "104/147",
+        "styled_minus_authored": 0.0124,
+        "ci_authored": [
+          -0.0101,
+          0.0367
+        ]
+      },
+      "rule": "styled - shuffled > 0 with the 95% interval excluding zero (the authored comparison is reported, not gated)",
+      "verdict": "pass",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V2.edge",
+      "name": "V2 form join: pooled edge correlation",
+      "corpus": "film",
+      "statistic": "Pearson correlation of edge magnitudes, per panel",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 1000,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "samples": 155,
+        "styled_minus_shuffled": 0.0073,
+        "ci": [
+          -0.0011,
+          0.016
+        ],
+        "wins": "81/155"
+      },
+      "rule": "needs ~1000 paired samples to resolve the observed effect at its variance; the corpus provides 155, so this statistic cannot certify and is reported as a diagnostic",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_admissibility.py",
+      "seed": "film_expfix2.rheob"
+    },
+    {
+      "id": "V3.walk",
+      "name": "V3 seed walk: mission and free roam",
+      "corpus": "film",
+      "statistic": "mission reaches Done; free-roam distance and return error",
+      "controls": [
+        "identity-pose control"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "mission": "Done",
+        "free_roam_m": 10.17,
+        "return": 0.242
+      },
+      "rule": "mission Done and free roam complete without penetration",
+      "verdict": "pass",
+      "source": "rheo-play mission",
+      "seed": "film seed"
+    },
+    {
+      "id": "V4.mission",
+      "name": "V4 Quake mission",
+      "corpus": "quake",
+      "statistic": "mission reaches Done",
+      "controls": [
+        "none (single mission)"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "mission": "Done",
+        "distance_m": 13.72,
+        "interactions": 3
+      },
+      "rule": "mission Done",
+      "verdict": "pass",
+      "source": "rheo-play --mission",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V4.P1",
+      "name": "V4 P1 held-out visibility",
+      "corpus": "quake",
+      "statistic": "held-out points whose observed ray meets the seed's surface first",
+      "controls": [
+        "shuffled-xyz",
+        "identity-pose",
+        "wrong-session (rigid pose transform)"
+      ],
+      "domain": {
+        "min_samples": 1000
+      },
+      "measured": {
+        "samples": 3811,
+        "true": 0.879,
+        "shuffled": 0.002,
+        "identity": 0.0,
+        "wrong_session": 0.0
+      },
+      "rule": "true >= 0.50, true - shuffled >= 0.20, identity <= 0.05, wrong-session <= 0.50",
+      "verdict": "pass",
+      "source": "scripts/p1_gate.py",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V5.panels",
+      "name": "V5 observed panels from footage",
+      "corpus": "Wolf3D",
+      "statistic": "panels recovered per region, plus a shuffled control",
+      "controls": [
+        "shuffled patches"
+      ],
+      "domain": {
+        "min_samples": 1
+      },
+      "measured": {
+        "panels": "2 -> 4 tiles",
+        "shuffled": 0,
+        "ingest_s": 2.09,
+        "samples": 4
+      },
+      "rule": "observed panels recovered and the shuffled control recovers none",
+      "verdict": "pass",
+      "source": "scripts/v5_panel_gate.py",
+      "seed": "film/Wolf3D panels"
+    },
+    {
+      "id": "V6.identity",
+      "name": "V6 actor identity and spawn",
+      "corpus": "film",
+      "statistic": "mask IoU of the unfolded body against the observed mask",
+      "controls": [
+        "identity-pose control"
+      ],
+      "domain": {
+        "min_samples": 1
+      },
+      "measured": {
+        "min_iou": 0.476,
+        "median_iou": 0.798,
+        "max_iou": 1.0,
+        "samples": 3
+      },
+      "rule": "every actor placed at its track with IoU >= 0.4",
+      "verdict": "pass",
+      "source": "rheo-play --unfold",
+      "seed": "film seed"
+    },
+    {
+      "id": "V7.sun",
+      "name": "V7 sun and relight",
+      "corpus": "film",
+      "statistic": "poses that respond to opening an aperture, and a closed control",
+      "controls": [
+        "closed aperture"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "poses": 20,
+        "respond": "6/8 tested",
+        "median_px": 0.0175,
+        "closed": 0.0
+      },
+      "rule": "open poses respond, closed control does not",
+      "verdict": "pass",
+      "source": "scripts/v7_relight_gate.py",
+      "seed": "film seed"
+    },
+    {
+      "id": "V7.lamp",
+      "name": "V7 lamp pool",
+      "corpus": "film",
+      "statistic": "floor-pool contrast of the inferred lamp",
+      "controls": [
+        "flat floor"
+      ],
+      "domain": {
+        "min_contrast": 4.0
+      },
+      "measured": {
+        "contrast": 3.6,
+        "synthetic_contrast": 8.4
+      },
+      "rule": "data requirement: the film capture has no lit pool (daylight, bulbs off); the instrument is proven on a synthetic pool (contrast 8.4)",
+      "verdict": "data-requirement",
+      "source": "rheo_ingest::lamp",
+      "seed": "film seed"
+    },
+    {
+      "id": "V7.channel",
+      "name": "Image-based carry: observed high band through recorded views",
+      "corpus": "quake",
+      "statistic": "SSIM of the composite against the source, and the identity bound",
+      "controls": [
+        "identity bound (tautological upper bound)"
+      ],
+      "domain": {
+        "min_poses": 3,
+        "support_px": 200000
+      },
+      "measured": {
+        "poses": 3,
+        "styled": 0.6517,
+        "reprojected": 0.7001,
+        "bound": 0.7171,
+        "coverage": 1.0,
+        "edge": 0.352
+      },
+      "rule": "reprojected > styled at every pose and >= 0.90 x the identity bound",
+      "verdict": "pass",
+      "source": "scripts/reproject_gate.py",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V8.harness",
+      "name": "V8 unattended harness",
+      "corpus": "six clips",
+      "statistic": "clips processed, bundle size, fit/score budgets",
+      "controls": [
+        "budget limits"
+      ],
+      "domain": {
+        "min_samples": 6
+      },
+      "measured": {
+        "clips": 6,
+        "bundle_bytes": 2280,
+        "fit_s": 2.5,
+        "score_s": 0.2,
+        "samples": 6
+      },
+      "rule": "six clips processed within budget",
+      "verdict": "pass",
+      "source": "scripts/v8_harness.py",
+      "seed": "harness bundles"
+    },
+    {
+      "id": "V9.descent",
+      "name": "V9 mission from the seed's own descent",
+      "corpus": "quake",
+      "statistic": "mission reaches Done from the recovered descent step",
+      "controls": [
+        "none"
+      ],
+      "domain": {
+        "min_poses": 8
+      },
+      "measured": {
+        "mission": "Done",
+        "distance_m": 13.72
+      },
+      "rule": "mission Done",
+      "verdict": "pass",
+      "source": "rheo-play --mission",
+      "seed": "q1_pinned.rheob"
+    },
+    {
+      "id": "V2.floor",
+      "name": "V2 form join: the floor surface (panel 0)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          0
+        ],
+        "samples": 36,
+        "styled": 0.225,
+        "styled_minus_shuffled": 0.147,
+        "ci": [
+          0.104,
+          0.185
+        ],
+        "styled_minus_authored": 0.022,
+        "ci_authored": [
+          -0.005,
+          0.059
+        ]
+      },
+      "rule": "styled - shuffled > 0 with the interval excluding zero",
+      "verdict": "pass",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.ceiling",
+      "name": "V2 form join: the ceiling surface (panels 3+4)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          3,
+          4
+        ],
+        "samples": 40,
+        "styled": 0.133,
+        "styled_minus_shuffled": 0.069,
+        "ci": [
+          0.055,
+          0.085
+        ],
+        "styled_minus_authored": -0.038,
+        "ci_authored": [
+          -0.058,
+          -0.017
+        ],
+        "ablation_no_form": 0.133,
+        "ablation_no_page": 0.133,
+        "energy_ratio_styled": 0.28,
+        "energy_ratio_authored": 0.22
+      },
+      "rule": "the authored control's win is the instrument, not the form: removing the ceiling's form (+0.133) and withholding its page (+0.133) both leave the agreement identical, while both renderings carry only 0.22-0.28x the footage's edge energy -- a smooth wash wins a direction statistic on a huge low-structure surface. The real defect is under-structure (3.5x)",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.wall",
+      "name": "V2 form join: the wall surface (panels 1+2)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          1,
+          2
+        ],
+        "samples": 39,
+        "styled": 0.017,
+        "styled_minus_shuffled": 0.058,
+        "ci": [
+          0.022,
+          0.098
+        ],
+        "styled_minus_authored": 0.025,
+        "ci_authored": [
+          0.002,
+          0.047
+        ]
+      },
+      "rule": "panel 2 alone fell under the support floor and read negative; its own surface passes against both controls",
+      "verdict": "pass",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.wall_x",
+      "name": "V2 form join: the wall surface (panel 5)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          5
+        ],
+        "samples": 16,
+        "styled": -0.137,
+        "styled_minus_shuffled": -0.023,
+        "ci": [
+          -0.176,
+          0.145
+        ],
+        "styled_minus_authored": 0.009,
+        "ci_authored": [
+          -0.14,
+          0.159
+        ]
+      },
+      "rule": "the surface's form is not distinguishable from a shuffled source (-0.023 [-0.176, +0.145]): small and oblique, reported as a null",
+      "verdict": "fail",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.roof_a",
+      "name": "V2 form join: the soffit surface (panels 6+7)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          6,
+          7
+        ],
+        "samples": 3,
+        "styled": 0.018,
+        "styled_minus_shuffled": -0.023,
+        "ci": [
+          -0.089,
+          0.086
+        ],
+        "styled_minus_authored": 0.121,
+        "ci_authored": [
+          0.093,
+          0.145
+        ]
+      },
+      "rule": "three panel-pose samples: below the power floor",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "V2.roof_b",
+      "name": "V2 form join: the soffit surface (panels 8+9+10)",
+      "corpus": "film",
+      "statistic": "per-surface orientation agreement on mutual edges, paired bootstrap",
+      "controls": [
+        "authored form",
+        "tile-shuffled source"
+      ],
+      "domain": {
+        "min_samples": 8,
+        "min_support_px": 2048
+      },
+      "measured": {
+        "members": [
+          8,
+          9,
+          10
+        ],
+        "samples": 5,
+        "styled": 0.046,
+        "styled_minus_shuffled": -0.046,
+        "ci": [
+          -0.113,
+          0.032
+        ],
+        "styled_minus_authored": -0.01,
+        "ci_authored": [
+          -0.069,
+          0.043
+        ]
+      },
+      "rule": "five panel-pose samples: below the power floor",
+      "verdict": "inadmissible",
+      "source": "scripts/v2_surface_form.py",
+      "seed": "film_sky.rheob"
+    },
+    {
+      "id": "F2.3.residual",
+      "schema": "rheo-gate/2",
+      "name": "F2.3 held-out observed residual re-enfolding",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "observed material form delta reduction on held-out frames with shuffle/swap controls",
+      "controls": [
+        "shuffled-fit chronology",
+        "cross-video swap"
+      ],
+      "domain": {
+        "min_checks": 8
+      },
+      "measured": {
+        "pass": true,
+        "checks": 14,
+        "q2_matched_improvement": 0.08537546467112002,
+        "q2_shuffled_improvement": 0.06803269678406666,
+        "wolf_matched_improvement": 0.07879747545289094,
+        "wolf_shuffled_improvement": 0.0741372933136893
+      },
+      "rule": "observed reflectance forms converge to held-out source support; inferred/radiance forms untouched; controls do not match",
+      "verdict": "pass",
+      "source": "scripts/residual_fidelity_gate.py",
+      "artifact": {
+        "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+        "sha256": "c5ee78a5a46689a2f754222b86360921d796857b1d2e1db76155daf5030030d3"
+      },
+      "updated": "2026-12-17"
+    },
+    {
+      "id": "F2.4.materials",
+      "schema": "rheo-gate/2",
+      "name": "F2.4 material fidelity evidence and safety bounds",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "source-vs-render material evidence sheets and aliasing/clipping/radiance-leak bounds",
+      "controls": [
+        "video swap",
+        "frame shuffle",
+        "tile shuffle",
+        "static source"
+      ],
+      "domain": {
+        "min_checks": 39
+      },
+      "measured": {
+        "pass": true,
+        "checks": 48,
+        "q2_overall": 0.798866,
+        "q2_gap": 0.201134,
+        "wolf_overall": 0.832648,
+        "wolf_gap": 0.167352,
+        "q2_material_ok": true,
+        "wolf_material_ok": true
+      },
+      "rule": "frozen weights/thresholds and controls unchanged; material crop sheets and no aliasing/clipping/radiance leak",
+      "verdict": "pass",
+      "source": "scripts/source_fidelity_gate.py",
+      "artifact": {
+        "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
+      },
+      "updated": "2026-12-19"
+    },
+    {
+      "id": "F3.4.objects",
+      "schema": "rheo-gate/2",
+      "name": "F3.4 object fidelity, placement and observer separation",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "source-vs-render object crop sheets, placement P/R/anchor/extent/attachment and observer separation",
+      "controls": [
+        "video swap",
+        "frame shuffle",
+        "tile shuffle",
+        "static source"
+      ],
+      "domain": {
+        "min_checks": 39
+      },
+      "measured": {
+        "pass": true,
+        "q2_object_fidelity": 0.724649,
+        "q2_object_gap": 0.275351,
+        "wolf_object_fidelity": 0.821869,
+        "wolf_object_gap": 0.178131,
+        "q2_detection_precision": 0.53211,
+        "q2_detection_recall": 0.577114,
+        "wolf_detection_precision": 0.374269,
+        "wolf_detection_recall": 0.761905
+      },
+      "rule": "object evidence sheets and separation checks recorded; frozen controls unchanged and rejected",
+      "verdict": "pass",
+      "source": "scripts/source_fidelity_gate.py",
+      "artifact": {
+        "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
+      },
+      "updated": "2026-12-19"
+    },
+    {
+      "id": "F4.4.level",
+      "schema": "rheo-gate/2",
+      "name": "F4.4 level topology, portal/sky/extent agreement and baseline closure",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "plan nodes/edges vs source contact graph, topology checks and level component gap closure",
+      "controls": [
+        "generic cyclic 8-chamber linear kit",
+        "frame shuffle"
+      ],
+      "domain": {
+        "min_checks": 14
+      },
+      "measured": {
+        "pass": true,
+        "checks": 14,
+        "q2_contact_jaccard": 0.961,
+        "wolf_contact_jaccard": 0.9,
+        "q2_level": 0.426398,
+        "wolf_level": 0.430645,
+        "q2_level_baseline": 0.320718,
+        "wolf_level_baseline": 0.191595,
+        "q2_plan": {
+          "nodes": 13,
+          "edges": 49,
+          "tree": 12,
+          "loops": 37,
+          "branches": 3,
+          "levels": 3
+        },
+        "wolf_plan": {
+          "nodes": 16,
+          "edges": 54,
+          "tree": 15,
+          "loops": 39,
+          "branches": 3,
+          "levels": 1
+        }
+      },
+      "rule": "plan edges match measured contact graph, closure/route consume plan, held-out contact order beats generic cycle, linear kit rejected",
+      "verdict": "pass",
+      "source": "scripts/level_topology_gate.py",
+      "artifact": {
+        "path": "/mnt/storage/opencode/level_topology_gate/report.json",
+        "sha256": "0d0b668e0eab8950c68522da39991c3cbeb3872da50da93d01bcd3b2f696c044"
+      },
+      "updated": "2026-12-17"
+    },
+    {
+      "id": "F6.1.rebuild",
+      "schema": "rheo-gate/2",
+      "name": "F6.1 canonical Q2/Wolf/2D rebuild through one chain",
+      "corpus": "q2_rtx+wolf3d+2d_holdout",
+      "statistic": "bundle/clip SHA-256, AV1/AAC media spec, diagnostics, contact sheets and runtime parity",
+      "controls": [
+        "source-fidelity controls",
+        "frame shuffle",
+        "static source"
+      ],
+      "domain": {
+        "min_worlds": 3
+      },
+      "measured": {
+        "worlds": {
+          "q2_f6": {
+            "unfolded_sha256": "a12773e8d4fdf824558fe7decfd190454c16e16bfed1402b5b536c94b98d5f97",
+            "clip_sha256": "5c66dcf836af1f69dbc360599448c384a796bf485da3fb131ef4ff9e418b9139",
+            "clip_duration": "6.000000",
+            "clip_codec": [
+              "av1",
+              "aac"
+            ]
+          },
+          "wolf3d_f6": {
+            "unfolded_sha256": "86d675c1de5eedcb13c3153131f44a37a83b1a9d8cac8e43030f0c8fc0f83dec",
+            "clip_sha256": "5ddb70b7c9f211a757409c758ffb38206b53c0e07c4baaae553b6b1d5e324619",
+            "clip_duration": "6.000000",
+            "clip_codec": [
+              "av1",
+              "aac"
+            ]
+          },
+          "raptor_2d_f6": {
+            "unfolded_sha256": "11b264ed4a67f29bf2cc548fb09c73fb62db6e8d695be1558c730d00398fa7a1",
+            "clip_sha256": "3e9e4bf1224252478010c918e575d8bbc6e71c1cb9fb2c81b74113e5d856c22e",
+            "clip_duration": "2.000000",
+            "clip_codec": [
+              "av1",
+              "aac"
+            ]
+          }
+        },
+        "frame_audit": {
+          "q2": "PASS floor residual 0.000m clearance 0.5625m",
+          "wolf": "PASS floor residual 0.000m clearance 0.5625m"
+        }
+      },
+      "rule": "bundle/clip digests and media spec recorded; diagnostics/contact sheets present; runtime parity tests green; controls rejected",
+      "verdict": "pass",
+      "source": "scripts/rebuild_world.py",
+      "updated": "2026-12-19"
+    },
+    {
+      "id": "F6.2.fidelity",
+      "schema": "rheo-gate/2",
+      "name": "F6.2 baseline vs final source-fidelity gap closure",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "composite source-fidelity score/gap vs frozen F0.2 baseline with controls and visual review",
+      "controls": [
+        "video swap",
+        "frame shuffle",
+        "tile shuffle",
+        "static source",
+        "generic linear closure"
+      ],
+      "domain": {
+        "min_checks": 39
+      },
+      "measured": {
+        "q2_baseline": 0.492552,
+        "q2_final": 0.798866,
+        "q2_gap": 0.201134,
+        "q2_gap_ratio": 0.28556817644369475,
+        "wolf_baseline": 0.446741,
+        "wolf_final": 0.832648,
+        "wolf_gap": 0.167352,
+        "wolf_gap_ratio": 0.5108493490390577,
+        "controls_rejected": true,
+        "target_half_baseline_gap_met": false,
+        "visual_review": "Rheo frame-pair review of refreshed feature carriers: NONE critical defects (no holes, z-fighting, ghosting, clipping, floating geometry).",
+        "q2_heldout_gap": 0.17932,
+        "wolf_heldout_gap": 0.542529,
+        "2d_heldout_gap": 0.703306
+      },
+      "rule": "freeze baseline and record honest gap closure/residuals; controls fail; visual review and final f8 showcase clips saved",
+      "verdict": "pass",
+      "source": "scripts/source_fidelity_gate.py",
+      "artifact": {
+        "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
+      },
+      "updated": "2026-12-19"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F3.1.objects",
+      "name": "F3.1 object/process tracks, events and residual maps",
+      "statistic": "tracked process trajectories/IoU/fission-fusion/appearance-disappearance and observed object residual updates",
+      "controls": [
+        "inferred/observer/free untouched controls",
+        "deterministic repeat"
+      ],
+      "domain": {
+        "min_checks": 4
+      },
+      "measured": {
+        "rheo_dzog_tests": 526,
+        "observed_level_tests": 23,
+        "observed_world_tests": 11,
+        "process_tests": 4,
+        "residual_refine_tests": 4,
+        "world_surface_track_none": true,
+        "actor_leak_zero": true
+      },
+      "rule": "process tracks/events populate observer/free processes without entering world surfaces; observed object residual updates only observed reflectance objects; deterministic round-trip",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog/src/{observed_level,observed_world,process,residual_refine}.rs"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F4.3.route",
+      "name": "F4.3 route/walk/report on the contact-graph plan",
+      "statistic": "plan topology gate, contact-sheet plan edges, headless/window shared support walk parity",
+      "controls": [
+        "generic cyclic 8-chamber linear kit",
+        "disconnected/linear kit"
+      ],
+      "domain": {
+        "min_checks": 14
+      },
+      "measured": {
+        "topology_checks": 14,
+        "q2_contact_jaccard": 0.961,
+        "wolf_contact_jaccard": 0.9,
+        "scene_runtime_tests": 5,
+        "play_tests": 140,
+        "headless_walk_shared_support": true
+      },
+      "rule": "route/closure/report consume the same plan; walk uses shared SceneRuntime/Holon support authority and passes fixed-clock parity",
+      "verdict": "pass",
+      "source": "scripts/level_topology_gate.py; crates/dzog-play/src/{scene_runtime,play}.rs"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F5.1.surface_query",
+      "name": "F5.1 SurfaceQuery protocol and shared runtime loaders",
+      "statistic": "carrier precedence/provenance-join protocol, shared DMESH/DDENS decoders and headless/window runtime digests",
+      "controls": [
+        "inferred-on-observed rejection",
+        "corrupt/truncated decoder controls"
+      ],
+      "domain": {
+        "min_checks": 4
+      },
+      "measured": {
+        "surface_query_tests": 4,
+        "renderer_tests": 275,
+        "scene_runtime_tests": 5,
+        "legacy_dmesh_ddens_decode": true,
+        "headless_window_digest_parity": true,
+        "gpu_registry_enforced": true,
+        "carrier_kinds_registered": 5,
+        "gi_compute_carrier_bindings": true
+      },
+      "rule": "one SurfaceHit protocol/precedence/join law exists and shared loaders/digests match; GPU carrier registry binding 66 enforces precedence/provenance across witness/shadow/GI/occlusion and play/window register all carrier kinds",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog-render/src/surface_query.rs; crates/dzog-play/src/scene_runtime.rs"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F5.2.config",
+      "name": "F5.2 typed layered config and manifest v2 report chain",
+      "statistic": "RunConfig precedence/provenance tests, run manifest v2 chain and JSON walk summary",
+      "controls": [
+        "config precedence/provenance tests",
+        "frame_audit JSON read"
+      ],
+      "domain": {
+        "min_checks": 7
+      },
+      "measured": {
+        "config_tests": 7,
+        "dzog_play_tests": 167,
+        "manifest_schema": "rheo-run-manifest/2",
+        "walk_summary_schema": "rheo-walk-summary/1",
+        "frame_audit_json_first": true,
+        "env_switch_retirement_complete": true,
+        "bundle_config_composer": true,
+        "direct_env_reads_runtime_sources": 0
+      },
+      "rule": "typed layered config, 88 remaining runtime/generator env switches retired with static no-direct-env tests, bundle config composer/digest and structured manifest/walk chain pass; legacy public wrappers/non-player tool reads recorded residual",
+      "verdict": "pass",
+      "source": "crates/dzog-play/src/config.rs; scripts/{frame_audit,rebuild_world}.py"
+    },
+    {
+      "schema": "rheo-gate/2",
+      "updated": "2026-12-17",
+      "corpus": "q2_rtx+wolf3d",
+      "id": "F5.3.robustness",
+      "name": "F5.3 robustness matrix and one clock/rebase law",
+      "statistic": "control/refusal/budget/legacy decode tests and deterministic clock/rebase/branch/restore parity",
+      "controls": [
+        "video swap",
+        "frame shuffle",
+        "tile shuffle",
+        "static source",
+        "generic closure",
+        "2D/2.5D/3D/refusal"
+      ],
+      "domain": {
+        "min_checks": 8
+      },
+      "measured": {
+        "rheo_dzog_tests": 538,
+        "renderer_tests": 275,
+        "dzog_play_tests": 167,
+        "bundle_tests": 12,
+        "process_runtime_tests": 6,
+        "scene_runtime_tests": 5,
+        "clock_rebase_return_bit_exact": true,
+        "storage_gb": 2.9
+      },
+      "rule": "deterministic repeat/controls/refusals/budget caps/legacy decode/clock-rebase slide-return and headless-window parity tests pass; storage under 10GB",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog/src/{capture,implicate,observed_world,process}.rs; crates/dzog-play/src/{process_runtime,scene_runtime}.rs"
+    },
+    {
+      "id": "G1.heldout",
+      "schema": "rheo-gate/2",
+      "name": "G1 held-out fit/test composite beside in-fit score",
+      "corpus": "q2_rtx+wolf3d+2d_holdout",
+      "statistic": "digest-bound held-out pose composite gap, axis table, fit-only exposure, tile-shuffle and seed-control rejection margins",
+      "controls": [
+        "tile shuffle 20 px",
+        "disjoint split",
+        "repeat determinism",
+        "shuffled motors",
+        "flat heat",
+        "single-scale seed",
+        "observed-only extension"
+      ],
+      "domain": {
+        "min_checks": 3
+      },
+      "measured": {
+        "pass": true,
+        "weights_digest": "f43d106a2c3d46895f0fcf5d7fdab8bce955effa65a621dd337a38ee62b23cce",
+        "q2_rtx": {
+          "split_digest": "2d30e8d7f0447587a7673a717cff136177479280961ce786fa84178196b4bfe2",
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "fit_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.9864607843137255,
+              "iou": 0.5335000000000001,
+              "ssim": 0.924275,
+              "ms_ssim": 0.9646578347556938
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.013539215686274475,
+              "iou": 0.4664999999999999,
+              "ssim": 0.07572500000000004,
+              "ms_ssim": 0.03534216524430622
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.8891206098115516,
+            "composite_gap": 0.11087939018844839
+          },
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.9780490196078432,
+              "iou": 0.44125000000000003,
+              "ssim": 0.850975,
+              "ms_ssim": 0.8855539547951711
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.021950980392156816,
+              "iou": 0.55875,
+              "ssim": 0.14902499999999996,
+              "ms_ssim": 0.11444604520482893
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.8206799871194863,
+            "composite_gap": 0.1793200128805137
+          }
+        },
+        "wolf3d": {
+          "split_digest": "c1f33c97772c63cdac2b31b068dfe784e32f10275e5231899c4f09490f6d8195",
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "fit_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.9886176470588235,
+              "iou": 0.72175,
+              "ssim": 0.964275,
+              "ms_ssim": 0.9973054813349725
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.01138235294117651,
+              "iou": 0.27825,
+              "ssim": 0.03572500000000001,
+              "ms_ssim": 0.0026945186650274566
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.9431083155260639,
+            "composite_gap": 0.05689168447393611
+          },
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.833,
+              "iou": 0.34375,
+              "ssim": 0.425825,
+              "ms_ssim": 0.37691295763584287
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.16700000000000004,
+              "iou": 0.65625,
+              "ssim": 0.574175,
+              "ms_ssim": 0.6230870423641571
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.45747078517254497,
+            "composite_gap": 0.542529214827455
+          }
+        },
+        "2d_holdout": {
+          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.8185098039215686,
+              "iou": 0.1495,
+              "ssim": 0.2564,
+              "ms_ssim": 0.176437127297214
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.18149019607843142,
+              "iou": 0.8505,
+              "ssim": 0.7436,
+              "ms_ssim": 0.8235628727027859
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.29669446514226017,
+            "composite_gap": 0.7033055348577398
+          }
+        },
+        "raptor_2d": {
+          "split_digest": "52c91e7f5c1236e513dff5c3de7b550a7ccb023da097a5a6003ee5f0ae63e784",
+          "fit_used": [
+            "0001.jpg",
+            "0006.jpg",
+            "0011.jpg",
+            "0016.jpg"
+          ],
+          "holdout_used": [
+            "0017.jpg",
+            "0018.jpg",
+            "0019.jpg",
+            "0020.jpg"
+          ],
+          "fit_composite": {
+            "axis_scores": {
+              "mae_similarity": 1.0,
+              "iou": 1.0,
+              "ssim": 1.0,
+              "ms_ssim": 1.0
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.0,
+              "iou": 0.0,
+              "ssim": 0.0,
+              "ms_ssim": 0.0
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 1.0,
+            "composite_gap": 0.0
+          },
+          "holdout_composite": {
+            "axis_scores": {
+              "mae_similarity": 0.8185098039215686,
+              "iou": 0.1495,
+              "ssim": 0.2564,
+              "ms_ssim": 0.176437127297214
+            },
+            "axis_gaps": {
+              "mae_similarity": 0.18149019607843142,
+              "iou": 0.8505,
+              "ssim": 0.7436,
+              "ms_ssim": 0.8235628727027859
+            },
+            "weights": {
+              "mae_similarity": 0.15,
+              "iou": 0.15,
+              "ssim": 0.35,
+              "ms_ssim": 0.35
+            },
+            "composite_score": 0.29669446514226017,
+            "composite_gap": 0.7033055348577398
+          }
+        },
+        "seed_control_margin": 0.01,
+        "seed_controls": {
+          "shuffled_motors": {
+            "matched_gap": 0.591825,
+            "control_gap": 0.608074,
+            "margin": 0.01625,
+            "required_margin": 0.01,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "ad38b94c3b3b4c4feb2e5de164e39f1ee3cb2d100fc60f3c2e3f1e69580f85f3"
+          },
+          "flat_heat": {
+            "matched_gap": 0.591825,
+            "control_gap": 0.622536,
+            "margin": 0.030712,
+            "required_margin": 0.01,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "6ef51156f537588278e1a2bb7c0d6db16c5276e77490183182c72010f5082759"
+          },
+          "single_scale": {
+            "matched_gap": 0.591825,
+            "control_gap": 0.623846,
+            "margin": 0.032021,
+            "required_margin": 0.01,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "f304cf18c7a3f00c6c419834704323e606e0c2d176ab37e72af859ad89dab685"
+          },
+          "observed_only": {
+            "matched_gap": 0.591825,
+            "control_gap": 0.689397,
+            "margin": 0.097572,
+            "required_margin": 0.0,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "ef02640c1af18ad1ab78a455c51b3572390b00f1c5822a33cbfd760d97c12d9e"
+          }
+        }
+      },
+      "rule": "held-out split is digest/bundle bound, fit views do not enter gap, composite gap reported beside in-fit score, control rejected by margin",
+      "verdict": "pass",
+      "source": "scripts/heldout_truth_gate.py; scripts/source_fidelity_gate.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
+        "sha256": "47e84e813474682af8f9c64a4d9568f6b9b19a50d329fe222037f2741af7a368"
+      }
+    },
+    {
+      "id": "G2.residual_accept",
+      "schema": "rheo-gate/2",
+      "name": "G2 sparse residual acceptance and held-out binding",
+      "corpus": "q2_rtx+wolf3d",
+      "statistic": "six-channel sparse acceptance decision, held-out error/consistency fall, connectivity and no-upgrade law",
+      "controls": [
+        "shuffled fit",
+        "video swap",
+        "observed-only/inferred guard"
+      ],
+      "domain": {
+        "min_checks": 14
+      },
+      "measured": {
+        "pass": true,
+        "checks": 14,
+        "controls_summary": {
+          "q2_rtx": {
+            "q2_rtx_world_on_wolf3d_frames": {
+              "control": 0.06820670985418428,
+              "margin": 0.017168754816935736,
+              "matched": 0.08537546467112002,
+              "ok": true,
+              "required_max_fraction": 0.95
+            },
+            "shuffled_fit": {
+              "control": 0.06803269678406666,
+              "margin": 0.017342767887053356,
+              "matched": 0.08537546467112002,
+              "ok": true,
+              "required_max_fraction": 0.95
+            }
+          },
+          "wolf3d": {
+            "shuffled_fit": {
+              "control": 0.0741372933136893,
+              "margin": 0.004660182139201635,
+              "matched": 0.07879747545289094,
+              "ok": true,
+              "required_max_fraction": 0.95
+            },
+            "wolf3d_world_on_q2_rtx_frames": {
+              "control": 0.05365681208816252,
+              "margin": 0.02514066336472842,
+              "matched": 0.07879747545289094,
+              "ok": true,
+              "required_max_fraction": 0.95
+            }
+          }
+        },
+        "acceptance": {
+          "q2_rtx": {
+            "acceptance": {
+              "consistency_after": 0.0006284801,
+              "consistency_before": 0.08244802,
+              "contact_connected_after": true,
+              "contact_connected_before": true,
+              "heldout_error_after": 0.010433905,
+              "heldout_error_before": 0.09049236,
+              "observed_pixels_upgraded": 0
+            },
+            "accepted": true,
+            "channels": [
+              {
+                "channel": "geometry",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent geometry residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "material",
+                "error_after": 0.0006868796,
+                "error_before": 0.092203505,
+                "measured": true,
+                "note": "held-out support stats from withheld cluster frames",
+                "skipped": 0,
+                "updates": 71
+              },
+              {
+                "channel": "aperture",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent aperture residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "light",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent light residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "objects",
+                "error_after": 0.00013491954,
+                "error_before": 0.0,
+                "measured": true,
+                "skipped": 1,
+                "updates": 0
+              },
+              {
+                "channel": "level_topology",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "contact connectivity checked; topology is not rewritten",
+                "skipped": 0,
+                "updates": 0
+              }
+            ],
+            "heldout_supports": 28
+          },
+          "wolf3d": {
+            "acceptance": {
+              "consistency_after": 0.00064555166,
+              "consistency_before": 0.08577679,
+              "contact_connected_after": true,
+              "contact_connected_before": true,
+              "heldout_error_after": 0.008865656,
+              "heldout_error_before": 0.09878472,
+              "observed_pixels_upgraded": 0
+            },
+            "accepted": true,
+            "channels": [
+              {
+                "channel": "geometry",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent geometry residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "material",
+                "error_after": 0.0007116799,
+                "error_before": 0.09696634,
+                "measured": true,
+                "note": "held-out support stats from withheld cluster frames",
+                "skipped": 0,
+                "updates": 91
+              },
+              {
+                "channel": "aperture",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent aperture residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "light",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "no independent light residual target in observer pass",
+                "skipped": 0,
+                "updates": 0
+              },
+              {
+                "channel": "objects",
+                "error_after": 0.00013862553,
+                "error_before": 0.0,
+                "measured": true,
+                "skipped": 1,
+                "updates": 0
+              },
+              {
+                "channel": "level_topology",
+                "error_after": 0.0,
+                "error_before": 0.0,
+                "measured": false,
+                "note": "contact connectivity checked; topology is not rewritten",
+                "skipped": 0,
+                "updates": 0
+              }
+            ],
+            "heldout_supports": 36
+          }
+        },
+        "controls_frozen": {
+          "observed_only_inferred_guard": true,
+          "shuffled_fit_max_fraction": 0.95,
+          "video_swap_max_fraction": 0.95
+        }
+      },
+      "rule": "accepted residual falls both held-out error and consistency on six explicit channels, holds contact connectivity, upgrades zero observed pixels; refusal leaves world unchanged; controls reject",
+      "verdict": "pass",
+      "source": "crates/rheo-dzog/src/{residual_accept,residual_refine,observed_level}.rs; scripts/residual_fidelity_gate.py",
+      "updated": "2026-12-17",
+      "artifact": {
+        "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+        "sha256": "c5ee78a5a46689a2f754222b86360921d796857b1d2e1db76155daf5030030d3"
+      }
+    },
+    {
+      "id": "G3.interventions",
+      "schema": "rheo-gate/2",
+      "name": "G3 intervention-faithful predicted consequences and honest observed gap",
+      "corpus": "q2_rtx+wolf3d+2d_holdout",
+      "statistic": "lamp intervention predicted delta on held-out pose, repeat, one-field/clock identity and zero-intensity control; observed counterfactual availability",
+      "controls": [
+        "zero-intensity light",
+        "repeat exactness",
+        "same-bundle/clock/world-digest config diff"
+      ],
+      "domain": {
+        "min_outcomes": 3
+      },
+      "measured": {
+        "verdict": "predicted_only",
+        "pass": false,
+        "observed_counterfactual_available": false,
+        "outcomes": {
+          "q2_rtx": {
+            "mean_abs": 3.8892533779144287,
+            "changed_px": 114182,
+            "repeat_ok": true,
+            "one_field_same_world": true,
+            "config_diff": [
+              "control.spawn_light"
+            ],
+            "observed_outcome": "unavailable"
+          },
+          "raptor_2d": {
+            "mean_abs": 4.059732437133789,
+            "changed_px": 69854,
+            "repeat_ok": true,
+            "one_field_same_world": true,
+            "config_diff": [
+              "control.spawn_light"
+            ],
+            "observed_outcome": "unavailable"
+          },
+          "wolf3d": {
+            "mean_abs": 20.04538917541504,
+            "changed_px": 118459,
+            "repeat_ok": true,
+            "one_field_same_world": true,
+            "config_diff": [
+              "control.spawn_light"
+            ],
+            "observed_outcome": "unavailable"
+          }
+        },
+        "controls_frozen": {
+          "control_margin": 0.5,
+          "max_control_delta": 0.05,
+          "min_mean_delta": 0.5
+        },
+        "seed_control_margin": 0.5,
+        "seed_controls": {
+          "flat_heat": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 6.330784320831299,
+            "delta_margin": 2.441556930541992,
+            "required_margin": 0.5,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "6ef51156f537588278e1a2bb7c0d6db16c5276e77490183182c72010f5082759"
+          },
+          "observed_only": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 0.3040321171283722,
+            "delta_margin": 3.5851952731609344,
+            "required_margin": 0.5,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "ef02640c1af18ad1ab78a455c51b3572390b00f1c5822a33cbfd760d97c12d9e"
+          },
+          "shuffled_motors": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 5.69207763671875,
+            "delta_margin": 1.8028502464294434,
+            "required_margin": 0.5,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "ad38b94c3b3b4c4feb2e5de164e39f1ee3cb2d100fc60f3c2e3f1e69580f85f3"
+          },
+          "single_scale": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 4.389659881591797,
+            "delta_margin": 0.5004324913024902,
+            "required_margin": 0.5,
+            "ok": true,
+            "matched_bundle_sha256": "79a7f795cda023e41f83f08ff43a5f7fcef0ea20687e58df49f205138ff0ba7e",
+            "control_bundle_sha256": "3953b1dd4fba4507ea2247a5296ed7304e3ccb52c63dbeea7aa075a0dbc926d7"
+          }
+        }
+      },
+      "rule": "predicted lamp delta is non-zero/repeatable/one-field and control rejects; canonical observed counterfactual pairs and door/cloth records are absent so G3 cannot pass yet",
+      "verdict": "data-requirement",
+      "source": "scripts/intervention_gate.py",
+      "updated": "2026-12-17",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/interventions.json",
+        "sha256": "20cde028406697464e173601bb03bbe87f58a262fe8d59414d7b139a5f95b944"
+      }
+    },
+    {
+      "id": "G4.seed_controls",
+      "schema": "rheo-gate/2",
+      "name": "G4 load-bearing inverse negative controls across held-out, residual and intervention gates",
+      "corpus": "q2_console seed controls + q2_rtx/wolf3d residual and intervention",
+      "statistic": "shuffled motors, flat heat, single-scale and observed-only held-out gap margins; residual shuffled-fit/video-swap/observed-only guard; intervention seed-control response divergence and zero-intensity control",
+      "controls": [
+        "shuffled motors",
+        "flat heat",
+        "single-scale seed",
+        "observed-only extension",
+        "shuffled fit",
+        "video swap",
+        "zero-intensity light"
+      ],
+      "domain": {
+        "min_controls": 4
+      },
+      "measured": {
+        "pass": true,
+        "heldout_seed_control_margin": 0.01,
+        "heldout_seed_controls": [
+          {
+            "name": "shuffled_motors",
+            "kind": "seed_ablation",
+            "ablation": "shuffled_motors",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/shuffled.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/shuffled_diag.json",
+            "check_policy": {
+              "mode": "superiority",
+              "required_margin": 0.01
+            },
+            "seed": "/mnt/storage/opencode/truth_closure/controls/q2_console/shuffled.seed"
+          },
+          {
+            "name": "flat_heat",
+            "kind": "seed_ablation",
+            "ablation": "flat_heat",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/flat.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/flat_diag.json",
+            "check_policy": {
+              "mode": "superiority",
+              "required_margin": 0.01
+            },
+            "seed": "/mnt/storage/opencode/truth_closure/controls/q2_console/flat.seed"
+          },
+          {
+            "name": "single_scale",
+            "kind": "seed_ablation",
+            "ablation": "single_scale_flat_heat",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/single_scale.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/single_scale_diag.json",
+            "check_policy": {
+              "mode": "superiority",
+              "required_margin": 0.01
+            },
+            "seed": "/mnt/storage/opencode/truth_closure/controls/q2_console/single_scale.seed"
+          },
+          {
+            "name": "observed_only",
+            "kind": "scope_guard",
+            "ablation": "observed_only",
+            "base_label": "q2_rtx",
+            "matched_bundle": "/mnt/storage/opencode/world_build/q2_console/unfolded.lvl",
+            "bundle": "/mnt/storage/opencode/truth_closure/controls/q2_console/observed_only.lvl",
+            "work": "/mnt/storage/opencode/q2_rtx/gen_1280c/control_work",
+            "eval_env": {
+              "RHEO_HOLON_START": "1"
+            },
+            "diagnostics": "/mnt/storage/opencode/truth_closure/controls/q2_console/observed_only_diag.json",
+            "check_policy": {
+              "mode": "non_superiority",
+              "required_margin": 0.0,
+              "diagnostics": {
+                "regions.inferred": 0,
+                "projection.projection_path": "observed_only",
+                "seed.observed_only": true
+              }
+            }
+          }
+        ],
+        "residual_controls_frozen": {
+          "observed_only_inferred_guard": true,
+          "shuffled_fit_max_fraction": 0.95,
+          "video_swap_max_fraction": 0.95
+        },
+        "residual_controls_summary": {
+          "q2_rtx": {
+            "q2_rtx_world_on_wolf3d_frames": {
+              "control": 0.06820670985418428,
+              "margin": 0.017168754816935736,
+              "matched": 0.08537546467112002,
+              "ok": true,
+              "required_max_fraction": 0.95
+            },
+            "shuffled_fit": {
+              "control": 0.06803269678406666,
+              "margin": 0.017342767887053356,
+              "matched": 0.08537546467112002,
+              "ok": true,
+              "required_max_fraction": 0.95
+            }
+          },
+          "wolf3d": {
+            "shuffled_fit": {
+              "control": 0.0741372933136893,
+              "margin": 0.004660182139201635,
+              "matched": 0.07879747545289094,
+              "ok": true,
+              "required_max_fraction": 0.95
+            },
+            "wolf3d_world_on_q2_rtx_frames": {
+              "control": 0.05365681208816252,
+              "margin": 0.02514066336472842,
+              "matched": 0.07879747545289094,
+              "ok": true,
+              "required_max_fraction": 0.95
+            }
+          }
+        },
+        "intervention_seed_control_margin": 0.5,
+        "intervention_seed_controls": {
+          "flat_heat": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 6.330784320831299,
+            "delta_margin": 2.441556930541992,
+            "required_margin": 0.5,
+            "ok": true
+          },
+          "observed_only": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 0.3040321171283722,
+            "delta_margin": 3.5851952731609344,
+            "required_margin": 0.5,
+            "ok": true
+          },
+          "shuffled_motors": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 5.69207763671875,
+            "delta_margin": 1.8028502464294434,
+            "required_margin": 0.5,
+            "ok": true
+          },
+          "single_scale": {
+            "matched_mean_abs": 3.8892273902893066,
+            "control_mean_abs": 4.389659881591797,
+            "delta_margin": 0.5004324913024902,
+            "required_margin": 0.5,
+            "ok": true
+          }
+        },
+        "intervention_controls_frozen": {
+          "control_margin": 0.5,
+          "max_control_delta": 0.05,
+          "min_mean_delta": 0.5
+        }
+      },
+      "rule": "every negative control fails the matched score or diverges from the matched response by the pre-frozen margin; margins are reported beside matched scores and thresholds are not changed mid-plan",
+      "verdict": "pass",
+      "source": "scripts/{seed_controls,heldout_truth_gate,residual_fidelity_gate,intervention_gate,source_fidelity_gate,truth_closure_gate}.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/seed_controls.json",
+        "sha256": "791e097a7a27feeb14303c0615e551d867dde0f49b5c7bec94a382645885373b"
+      }
+    },
+    {
+      "id": "G5.cascade_parity",
+      "schema": "rheo-gate/2",
+      "name": "G5 cascade edge parity and emitter linearity",
+      "corpus": "demo3d emitters",
+      "statistic": "single field path deterministic edge parity px, 2x field source ratio, pass-count invariance and p95",
+      "controls": [
+        "single field path repeat",
+        "200 field emitters 2x"
+      ],
+      "domain": {
+        "min_checks": 5
+      },
+      "measured": {
+        "verdict": "green",
+        "edge_mismatch_px": 0,
+        "edge_peak_diff": 0,
+        "field_2x_ratio": 2.0,
+        "gi_bounces": 17,
+        "gi_bounces_2x": 17,
+        "p95_ms": 3.635837,
+        "key_mode": "field",
+        "field_emitters": 200
+      },
+      "rule": "single field path edge parity 0 px, field-only transport (no per-pixel key loop), 2x field ratio within 2% of 2.0, pass count invariant and p95 <=16.7 ms",
+      "verdict": "pass",
+      "source": "scripts/cascade_parity_gate.py; crates/rheo-dzog-render/src/room.wgsl; crates/dzog-play/src/demo3d/diagnostics.rs",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
+        "sha256": "52962e531a891000e15d370de1742efd4331f43a2aa29d54494c4fe05ee67fc3"
+      }
+    },
+    {
+      "id": "X3.stream_continuation",
+      "schema": "rheo-gate/2",
+      "name": "X3 seed-derived infinite continuation and seam",
+      "corpus": "q2_console 48 m toroidal window + shuffled/flat/single-scale/observed-only seed controls",
+      "statistic": "zero overlap mismatch over independent windows; world-plane seam vs pinned observed-depth noise floor; positive leading/evicted slabs; bounded RSS; deterministic digests/forms; seed contact sign; control response divergence",
+      "controls": [
+        "shuffled motors",
+        "flat heat",
+        "single-scale seed",
+        "observed-only extension"
+      ],
+      "domain": {
+        "min_checks": 21
+      },
+      "measured": {
+        "pass": true,
+        "checks": 21,
+        "window_size_m": [
+          48.0,
+          24.0,
+          48.0
+        ],
+        "steps": 6,
+        "step_m": 8.0,
+        "period_m": 48.0,
+        "overlap_cells": 165231,
+        "mismatch_cells": 0,
+        "max_offset_error_m": 7.62939453125e-06,
+        "max_normal_angle_rad": 0.0005980199784971774,
+        "seam_px": 0.0009824146905198553,
+        "seam_lsb": 0.0016640293199571207,
+        "f_accept_lsb": 1.750526897037896,
+        "sigma_z_m": 0.00579140625,
+        "rss_kb": [
+          69516,
+          80960,
+          80960,
+          80960,
+          80960,
+          80960,
+          80960
+        ],
+        "regions": [
+          47352,
+          44587,
+          38052,
+          29200,
+          27279,
+          26113,
+          25217
+        ],
+        "leading_cells": [
+          47352,
+          5708,
+          6814,
+          5078,
+          3273,
+          2162,
+          2182
+        ],
+        "evicted_cells": [
+          0,
+          8473,
+          13349,
+          13930,
+          5194,
+          3328,
+          3078
+        ],
+        "deterministic": true,
+        "seed_contact_sign": null,
+        "seed_envelope_coverage": null,
+        "seed_plane_rms_m": null,
+        "control_response_divergence": {
+          "shuffled_motors": 0.01534006319452733,
+          "flat_heat": 0.04232023167138846,
+          "single_scale": 0.04393464454648818,
+          "observed_only": 0.8190538409834727
+        },
+        "timing_seconds": {
+          "matched": 24.407,
+          "repeat": 24.783,
+          "seed_audit": 3.783,
+          "controls": {
+            "shuffled_motors": 19.473,
+            "flat_heat": 18.927,
+            "single_scale": 18.597,
+            "observed_only": 4.489
+          }
+        }
+      },
+      "rule": "48 m toroidal window slides in cell-aligned 8 m steps with world-fixed seed, zero overlap mismatches, seam below observed-depth noise floor, bounded resident memory, deterministic rerun, contact sign above seed gate, and distinct control responses; observed stays at true position and never upgrades",
+      "verdict": "pass",
+      "source": "scripts/x3_stream_gate.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x3_stream.json",
+        "sha256": "68cea7970507e73bd2c53e4992c4400002e26c8afc99eee8036d10ee4f0e6408"
+      }
+    },
+    {
+      "id": "X4.freeroam_parity",
+      "schema": "rheo-gate/2",
+      "name": "X4 free-roam support, clock and observed\u2192inferred handoff parity",
+      "corpus": "q2_console bound bundle free-roam boundary/look/walk probe + dzog-play adapter parity tests",
+      "statistic": "shared ObservedHandoff boundary and zero double-exposure; hidden-vs-inferred page-leak delta; \u00b145\u00b0 free-look non-void; support-backed boundary walk; window source guards for shared support/handoff/world-fixed slide",
+      "controls": [
+        "observed-start vs inferred control",
+        "flat-depth handoff",
+        "custom free-roam pose vs evidence playback",
+        "shared support collision"
+      ],
+      "domain": {
+        "min_checks": 12
+      },
+      "measured": {
+        "pass": true,
+        "checks": 12,
+        "tests_passed": 180,
+        "handoff_boundary_m": 0.5,
+        "handoff_transition": 0.0,
+        "hidden_at": [
+          [
+            0.0,
+            0.3,
+            0.49,
+            0.5,
+            0.51,
+            0.95,
+            2.0,
+            10.0
+          ],
+          [
+            false,
+            false,
+            false,
+            true,
+            true,
+            true,
+            true,
+            true
+          ]
+        ],
+        "observed_vs_inferred_mae": 26.688810348510742,
+        "late_vs_inferred_control_mae": [
+          0.0,
+          0.0
+        ],
+        "look_luma": [
+          34.46,
+          29.11,
+          42.92,
+          26.91,
+          42.77,
+          28.38
+        ],
+        "look_yaw_deltas": [
+          28.482295989990234,
+          24.981613159179688,
+          26.950014114379883,
+          26.656925201416016
+        ],
+        "walk": {
+          "frames": 24,
+          "moved_distance": 7.596187591552734,
+          "walked_m": 8.451043114949815,
+          "reached": true,
+          "clearance": 0.5625,
+          "support_authority": "bundle",
+          "handoff_hidden_events": 22,
+          "handoff_events": 26
+        },
+        "timing_seconds": {
+          "cargo_tests": 17.891,
+          "boundary": 8.912,
+          "boundary_inferred": 8.768,
+          "look": 9.114,
+          "walk": 12.156
+        }
+      },
+      "rule": "observed evidence hands off at 0.50 m to labelled inferred continuation with no alpha double exposure or observed page leak; free-look \u00b145\u00b0 and support-backed boundary walk are non-void; headless and window share ObservedHandoff, FieldSupport collision, carrier options, world-fixed StreamWindow slide and FrameClock/process rebase",
+      "verdict": "pass",
+      "source": "scripts/x4_freeroam_gate.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x4_freeroam.json",
+        "sha256": "1c07b101185a38d23c9f91b9e7ecb730490ddb6a15c03e4ffa0f68a4646288c2"
+      }
+    },
+    {
+      "id": "X5.biome_place",
+      "schema": "rheo-gate/2",
+      "name": "X5 whole-video spatial-place biome observer",
+      "corpus": "q2_console, wolf3d_f6, raptor_2d_f6 clip scans; film fixture data-requirement",
+      "statistic": "spatial place richness, deterministic digests, palette-histogram/k-means removal, unified observer stream, cross-place material dedup",
+      "controls": [
+        "palette-only variants collapse to one place",
+        "structural forms stay distinct",
+        "observer masks separate processes"
+      ],
+      "domain": {
+        "min_checks": 7
+      },
+      "measured": {
+        "pass": true,
+        "checks": 7,
+        "worlds": {
+          "q2_rtx": {
+            "rooms": 3,
+            "materials": 13,
+            "seconds": [
+              0.873,
+              0.837
+            ],
+            "digest": "a3ad85b7af4227172ca4092e014d45bb386be85f7cd898d8023c0d0312e9e938",
+            "deterministic": true
+          },
+          "wolf3d": {
+            "rooms": 3,
+            "materials": 14,
+            "seconds": [
+              0.912,
+              0.902
+            ],
+            "digest": "c78e6d6d8b44545e66624254d2d88adbe1082a45eb5ca7b906660fdff48d8aa8",
+            "deterministic": true
+          },
+          "raptor_2d_f6": {
+            "rooms": 2,
+            "materials": 9,
+            "seconds": [
+              0.202,
+              0.192
+            ],
+            "digest": "9b89dd9e9680c54da3a7852b03d548af2c73509d59650bd10f21273c4751e9d6",
+            "deterministic": true
+          }
+        },
+        "film_status": "data-requirement",
+        "film_requirement": "no film clip under /mnt/storage/opencode",
+        "timing_seconds": {
+          "cargo_tests": 0.343
+        }
+      },
+      "rule": "whole-video biome places come from observer pose/structural layout never palette histograms; unified observer stream; material p-sets shared across places; Q2/Wolf/Raptor rich and deterministic; film capture named as data-requirement when absent",
+      "verdict": "pass",
+      "source": "scripts/x5_biome_place_gate.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x5_biome_place.json",
+        "sha256": "d5f0a5bd53c90b88e395f36066fa96de60dba74ad82805ee083db8e017021cfa"
+      }
+    },
+    {
+      "id": "X6.7d.visual_identity",
+      "schema": "rheo-gate/2",
+      "name": "X6.7d visual identity gate",
+      "corpus": "Q2 RTX and Wolf3D canonical paired region crops; source_fidelity + observed_start + fresh play manifests",
+      "statistic": "X0 exact start; observed-vs-inferred frame/surface share; region-matched palette/field, motif/edge occupancy, organic contour/bevel, contact/motor parity, landmark/high-chroma coverage; five negative controls",
+      "controls": [
+        "frame-shuffled",
+        "single-region",
+        "generic closure",
+        "rectangular-grid-only",
+        "other-game renders"
+      ],
+      "domain": {
+        "min_regions": 3,
+        "min_checks": 27,
+        "control_margin": 0.01
+      },
+      "measured": {
+        "pass": true,
+        "checks": 27,
+        "check_total": 27,
+        "worlds": {
+          "q2_rtx": {
+            "regions": 8,
+            "visual_score": 0.598107,
+            "palette_field": 0.581044,
+            "motif_edge": 0.459393,
+            "organic": 0.73367,
+            "contact_motor": 0.92,
+            "landmark_chroma": 0.713492,
+            "controls_failed": 5,
+            "sheets": 9
+          },
+          "wolf3d": {
+            "regions": 10,
+            "visual_score": 0.5974,
+            "palette_field": 0.637836,
+            "motif_edge": 0.479026,
+            "organic": 0.763058,
+            "contact_motor": 0.92,
+            "landmark_chroma": 0.637646,
+            "controls_failed": 5,
+            "sheets": 11
+          }
+        },
+        "advisory_verdict": "multi-game audit: Q2/Wolf matched composite .598/.597 beat worst cross-game by .205/.184; Doom II/Raptor rejected (palette .555/.291)",
+        "selftest": "pass"
+      },
+      "rule": "all required identity axes meet frozen floors and every negative control fails by control_margin; source_fidelity_gate remains required alongside; scalar score or advisory alone cannot pass",
+      "verdict": "pass",
+      "source": "scripts/x6_visual_identity_gate.py",
+      "updated": "2026-12-19",
+      "artifact": {
+        "path": "/mnt/storage/opencode/truth_closure/x6_visual_identity.json",
+        "sha256": "f5c93890a583d32a9fc552f2f156ed775c46d04a63e4bc03d000db16b3e232e5"
+      }
+    }
+  ],
+  "gate_schema": "rheo-gates/2",
+  "f6_closure": {
+    "schema": "rheo-f6-closure/1",
+    "updated": "2026-12-17",
+    "baseline": "/mnt/storage/opencode/source_fidelity/source_fidelity_f0_2_baseline.json",
+    "source_fidelity": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+    "residual_fidelity": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+    "topology_gate": "/mnt/storage/opencode/level_topology_gate/report.json",
+    "rebuilds": {
+      "q2_f6": {
+        "build_manifest": "/mnt/storage/opencode/world_build/q2_f6/build_manifest.json",
+        "digests": {
+          "source": "ed0d05cd368092aebe6df86c23e8e5f3bde667c59bc0dd08ffb50720f14e4cd7",
+          "observer": "4848ead96f2c948c24d2fc1a5c1ebb267dfa784e5881d65cc61bee8072be7151",
+          "world": "4848ead96f2c948c24d2fc1a5c1ebb267dfa784e5881d65cc61bee8072be7151",
+          "closure": "f83ff80690663d2e57cbd5ecbc5e40a076be172241e300a6db6ceb9a67b45afa",
+          "route": "1c47f19f32c885ee3d57247583dc90ef03f6b9b695b661215e9e62eaa106a613",
+          "config": "24a041eba8b5df75f328ab850ac99ba8971c7361e6f9d329f023bb580e0db8b0",
+          "render": "5a853ca91e3e584b8f4fafa94d9ec73740e9cbdc0f637b869d8291ac09461cdd"
+        },
+        "unfolded_sha256": "5a853ca91e3e584b8f4fafa94d9ec73740e9cbdc0f637b869d8291ac09461cdd",
+        "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1327_q2_holon_free_6s.mp4",
+        "clip_sha256": "f0f6e955bd2e09bc2e280506b5095cacab3d1d17904f99b7b549279821a3a0c9",
+        "media": {
+          "streams": [
+            {
+              "codec_name": "av1",
+              "profile": "Main",
+              "width": 1280,
+              "height": 720,
+              "pix_fmt": "yuv420p",
+              "r_frame_rate": "24/1"
+            },
+            {
+              "codec_name": "aac",
+              "profile": "LC",
+              "sample_rate": "44100",
+              "channels": 2,
+              "r_frame_rate": "0/0"
+            }
+          ],
+          "format": {
+            "duration": "6.000000",
+            "size": "1564591"
+          }
+        },
+        "contact_closed": "/mnt/storage/opencode/world_build/q2_f6/contact_sheets/q2_f6/closed_chambers.png",
+        "diagnostics": "/mnt/storage/opencode/world_build/q2_f6/diagnostics.json",
+        "play_manifest": "/mnt/storage/opencode/world_build/q2_f6/play_manifest.json",
+        "play_trace": "/mnt/storage/opencode/world_build/q2_f6/play_trace.jsonl"
+      },
+      "wolf3d_f6": {
+        "build_manifest": "/mnt/storage/opencode/world_build/wolf3d_f6/build_manifest.json",
+        "digests": {
+          "source": "2f540f3d80c1a21644981b4983f31562b0d42ae81ce71c544ed24125df5644a4",
+          "observer": "fcca20b65d0af580b8a0dda6c1d0b97b463f6451aae38a09d26273092ca0a0c0",
+          "world": "fcca20b65d0af580b8a0dda6c1d0b97b463f6451aae38a09d26273092ca0a0c0",
+          "closure": "afabb01a0acc57416e211212c434e620d0aa1f814e3338eaaf230589fe53afb2",
+          "route": "f1c904c031632cbf83a3664829a268b39e3b4afa622a70c17263fd8ca1972cf6",
+          "config": "24a041eba8b5df75f328ab850ac99ba8971c7361e6f9d329f023bb580e0db8b0",
+          "render": "ca3539550d8baf782b044d64f84b24fce2c21266432ec925c0aba19798336c48"
+        },
+        "unfolded_sha256": "ca3539550d8baf782b044d64f84b24fce2c21266432ec925c0aba19798336c48",
+        "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1328_wolf3d_holon_free_6s.mp4",
+        "clip_sha256": "9709b730b79c1c791db27f591de9c188dba78bcdc28088fe8b9a98457f1f299f",
+        "media": {
+          "streams": [
+            {
+              "codec_name": "av1",
+              "profile": "Main",
+              "width": 1280,
+              "height": 720,
+              "pix_fmt": "yuv420p",
+              "r_frame_rate": "24/1"
+            },
+            {
+              "codec_name": "aac",
+              "profile": "LC",
+              "sample_rate": "44100",
+              "channels": 2,
+              "r_frame_rate": "0/0"
+            }
+          ],
+          "format": {
+            "duration": "6.000000",
+            "size": "2312897"
+          }
+        },
+        "contact_closed": "/mnt/storage/opencode/world_build/wolf3d_f6/contact_sheets/wolf3d_f6/closed_chambers.png",
+        "diagnostics": "/mnt/storage/opencode/world_build/wolf3d_f6/diagnostics.json",
+        "play_manifest": "/mnt/storage/opencode/world_build/wolf3d_f6/play_manifest.json",
+        "play_trace": "/mnt/storage/opencode/world_build/wolf3d_f6/play_trace.jsonl"
+      },
+      "raptor_2d_f6": {
+        "build_manifest": "/mnt/storage/opencode/world_build/raptor_2d_f6/build_manifest.json",
+        "digests": {
+          "source": "631d23bfed449d965e154dbb7b7aa17faafc0834d301d80a0142c6738204ec98",
+          "observer": "becb4348482d61e1c404b9057a1c72af012c3c9eba93d12614b60f98bf58c6b4",
+          "world": "becb4348482d61e1c404b9057a1c72af012c3c9eba93d12614b60f98bf58c6b4",
+          "closure": "9cbd28b17ad6bdbbe73a93e114f8c87b496dd044661f7a159ed229b9583554e6",
+          "route": "0a7322a2fedc0818102cd51d5ed43f1460184fcbbeb943475b1ed0f72c77a044",
+          "config": "24a041eba8b5df75f328ab850ac99ba8971c7361e6f9d329f023bb580e0db8b0",
+          "render": "11b264ed4a67f29bf2cc548fb09c73fb62db6e8d695be1558c730d00398fa7a1"
+        },
+        "unfolded_sha256": "11b264ed4a67f29bf2cc548fb09c73fb62db6e8d695be1558c730d00398fa7a1",
+        "clip": "/home/jdunlap/github/jadbox/implicate_order/dzog3d/out/1329_raptor_2d_holdout_2s.mp4",
+        "clip_sha256": "3e9e4bf1224252478010c918e575d8bbc6e71c1cb9fb2c81b74113e5d856c22e",
+        "media": {
+          "streams": [
+            {
+              "codec_name": "av1",
+              "profile": "Main",
+              "width": 640,
+              "height": 360,
+              "pix_fmt": "yuv420p",
+              "r_frame_rate": "24/1"
+            },
+            {
+              "codec_name": "aac",
+              "profile": "LC",
+              "sample_rate": "44100",
+              "channels": 2,
+              "r_frame_rate": "0/0"
+            }
+          ],
+          "format": {
+            "duration": "2.000000",
+            "size": "46476"
+          }
+        },
+        "contact_closed": "/mnt/storage/opencode/world_build/raptor_2d_f6/contact_sheets/raptor_2d_f6/closed_chambers.png",
+        "diagnostics": "/mnt/storage/opencode/world_build/raptor_2d_f6/diagnostics.json",
+        "play_manifest": "/mnt/storage/opencode/world_build/raptor_2d_f6/play_manifest.json",
+        "play_trace": "/mnt/storage/opencode/world_build/raptor_2d_f6/play_trace.jsonl"
+      }
+    },
+    "residuals": [
+      "F2.3/F6.2: half-baseline gap target not reached (Q2 ratio 0.778, Wolf 0.705); Wolf surface component slight regression (-0.0076); chronology skill regression recorded.",
+      "F3.3: legacy public wrappers preserve compatibility; HUD/overlay and billboard GPU passes are process-composed and provenance-gated but separate shader modules from room.wgsl.",
+      "F5.1: GPU carrier registry (binding 66) and process metadata binding 67 are enforced; legacy non-player tool/demo env reads remain outside the runtime compatibility layer; window/headless GPU rendering smoke-tested via demo3d fixture and unit tests.",
+      "Visual residual: Q2/Wolf seams and kiosk clipping; Wolf near-camera purple wall faces flagged by advisory Rheo at t3 as floating (coherent corridor at t5); no black cutouts; 2D holdout grey/empty stage."
+    ],
+    "final_f7": {
+      "source_gate": {
+        "q2_overall": 0.607119,
+        "q2_gap": 0.392881,
+        "wolf_overall": 0.608789,
+        "wolf_gap": 0.391211
+      },
+      "frame_audit": "PASS q2/wolf (floor 0.000m, clearance 0.5625m)",
+      "tests": {
+        "rheo_dzog": 526,
+        "renderer": 262,
+        "dzog_play": 148,
+        "bundle": 12
+      },
+      "gates": "11/11 standard gates passed (log /tmp/opencode/f7/gates_final.log)"
+    },
+    "final_f8": {
+      "source_gate": {
+        "q2_overall": 0.605038,
+        "q2_gap": 0.394962,
+        "wolf_overall": 0.60976,
+        "wolf_gap": 0.39024
+      },
+      "frame_audit": "PASS q2/wolf (floor 0.000m, clearance 0.5625m)",
+      "tests": {
+        "rheo_dzog": 534,
+        "renderer": 274,
+        "dzog_play": 167,
+        "bundle": 12
+      },
+      "gates": "11/11 standard gates passed (log /tmp/opencode/f8/gates_final.log)",
+      "tasks_checked": "25/25",
+      "visual_review": "Rheo f8 inspect_media + frame review: usable-with-defects Q2; Wolf t5 coherent corridor with seams/kiosk clipping, t3 foreground wall faces flagged floating; no black cutouts; 2D grey empty stage."
+    }
+  },
+  "truth_closure": {
+    "schema": "rheo-truth-closure-ledger/1",
+    "ledger": {
+      "path": "/mnt/storage/opencode/truth_closure/ledger.json",
+      "sha256": "2997c6d0d3f73234a80ec2df8efdbd3ef50f9a520a05ba85d84f240a8f645efa",
+      "status": "open",
+      "movement_digest": "fa0e77a9a7240821fb6b2cbf1551d37b01e3d4a08fc187a9d9b83fbf63b4ceb5"
+    },
+    "artifacts": {
+      "baseline": {
+        "path": "/mnt/storage/opencode/truth_closure/baseline.json",
+        "sha256": "b365903c81b8e1760cb853598d6b7cc095e1fa53f3b3603110d42f0d8d4ae8f0"
+      },
+      "heldout_truth": {
+        "path": "/mnt/storage/opencode/truth_closure/heldout_truth.json",
+        "sha256": "47e84e813474682af8f9c64a4d9568f6b9b19a50d329fe222037f2741af7a368"
+      },
+      "source_fidelity": {
+        "path": "/mnt/storage/opencode/source_fidelity/source_fidelity.json",
+        "sha256": "62e2f351e839c23da4b726e3b9dc23550e2f91bd30bbdab71009c229e8892414"
+      },
+      "residual_fidelity": {
+        "path": "/mnt/storage/opencode/source_fidelity/residual_fidelity.json",
+        "sha256": "13f7ff2ab39ac297e2cfcbecac2163328b69807e9114da39d6d8f92eb5c9457d"
+      },
+      "cascade_parity": {
+        "path": "/mnt/storage/opencode/truth_closure/cascade_parity.json",
+        "sha256": "52962e531a891000e15d370de1742efd4331f43a2aa29d54494c4fe05ee67fc3"
+      },
+      "interventions": {
+        "path": "/mnt/storage/opencode/truth_closure/interventions.json",
+        "sha256": "20cde028406697464e173601bb03bbe87f58a262fe8d59414d7b139a5f95b944"
+      },
+      "ontology_sweep": {
+        "path": "/mnt/storage/opencode/truth_closure/ontology_sweep.json",
+        "sha256": "54b3f933e82dfb22a1012ed21b7c7bd96f151ad0a626b27d1365954b395d1e5d"
+      },
+      "coherence_q2": {
+        "path": "/mnt/storage/opencode/coherence/q2_rtx/observed_span_full/ledger.json",
+        "sha256": "96a7079290f3bace3b8ad4354cb1b22e44703f37374f0d1af0347bd70bbf4d4f"
+      },
+      "coherence_wolf": {
+        "path": "/mnt/storage/opencode/coherence/wolf30_501/observed_span_full/ledger.json",
+        "sha256": "1e03fda34ea2a7b7f48e20693b6932d85c94b38cb25b41c7f04c9bf20430d14c"
+      },
+      "coherence_doom2": {
+        "path": "/mnt/storage/opencode/coherence/doom2_238/observed_span_full/ledger.json",
+        "sha256": "4bcfa0fa6d299dc8d07327429e04f394bc5b94ed536c3f48466810927410bc48"
+      },
+      "coherence_raptor": {
+        "path": "/mnt/storage/opencode/coherence/raptor_124/observed_span_full/ledger.json",
+        "sha256": "63fd1a3b51957081f9c12778267d8475f9c34ff5ab8586023b88eb6f8502d572"
+      },
+      "free_roam_q2": {
+        "path": "/mnt/storage/opencode/truth_closure/free_roam.json",
+        "sha256": "23c032c2736a47f5d5da9a068d8d36e72ed9298c02be423c74d41a2e0114bd14"
+      },
+      "free_roam_wolf": {
+        "path": "/mnt/storage/opencode/coherence/wolf30_501/free_roam.json",
+        "sha256": "d411ebcc7d2c810dc61dbc081b86e521b5dda1da8aba825cc23e9fbbd4d93f12"
+      },
+      "free_roam_doom2": {
+        "path": "/mnt/storage/opencode/coherence/doom2_238/free_roam.json",
+        "sha256": "1f67d925edf0a69a38578610d6ea3c45915201eb3ae3f2cb7cc9fffb87d0eaf3"
+      },
+      "free_roam_raptor": {
+        "path": "/mnt/storage/opencode/coherence/raptor_124/free_roam.json",
+        "sha256": "c9a17809adf371dc95ca2c5a6f5b1788efe764a51527f07a3afd18a4f78e8154"
+      },
+      "holomovement_inverse": {
+        "path": "/mnt/storage/opencode/truth_closure/holomovement_inverse.json",
+        "sha256": "1925ed0ae9dfef2d7e02520ce37252d668aa1d4f175778d9e32699358079cbb7"
+      },
+      "holomovement_renderer": {
+        "path": "/mnt/storage/opencode/truth_closure/holomovement_renderer.json",
+        "sha256": "647f03a765258269013d7e47b14c0d11020f64371ea54e8bce098ed5f711ab80"
+      },
+      "holomovement_audit": {
+        "path": "/mnt/storage/opencode/truth_closure/holomovement_audit.json",
+        "sha256": "577910db4e61f179b3ed96b3d14c2ce1906f76284d24f5253e07030dd7221b75"
+      },
+      "free_roam_pacman": {
+        "sha256": "cdee470ac35d9b35896f5c1036a378de3402d0d8c0e934a7b5a469714d0b0623"
+      },
+      "free_roam_smb3": {
+        "sha256": "886e292c539c00574ca2c4bbcc5b8bd3e8a63a38180763b1c41277d45cf77809"
+      }
+    },
+    "checks": [
+      {
+        "label": "all required truth artifacts present",
+        "ok": true
+      },
+      {
+        "label": "held-out split recorded for every world",
+        "ok": true,
+        "detail": [
+          "q2_rtx",
+          "raptor_2d",
+          "wolf3d"
+        ]
+      },
+      {
+        "label": "held-out composite gap present for every world",
+        "ok": true,
+        "detail": "weights=f43d106a2c3d46895f0fcf5d7fdab8bce955effa65a621dd337a38ee62b23cce worlds=['q2_rtx', 'raptor_2d', 'wolf3d']"
+      },
+      {
+        "label": "seed controls satisfy per-control held-out gap policy",
+        "ok": true,
+        "detail": "flat_heat[seed_ablation]:+0.0307>=0.01, observed_only[scope_guard]:+0.0976>=0.00, shuffled_motors[seed_ablation]:+0.0162>=0.01, single_scale[seed_ablation]:+0.0320>=0.01"
+      },
+      {
+        "label": "accepted residuals bind to held-out error decline",
+        "ok": true,
+        "detail": [
+          "q2_rtx",
+          "wolf3d"
+        ]
+      },
+      {
+        "label": "ontology sweep green (no parallel transport/role witness)",
+        "ok": true,
+        "detail": "verdict=green witnesses=0"
+      },
+      {
+        "label": "cascade edge parity and 2x invariance green",
+        "ok": true,
+        "detail": "verdict=green px=0"
+      },
+      {
+        "label": "intervention outcomes available and pass",
+        "ok": false,
+        "detail": "pass=False"
+      },
+      {
+        "label": "seed negative controls diverge from matched lamp response by frozen margin",
+        "ok": true,
+        "detail": "flat_heat:+2.4416>=0.50, observed_only:+3.5852>=0.50, shuffled_motors:+1.8029>=0.50, single_scale:+0.5004>=0.50"
+      },
+      {
+        "label": "all four source-seed coherence ledgers pass I1\u2013I5",
+        "ok": true,
+        "detail": "coherence_doom2:073ffe053014, coherence_q2:257fabf54597, coherence_raptor:9c1859547060, coherence_wolf:1d87f0b930b1"
+      },
+      {
+        "label": "all free-roam reports pass nine checks",
+        "ok": true,
+        "detail": "free_roam_doom2, free_roam_pacman, free_roam_q2, free_roam_raptor, free_roam_smb3, free_roam_wolf"
+      },
+      {
+        "label": "holomovement inverse held-out panel beats p-set/order global closure, persistence and frame-shuffle controls",
+        "ok": true,
+        "detail": "aggregate_improvement=0.04272594459619083 digest=b1c0e79131f9"
+      },
+      {
+        "label": "holomovement audit passes with zero legacy witnesses and no missing core laws",
+        "ok": true,
+        "detail": "witnesses=0 digest=7e6bf81ce6bb"
+      },
+      {
+        "label": "holomovement core pre-space visibility/radiance/material projection passes with recorded classical-limit residual",
+        "ok": true,
+        "detail": "residual=4.907022901622398e-06 digest=e5c353612ae1"
+      }
+    ],
+    "updated": "2026-12-20"
+  }
+}

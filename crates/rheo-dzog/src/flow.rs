@@ -34,15 +34,15 @@ impl VelocityField {
         self.charts
             .iter()
             .filter(|chart| {
-                (0..3).all(|axis| {
-                    point[axis] >= chart.min[axis] && point[axis] <= chart.max[axis]
-                })
+                (0..3).all(|axis| point[axis] >= chart.min[axis] && point[axis] <= chart.max[axis])
             })
             .max_by(|left, right| left.priority.total_cmp(&right.priority))
     }
 
     pub fn flow_at(&self, point: [f32; 3]) -> [f32; 3] {
-        self.chart_at(point).map(|chart| chart.velocity).unwrap_or([0.0; 3])
+        self.chart_at(point)
+            .map(|chart| chart.velocity)
+            .unwrap_or([0.0; 3])
     }
 
     /// One step of a body in the field: drag toward the medium velocity and
@@ -53,9 +53,7 @@ impl VelocityField {
         };
         let mut next = velocity;
         for axis in 0..3 {
-            next[axis] += (chart.velocity[axis] - velocity[axis])
-                * chart.drag.clamp(0.0, 1.0)
-                * dt;
+            next[axis] += (chart.velocity[axis] - velocity[axis]) * chart.drag.clamp(0.0, 1.0) * dt;
         }
         next[1] += chart.buoyancy * dt;
         next

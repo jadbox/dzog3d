@@ -8,7 +8,7 @@
 
 use rheo_algebra::FieldFrame;
 
-use crate::bulk::{step as bulk_step, BulkBody, BulkGrid};
+use crate::bulk::{BulkBody, BulkGrid, step as bulk_step};
 use crate::flow::VelocityField;
 use crate::projectile::ProjectileSection;
 use crate::provenance::Origin;
@@ -127,13 +127,22 @@ impl FieldSupport {
     /// Open a cell as a breach aperture. The projectile sees it as free; the
     /// renderer projects it as a portal. An already-aperture cell stays so.
     pub fn set_aperture(&mut self, cell: [usize; 3], open: bool) {
-        if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
+        if open {
+            self.set_aperture_fraction(cell, 1.0);
+        } else if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
             let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
-            if open {
-                self.cells[index] = Occupancy::Aperture(1.0);
-            } else if self.cells[index].is_aperture() {
+            if self.cells[index].is_aperture() {
                 self.cells[index] = Occupancy::Free;
             }
+        }
+    }
+
+    /// A fractional breach aperture. Direct shadows and GI read this same
+    /// record, so a 0.5 cell transmits 0.5 in both.
+    pub fn set_aperture_fraction(&mut self, cell: [usize; 3], fraction: f32) {
+        if cell[0] < self.dims[0] && cell[1] < self.dims[1] && cell[2] < self.dims[2] {
+            let index = (cell[2] * self.dims[1] + cell[1]) * self.dims[0] + cell[0];
+            self.cells[index] = Occupancy::Aperture(fraction.clamp(0.0, 1.0));
         }
     }
 
@@ -289,7 +298,10 @@ impl FieldSupport {
     }
 
     pub fn apertures(&self) -> usize {
-        self.cells.iter().filter(|value| value.is_aperture()).count()
+        self.cells
+            .iter()
+            .filter(|value| value.is_aperture())
+            .count()
     }
 }
 
@@ -354,6 +366,9 @@ pub struct FieldProjections {
     /// The one velocity field. Empty is still air; every shell projection
     /// samples it through `Shell::step_with_flow`.
     pub flow: VelocityField,
+    /// The one pilot phase field, when the scene supplies it. Projectile
+    /// guidance is read from this section on every clock tick.
+    pub pilot: Option<crate::pilot::TwoSlitPilot>,
     pub projections: Vec<Projection>,
     /// Solver cost history for the shell projections: sweeps per step and the
     /// residual left. Diagnostics are not state; they never feed the solve.
@@ -411,9 +426,17 @@ impl FieldProjections {
             clock,
             gravity,
             flow: VelocityField::default(),
+            pilot: None,
             projections: Vec::new(),
             solver: SolverStats::default(),
         }
+    }
+
+    /// Install the one pilot phase field for the projectile projections. The
+    /// field carries form only; each projectile keeps its own velocity/energy.
+    pub fn set_pilot(&mut self, pilot: Option<crate::pilot::TwoSlitPilot>) -> &mut Self {
+        self.pilot = pilot;
+        self
     }
 
     /// Install the one velocity field every shell samples. Empty clears it.
@@ -446,10 +469,112 @@ impl FieldProjections {
         self
     }
 
+    /// Apply the one pilot field as common-mode guidance. Bulk bodies and
+    /// shells are translated by `∇S` at their section centre; internal
+    /// positions/previous move together, so the solver sees the same internal
+    /// velocity and the body's energy is not rewritten. Projectiles read the
+    /// field at their own position. A section whose target centre is blocked
+    /// is left to its own support boundary.
+    fn apply_pilot(&mut self, dt: f32) -> Result<(), String> {
+        use crate::pilot::PilotField;
+        let Some(pilot) = self.pilot else {
+            return Ok(());
+        };
+        let support = &self.support;
+        let cell_of = |point: [f32; 3]| -> [i32; 3] {
+            [
+                ((point[0] - support.origin[0]) / support.cell).floor() as i32,
+                ((point[1] - support.origin[1]) / support.cell).floor() as i32,
+                ((point[2] - support.origin[2]) / support.cell).floor() as i32,
+            ]
+        };
+        for projection in &mut self.projections {
+            match projection {
+                Projection::Bulk { bodies, .. } => {
+                    for body in bodies {
+                        let count = body.particles.len();
+                        if count == 0 {
+                            continue;
+                        }
+                        let mut center = [0.0f32; 3];
+                        for particle in &body.particles {
+                            for axis in 0..3 {
+                                center[axis] += particle.position[axis];
+                            }
+                        }
+                        for axis in 0..3 {
+                            center[axis] /= count as f32;
+                        }
+                        let guidance = pilot.guidance(center);
+                        if !guidance.iter().all(|value| value.is_finite()) {
+                            return Err("pilot guidance is not finite".into());
+                        }
+                        let target = [
+                            center[0] + guidance[0] * dt,
+                            center[1] + guidance[1] * dt,
+                            center[2] + guidance[2] * dt,
+                        ];
+                        if support.blocked(cell_of(target)) {
+                            continue;
+                        }
+                        for particle in &mut body.particles {
+                            for axis in 0..3 {
+                                particle.position[axis] += guidance[axis] * dt;
+                            }
+                        }
+                    }
+                }
+                Projection::Shell(shell) => {
+                    let free: Vec<usize> = (0..shell.positions.len())
+                        .filter(|index| !shell.clamped[*index])
+                        .collect();
+                    if free.is_empty() {
+                        continue;
+                    }
+                    let mut center = [0.0f32; 3];
+                    for &index in &free {
+                        for axis in 0..3 {
+                            center[axis] += shell.positions[index][axis];
+                        }
+                    }
+                    for axis in 0..3 {
+                        center[axis] /= free.len() as f32;
+                    }
+                    let guidance = pilot.guidance(center);
+                    if !guidance.iter().all(|value| value.is_finite()) {
+                        return Err("pilot guidance is not finite".into());
+                    }
+                    let target = [
+                        center[0] + guidance[0] * dt,
+                        center[1] + guidance[1] * dt,
+                        center[2] + guidance[2] * dt,
+                    ];
+                    if support.blocked(cell_of(target)) {
+                        continue;
+                    }
+                    for &index in &free {
+                        for axis in 0..3 {
+                            // positions and previous move together: the solver
+                            // sees the same internal velocity; the field has
+                            // supplied displacement, not energy.
+                            shell.positions[index][axis] += guidance[axis] * dt;
+                            shell.previous[index][axis] += guidance[axis] * dt;
+                        }
+                    }
+                }
+                Projection::Projectile(section) => {
+                    crate::pilot::guide_projectile(section, &pilot)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// One clock tick for every projection. The same support and gravity are
     /// supplied to each; no projection advances on its own.
     pub fn step(&mut self) -> Result<(), String> {
         let dt = self.clock.advance();
+        self.apply_pilot(dt)?;
         let support = &self.support;
         let gravity = self.gravity;
         let flow = &self.flow;
@@ -686,7 +811,7 @@ fn length_squared(a: [f32; 3]) -> f32 {
 
 /// Closest distance from a point to a triangle (Ericson, Real-Time
 /// Collision Detection). Used by the section's support stamp, not per frame.
-fn point_triangle_distance(p: [f32; 3], triangle: [[f32; 3]; 3]) -> f32 {
+pub(crate) fn point_triangle_distance(p: [f32; 3], triangle: [[f32; 3]; 3]) -> f32 {
     let [a, b, c] = triangle;
     let ab = sub(b, a);
     let ac = sub(c, a);
@@ -752,7 +877,10 @@ mod tests {
         ];
         let (once, counts) = support.project_to(origin, max, dims);
         assert_eq!(once.len(), dims[0] * dims[1] * dims[2]);
-        assert_eq!(counts[2], 2, "two blocked cells survive at the same resolution");
+        assert_eq!(
+            counts[2], 2,
+            "two blocked cells survive at the same resolution"
+        );
         assert_eq!(counts[1], 1, "one aperture survives at the same resolution");
 
         // Re-build a support from the projection and project it again: the same
@@ -771,7 +899,10 @@ mod tests {
             }
         }
         let (twice, _) = rebuilt.project_to(origin, max, dims);
-        assert_eq!(once, twice, "project_to twice at the same resolution is unchanged");
+        assert_eq!(
+            once, twice,
+            "project_to twice at the same resolution is unchanged"
+        );
     }
     use super::*;
     use crate::material::{MaterialDamage, MaterialSection};
@@ -793,6 +924,139 @@ mod tests {
 
     fn support() -> FieldSupport {
         FieldSupport::new([32, 32, 32], [0.0; 3], 0.02).unwrap()
+    }
+
+    #[test]
+    fn fractional_aperture_is_one_transmission_record() {
+        let mut support = support();
+        support.set_aperture_fraction([4, 5, 6], 0.5);
+        let index = (6 * 32 + 5) * 32 + 4;
+        assert!(support.cells[index].is_aperture());
+        assert!((support.cells[index].transmission() - 0.5).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn a_projectile_reads_the_projection_sets_pilot_field() {
+        use crate::pilot::{PilotField, TwoSlitPilot};
+        let mut projections = all_three();
+        let pilot = TwoSlitPilot::default();
+        projections.set_pilot(Some(pilot));
+        let before = match &projections.projections[2] {
+            Projection::Projectile(section) => section.position,
+            _ => panic!("third projection is not the projectile"),
+        };
+        projections.step().expect("pilot step");
+        let after = match &projections.projections[2] {
+            Projection::Projectile(section) => section.guidance,
+            _ => panic!("third projection is not the projectile"),
+        };
+        assert_eq!(after, pilot.guidance(before));
+    }
+
+    #[test]
+    fn pilot_advects_bulk_and_cloth_as_common_mode_guidance() {
+        use crate::pilot::{PilotField, TwoSlitPilot};
+        let pilot = TwoSlitPilot::default();
+        let mut control = all_three();
+        let mut guided = all_three();
+        guided.set_pilot(Some(pilot));
+        let dt = control.clock.dt;
+
+        let bulk_center = match &control.projections[0] {
+            Projection::Bulk { bodies, .. } => {
+                let mut center = [0.0f32; 3];
+                let count = bodies
+                    .iter()
+                    .map(|body| body.particles.len())
+                    .sum::<usize>();
+                for body in bodies {
+                    for particle in &body.particles {
+                        for axis in 0..3 {
+                            center[axis] += particle.position[axis];
+                        }
+                    }
+                }
+                for axis in 0..3 {
+                    center[axis] /= count.max(1) as f32;
+                }
+                center
+            }
+            _ => panic!("first projection is not bulk"),
+        };
+        let (shell_center, free) = match &control.projections[1] {
+            Projection::Shell(shell) => {
+                let free: Vec<usize> = (0..shell.positions.len())
+                    .filter(|index| !shell.clamped[*index])
+                    .collect();
+                let mut center = [0.0f32; 3];
+                for &index in &free {
+                    for axis in 0..3 {
+                        center[axis] += shell.positions[index][axis];
+                    }
+                }
+                for axis in 0..3 {
+                    center[axis] /= free.len().max(1) as f32;
+                }
+                (center, free)
+            }
+            _ => panic!("second projection is not a shell"),
+        };
+        let bulk_guidance = pilot.guidance(bulk_center);
+        let shell_guidance = pilot.guidance(shell_center);
+
+        control.step().expect("control step");
+        guided.step().expect("guided step");
+
+        match (&control.projections[0], &guided.projections[0]) {
+            (Projection::Bulk { bodies: c, .. }, Projection::Bulk { bodies: g, .. }) => {
+                for (control_body, guided_body) in c.iter().zip(g) {
+                    for (control, guided) in
+                        control_body.particles.iter().zip(&guided_body.particles)
+                    {
+                        for axis in 0..3 {
+                            assert!(
+                                (guided.position[axis]
+                                    - control.position[axis]
+                                    - bulk_guidance[axis] * dt)
+                                    .abs()
+                                    < 1.0e-4,
+                                "bulk axis {axis} did not follow the common-mode guidance"
+                            );
+                            assert!(
+                                (guided.velocity[axis] - control.velocity[axis]).abs() < 1.0e-4,
+                                "bulk axis {axis} internal velocity changed"
+                            );
+                        }
+                    }
+                }
+            }
+            _ => panic!("bulk projections changed shape"),
+        }
+
+        match (&control.projections[1], &guided.projections[1]) {
+            (Projection::Shell(c), Projection::Shell(g)) => {
+                for &index in &free {
+                    for axis in 0..3 {
+                        assert!(
+                            (g.positions[index][axis]
+                                - c.positions[index][axis]
+                                - shell_guidance[axis] * dt)
+                                .abs()
+                                < 1.0e-3,
+                            "cloth axis {axis} did not follow the common-mode guidance"
+                        );
+                        assert!(
+                            ((g.positions[index][axis] - g.previous[index][axis])
+                                - (c.positions[index][axis] - c.previous[index][axis]))
+                                .abs()
+                                < 1.0e-3,
+                            "cloth axis {axis} internal velocity changed"
+                        );
+                    }
+                }
+            }
+            _ => panic!("shell projections changed shape"),
+        }
     }
 
     fn projectile() -> crate::projectile::ProjectileSection {
@@ -848,10 +1112,12 @@ mod tests {
         assert_eq!(audit.projections.len(), 3);
         assert_eq!(audit.clock_step, 4);
         assert!(audit.inferred > 0);
-        assert!(audit
-            .projections
-            .iter()
-            .all(|report| report.origin == Origin::Inferred));
+        assert!(
+            audit
+                .projections
+                .iter()
+                .all(|report| report.origin == Origin::Inferred)
+        );
         assert_eq!(audit.support, [32, 32, 32]);
     }
 
@@ -896,9 +1162,11 @@ mod tests {
         assert_eq!(projections.clock.step, 4);
         let reports = projections.reports();
         assert_eq!(reports.len(), 2);
-        assert!(reports
-            .iter()
-            .all(|report| report.origin == Origin::Inferred));
+        assert!(
+            reports
+                .iter()
+                .all(|report| report.origin == Origin::Inferred)
+        );
         assert!(reports.iter().all(|report| report.samples > 0));
     }
 
@@ -950,7 +1218,10 @@ mod tests {
         support.set_aperture([2, 0, 2], true);
         let (bytes, counts) = support.project_to([0.0; 3], [4.0, 1.0, 4.0], [2, 1, 2]);
         assert_eq!(bytes[0], 0, "a blocked fine cell blocks its coarse cell");
-        assert_eq!(bytes[3], 2, "an aperture fine cell marks the coarse aperture");
+        assert_eq!(
+            bytes[3], 2,
+            "an aperture fine cell marks the coarse aperture"
+        );
         assert_eq!(counts, [2, 1, 1]);
     }
 

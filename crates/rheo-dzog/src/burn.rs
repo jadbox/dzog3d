@@ -6,7 +6,7 @@
 //! pure source list; the renderer converts it to its own light record, so no
 //! channel ever learns the renderer's types.
 
-use crate::appearance::{project, AppearanceLaw};
+use crate::appearance::{AppearanceLaw, project};
 use crate::heat::{Channel, ChannelField};
 
 /// One derived source: where the burn is, what it emits, and how strongly.
@@ -24,11 +24,7 @@ pub struct BurnSource {
 
 /// Derive a source per burning cell. A cold cell yields nothing, so a scene
 /// with no heat costs nothing and adds no lights.
-pub fn derive_sources(
-    field: &ChannelField,
-    law: AppearanceLaw,
-    floor: f32,
-) -> Vec<BurnSource> {
+pub fn derive_sources(field: &ChannelField, law: AppearanceLaw, floor: f32) -> Vec<BurnSource> {
     let [nx, ny, nz] = field.dims;
     let cell_area = field.cell * field.cell;
     let mut sources = Vec::new();

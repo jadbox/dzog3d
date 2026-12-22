@@ -17,7 +17,9 @@ pub struct CoherentMode {
     pub field: GpeField,
     pub integrator: GpeIntegrator,
     pub rest_norm: f32,
-    pub rest_width: [f32; 2],
+    /// Rest widths on all three axes. A 2D section (`dims[2] == 1`) has zero
+    /// rest width on z, which `coherence3` reports as no transverse drift.
+    pub rest_width: [f32; 3],
     pub rest_energy: f32,
     /// Clock-seconds accumulated toward the next internal GPE step.
     pub accumulator: f32,
@@ -46,7 +48,7 @@ impl CoherentMode {
         field.gaussian(seed_center, seed_sigma, amplitude);
         GpeIntegrator::new(field.len()).relax_normalized(&mut field, norm, relax_steps)?;
         let rest_norm = field.norm();
-        let rest_width = [field.width(0), field.width(1)];
+        let rest_width = [field.width(0), field.width(1), field.width(2)];
         let rest_energy = field.energy();
         Ok(Self {
             config,
@@ -99,6 +101,22 @@ impl CoherentMode {
         ]
     }
 
+    /// Three-axis coherence: `(width_x, width_y, width_z, norm loss)`. The z
+    /// term is 0 for a 2D section (no third axis to drift on).
+    pub fn coherence3(&self) -> [f32; 4] {
+        let z = if self.rest_width[2] > 1.0e-9 {
+            self.field.width(2) / self.rest_width[2] - 1.0
+        } else {
+            0.0
+        };
+        [
+            self.field.width(0) / self.rest_width[0].max(1.0e-9) - 1.0,
+            self.field.width(1) / self.rest_width[1].max(1.0e-9) - 1.0,
+            z,
+            self.field.norm() / self.rest_norm.max(1.0e-9) - 1.0,
+        ]
+    }
+
     /// Kick the mode by a physical velocity change. `length_time` converts
     /// world units to the mode's length/time units.
     pub fn kick(&mut self, delta_velocity: f32, length_time: f32) {
@@ -135,6 +153,9 @@ pub struct ProjectileSection {
     pub mode: CoherentMode,
     pub position: [f32; 3],
     pub velocity: [f32; 3],
+    /// The shared phase field's guidance velocity at this position. The
+    /// section's own velocity is its energy; guidance is the field's form.
+    pub guidance: [f32; 3],
     /// Slab thickness of the 2D axial mode in world units.
     pub thickness: f32,
     /// Transverse cross-section in world units: the contact and presentation
@@ -167,6 +188,7 @@ impl ProjectileSection {
             mode,
             position,
             velocity: [velocity, 0.0, 0.0],
+            guidance: [0.0; 3],
             thickness,
             cross_section: 0.0,
             length_scale,
@@ -181,6 +203,16 @@ impl ProjectileSection {
         // may state its transverse shape independently of its mass.
         section.cross_section = section.rigid_radius();
         section
+    }
+
+    /// Attach the shared phase field's guidance velocity. A non-finite field
+    /// is rejected; the projectile never silently invents a direction.
+    pub fn set_guidance(&mut self, guidance: [f32; 3]) -> Result<(), String> {
+        if !guidance.iter().all(|value| value.is_finite()) {
+            return Err("projectile guidance must be finite".into());
+        }
+        self.guidance = guidance;
+        Ok(())
     }
 
     /// State the section's transverse cross-section (contact and
@@ -234,7 +266,9 @@ impl ProjectileSection {
         if self.embedded {
             return Ok(());
         }
-        self.position[0] += self.velocity[0] * clock_dt;
+        for axis in 0..3 {
+            self.position[axis] += (self.velocity[axis] + self.guidance[axis]) * clock_dt;
+        }
         let cell = [
             ((self.position[0] - support.origin[0]) / support.cell).floor() as i32,
             ((self.position[1] - support.origin[1]) / support.cell).floor() as i32,
@@ -360,6 +394,40 @@ mod tests {
         .unwrap()
     }
 
+    #[test]
+    fn three_dimensional_mode_reports_transverse_coherence() {
+        // V3 P1: the mode is a 3D brick field, not a 2D slice. A relaxed 3D
+        // soliton holds all three widths at rest (coherence3 == 0 by
+        // construction) and stays coherent transversely after advancing.
+        let mut mode = CoherentMode::relaxed(
+            [24, 16, 16],
+            [0.5, 0.5, 0.5],
+            0.02,
+            2.0,
+            0.5,
+            [6.0, 4.0, 4.0],
+            2.0,
+            0.5,
+            20.0,
+            800,
+        )
+        .unwrap();
+        assert!(mode.rest_width[2] > 0.0, "3D mode has no z rest width");
+        let rest = mode.coherence3();
+        assert!(
+            rest.iter().all(|v| v.abs() < 1.0e-6),
+            "rest coherence {rest:?}"
+        );
+        for _ in 0..50 {
+            mode.integrator.step(&mut mode.field).unwrap();
+        }
+        let after = mode.coherence3();
+        assert!(
+            after[2].abs() < 0.10,
+            "transverse drift after 50 steps: {after:?}"
+        );
+    }
+
     fn material() -> MaterialSection {
         MaterialSection {
             density: 1000.0,
@@ -367,6 +435,54 @@ mod tests {
             restitution: 0.2,
             ..MaterialSection::default()
         }
+    }
+
+    #[test]
+    fn guidance_moves_the_projectile_without_changing_its_own_velocity() {
+        let mode = CoherentMode::relaxed(
+            [16, 16, 1],
+            [0.1, 0.1, 0.1],
+            1.0e-3,
+            1.0,
+            1.0,
+            [0.8, 0.8, 0.0],
+            0.2,
+            0.5,
+            0.2,
+            200,
+        )
+        .unwrap();
+        let mut section = ProjectileSection::new(
+            MaterialSection::default(),
+            mode,
+            [0.2, 0.2, 0.2],
+            0.0,
+            0.01,
+            ContactTarget {
+                mass: 1.0,
+                position: [1.0e6, 0.0, 0.0],
+                velocity: [0.0; 3],
+                material: MaterialSection::default(),
+            },
+        );
+        struct Fixed([f32; 3]);
+        impl crate::pilot::PilotField for Fixed {
+            fn guidance(&self, _position: [f32; 3]) -> [f32; 3] {
+                self.0
+            }
+        }
+        crate::pilot::guide_projectile(&mut section, &Fixed([0.0, 0.5, 0.25])).unwrap();
+        let support = crate::projection::FieldSupport::new([8, 8, 8], [0.0; 3], 1.0).unwrap();
+        let before = section.position;
+        section.step(0.1, &support).unwrap();
+        assert!((section.position[0] - before[0]).abs() < 1.0e-6);
+        assert!((section.position[1] - before[1] - 0.05).abs() < 1.0e-6);
+        assert!((section.position[2] - before[2] - 0.025).abs() < 1.0e-6);
+        assert_eq!(
+            section.velocity, [0.0; 3],
+            "guidance is not the body's velocity"
+        );
+        assert!(section.set_guidance([f32::NAN, 0.0, 0.0]).is_err());
     }
 
     #[test]

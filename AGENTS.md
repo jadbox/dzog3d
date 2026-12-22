@@ -1,12 +1,18 @@
 # Agent wisdom
 
 **Before starting work, read every file below in full. Not a skim, not a grep,
-not "the relevant sections". The dzogplan.md should be fully read.**
+not "the relevant sections". The whitepaper should be fully read.**
 
+- [`../The_Undivided_universe.md`](../The_Undivided_universe.md) — **the theory
+  source: holomovement, implicate/explicate order, enfoldment/unfoldment,
+  pre-space, contact matrices, the algebra of transformations. Read it before
+  proposing a field/growth law.**
+- [`docs/whitepaper.md`](./docs/whitepaper.md) — **the authoritative engine
+  projection of that theory; if code and whitepaper disagree, fix the
+  whitepaper first.**
 - [`tasks.md`](./tasks.md) — **the construction ladder and current status; must be
   read entirely before any work.**
 - [`README.md`](./README.md)
-- [`docs/dzogplan.md`](./docs/dzogplan.md)
 - [`docs/brainstorming.md`](./docs/brainstorming.md)
 - [`docs/testingtips.md`](../implicatemodel/docs/testingtips.md) — **read before writing, running, or judging any test.** Metrics certify a reconstruction, not a scene
 - [`skills.md`](./skills.md) — second-opinion and search tools; read before asking Gemini, Neon, or Perplexity
@@ -14,11 +20,14 @@ not "the relevant sections". The dzogplan.md should be fully read.**
 <TIP>
 Remember the engine should always follow this motto:
 
-> **One evolving field, many lawful projections: one `FieldFrame`, one
-> `FieldSupport`, one active set, one provenance channel, one clock. Form, not
-> magnitude. Memory on the one support, not per-object timers. Composition by
-> relation, not per-game branches. Identity is provenance, not type. Observed
-> never upgrades; inference is labelled.**
+> **One undivided pre-space, one generative pair, many lawful projections.**
+> One frame, one Field–Region Complex, one active set, one provenance channel,
+> one clock.
+> Geometry and light are dual explicate faces: a surface is a distinction, a
+> field is its flux, a camera is an observer idempotent.
+> Form, not magnitude. Memory on the one support, not per-object timers.
+> Composition by relation, not per-game branches. Identity is provenance, not
+> type. Observed never upgrades; inference is labelled.**
 
 Our engine should be powerful and robust, while keeping complexity to a minimum
 by unifying systems with robust capabilities. Ensure our system design plan is
@@ -26,10 +35,27 @@ robust. Our graphics engine must be magical and do things unimaginable compared
 to Old Cartesian graphics engines of the past.
 
 All renderer systems should be in harmony, working together under a unified
-dynamic field. Read @docs/brainstorming.md and
+dynamic field. Read @../The_Undivided_universe.md and @docs/whitepaper.md
+together — the book is the law, the whitepaper is its engine projection — then
+@docs/brainstorming.md and
 @docs/brainstorming/2026-11-16-hiley-fieldchart-groupoid-review.md. Stay true
 to our magical dzog render.
 </TIP>
+
+## Standing directives (2026-12-19)
+
+- **Rheo MCP first.** Use Rheo for reading, grepping, reviewing, editing and
+  image/video inspection wherever it fits (`rheo.read`, `rheo.grep`,
+  `rheo.review`, `rheo.ask`, `rheo.inspect_media`, `rheo.change`/`edit`).
+  Log every feedback item or bug in `../rheo-lde/feedback.md`.
+- **Rotate seed videos frequently.** Do not overtune to one game; test across
+  genres and resolutions (Q2, Wolf 3D, Doom II, Raptor 2D, SMB3, Pac-Man, ...).
+  Download source seeds into `sources/` with `yt-dlp` and register them in
+  `sources/manifest.json`. Dzog-gen must stay powerfully general purpose.
+- **Better graphics are acceptable.** A reconstruction may exceed the source's
+  graphics (e.g. global illumination, richer lighting) as long as source-seed
+  coherence instruments and controls still pass; observed stays truth,
+  inference stays labelled.
 
 ## Values
 
@@ -103,8 +129,45 @@ it stays up to date on pure system design.
 > infallible. Give it the whitepaper and `docs/brainstorming.md` as reference
 > files. Be critical of its answers.
 
+> **Stuck on a hard bug or no ready solution?** Ask Neon (`skills.md`):
+> `agy -p "..." --model gemini-4-neon --mode plan`. Only when stuck or after a
+> genuine attempt — not as a first reflex. It is advisory; verify its answer
+> against the source or a measured gate.
+
+> **Iteration hygiene.** Commit a green baseline before a risky refactor, so
+> one `git checkout -- <paths>` restores a known state. Never leave old/long-lived
+> OpenCode sessions rooted in this repo while editing — `session.revert.stage`
+> writes that session's historical snapshot directly to the shared working tree
+> even without committing (commit before rewinding, or use a worktree). A shader is data: run
+> the player with `RHEO_SHADER_DIR=crates/rheo-dzog-render/src` and a WGSL edit
+> costs a restart (measured 4 s), not a rebuild. Without it the embedded source
+> is the truth and every embedding binary must be rebuilt. Builds are
+> incremental: 3 s for a shader edit, 1 s for a Rust edit. sccache is **not** a
+> rustc wrapper — a wedged server answered `UnsupportedCompiler`, silently made
+> every build cold, and that is what pushed builds past 5 min. Use
+> `scripts/qa-fast.sh` for the warm gate loop; reserve the full test suite,
+> `--e1`, and cold probes for a gate.
+>
+> **Test warm-up.** The render suite's ~66 s cold run is one test
+> (`shadow_slot_tests::two_shadow_lights_write_distinct_visibility_slots`)
+> constructing a `RoomRenderer`, which compiles all 19 pipelines through the
+> NVIDIA JIT. Run any engine binary after a shader edit (e.g.
+> `target/fast/demo3d --fixture`, which is needed for QA anyway); the suite then
+> runs in **~2 s**. Shared devices and `nextest` do not help; the cost is driver
+> shader compilation, not test logic or device creation.
+
 > Now continue onwards, using your best judgement toward the dream engine. See
 > `docs/brainstorming.md` for design planning tips.
+
+## Documentation: the whitepaper is the source of truth
+
+`docs/whitepaper.md` is the single authoritative statement of the final engine
+design. Any high-level system change — a new field/region law, pass split,
+support projection, cascade, provenance rule, or measured design constraint —
+must land in the whitepaper in the same work. `tasks.md` carries status and
+measured evidence; dated brainstorming notes are historical. If code and the
+whitepaper disagree, fix the whitepaper first (or label the code an unconfirmed
+experiment). Never let the whitepaper lag the code.
 
 ## Visual milestones
 
@@ -121,7 +184,7 @@ or fragmented render is not uploaded as if it were a success.
 **Personal request:** whenever a satisfactory result can be shared visually as
 an image or video, put an MP4 recording in `out/` with an index number for
 asynchronous review. Test and run careful QA before creating new `out/` media. Prefer
-`rheo-play --record-video <file.mp4>`: record straight to MP4 from the
+`dzog-play --record-video <file.mp4>`: record straight to MP4 from the
 player instead of dumping frames to stitch.
 
 **Showcase proof:** when a working demo is complete — Pac-Man footage turned
@@ -149,7 +212,26 @@ sheets, and one-off probes only.
 
 ## Delegation
 
+**Always run subagents in the background.** Do not stop work to wait for one;
+continue on non-overlapping files and integrate their reports when they arrive.
+Launch independent read-only investigations (explore) freely; keep edit
+subagents on disjoint files. Foreground only when a subagent's result genuinely
+gates the next edit.
+
 btw, You can proactively use the `subagent` tool to launch the `general` subagent (for editing) or 'scout' subagent (for read-only) whenever a task can be handed off or the 'plan' subagent to investigate secondary needs- but be sure to include necessary context and limits of what to touch. When it finishes, you can review the work and connect it with the active task. Delegate tasks in small chunks so that you don't give a subagents work that have overlapping files to modify, but be careful the subagent won't clobber your immediate work or testing. You have have more than one subagent going, but be careful for division of labor.
+
+## Rheo
+
+Rheo MCP can also write code (Rust, WGSL, etc.) and analyze images. Use it to
+work smarter: `rheo_ask` to explain or review code, `rheo_inspect_img` for
+stills, and `rheo_inspect_video` for motion, glitches, and temporal questions
+(slower, so spend it where it earns its cost). See `../rheo-lde/readme.md` for
+the MCP tool.
+
+Use rheo mcp to help you write rust and python code and also review screenshots.
+Log any rheo feedback, issues, or requests in `../rheo-lde/feedback.md`.
+
+
 
 ## Visual Insection for debugging
 tip: if needed for debugging, note you are able to take a screenshot and read the img file to inspect it.

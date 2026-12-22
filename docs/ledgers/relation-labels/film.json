@@ -1,0 +1,7 @@
+{
+  "pairs": [[1, 2], [2, 3]],
+  "labels": [
+    {"a": 1, "b": 2, "kind": "orthogonal"},
+    {"a": 2, "b": 3, "kind": "orthogonal"}
+  ]
+}
