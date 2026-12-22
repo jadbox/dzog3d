@@ -1,5 +1,7 @@
 # Dzog3d
 
+![Dzog3d field optics hall with a reflective mirror sphere, a translucent green glass sphere casting a caustic, concentric wood and cloth targets, glowing lanterns, and a doorway opening onto the terrace](./docs/images/hero_demo3d.png)
+
 Dzog is a single-field renderer: every observed view enfolds its radiance and occupancy into one support, and every frame is that field unfolded along the observer's rays — geometry and light are two faces of the same field, and provenance alone separates what was seen from what was inferred.
 
 A GPU **field–region renderer**: light and matter are projections of one
@@ -99,24 +101,100 @@ pass, a separate cache, or a separate renderer.
 
 ## The theory under it (the short version)
 
-The engine follows Bohm & Hiley's implicate order: the field is primary,
-surfaces and cameras are explicate projections of it. Three ideas do real
-work:
+The engine takes its structure from *The Undivided Universe* (1993) by David
+Bohm and Basil Hiley: the field and its pre-space relations are primary, and
+surfaces, light, and cameras are explicate projections of them. Several ideas
+from the book do real work here (details and formal equations live in
+[`docs/whitepaper.md`](./docs/whitepaper.md)):
 
-- **Guidance by form (p = ∇S).** Bodies ride the phase gradient the way
-  Bohmian trajectories ride the wavefunction's phase. The field carries
-  phase only; bodies book their own power. Doubling the field's amplitude
-  must change no path — that invariance is an automated gate.
-- **Form, not magnitude.** Responses are degree-0 in amplitude: a caustic
-  is a Jacobian ratio, a crease follows strain direction, a crack follows
-  stress. Brightness is not structure.
-- **Capture and fission as one lifecycle.** Pickup, breach, and anneal are
-  one law (capture / fission / recapture), the same way shared phase
-  coherence defines a "whole" — e.g. the swarm — without any member
-  steering the others.
+- **Holomovement, implicate and explicate order.** Bohm describes physical
+  reality as an undivided flowing whole (*holomovement*) where structure is
+  *enfolded* across the whole (implicate order) and *unfolded* into distinct
+  manifest forms (explicate order). Dzog mirrors this by keeping one
+  `Field–Region Complex`, one active set, and one clock: geometry, light,
+  media, and cameras are projections of that single support, not separate
+  cached worlds.
+- **Enfoldment and unfoldment.** An explicit `EnfoldedFrame` round-trips
+  clock state, observed pages, support, active set, and sparse per-region
+  provenance. Dynamic geometry and debris unfold from compact rest records
+  into motion and re-enfold back into the same representation when settled.
+- **Active information (`Q = -∇²R/R`) and form over amplitude.** Writing a
+  pilot wave as `ψ = R e^{iS/ħ}`, Bohm's quantum potential
+  `Q = -(ħ²/2m) ∇²R/R` depends only on the *form* of `R` (its curvature
+  relative to amplitude), staying invariant under uniform rescaling
+  `R ↦ c·R`. Dzog uses degree-0 `Q = -∇²R/R` directly in structural collapse
+  to find where coherence fails, and keeps optical/material responses
+  degree-0 in amplitude: a caustic is a Jacobian ratio, a crease follows
+  strain direction, a crack follows stress. Brightness is not structure.
+- **Guidance (`p = ∇S` and `-∇R`).** Bodies ride the phase gradient
+  `p = ∇S` the way Bohmian trajectories follow a wavefunction's phase — the
+  soliton arrow, navigation slices, and shared-phase swarm share one
+  `PilotField` law, and doubling the field's amplitude must change no path
+  (an automated gate). In structural collapse, `-∇R` biases the topple
+  direction toward lost support.
+- **Pre-space p-sets and contact matrices.** In Hiley's algebraic pre-space
+  (*The Undivided Universe*, §15.10), extended regions `R_i` carry projected
+  field quantities (`p`-sets `e_i^p`) linked by a sparse contact matrix
+  `C_ij` rather than assuming a global Cartesian grid. Locally connected
+  contacts yield explicate geometry and apertures; Dzog treats the
+  region/contact/aperture complex as its primary support authority, and the
+  authoritative `Holomovement v2` plan in `docs/whitepaper.md` tracks the
+  broader move to explicit p-sets and dual transforms (`α^p_q`, `M^j_i`).
+- **Capture and fission as one lifecycle.** Pickup, breach, and anneal share
+  one capture/fission/recapture law, and shared phase coherence defines a
+  "whole" (e.g. the swarm) without per-member steering rules.
 
-Honest structure: this is a classical field system using that formalism.
-It does not claim quantum simulation.
+Honest boundary: this is a classical GPU field engine inspired by the
+Bohm–Hiley formalism, not a quantum simulation. It makes no claim of
+Planck-scale physics, and `docs/whitepaper.md` explicitly records where the
+current implementation remains a classical-limit projection.
+
+## Level destruction
+
+![Collapsed west brick outbuilding rendered as disjoint slope-aligned brick and timber/slate roof rubble resting on its concrete plinth, with fresh-cut porous clay edges and intact plaster, corrugated metal, glass, and brick targets behind it](./docs/images/destruction_west_rubble.jpg)
+
+Walls, roofs, outbuildings, and terrace targets use one lazy lifecycle on
+`HolonComplex` with no pre-cut "destructible" patches or per-building
+scripts:
+
+- **Enfolded ⇄ Unfolded → Re-enfolded.**
+  - *Enfolded (rest):* intact structures live in static `HolonRegion` /
+    `Panel` pages and compact templates with zero integration or physics
+    cost.
+  - *Unfolded (active):* an impact, wall breach, or support loss unfolds
+    only the affected patch into closed-form GPU fracture shards
+    (`fracture_wave.wgsl`: `WaveSeedGpu` + `ShardTemplateGpu`), keeping
+    rest-space coordinates in `corner0.w` (`2.0` exterior, `3.0` fresh-cut
+    interior) for a zero-seam wake-up with no texture swimming.
+  - *Re-enfolded (settled):* settled rubble stays in the same
+    `ShardTemplateGpu` representation and records compact entries in
+    `ResidualStore` (bounded by `MAX_ACTIVE_DEBRIS` / `MAX_RESIDUAL_RUBBLE`),
+    stamping occupied bounds back into `FieldSupport` / `HolonComplex` so
+    shadows and traversal track the rubble. Subsequent impacts re-unfold
+    nearby residuals into active debris.
+- **`StructureField` implicate collapse.** Touching solid panels (excluding
+  foundation plinths) discretize onto a coarse 3D lattice (`CELL = 0.55 m`).
+  A coherence amplitude `R(x)` relaxes from grounded anchors (`R = 1`)
+  around missing debris voids (`R = ε`). Degree-0 active information
+  `Q(x) = -∇²R/R` locates the failing hinge (`locus_q`), and `-∇R` sets the
+  topple bias (`tilt_dir`). When dimensionless support ratios drop below
+  threshold (`anchor_ratio < 0.72`, `support_ratio < 0.70`,
+  `roof_support < 0.68`, or `corner_support < 0.62`), remaining walls, roof
+  slabs, and chimney unfold together along the same `WaveSeedGpu` /
+  `ResidualStore` pipeline.
+- **Multi-material cleavage laws.** `FractureLawGpu::from_material(&MaterialSection)`
+  projects cleavage behavior from the shared material boundary record with
+  no material-type branching in the shader: running-bond brick half-bricks,
+  jagged concrete spall, grain-aligned wood splinters, low-energy plaster
+  punch-through, buckled ductile metal-sheet petals, radial glass dagger
+  wedges (with caustic flash and frosted fresh-cut edges), and cloth/weave
+  membranes.
+- **Slope-aligned resting rubble.** A shared 2.5D `SupportGrid` height field
+  fits local planes under each shard's footprint so debris settles into
+  disjoint, slope-aligned piles with matching CPU/GPU landing poses. One
+  current classical-limit gap: trajectories are closed-form ballistic plus
+  the 2.5D `SupportGrid`, without continuous 3D mid-air debris-to-debris
+  momentum exchange.
 
 ## Try it
 
