@@ -1854,13 +1854,20 @@ fn terrain_height(p: vec2<f32>) -> f32 {
 }
 
 fn terrain_normal(p: vec3<f32>) -> vec3<f32> {
-    let extent = camera.terrain_max.xz - camera.terrain_min.xz;
-    let dims = max(camera.terrain_params.xy, vec2<f32>(2.0));
-    let e = max(max(extent.x / dims.x, extent.y / dims.y), 0.25);
-    let h0 = terrain_height(p.xz);
-    let hx = terrain_height(p.xz + vec2<f32>(e, 0.0));
-    let hz = terrain_height(p.xz + vec2<f32>(0.0, e));
-    return normalize(vec3<f32>(-(hx - h0) / e, 1.0, -(hz - h0) / e));
+    let near_w = terrain_near_weight(p.xz);
+    let far_ext = camera.terrain_max.xz - camera.terrain_min.xz;
+    let far_dims = max(camera.terrain_params.xy, vec2<f32>(2.0));
+    var e = max(max(far_ext.x / far_dims.x, far_ext.y / far_dims.y), 0.25);
+    if (near_w > 0.5 && camera.terrain_near_params.z > 0.5) {
+        let near_ext = camera.terrain_near_max.xz - camera.terrain_near_min.xz;
+        let near_dims = max(camera.terrain_near_params.xy, vec2<f32>(2.0));
+        e = max(max(near_ext.x / near_dims.x, near_ext.y / near_dims.y), 0.25);
+    }
+    let hx0 = terrain_height(p.xz - vec2<f32>(e, 0.0));
+    let hx1 = terrain_height(p.xz + vec2<f32>(e, 0.0));
+    let hz0 = terrain_height(p.xz - vec2<f32>(0.0, e));
+    let hz1 = terrain_height(p.xz + vec2<f32>(0.0, e));
+    return normalize(vec3<f32>(-(hx1 - hx0) / (2.0 * e), 1.0, -(hz1 - hz0) / (2.0 * e)));
 }
 
 /// The support/terrain height form, projected as dust in the concave cells.
@@ -1912,8 +1919,17 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
     let inv = 1.0 / rd.xz;
     let t0 = (min_p - ro.xz) * inv;
     let t1 = (max_p - ro.xz) * inv;
-    let t_near = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), 0.0);
-    let t_far = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), tmax);
+    var t_near = max(max(min(t0.x, t1.x), min(t0.y, t1.y)), 0.0);
+    var t_far = min(min(max(t0.x, t1.x), max(t0.y, t1.y)), tmax);
+    // Tighten vertical interval against the heightfield slab so downward rays
+    // do not waste march range over thousands of empty metres (which caused
+    // 0.5 m quantized terrain hits and blocky outdoor shadow edges).
+    if (abs(rd.y) > 1.0e-5) {
+        let ty0 = (camera.terrain_min.y - 0.1 - ro.y) / rd.y;
+        let ty1 = (camera.terrain_max.y + 0.1 - ro.y) / rd.y;
+        t_near = max(t_near, min(ty0, ty1));
+        t_far = min(t_far, max(ty0, ty1));
+    }
     if (t_far <= t_near) {
         return hit;
     }
@@ -1927,16 +1943,19 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
         hit.parity = hit_parity_for_ray(hit.n, rd);
         return hit;
     }
-    let steps = 128u;
-    let dt = (t_far - t_near) / f32(steps);
+    // Adaptive near-to-far march: sub-centimetre bracket near the observer,
+    // growing geometrically toward the far hills, then 9 bisection steps
+    // (< 0.5 mm precision across the terrace).
     var previous = t_near;
-    for (var i = 1u; i <= steps; i = i + 1u) {
-        let t = t_near + dt * f32(i);
+    var t = t_near;
+    for (var i = 0u; i < 160u; i = i + 1u) {
+        let dt = clamp(0.08 + t * 0.025, 0.08, 12.0);
+        t = min(t + dt, t_far);
         let p = ro + rd * t;
         if (p.y <= terrain_height(p.xz)) {
             var a = previous;
             var b = t;
-            for (var j = 0u; j < 6u; j = j + 1u) {
+            for (var j = 0u; j < 9u; j = j + 1u) {
                 let mid = 0.5 * (a + b);
                 let q = ro + rd * mid;
                 if (q.y <= terrain_height(q.xz)) {
@@ -1954,6 +1973,9 @@ fn trace_terrain(ro: vec3<f32>, rd: vec3<f32>, tmax: f32) -> Hit {
             hit.kind = 8u;
             hit.parity = hit_parity_for_ray(hit.n, rd);
             return hit;
+        }
+        if (t >= t_far) {
+            break;
         }
         previous = t;
     }
@@ -6318,23 +6340,25 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
     return d * g * f / max(4.0 * ndl * ndv, 1.0e-4) * ndl;
 }
 
-/// Four-tap aperture integration of the outdoor boundary sun moment against
-/// the shared `ObservedTri` contact carrier — the same classical-limit
-/// visibility operator the interior field's dominant emitters use. A single
-/// hard ray leaves sawtooth aliasing along silhouettes; four taps over the
-/// boundary's finite aperture resolve the contact edge.
+/// Eight-tap Vogel-disk aperture integration of the outdoor boundary sun
+/// moment against the shared `ObservedTri` contact carrier. With exact
+/// sub-millimetre terrain hits and a realistic solar radius (`0.011 rad`),
+/// the penumbra resolves smoothly without stepped shells or ghost copies.
 fn field_boundary_visibility(p: vec3<f32>, n: vec3<f32>, sun_dir: vec3<f32>, max_t: f32) -> f32 {
-    let origin = p + n * 0.10;
+    let origin = p + n * 0.02;
     let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(sun_dir.y) > 0.92);
     let tx = normalize(cross(up, sun_dir));
     let ty = cross(sun_dir, tx);
-    let r = 0.036;
+    let radius = 0.011;
     var vis = 0.0;
-    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (tx * 0.95 + ty * 0.31) * r), max_t));
-    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (-tx * 0.59 + ty * 0.81) * r), max_t));
-    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (tx * -0.31 - ty * 0.95) * r), max_t));
-    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (tx * 0.81 - ty * 0.59) * r), max_t));
-    return vis * 0.25;
+    for (var i = 0u; i < 8u; i = i + 1u) {
+        let fi = f32(i) + 0.5;
+        let rr = sqrt(fi / 8.0) * radius;
+        let ang = fi * 2.3999632; // golden angle
+        let d = normalize(sun_dir + (tx * cos(ang) + ty * sin(ang)) * rr);
+        vis += select(1.0, 0.0, trace_observed_any(origin, d, max_t));
+    }
+    return vis * 0.125;
 }
 
 /// The outdoor boundary moment of the one transport field: the sky dome's

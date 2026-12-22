@@ -938,7 +938,7 @@ fn run_phase2_check() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1443_demo3d_phase2_cinema_1080p_34s.mp4".into());
+        .unwrap_or_else(|_| "out/1444_demo3d_phase2_disjoint_rubble_soft_shadows_34s.mp4".into());
     let fps: u32 = rheo_env::var("DEMO3D_SHOWCASE_FPS")
         .ok()
         .and_then(|v| v.parse().ok())

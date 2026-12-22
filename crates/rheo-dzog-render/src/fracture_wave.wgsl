@@ -127,6 +127,94 @@ fn quat_axis_angle(axis: vec3<f32>, angle: f32) -> vec4<f32> {
     return vec4<f32>(a * s, cos(angle * 0.5));
 }
 
+/// Unpack wall plane bit and signed local rubble slope `(is_x, sx, sz)` from
+/// `ShardTemplate.half.w`. Backwards-compatible with legacy `0.0` (Z) / `1.0` (X).
+fn unpack_plane_slope(packed: f32) -> vec3<f32> {
+    let bits = bitcast<u32>(packed);
+    if (bits == 0u) {
+        return vec3<f32>(0.0, 0.0, 0.0);
+    }
+    if (bits == 0x3f800000u) {
+        return vec3<f32>(1.0, 0.0, 0.0);
+    }
+    if ((bits & 0x40000000u) == 0u) {
+        return vec3<f32>(select(0.0, 1.0, packed > 0.5), 0.0, 0.0);
+    }
+    let is_x = f32(bits & 1u);
+    var rx = i32((bits >> 1u) & 0x0fffu);
+    if (rx >= 2048) { rx = rx - 4096; }
+    var rz = i32((bits >> 13u) & 0x0fffu);
+    if (rz >= 2048) { rz = rz - 4096; }
+    return vec3<f32>(is_x, f32(rx) / 2047.0, f32(rz) / 2047.0);
+}
+
+/// Minimal rotation from `+Y` onto unit surface normal `n_s` (assumed `n_s.y > 0`).
+fn quat_from_up(n_s: vec3<f32>) -> vec4<f32> {
+    return normalize(vec4<f32>(n_s.z, 0.0, -n_s.x, 1.0 + n_s.y));
+}
+
+/// Natural resting orientation aligned to the local rubble support slope with
+/// continuous yaw and tumble-derived cant (never flat 90°-grid pancakes).
+fn rest_pose_quat(
+    half: vec3<f32>,
+    seed_bits: u32,
+    slope_x: f32,
+    slope_z: f32,
+    tumble_axis: vec3<f32>,
+    is_collapse: bool,
+) -> vec4<f32> {
+    let thin_x = half.x < half.z && half.x < half.y * 0.5;
+    let thin_z = !thin_x && half.z < half.y * 0.5;
+    let thin_sheet = thin_x || thin_z;
+    let yaw = hash01(seed_bits ^ 0x555u) * 6.2831853;
+    let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+    let flat_axis = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), thin_x);
+    let q_base = select(
+        q_yaw,
+        quat_mul(q_yaw, quat_axis_angle(flat_axis, 1.5707963)),
+        thin_sheet,
+    );
+    let n_s = normalize(vec3<f32>(-slope_x, 1.0, -slope_z));
+    let q_slope = quat_from_up(n_s);
+    let slope_mag = length(vec2<f32>(slope_x, slope_z));
+    let roughness = clamp(slope_mag * 2.0, 0.0, 1.0);
+    let cant_rand = 0.45 + 0.55 * hash01(seed_bits ^ 0x717u);
+    var cant = 0.0;
+    if (is_collapse) {
+        cant = mix(0.16, 0.56, max(roughness, 0.35)) * cant_rand;
+    } else if (thin_sheet) {
+        cant = roughness * 0.34 * hash01(seed_bits ^ 0x717u);
+    } else if (slope_mag > 0.02) {
+        cant = mix(0.06, 0.42, roughness) * cant_rand;
+    }
+    var h_axis = vec3<f32>(tumble_axis.x, 0.0, tumble_axis.z);
+    if (dot(h_axis, h_axis) < 1.0e-5) {
+        h_axis = vec3<f32>(cos(yaw + 1.1), 0.0, sin(yaw + 1.1));
+    }
+    let q_cant = quat_axis_angle(h_axis, cant);
+    return normalize(quat_mul(quat_mul(q_slope, q_cant), q_base));
+}
+
+/// Shortest-arc quaternion blend toward `target`.
+fn quat_blend_shortest(a: vec4<f32>, b_in: vec4<f32>, t: f32) -> vec4<f32> {
+    let b = select(b_in, -b_in, dot(a, b_in) < 0.0);
+    return normalize(mix(a, b, t));
+}
+
+/// Half-height offset along `+Y` so an oriented box rests cleanly on a plane
+/// of unit normal `n_s` passing through `(pos.x, contact_y, pos.z)`.
+fn oriented_support_hy(quat: vec4<f32>, half: vec3<f32>, n_s: vec3<f32>) -> f32 {
+    let x = quat.x;
+    let y = quat.y;
+    let z = quat.z;
+    let w = quat.w;
+    let c0 = vec3<f32>(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y));
+    let c1 = vec3<f32>(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x));
+    let c2 = vec3<f32>(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y));
+    let d_plane = abs(dot(c0, n_s)) * half.x + abs(dot(c1, n_s)) * half.y + abs(dot(c2, n_s)) * half.z;
+    return d_plane / max(n_s.y, 0.5);
+}
+
 /// Closed-form shard pose from `(WaveSeed, clock_t, k)`.
 fn shard_pose(k: u32) -> ShardPose {
     let sh = shards[k];
@@ -148,7 +236,11 @@ fn shard_pose(k: u32) -> ShardPose {
     let contact_y = sh.rest.w;
     let spread = wave.params.w;
     let clock_t = globals.x;
-    let is_x = sh.half.w > 0.5;
+    let ps = unpack_plane_slope(sh.half.w);
+    let is_x = ps.x > 0.5;
+    let slope_x = ps.y;
+    let slope_z = ps.z;
+    let n_slope = normalize(vec3<f32>(-slope_x, 1.0, -slope_z));
     let seed_bits = bitcast<u32>(sh.params.y);
 
     // Collapse mode: unsupported spans carry their release clock in
@@ -207,15 +299,10 @@ fn shard_pose(k: u32) -> ShardPose {
         if (cage > t_land) {
             let ts = cage - t_land;
             let blend = smoothstep(0.0, 0.35, ts);
-            let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
-            let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
-            let flat_axis = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), thin_x);
-            let q_flat = select(
-                q_yaw,
-                quat_mul(q_yaw, quat_axis_angle(flat_axis, 1.5707963)),
-                thin_sheet,
-            );
-            quat = normalize(mix(quat, q_flat, blend));
+            let q_rest = rest_pose_quat(sh.half.xyz, seed_bits, slope_x, slope_z, axis, true);
+            quat = quat_blend_shortest(quat, q_rest, blend);
+            let rest_hy = oriented_support_hy(q_rest, sh.half.xyz, n_slope);
+            pos.y = max(pos.y, contact_y + mix(flat_hy, rest_hy, blend));
         }
         let flash = law.fracture.w * exp(-cage * 2.5);
         let emission = max(0.14 * clamp(1.0 - cage * 2.8, 0.0, 1.0), flash);
@@ -263,15 +350,10 @@ fn shard_pose(k: u32) -> ShardPose {
         if (cage > t_land) {
             let ts = cage - t_land;
             let blend = smoothstep(0.0, 0.35, ts);
-            let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
-            let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
-            let thin_sheet = min(sh.half.x, sh.half.z) < sh.half.y * 0.5;
-            let q_flat = select(
-                q_yaw,
-                quat_mul(q_yaw, quat_axis_angle(vec3<f32>(1.0, 0.0, 0.0), 1.5707963)),
-                thin_sheet,
-            );
-            quat = normalize(mix(quat, q_flat, blend));
+            let q_rest = rest_pose_quat(sh.half.xyz, seed_bits, slope_x, slope_z, axis, false);
+            quat = quat_blend_shortest(quat, q_rest, blend);
+            let rest_hy = oriented_support_hy(q_rest, sh.half.xyz, n_slope);
+            pos.y = max(pos.y, contact_y + mix(sh.half.y, rest_hy, blend));
         }
         let flash = law.fracture.w * exp(-cage * 2.5);
         let emission = max(0.42 * clamp(1.0 - cage * 2.8, 0.0, 1.0), flash);
@@ -390,19 +472,14 @@ fn shard_pose(k: u32) -> ShardPose {
 
     let wlen = length(omega);
     var quat = quat_axis_angle(omega, wlen * tf);
-        if (age > t_land) {
-            let ts = age - t_land;
-            let blend = smoothstep(0.0, 0.35, ts);
-            let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
-            let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
-            let flat_axis_w = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), thin_x_w);
-            let q_flat = select(
-                q_yaw,
-                quat_mul(q_yaw, quat_axis_angle(flat_axis_w, 1.5707963)),
-                thin_sheet_w,
-            );
-            quat = normalize(mix(quat, q_flat, blend));
-        }
+    if (age > t_land) {
+        let ts = age - t_land;
+        let blend = smoothstep(0.0, 0.35, ts);
+        let q_rest = rest_pose_quat(sh.half.xyz, seed_bits, slope_x, slope_z, omega, false);
+        quat = quat_blend_shortest(quat, q_rest, blend);
+        let rest_hy = oriented_support_hy(q_rest, sh.half.xyz, n_slope);
+        pos.y = max(pos.y, contact_y + mix(flat_hy_w, rest_hy, blend));
+    }
     let flash = law.fracture.w * exp(-age * 2.5);
     let emission = max(glow, max(0.14 * clamp(1.0 - age * 2.8, 0.0, 1.0), flash));
     return ShardPose(pos, quat, emission, 1.0);
@@ -412,7 +489,7 @@ fn shard_aabb(k: u32) -> Aabb {
     let p = shard_pose(k);
     let sh = shards[k];
     let law = law_for_shard(sh);
-    let is_x = sh.half.w > 0.5;
+    let is_x = unpack_plane_slope(sh.half.w).x > 0.5;
     // Released shards bend to the cleavage law's shape; bound shards stay at
     // their rest box.
     var h = sh.half.xyz;
@@ -534,7 +611,7 @@ fn expand_fracture_shards(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let h = sh.half.xyz;
     let law = law_for_shard(sh);
-    let is_x = sh.half.w > 0.5;
+    let is_x = unpack_plane_slope(sh.half.w).x > 0.5;
     let seed_bits = bitcast<u32>(sh.params.y);
     let released = pos.moving > 0.5;
     // The two wall-facing box faces keep the exterior material; the four

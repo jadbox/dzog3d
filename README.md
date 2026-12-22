@@ -125,7 +125,7 @@ It does not claim quantum simulation.
 ./demo3d.sh
 
 # Record the scripted Phase 2 multi-material destruction showcase video
-# (1920x1080 @ 30 fps, 34 s -> out/1443_demo3d_phase2_cinema_1080p_34s.mp4:
+# (1920x1080 @ 30 fps, 34 s -> out/1444_demo3d_phase2_disjoint_rubble_soft_shadows_34s.mp4:
 #  cloth arrow rip, arrows into wood target, brick breach, live implicate
 #  building collapse, stucco punch, metal dent, glass shatter, pillar collapse,
 #  lower-third beat captions + live UNFOLDED/REFOLDS HUD)

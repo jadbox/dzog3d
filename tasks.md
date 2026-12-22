@@ -149,6 +149,11 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - Showcase: golden-hour sky/cloud boundary polish, warm stone terrace path, finished hall facade with veneer/stone base/cornice/door surround/garden walls, cooler steel, seam-free dent, finer near-terrain support, cleaner pillar framing + centred final tableau, native 1080p30 video HUD (`video_screen_layers`) with lower-third beat captions and live `UNFOLDED · REFOLDS` state.
   - **Verified:** `demo3d::*` **48/48** (new `shared_contact_support_stacks_collapse_rubble_without_sinking`), `fracture_wave` **5/5**, `rheo-dzog-render` **297/297**, `./demo3d.sh --phase2-check` green, `--fixture` parity **0 px / 0 chroma 0**; recorded `out/1443_demo3d_phase2_cinema_1080p_34s.mp4` (1020 frames, 1920×1080, 30 fps, AV1/AAC).
 
+- [x] **P2.13 — Disjoint slope-aligned rubble & smooth outdoor shadows (2026-12-22)**
+  - `fracture_wave.wgsl` + `masonry.rs`: replaced 90°-grid flat pancake `q_flat` with continuous yaw, local `SupportGrid::fit_plane()` slope alignment, tumble-derived disjoint cant, shortest-arc quaternion blending, `oriented_support_hy()`, and `SupportGrid::stamp_oriented()` (rotated-box ramp stamping). Packed `(is_x, slope_x, slope_z)` into `ShardTemplateGpu.half.w` (tag bit 30, 0 extra bytes, legacy `0.0` preserved).
+  - `room.wgsl`: fixed 0.5 m quantized `trace_terrain()` shells via vertical slab tightening + adaptive geometric march + 9 bisections (`< 0.5 mm` near terrace); symmetric central-difference near-layer `terrain_normal()`; 8-tap golden-angle Vogel disk (`r = 0.011`, bias `0.02`) in `field_boundary_visibility()` eliminating 4-ghost shadow strips.
+  - **Verified:** `demo3d::*` **48/48** (extended `shared_contact_support_stacks_collapse_rubble_without_sinking` for majority tilted debris + `pack_plane_slope`), `rheo-dzog-render` **297/297**, `--fixture` **PASS** (`p95 3.08 ms, parity 0 px chroma 0`), `--phase2-check` green (`west_fallen=87`, `unfolded=0`, `refolds=6`, `end_ms=31.43`); recorded `out/1444_demo3d_phase2_disjoint_rubble_soft_shadows_34s.mp4` (1020 frames, 1920×1080 @ 30 fps, AV1/AAC, 34.0 s, 26 MB; `t17.0`/`t29.0`/`t33.2` visually verified).
+
 ---
 
 ## Parked / Baseline Debt
