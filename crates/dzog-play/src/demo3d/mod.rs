@@ -194,6 +194,91 @@ fn run_showcase_bench() -> Result<(), String> {
     Ok(())
 }
 
+fn run_fracture_bench() -> Result<(), String> {
+    use rheo_dzog_render::field_scene::{GpuFractureSection, ShardTemplateGpu, WaveSeedGpu};
+    let mut scene = Scene::new()?;
+    scene.enable_showcase();
+    // Static room only: isolate closed-form GPU fracture debris from the CPU
+    // masonry path.
+    scene.masonry = None;
+    scene.camera.position = [0.35, 1.85, 5.8];
+    scene.aim([-0.15, 2.0, 17.5]);
+    let (device, queue) = headless_device()?;
+    let mut renderer = new_renderer(
+        &device,
+        &queue,
+        GI_DIMS,
+        scene.optics.dims,
+        SCATTER_DIMS,
+        LOCAL_SCATTER_DIMS,
+    )?;
+    renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
+    let (w, h) = (1920u32, 1080u32);
+    let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, w, h);
+    // Warm the complex/material table so the brick synthetic slot is resident.
+    let _ = scene.prepare_room()?;
+    let mat_slot = scene
+        .masonry_brick_material()
+        .map_or(-1.0, |idx| -2.0 - idx as f32);
+    for shard_count in [100usize, 2000, 8000] {
+        let waves = vec![WaveSeedGpu {
+            origin_energy: [-3.0, 2.0, 19.96, 20.0],
+            dir_t0: [0.0, 0.0, 1.0, 0.0],
+            material_seed: [0.0, 123.0, 0.0, 20.07],
+            // spread = 12 m activates every benchmark shard in one wave.
+            params: [9.2, 9.81, 0.0, 12.0],
+        }];
+        let cols = (shard_count as f32).sqrt().ceil() as usize;
+        let rows = shard_count.div_ceil(cols.max(1));
+        let mut shards = Vec::with_capacity(shard_count);
+        for i in 0..shard_count {
+            let cx = i % cols.max(1);
+            let ry = i / cols.max(1);
+            let x = -7.0 + (cx as f32 + 0.5) / cols.max(1) as f32 * 11.0;
+            let y = 0.6 + (ry as f32 + 0.5) / rows.max(1) as f32 * 3.6;
+            let seed = (i as u32)
+                .wrapping_mul(747_796_405)
+                .wrapping_add(2_891_336_453);
+            shards.push(ShardTemplateGpu {
+                rest: [x, y, 20.07, 0.0],
+                half: [0.20, 0.105, 0.11, 0.0],
+                params: [mat_slot, f32::from_bits(seed), 0.0, 0.0],
+                albedo: [0.38, 0.22, 0.14, 0.0],
+            });
+        }
+        let mut clock_t = 0.65f32;
+        let iters = 8u32;
+        let mut total_ms = 0.0;
+        for i in 0..iters {
+            clock_t += 1.0 / 60.0;
+            let t0 = std::time::Instant::now();
+            let (room, mut frame) = scene.prepare_room()?;
+            frame.field.gpu_fracture = Some(GpuFractureSection {
+                waves: waves.clone(),
+                shards: shards.clone(),
+                clock_t,
+                active: true,
+                generation: 0x2200_0000 + shard_count as u64,
+            });
+            renderer.set_pulse(scene.showcase_pulse());
+            renderer.update_with_frame(&queue, &room, &frame.field)?;
+            target.render(&device, &queue, &mut renderer, &room)?;
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if i >= 2 {
+                total_ms += ms;
+            }
+        }
+        let avg = total_ms / f64::from(iters - 2);
+        println!(
+            "fracture-bench {w}x{h} shards={shard_count}: total={avg:.2}ms ({:.1} FPS) [tris={} waves={}]",
+            1000.0 / avg,
+            shard_count * 12,
+            waves.len()
+        );
+    }
+    Ok(())
+}
+
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
@@ -463,6 +548,15 @@ pub fn main() -> ExitCode {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("demo3d showcase-video: {error}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    if args.iter().any(|arg| arg == "--fracture-bench") {
+        return match run_fracture_bench() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(error) => {
+                eprintln!("demo3d fracture-bench: {error}");
                 ExitCode::from(1)
             }
         };

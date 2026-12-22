@@ -252,7 +252,7 @@ pub const MAX_WITNESS_SLOTS: usize = 8;
 /// A dynamic section refits a fixed range at the top of the observed buffers.
 /// The section's page root is a shallow median-split tree over that range; the
 /// range never moves and the static generation is untouched.
-pub const MAX_DYNAMIC_TRIS: usize = 65536;
+pub const MAX_DYNAMIC_TRIS: usize = 160_000;
 /// One kd-tree per piece, at most `2 * leaves - 1` nodes. Sized for the whole
 /// dynamic triangle arena so a sustained fire cannot exhaust it.
 pub const MAX_DYNAMIC_NODES: usize = 2 * MAX_DYNAMIC_TRIS / 2 + 4096;
@@ -4361,6 +4361,8 @@ pub struct RenderReport {
     /// audit reported "report dynamic mesh differs from the frame section"
     /// on every cloth shot.
     pub gpu_cloth_pieces: usize,
+    /// How many of `dynamic_mesh_pieces` are GPU fracture-wave debris pieces.
+    pub gpu_fracture_pieces: usize,
     /// Resident material records in the pool, and cumulative LRU evictions.
     pub materials_resident: usize,
     pub materials_evicted: u64,
@@ -4422,6 +4424,16 @@ struct GpuClothBuffers {
     vertex_cap: usize,
     index_cap: usize,
     rim_link_cap: usize,
+}
+
+/// Persistent storage buffers for closed-form GPU fracture-wave debris.
+struct FractureBuffers {
+    waves: wgpu::Buffer,
+    shards: wgpu::Buffer,
+    node_ranges: wgpu::Buffer,
+    wave_cap: usize,
+    shard_cap: usize,
+    node_cap: usize,
 }
 
 #[derive(Clone, Debug)]
@@ -4906,11 +4918,18 @@ pub fn audit_frame(
             .gpu_cloth
             .as_ref()
             .map_or(0, |g| (g.held_indices.len() + g.free_indices.len()) / 3);
-        let expected_tris = dynamic_mesh + gpu_cloth_tris;
+        let gpu_fracture_tris = frame
+            .gpu_fracture
+            .as_ref()
+            .map_or(0, |g| g.shards.len() * 12);
+        let expected_tris = dynamic_mesh + gpu_cloth_tris + gpu_fracture_tris;
         if report.dynamic_mesh_triangles != expected_tris
             || report.dynamic_mesh_generation != mesh.generation
             || report.dynamic_mesh_provenance != mesh.provenance
-            || report.dynamic_mesh_pieces.saturating_sub(report.gpu_cloth_pieces)
+            || report
+                .dynamic_mesh_pieces
+                .saturating_sub(report.gpu_cloth_pieces)
+                .saturating_sub(report.gpu_fracture_pieces)
                 != mesh.pieces.len()
         {
             issues.push(format!(
@@ -4924,6 +4943,18 @@ pub fn audit_frame(
                 mesh.generation,
                 mesh.provenance,
                 mesh.pieces.len(),
+            ));
+        }
+    } else if let Some(fr) = frame.gpu_fracture.as_ref() {
+        let expected = fr.shards.len() * 12;
+        let pieces = usize::from(expected > 0);
+        if report.dynamic_mesh_triangles != expected || report.dynamic_mesh_pieces != pieces {
+            issues.push(format!(
+                "report dynamic fracture tris {} pieces {} differs from frame {} / {}",
+                report.dynamic_mesh_triangles,
+                report.dynamic_mesh_pieces,
+                expected,
+                pieces,
             ));
         }
     } else if report.dynamic_mesh_triangles != 0 {
@@ -5389,7 +5420,16 @@ pub struct ClassicalLimitProjection {
     dynamic_mesh_generation: u64,
     dynamic_mesh_triangles: usize,
     dynamic_gpu_cloth_pieces: usize,
+    dynamic_gpu_fracture_pieces: usize,
+    dynamic_gpu_fracture_tris: usize,
     dynamic_mesh_roots: Vec<u32>,
+    dynamic_fracture_roots: Vec<u32>,
+    fracture_pipeline: Option<crate::fracture_wave::FractureWaveGpu>,
+    fracture_buffers: Option<FractureBuffers>,
+    fracture_slot: Option<DynamicSlot>,
+    fracture_generation: u64,
+    fracture_clock_bits: u32,
+    fracture_max_level: u32,
     dynamic_mesh_pieces: usize,
     observed_emitters: Vec<RoomLight>,
     observed_emitters_generation: u64,
@@ -10127,7 +10167,16 @@ impl ClassicalLimitProjection {
             dynamic_mesh_generation: 0,
             dynamic_mesh_triangles: 0,
             dynamic_gpu_cloth_pieces: 0,
+            dynamic_gpu_fracture_pieces: 0,
+            dynamic_gpu_fracture_tris: 0,
             dynamic_mesh_roots: Vec::new(),
+            dynamic_fracture_roots: Vec::new(),
+            fracture_pipeline: None,
+            fracture_buffers: None,
+            fracture_slot: None,
+            fracture_generation: 0,
+            fracture_clock_bits: 0,
+            fracture_max_level: 0,
             dynamic_mesh_pieces: 0,
             observed_emitters: Vec::new(),
             observed_emitters_generation: 0,
@@ -11806,6 +11855,177 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         self.update_inner(queue, scene, Some(frame))
     }
 
+    /// Closed-form GPU fracture-wave debris: upload static wave/shard arrays on
+    /// generation change, dispatch closed-form shard expansion + BVH node
+    /// refit every active frame, and register one dynamic page root.
+    fn update_gpu_fracture(
+        &mut self,
+        queue: &wgpu::Queue,
+        section: Option<&crate::field_scene::GpuFractureSection>,
+    ) -> Result<(), String> {
+        let Some(section) = section.filter(|s| !s.shards.is_empty() && !s.waves.is_empty()) else {
+            if let Some(slot) = self.fracture_slot.take() {
+                self.dynamic_free.push(slot);
+            }
+            self.dynamic_fracture_roots.clear();
+            self.dynamic_gpu_fracture_tris = 0;
+            self.dynamic_gpu_fracture_pieces = 0;
+            self.fracture_generation = 0;
+            self.fracture_clock_bits = 0;
+            self.fracture_max_level = 0;
+            return Ok(());
+        };
+        let shard_count = section.shards.len();
+        let tri_count = shard_count * 12;
+        if tri_count > MAX_DYNAMIC_TRIS {
+            return Err(format!(
+                "fracture shard triangles {tri_count} exceed {MAX_DYNAMIC_TRIS}"
+            ));
+        }
+        let leaf_count = shard_count
+            .div_ceil(crate::fracture_wave::FRACTURE_LEAF_SHARDS)
+            .max(1);
+        let node_count = 2 * leaf_count - 1;
+        if node_count > MAX_DYNAMIC_NODES {
+            return Err(format!(
+                "fracture nodes {node_count} exceed {MAX_DYNAMIC_NODES}"
+            ));
+        }
+        let need_slot = self.fracture_slot.as_ref().is_none_or(|slot| {
+            slot.tri_capacity < tri_count || slot.node_capacity < node_count
+        });
+        if need_slot {
+            if let Some(old) = self.fracture_slot.take() {
+                self.dynamic_free.push(old);
+            }
+            let reusable = self.dynamic_free.iter().position(|slot| {
+                slot.tri_capacity >= tri_count && slot.node_capacity >= node_count
+            });
+            let slot = if let Some(index) = reusable {
+                let mut slot = self.dynamic_free.swap_remove(index);
+                slot.generation = u64::MAX;
+                slot
+            } else {
+                if self.dynamic_next_tri + tri_count > MAX_DYNAMIC_TRIS {
+                    return Err(format!(
+                        "fracture slots exceed {MAX_DYNAMIC_TRIS} dynamic triangles"
+                    ));
+                }
+                if self.dynamic_next_node + node_count > MAX_DYNAMIC_NODES {
+                    return Err(format!(
+                        "fracture slots exceed {MAX_DYNAMIC_NODES} dynamic nodes"
+                    ));
+                }
+                let slot = DynamicSlot {
+                    tri_base: self.dynamic_next_tri,
+                    tri_capacity: tri_count,
+                    tri_count: 0,
+                    node_base: self.dynamic_next_node,
+                    node_capacity: node_count,
+                    root: 0,
+                    generation: u64::MAX,
+                };
+                self.dynamic_next_tri += tri_count;
+                self.dynamic_next_node += node_count;
+                slot
+            };
+            self.fracture_slot = Some(slot);
+        }
+        let (tri_base, node_base) = {
+            let slot = self.fracture_slot.as_ref().expect("fracture slot");
+            (slot.tri_base, slot.node_base)
+        };
+        let node_base_abs = DYNAMIC_NODE_BASE as u32 + node_base as u32;
+        let buffers_changed = self.fracture_generation != section.generation
+            || self.fracture_buffers.as_ref().is_none_or(|b| {
+                b.wave_cap < section.waves.len()
+                    || b.shard_cap < shard_count
+                    || b.node_cap < node_count
+            });
+        if buffers_changed {
+            let need_buffers = self.fracture_buffers.as_ref().is_none_or(|b| {
+                b.wave_cap < section.waves.len()
+                    || b.shard_cap < shard_count
+                    || b.node_cap < node_count
+            });
+            if need_buffers {
+                let make = |label: &str, size: usize| {
+                    self.device.create_buffer(&wgpu::BufferDescriptor {
+                        label: Some(label),
+                        size: (size as u64).max(16),
+                        usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                        mapped_at_creation: false,
+                    })
+                };
+                self.fracture_buffers = Some(FractureBuffers {
+                    waves: make("fracture waves", section.waves.len() * 64),
+                    shards: make("fracture shards", shard_count * 64),
+                    node_ranges: make("fracture node ranges", node_count * 16),
+                    wave_cap: section.waves.len(),
+                    shard_cap: shard_count,
+                    node_cap: node_count,
+                });
+            }
+            let buffers = self.fracture_buffers.as_ref().expect("fracture buffers");
+            queue.write_buffer(&buffers.waves, 0, bytemuck::cast_slice(&section.waves));
+            queue.write_buffer(&buffers.shards, 0, bytemuck::cast_slice(&section.shards));
+            let (nodes, ranges, root) = crate::fracture_wave::build_fracture_topology(
+                shard_count,
+                tri_base as u32,
+                node_base_abs,
+            );
+            self.fracture_max_level = ranges.iter().map(|r| r[2]).max().unwrap_or(0);
+            queue.write_buffer(&buffers.node_ranges, 0, bytemuck::cast_slice(&ranges));
+            queue.write_buffer(
+                &self.observed_nodes,
+                ((DYNAMIC_NODE_BASE + node_base) * std::mem::size_of::<ObservedNode>()) as u64,
+                bytemuck::cast_slice(&nodes),
+            );
+            if let Some(slot) = self.fracture_slot.as_mut() {
+                slot.root = root;
+            }
+            self.fracture_generation = section.generation;
+        }
+        let clock_bits = section.clock_t.to_bits();
+        let slot_stale = self
+            .fracture_slot
+            .as_ref()
+            .is_none_or(|slot| slot.generation != section.generation);
+        if section.active || slot_stale || self.fracture_clock_bits != clock_bits {
+            let device = self.device.clone();
+            let pipeline = self
+                .fracture_pipeline
+                .get_or_insert_with(|| crate::fracture_wave::FractureWaveGpu::new(&device));
+            let buffers = self.fracture_buffers.as_ref().expect("fracture buffers");
+            pipeline.dispatch(
+                &device,
+                queue,
+                &buffers.waves,
+                &buffers.shards,
+                &buffers.node_ranges,
+                &self.observed_tris,
+                &self.observed_nodes,
+                shard_count as u32,
+                node_count as u32,
+                (DYNAMIC_TRI_BASE + tri_base) as u32,
+                node_base_abs,
+                self.fracture_max_level,
+                section.clock_t,
+            );
+            if let Some(slot) = self.fracture_slot.as_mut() {
+                slot.generation = section.generation;
+                slot.tri_count = tri_count;
+            }
+            self.fracture_clock_bits = clock_bits;
+        }
+        let root = self.fracture_slot.as_ref().expect("fracture slot").root;
+        self.dynamic_fracture_roots.clear();
+        self.dynamic_fracture_roots.push(root);
+        self.dynamic_gpu_fracture_tris = tri_count;
+        self.dynamic_gpu_fracture_pieces = 1;
+        Ok(())
+    }
+
     fn scene_static_key(scene: &RoomScene, frame: Option<&PreparedFrame>) -> u64 {
         Self::scene_key(scene, frame, true)
     }
@@ -11950,6 +12170,16 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             mix(cloth.held_indices.len() as u64);
             mix(cloth.free_indices.len() as u64);
         }
+        if let Some(fr) = frame.and_then(|frame| frame.gpu_fracture.as_ref()) {
+            mix(fr.generation);
+            mix(fr.shards.len() as u64);
+            mix(fr.waves.len() as u64);
+            // Clock changes only drive recompute while waves are active; once
+            // every shard has landed the section freezes at its final pose.
+            if fr.active {
+                mix(u64::from(fr.clock_t.to_bits()));
+            }
+        }
         hash
     }
 
@@ -12048,11 +12278,14 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
         // geometry generation is never touched.
         let dynamic_mesh = frame.and_then(|frame| frame.dynamic_mesh.as_ref());
         let gpu_cloth = frame.and_then(|frame| frame.gpu_cloth.as_ref());
+        let gpu_fracture = frame.and_then(|frame| frame.gpu_fracture.as_ref());
+        let gpu_fracture_tris = gpu_fracture.map_or(0, |g| g.shards.len() * 12);
+        let gpu_fracture_pieces = usize::from(gpu_fracture_tris > 0);
         let gpu_tris = gpu_cloth.map_or(0, |g| (g.held_indices.len() + g.free_indices.len()) / 3);
         let gpu_changed = gpu_cloth.map_or(false, |g| g.generation != self.gpu_cloth_generation);
         if let Some(mesh) = dynamic_mesh {
             let total: usize =
-                mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>() + gpu_tris;
+                mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>() + gpu_tris + gpu_fracture_tris;
             // The report describes *this* frame's section. These counts used
             // to be assigned only inside the generation guard below, so a
             // cloth whose vertex count changed between steps kept a stale
@@ -12068,7 +12301,8 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             });
             self.dynamic_mesh_triangles = total;
             self.dynamic_gpu_cloth_pieces = gpu_pieces;
-            self.dynamic_mesh_pieces = cpu_pieces + gpu_pieces;
+            self.dynamic_gpu_fracture_pieces = gpu_fracture_pieces;
+            self.dynamic_mesh_pieces = cpu_pieces + gpu_pieces + gpu_fracture_pieces;
             if rheo_env::var_os("DZOG_DYN_DEBUG").is_some() {
                 eprintln!(
                     "dyn update: total {total} cpu {cpu_pieces} gpu {gpu_pieces} gen {} static_run {}",
@@ -12089,7 +12323,7 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             }
             if mesh.generation != self.dynamic_mesh_generation || gpu_changed {
                 let total: usize =
-                    mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>() + gpu_tris;
+                    mesh.pieces.iter().map(|piece| piece.triangles.len()).sum::<usize>() + gpu_tris + gpu_fracture_tris;
                 if total > 0 {
                     let mut roots = Vec::with_capacity(mesh.pieces.len());
                     // A piece key is stable provenance, not a unique index: two
@@ -12560,13 +12794,20 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 self.dynamic_mesh_refits = self.dynamic_mesh_refits.wrapping_add(1);
             }
         } else {
-            self.dynamic_mesh_triangles = 0;
+            self.dynamic_mesh_triangles = gpu_fracture_tris;
             self.dynamic_mesh_roots.clear();
-            self.dynamic_mesh_pieces = 0;
-            self.dynamic_mesh_generation = 0;
+            self.dynamic_mesh_pieces = gpu_fracture_pieces;
+            self.dynamic_gpu_cloth_pieces = 0;
+            self.dynamic_gpu_fracture_pieces = gpu_fracture_pieces;
+            self.dynamic_mesh_generation = gpu_fracture.map_or(0, |g| g.generation);
             self.gpu_cloth_generation = 0;
-            self.dynamic_mesh_provenance = SectionProvenance::Stale;
+            self.dynamic_mesh_provenance = if gpu_fracture.is_some() {
+                SectionProvenance::Inferred
+            } else {
+                SectionProvenance::Stale
+            };
         }
+        self.update_gpu_fracture(queue, gpu_fracture)?;
         up_t1 = std::time::Instant::now();
         // Per-pixel residual legibility: upload the channel field once per
         // change, and the appearance law as uniforms.
@@ -14521,6 +14762,10 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
                 roots.push(*root);
                 bases.push(DYNAMIC_TRI_BASE as u32);
             }
+            for root in &self.dynamic_fracture_roots {
+                roots.push(*root);
+                bases.push(DYNAMIC_TRI_BASE as u32);
+            }
             let mut page_bytes = [0u8; 528];
             let page_count = roots.len().min(64);
             page_bytes[0..4].copy_from_slice(&(page_count as u32).to_le_bytes());
@@ -14537,15 +14782,21 @@ fn downsample_rgba(src: &[u8], width: usize, height: usize) -> Vec<u8> {
             // label it stale. It is a fallback tier, never an error or a black
             // frame.
             self.observed_stale = true;
-        } else if !self.dynamic_mesh_roots.is_empty() {
+        } else if !self.dynamic_mesh_roots.is_empty() || !self.dynamic_fracture_roots.is_empty() {
+            let dynamic_roots: Vec<u32> = self
+                .dynamic_mesh_roots
+                .iter()
+                .chain(self.dynamic_fracture_roots.iter())
+                .copied()
+                .collect();
             let mut page_bytes = [0u8; 528];
-            let count = self.dynamic_mesh_roots.len().min(64);
+            let count = dynamic_roots.len().min(64);
             page_bytes[0..4].copy_from_slice(&(count as u32).to_le_bytes());
             for index in 0..count {
                 let root = 16 + index * 4;
                 let base = 272 + index * 4;
                 page_bytes[root..root + 4]
-                    .copy_from_slice(&self.dynamic_mesh_roots[index].to_le_bytes());
+                    .copy_from_slice(&dynamic_roots[index].to_le_bytes());
                 page_bytes[base..base + 4]
                     .copy_from_slice(&(DYNAMIC_TRI_BASE as u32).to_le_bytes());
             }
@@ -17305,6 +17556,7 @@ fn build_architecture_bvh(
             materials_dropped: self.materials_dropped,
             dynamic_mesh_pieces: self.dynamic_mesh_pieces,
             gpu_cloth_pieces: self.dynamic_gpu_cloth_pieces,
+            gpu_fracture_pieces: self.dynamic_gpu_fracture_pieces,
             materials_resident: self.materials_resident,
             materials_evicted: self.materials_evicted,
             textures_active: self.textures_active,

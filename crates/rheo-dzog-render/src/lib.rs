@@ -15,6 +15,7 @@ pub mod budget;
 pub mod bvh;
 pub mod bvh_refit;
 pub mod caustic;
+pub mod fracture_wave;
 pub mod deferred;
 pub mod doom3;
 pub mod field_scene;

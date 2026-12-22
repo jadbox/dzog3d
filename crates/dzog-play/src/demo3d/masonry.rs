@@ -11,7 +11,9 @@
 //! - Free bricks resolve analytically against the single room floor `y = 0`
 //!   with bounce, friction, and broad-face flattening, settling cleanly.
 
-use rheo_dzog_render::field_scene::DynamicPiece;
+use rheo_dzog_render::field_scene::{
+    DynamicPiece, GpuFractureSection, ShardTemplateGpu, WaveSeedGpu,
+};
 use rheo_dzog_render::room::{Capsule, ObservedTriangle, Panel, Portal, PortalAxis};
 
 use super::unfold::UnfoldHandle;
@@ -285,6 +287,7 @@ struct BrickHolon {
     half: [f32; 3],
     plane: WallPlane,
     style: WallStyle,
+    wave_index: u32,
     /// Unit quaternion `[x, y, z, w]`.
     quat: [f32; 4],
     vel: [f32; 3],
@@ -327,6 +330,9 @@ struct FractureWave {
 pub struct MasonryBay {
     pub lifecycle: UnfoldHandle,
     pub regions: Vec<CarvedRegion>,
+    clock: f32,
+    gpu_generation: u64,
+    wave_seeds: Vec<WaveSeedGpu>,
     bricks: Vec<BrickHolon>,
     waves: Vec<FractureWave>,
     dust: Vec<DustPuff>,
@@ -499,6 +505,9 @@ impl MasonryBay {
         Self {
             lifecycle: UnfoldHandle::new(0.25),
             regions: Vec::new(),
+            clock: 0.0,
+            gpu_generation: 1,
+            wave_seeds: Vec::new(),
             bricks: Vec::new(),
             waves: Vec::new(),
             dust: Vec::new(),
@@ -587,6 +596,7 @@ impl MasonryBay {
                     half,
                     plane: spec.plane,
                     style: spec.style,
+                    wave_index: 0,
                     quat: [0.0, 0.0, 0.0, 1.0],
                     vel: [0.0; 3],
                     omega: [0.0; 3],
@@ -605,6 +615,7 @@ impl MasonryBay {
         self.regions.push(region);
         self.dirty = true;
         self.generation = self.generation.wrapping_add(1);
+        self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.regions.len() - 1
     }
 
@@ -808,7 +819,11 @@ impl MasonryBay {
         };
         self.lifecycle.wake();
         self.hits += 1;
-        self.ensure_region(spec, hit_u, hit_v);
+        let region_idx = self.ensure_region(spec, hit_u, hit_v);
+        let (ru0, ru1, rv0, rv1) = {
+            let r = &self.regions[region_idx];
+            (r.u0, r.u1, r.v0, r.v1)
+        };
         let dlen = (direction[0] * direction[0]
             + direction[1] * direction[1]
             + direction[2] * direction[2])
@@ -816,6 +831,26 @@ impl MasonryBay {
             .max(1.0e-6);
         let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
         let wave_speed = 9.2f32;
+        let wave_idx = self.wave_seeds.len() as u32;
+        let world_origin = match spec.plane {
+            WallPlane::Z => [hit_u, hit_v, spec.front],
+            WallPlane::X => [spec.front, hit_v, hit_u],
+        };
+        self.wave_seeds.push(WaveSeedGpu {
+            origin_energy: [world_origin[0], world_origin[1], world_origin[2], speed],
+            dir_t0: [dir[0], dir[1], dir[2], self.clock],
+            material_seed: [
+                0.0,
+                f32::from_bits(self.hits),
+                match spec.plane {
+                    WallPlane::Z => 0.0,
+                    WallPlane::X => 1.0,
+                },
+                spec.center_plane(),
+            ],
+            params: [wave_speed, 9.81, 0.0, 0.0],
+        });
+        self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.waves.push(FractureWave {
             origin: [hit_u, hit_v, 0.0],
             plane: spec.plane,
@@ -847,6 +882,13 @@ impl MasonryBay {
                 WallPlane::X => brick.center[2] - hit_u,
             };
             let ry = brick.center[1] - hit_v;
+            if rx + hit_u >= ru0 - 0.05
+                && rx + hit_u <= ru1 + 0.05
+                && brick.center[1] >= rv0 - 0.05
+                && brick.center[1] <= rv1 + 0.05
+            {
+                brick.wave_index = wave_idx;
+            }
             // Running-bond anisotropy: cracks propagate slightly wider along
             // horizontal bed mortar joints than vertically across bricks.
             let aniso_r = ((rx * 0.86) * (rx * 0.86) + ry * ry).sqrt();
@@ -926,6 +968,7 @@ impl MasonryBay {
         if dt <= 0.0 {
             return;
         }
+        self.clock += dt;
         let mut any_moved = false;
         let mut cleaved: Vec<BrickHolon> = Vec::new();
         for wave in &mut self.waves {
@@ -1013,7 +1056,11 @@ impl MasonryBay {
                 }
             }
         }
+        let had_cleaved = !cleaved.is_empty();
         self.bricks.extend(cleaved);
+        if had_cleaved {
+            self.gpu_generation = self.gpu_generation.wrapping_add(1);
+        }
 
         // 2. Integrate free 3D bricks with analytic floor bounce & broad-face settle.
         for brick in &mut self.bricks {
@@ -1113,6 +1160,61 @@ impl MasonryBay {
             self.generation = self.generation.wrapping_add(1);
             self.dirty = true;
         }
+    }
+
+    /// Build the closed-form GPU fracture section for the current carved
+    /// regions and shard set. One `WaveSeedGpu` per impact; every shard's
+    /// `(pos, quat)` is evaluated on GPU from `(seed, clock_t, k)` — no CPU
+    /// integration loop feeds the renderer.
+    pub fn gpu_fracture(&self, mats: MasonryMaterials) -> Option<GpuFractureSection> {
+        if self.regions.is_empty() || self.bricks.is_empty() || self.wave_seeds.is_empty() {
+            return None;
+        }
+        let mut shards = Vec::with_capacity(self.bricks.len());
+        for brick in &self.bricks {
+            let slot = match brick.style {
+                WallStyle::Brick => mats.brick,
+                WallStyle::ShellBrick => mats.shell,
+                WallStyle::Plain => mats.plain,
+            };
+            let encoded = slot.map_or(-1.0, |idx| -2.0 - idx as f32);
+            let style = match brick.style {
+                WallStyle::Brick => 0.0,
+                WallStyle::ShellBrick => 1.0,
+                WallStyle::Plain => 2.0,
+            };
+            shards.push(ShardTemplateGpu {
+                rest: [
+                    brick.rest_center[0],
+                    brick.rest_center[1],
+                    brick.rest_center[2],
+                    style,
+                ],
+                half: [brick.half[0], brick.half[1], brick.half[2], 0.0],
+                params: [
+                    encoded,
+                    f32::from_bits(brick.seed),
+                    brick.wave_index as f32,
+                    0.0,
+                ],
+                albedo: [brick.albedo[0], brick.albedo[1], brick.albedo[2], 0.0],
+            });
+        }
+        let latest_t0 = self
+            .wave_seeds
+            .iter()
+            .map(|w| w.dir_t0[3])
+            .fold(f32::NEG_INFINITY, f32::max);
+        let active = !latest_t0.is_finite()
+            || self.clock - latest_t0 < 2.6
+            || self.bricks.iter().any(|b| b.state == BrickState::Free);
+        Some(GpuFractureSection {
+            waves: self.wave_seeds.clone(),
+            shards,
+            clock_t: self.clock,
+            active,
+            generation: self.gpu_generation,
+        })
     }
 
     pub fn dust_capsules(&self) -> Vec<Capsule> {

@@ -624,6 +624,9 @@ pub struct PreparedFrame {
     /// surface. Rim triangles (interpolated corners) remain CPU pieces in
     /// `dynamic_mesh`. `None` on the CPU emission path.
     pub gpu_cloth: Option<GpuClothSection>,
+    /// GPU-expanded closed-form fracture-wave debris section. `None` when no
+    /// impact has carved/unfolded shards on the GPU fracture path.
+    pub gpu_fracture: Option<GpuFractureSection>,
     /// The support's aperture transmission per GI cell: 0 wall, 1 free,
     /// (0,1) a partial breach. A dedicated channel, not mask bits.
     pub aperture: Vec<f32>,
@@ -685,6 +688,7 @@ impl EnfoldedFrame {
             shadow: None,
             dynamic_mesh: None,
             gpu_cloth: None,
+            gpu_fracture: None,
             aperture: self.aperture.clone(),
         }
     }
@@ -923,6 +927,52 @@ pub struct GpuClothSection {
     pub cloth_min: [f32; 2],
     pub cloth_extent: [f32; 2],
     pub albedo: [f32; 3],
+}
+
+/// Compact 64-byte fracture wave seed: `(origin, direction, energy, material,
+/// t0, seed, wall plane)`. One record per impact; all shard transforms are
+/// evaluated closed-form from these seeds and the frame clock on GPU.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct WaveSeedGpu {
+    /// xyz origin, w = projectile speed / energy scale.
+    pub origin_energy: [f32; 4],
+    /// xyz unit direction, w = t0 (clock time of impact).
+    pub dir_t0: [f32; 4],
+    /// x = material id, y = seed bits (f32), z = wall plane (0=Z,1=X), w = plane coord.
+    pub material_seed: [f32; 4],
+    /// x = wave speed, y = gravity, z = floor y, w = optional spread radius override.
+    pub params: [f32; 4],
+}
+
+/// One static debris template (64 B): rest box, material/seed/wave binding,
+/// and albedo. The GPU derives current `(pos, quat)` closed-form from the
+/// bound `WaveSeedGpu`, clock time and template seed — zero CPU integration.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+pub struct ShardTemplateGpu {
+    /// xyz rest center, w = wall style (0 brick, 1 shell brick, 2 plain stone).
+    pub rest: [f32; 4],
+    /// xyz half extents, w = reserved.
+    pub half: [f32; 4],
+    /// x = encoded material (`normal.w`), y = seed bits (f32), z = wave index, w = reserved.
+    pub params: [f32; 4],
+    /// rgb base albedo, w = reserved.
+    pub albedo: [f32; 4],
+}
+
+/// GPU fracture-wave debris section: a compact wave-seed list plus static
+/// shard templates. `clock_t` advances every frame; the renderer dispatches
+/// `fracture_wave.wgsl` to expand `ObservedTri` records and refit BVH nodes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GpuFractureSection {
+    pub waves: Vec<WaveSeedGpu>,
+    pub shards: Vec<ShardTemplateGpu>,
+    pub clock_t: f32,
+    /// True while any wave still has shards in flight; false lets the static
+    /// guard keep the last computed records/nodes without re-dispatching.
+    pub active: bool,
+    pub generation: u64,
 }
 
 /// One connected component of a dynamic mesh section.

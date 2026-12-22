@@ -2878,8 +2878,16 @@ impl Scene {
                 plain: (self.masonry_plain_material != usize::MAX)
                     .then_some(self.masonry_plain_material),
             };
+            let showcase_gpu_fracture = self.showcase.is_some();
             if !masonry.is_empty() {
-                all_pieces.push(masonry.dynamic_piece(mats));
+                if showcase_gpu_fracture {
+                    // Closed-form GPU debris: CPU publishes static wave seeds
+                    // and shard templates; `fracture_wave.wgsl` evaluates every
+                    // shard pose/record/node bound each active frame.
+                    level_frame.field.gpu_fracture = masonry.gpu_fracture(mats);
+                } else {
+                    all_pieces.push(masonry.dynamic_piece(mats));
+                }
             }
             if let Some(door) = &mut self.door {
                 let dmat =
@@ -3130,6 +3138,12 @@ impl Scene {
 
     pub fn last_shot_x(&self) -> f32 {
         self.shot_x
+    }
+
+    /// Synthetic material slot matching `PanelKind::Brick` (available after
+    /// the first `prepare_room` call; used by GPU fracture benchmarks).
+    pub fn masonry_brick_material(&self) -> Option<usize> {
+        (self.masonry_material != usize::MAX).then_some(self.masonry_material)
     }
 
     /// Add the scenic waterfall outside the door: a hanging sheet, a pool, and
