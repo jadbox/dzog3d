@@ -102,24 +102,59 @@ pub fn targets() -> [TargetSpec; 3] {
     ]
 }
 
+fn frame_bar(min: [f32; 3], max: [f32; 3]) -> Panel {
+    let mut panel = Panel::new(
+        min,
+        max,
+        PanelKind::Plain,
+        [0.11, 0.12, 0.14],
+        [0.06, 0.07, 0.08],
+        0.0,
+    );
+    panel.material.metallic = 0.75;
+    panel.material.roughness = 0.38;
+    panel.solid = true;
+    panel
+}
+
 pub fn panels() -> Vec<Panel> {
-    targets()
-        .iter()
-        .map(|t| {
-            let section = wall_section(t.style);
-            let mut panel = Panel::new(
-                [t.x0, t.base, t.front],
-                [t.x1, t.base + t.height, t.front + t.depth],
-                PanelKind::Plain,
-                section.albedo,
-                section.accent,
-                section.pattern_scale,
-            );
-            panel.material = section;
-            panel.solid = true;
-            panel
-        })
-        .collect()
+    let mut out = Vec::new();
+    let list = targets();
+    for t in &list {
+        let section = wall_section(t.style);
+        let mut panel = Panel::new(
+            [t.x0, t.base, t.front],
+            [t.x1, t.base + t.height, t.front + t.depth],
+            PanelKind::Plain,
+            section.albedo,
+            section.accent,
+            section.pattern_scale,
+        );
+        panel.material = section;
+        panel.solid = true;
+        out.push(panel);
+        // Slim dark steel structural frame around the metal sheet and glass
+        // pane so neither reads as a floating cutout, and cracked outer glass
+        // wedges stay visibly framed after impact.
+        let ft = 0.065;
+        let z0 = t.front - 0.015;
+        let z1 = t.front + t.depth + 0.015;
+        match t.style {
+            WallStyle::Metal => {
+                out.push(frame_bar([t.x0 - ft, t.base, z0], [t.x0, t.base + t.height + 0.04, z1]));
+                out.push(frame_bar([t.x1, t.base, z0], [t.x1 + ft, t.base + t.height + 0.04, z1]));
+                out.push(frame_bar([t.x0 - ft, t.base - ft, z0 - 0.02], [t.x1 + ft, t.base, z1 + 0.02]));
+            }
+            WallStyle::Glass => {
+                out.push(frame_bar([t.x0 - ft, t.base, z0], [t.x0, t.base + t.height + ft, z1]));
+                out.push(frame_bar([t.x1, t.base, z0], [t.x1 + ft, t.base + t.height + ft, z1]));
+                out.push(frame_bar([t.x0 - ft, t.base + t.height, z0], [t.x1 + ft, t.base + t.height + ft, z1]));
+                out.push(frame_bar([t.x0 - ft, t.base - ft, z0 - 0.02], [t.x1 + ft, t.base, z1 + 0.02]));
+            }
+            _ => {}
+        }
+    }
+    out
 }
 
 pub fn wall_specs() -> Vec<WallSpec> {
@@ -150,17 +185,20 @@ mod tests {
         let panels = panels();
         let walls = wall_specs();
         assert_eq!(targets.len(), 3);
-        assert_eq!(panels.len(), 3);
+        assert!(panels.len() >= 10, "targets include steel frame bars around metal & glass");
         assert_eq!(walls.len(), 3);
         assert_eq!(
             targets.iter().map(|t| t.style).collect::<Vec<_>>(),
             vec![WallStyle::Metal, WallStyle::Glass, WallStyle::Brick]
         );
-        for (target, (panel, wall)) in targets.iter().zip(panels.iter().zip(&walls)) {
+        for (target, wall) in targets.iter().zip(&walls) {
+            let panel = panels
+                .iter()
+                .find(|p| p.material == wall_section(target.style))
+                .expect("target carvable panel");
             assert!(target.front > 26.0, "target outside the hall");
             assert!(target.base.is_finite() && target.height > 1.5);
             assert!(panel.solid);
-            assert_eq!(panel.material, wall_section(target.style));
             assert_eq!(wall.style, target.style);
             assert!(!wall.portal_cut);
             assert!(wall.u1 > wall.u0 && wall.v1 > wall.v0);

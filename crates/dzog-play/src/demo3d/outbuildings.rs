@@ -144,13 +144,10 @@ pub fn panels() -> Vec<Panel> {
             [spec.x1 - WALL_T, base, spec.z0 + WALL_T],
             [spec.x1, top, spec.z1 - WALL_T],
         ));
-        let mut roof = Panel::new(
+        let mut roof = wall_panel(
+            WallStyle::Roof,
             [spec.x0 - 0.28, top, spec.z0 - 0.28],
             [spec.x1 + 0.28, top + 0.22, spec.z1 + 0.28],
-            PanelKind::Plain,
-            [0.15, 0.14, 0.13],
-            [0.15, 0.14, 0.13],
-            0.0,
         );
         roof.solid = true;
         out.push(roof);

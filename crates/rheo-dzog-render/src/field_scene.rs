@@ -977,7 +977,8 @@ pub struct FractureLawGpu {
     pub motion: [f32; 4],
     /// x threshold base, y threshold jitter, z corner jitter, w flash emission.
     pub fracture: [f32; 4],
-    /// x shape scale along wall u, y along v, z along wall normal, w reserved.
+    /// x shape scale along wall u, y along v, z along wall normal, w fracture mode
+    /// (0 brittle masonry, 1 ductile metal dent/petal, 2 radial glass wedge, 3 jagged plaster).
     pub shape: [f32; 4],
 }
 
@@ -999,20 +1000,22 @@ impl FractureLawGpu {
     pub fn from_material(material: &MaterialSection) -> Self {
         let aniso = material.form.anisotropy.clamp(0.0, 1.0);
         if material.transmission > 0.0 {
-            // Dielectric glass: radial/concentric spiderweb shards + caustic flash.
+            // Dielectric glass: radial/concentric spiderweb wedges + caustic flash.
+            // shape.w = 2.0 activates closed-form radial wedge shatter on GPU.
             Self {
-                radial: [1.0, 1.0, 0.65, 1.25],
-                motion: [0.85, 0.12, 1.7, 1.6],
-                fracture: [1.15, 0.35, 0.12, 0.28],
-                shape: [0.75, 1.15, 0.25, 0.0],
+                radial: [1.0, 1.0, 0.55, 1.05],
+                motion: [0.95, 0.14, 1.85, 1.7],
+                fracture: [1.35, 0.30, 0.16, 0.34],
+                shape: [0.85, 1.05, 0.25, 2.0],
             }
         } else if material.metallic > 0.5 || material.form.kind == MaterialForm::CORRUGATED {
-            // Metal: ductile plastic petals, low forward flight, high torque.
+            // Metal: ductile plastic dent + overlapping buckled flaps around impact core.
+            // shape.w = 1.0 activates closed-form dent/hinge mode on GPU.
             Self {
-                radial: [1.0, 1.0, 0.28, 0.60],
-                motion: [1.0, 0.50, 1.4, 0.8],
-                fracture: [0.40, 0.18, 0.08, 0.04],
-                shape: [1.15, 0.85, 0.45, 0.0],
+                radial: [1.0, 1.0, 0.30, 0.52],
+                motion: [1.0, 0.45, 1.25, 0.9],
+                fracture: [0.76, 0.14, 0.06, 0.05],
+                shape: [1.34, 1.32, 0.45, 1.0],
             }
         } else if material.form.kind == MaterialForm::CONCRETE {
             // Concrete: radial jagged chunks + spall cone on exit face.
@@ -1050,12 +1053,13 @@ impl FractureLawGpu {
                 shape: [1.0, 1.0, 0.5, 0.0],
             }
         } else {
-            // Drywall / plaster: low-energy cross-section punch-through + chalk flakes.
+            // Drywall / plaster: irregular jagged punch-through + gypsum chalk flakes.
+            // shape.w = 3.0 activates jagged irregular plaster chunks on GPU.
             Self {
-                radial: [1.0, 1.0, 0.85, 1.1],
-                motion: [0.48, 0.75, 1.2, 1.5],
-                fracture: [0.50, 0.16, 0.30, 0.0],
-                shape: [0.65, 0.70, 0.45, 0.0],
+                radial: [1.0, 1.0, 0.78, 1.05],
+                motion: [0.68, 0.62, 1.35, 1.4],
+                fracture: [0.46, 0.14, 0.42, 0.0],
+                shape: [0.78, 0.82, 0.65, 3.0],
             }
         }
     }

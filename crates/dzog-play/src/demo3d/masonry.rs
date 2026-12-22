@@ -70,12 +70,26 @@ pub enum WallStyle {
     Brick,
     /// Room shell vertical face rendered by `level.rs` with brick pattern.
     ShellBrick,
-    /// Plain stone panel (`PanelKind::Plain`, side-room far wall).
+    /// Plain plaster / stucco wall (`PanelKind::Plain`, side-room & east building).
     Plain,
-    /// Corrugated sheet-metal barrier; ductile petals, low forward flight.
+    /// Corrugated galvanized sheet-metal barrier; ductile dent + curled petals.
     Metal,
-    /// Solid dielectric glass pane; radial spiderweb shards and flash.
+    /// Solid architectural glass pane; radial angular wedges + caustic flash.
     Glass,
+    /// Weathered dark slate / timber roof slab (structural collapse debris).
+    Roof,
+}
+
+/// Floor height under a world `(x, z)` point: `0.0` inside the starting hall,
+/// smooth terrain heightfield outside on the terrace.
+#[inline]
+pub fn floor_for_pos(x: f32, z: f32) -> f32 {
+    use super::scene::{ROOM_MAX, ROOM_MIN, outdoor_height_at};
+    if x >= ROOM_MIN[0] && x <= ROOM_MAX[0] && z >= ROOM_MIN[2] && z <= ROOM_MAX[2] {
+        0.0
+    } else {
+        outdoor_height_at(x, z)
+    }
 }
 
 /// Canonical material record for every carvable wall style. Static panels,
@@ -104,26 +118,37 @@ pub fn wall_section(style: WallStyle) -> MaterialSection {
             shell.pattern = 3;
             shell
         }
-        WallStyle::Plain => Panel::new(
-            [0.0; 3],
-            [0.0; 3],
-            PanelKind::Plain,
-            [0.18, 0.16, 0.14],
-            [0.18, 0.16, 0.14],
-            0.0,
-        )
-        .material,
+        WallStyle::Plain => {
+            // Opt-in exterior mineral stucco (`form.depth > 0.0`) so fixture
+            // `PanelKind::Plain` (`form.depth == 0.0`) remains bit-identical.
+            let mut section = Panel::new(
+                [0.0; 3],
+                [0.0; 3],
+                PanelKind::Plain,
+                [0.44, 0.41, 0.36],
+                [0.28, 0.25, 0.21],
+                0.0,
+            )
+            .material;
+            section.form = MaterialForm {
+                kind: MaterialForm::NONE,
+                depth: 0.35,
+                scale: 3.0,
+                anisotropy: 0.1,
+            };
+            section
+        }
         WallStyle::Metal => MaterialSection {
-            albedo: [0.36, 0.38, 0.42],
-            accent: [0.16, 0.18, 0.20],
+            albedo: [0.54, 0.58, 0.63],
+            accent: [0.22, 0.25, 0.29],
             pattern: 6,
             metallic: 0.90,
-            roughness: 0.22,
+            roughness: 0.20,
             form: MaterialForm {
                 kind: MaterialForm::CORRUGATED,
-                depth: 0.7,
-                scale: 0.24,
-                anisotropy: 0.5,
+                depth: 0.78,
+                scale: 0.20,
+                anisotropy: 0.55,
             },
             density: 7800.0,
             stiffness: 200.0e9,
@@ -134,15 +159,15 @@ pub fn wall_section(style: WallStyle) -> MaterialSection {
             ..Default::default()
         },
         WallStyle::Glass => MaterialSection {
-            albedo: [0.45, 0.70, 0.68],
-            accent: [0.25, 0.50, 0.50],
+            albedo: [0.80, 0.93, 0.95],
+            accent: [0.55, 0.76, 0.80],
             pattern: 6,
-            transmission: 0.85,
-            ior: 1.48,
-            dispersion: 0.015,
-            absorption: [18.0, 3.5, 2.5],
-            optical_density: 1.0,
-            roughness: 0.04,
+            transmission: 0.90,
+            ior: 1.52,
+            dispersion: 0.018,
+            absorption: [1.2, 0.28, 0.20],
+            optical_density: 0.65,
+            roughness: 0.012,
             metallic: 0.0,
             density: 2500.0,
             stiffness: 70.0e9,
@@ -152,6 +177,24 @@ pub fn wall_section(style: WallStyle) -> MaterialSection {
             friction: 0.1,
             ..Default::default()
         },
+        WallStyle::Roof => {
+            let mut section = Panel::new(
+                [0.0; 3],
+                [0.0; 3],
+                PanelKind::Plain,
+                [0.12, 0.11, 0.10],
+                [0.06, 0.06, 0.05],
+                0.0,
+            )
+            .material;
+            section.form = MaterialForm {
+                kind: MaterialForm::NONE,
+                depth: 0.40,
+                scale: 2.2,
+                anisotropy: 0.4,
+            };
+            section
+        }
     }
 }
 
@@ -220,6 +263,7 @@ pub struct MasonryMaterials {
     pub plain: Option<usize>,
     pub metal: Option<usize>,
     pub glass: Option<usize>,
+    pub roof: Option<usize>,
 }
 
 /// Per-style cleavage laws projected from the wall `MaterialSection`s. The
@@ -231,11 +275,13 @@ pub struct CleavageLaws {
     pub plain: FractureLawGpu,
     pub metal: FractureLawGpu,
     pub glass: FractureLawGpu,
+    pub roof: FractureLawGpu,
     pub dust_brick: [f32; 3],
     pub dust_shell: [f32; 3],
     pub dust_plain: [f32; 3],
     pub dust_metal: [f32; 3],
     pub dust_glass: [f32; 3],
+    pub dust_roof: [f32; 3],
 }
 
 impl CleavageLaws {
@@ -246,6 +292,7 @@ impl CleavageLaws {
             WallStyle::Plain => self.plain,
             WallStyle::Metal => self.metal,
             WallStyle::Glass => self.glass,
+            WallStyle::Roof => self.roof,
         }
     }
 
@@ -256,6 +303,7 @@ impl CleavageLaws {
             WallStyle::Plain => self.dust_plain,
             WallStyle::Metal => self.dust_metal,
             WallStyle::Glass => self.dust_glass,
+            WallStyle::Roof => self.dust_roof,
         }
     }
 }
@@ -268,11 +316,13 @@ impl Default for CleavageLaws {
             plain: FractureLawGpu::default(),
             metal: FractureLawGpu::default(),
             glass: FractureLawGpu::default(),
+            roof: FractureLawGpu::default(),
             dust_brick: [0.62, 0.46, 0.36],
             dust_shell: [0.62, 0.46, 0.36],
-            dust_plain: [0.74, 0.71, 0.64],
-            dust_metal: [0.48, 0.48, 0.50],
-            dust_glass: [0.76, 0.84, 0.82],
+            dust_plain: [0.78, 0.75, 0.69],
+            dust_metal: [0.50, 0.52, 0.56],
+            dust_glass: [0.80, 0.89, 0.90],
+            dust_roof: [0.34, 0.32, 0.30],
         }
     }
 }
@@ -845,12 +895,21 @@ impl MasonryBay {
         }) {
             return idx;
         }
-        const HALF_U: f32 = 1.76; // 8 running-bond bricks = 3.52 m
-        const HALF_V: f32 = 1.43; // 13 courses = 2.86 m
-        let u_lo = (((u - HALF_U).max(spec.u0) / BRICK_W).floor() * BRICK_W).max(spec.u0);
-        let u_hi = (((u + HALF_U).min(spec.u1) / BRICK_W).ceil() * BRICK_W).min(spec.u1);
-        let v_lo = (((v - HALF_V).max(spec.v0) / BRICK_H).floor() * BRICK_H).max(spec.v0);
-        let v_hi = (((v + HALF_V).min(spec.v1) / BRICK_H).ceil() * BRICK_H).min(spec.v1);
+        // Tessellation cell size & stagger projected from the material style:
+        // brick keeps exact running-bond courses for 0 px seams; metal/glass
+        // cover the whole sheet/pane with finer shards; plaster uses smaller
+        // staggered gypsum chunks.
+        let (cell_w, cell_h, stagger, half_u, half_v) = match spec.style {
+            WallStyle::Brick | WallStyle::ShellBrick => (BRICK_W, BRICK_H, true, 1.76, 1.43),
+            WallStyle::Plain => (0.28, 0.22, true, 1.35, 1.25),
+            WallStyle::Metal => (0.25, 0.25, false, 2.0, 2.0),
+            WallStyle::Glass => (0.26, 0.26, false, 2.0, 2.0),
+            WallStyle::Roof => (0.55, 0.22, false, 2.0, 1.4),
+        };
+        let u_lo = (((u - half_u).max(spec.u0) / cell_w).floor() * cell_w).max(spec.u0);
+        let u_hi = (((u + half_u).min(spec.u1) / cell_w).ceil() * cell_w).min(spec.u1);
+        let v_lo = (((v - half_v).max(spec.v0) / cell_h).floor() * cell_h).max(spec.v0);
+        let v_hi = (((v + half_v).min(spec.v1) / cell_h).ceil() * cell_h).min(spec.v1);
         let seed = hash_u32(
             ((spec.front.to_bits() >> 8) ^ (spec.plane as u32).wrapping_mul(0x9e37_79b9))
                 ^ self.regions.len() as u32 ^ 0x501c_2026,
@@ -862,41 +921,41 @@ impl MasonryBay {
             v0: v_lo,
             v1: v_hi,
         };
-        let row0 = (v_lo / BRICK_H).floor() as i32;
-        let row1 = (v_hi / BRICK_H).ceil() as i32;
+        let row0 = (v_lo / cell_h).floor() as i32;
+        let row1 = (v_hi / cell_h).ceil() as i32;
         let law = self.laws.for_style(spec.style);
         let first_new = self.bricks.len();
         let mut min_row = i32::MAX;
         for row in row0..row1 {
-            let cy = (row as f32 + 0.5) * BRICK_H;
+            let cy = (row as f32 + 0.5) * cell_h;
             if cy < v_lo || cy > v_hi || cy < spec.v0 || cy > spec.v1 {
                 continue;
             }
-            let row_offset = if row.rem_euclid(2) != 0 {
-                BRICK_W * 0.5
+            let row_offset = if stagger && row.rem_euclid(2) != 0 {
+                cell_w * 0.5
             } else {
                 0.0
             };
-            let col_start = ((u_lo - row_offset) / BRICK_W).floor() as i32 - 1;
-            let col_end = ((u_hi - row_offset) / BRICK_W).ceil() as i32 + 1;
+            let col_start = ((u_lo - row_offset) / cell_w).floor() as i32 - 1;
+            let col_end = ((u_hi - row_offset) / cell_w).ceil() as i32 + 1;
             for col in col_start..=col_end {
-                let x0 = (col as f32 * BRICK_W + row_offset)
+                let x0 = (col as f32 * cell_w + row_offset)
                     .max(u_lo)
                     .max(spec.u0);
-                let x1 = ((col + 1) as f32 * BRICK_W + row_offset)
+                let x1 = ((col + 1) as f32 * cell_w + row_offset)
                     .min(u_hi)
                     .min(spec.u1);
-                if x1 - x0 < 0.08 {
+                if x1 - x0 < 0.06 {
                     continue;
                 }
                 let cx = 0.5 * (x0 + x1);
                 let hu = ((x1 - x0) * 0.5 - MORTAR_GAP_X * 0.5).max(0.02);
-                let hv = BRICK_H * 0.5 - MORTAR_GAP_Y * 0.5;
+                let hv = cell_h * 0.5 - MORTAR_GAP_Y * 0.5;
                 let vertex_seed = hash_u32(
                     ((col as u32) << 8) ^ (row as u32) ^ 0x4b1c_2026 ^ seed,
                 );
                 let albedo = match spec.style {
-                    WallStyle::Plain | WallStyle::Metal | WallStyle::Glass => {
+                    WallStyle::Plain | WallStyle::Metal | WallStyle::Glass | WallStyle::Roof => {
                         wall_section(spec.style).albedo
                     }
                     WallStyle::Brick | WallStyle::ShellBrick => brick_albedo(col, row),
@@ -973,6 +1032,7 @@ impl MasonryBay {
                                 || piece.material.form.kind == MaterialForm::CORRUGATED
                         }
                         WallStyle::Glass => piece.material.transmission > 0.05,
+                        WallStyle::Roof => false,
                     };
                     if !piece_style_ok {
                         next.push(piece);
@@ -1201,6 +1261,7 @@ impl MasonryBay {
             WallPlane::Z => [hit_u, hit_v, spec.front],
             WallPlane::X => [spec.front, hit_v, hit_u],
         };
+        let floor_y = floor_for_pos(world_origin[0], world_origin[2]);
         self.wave_seeds.push(WaveSeedGpu {
             origin_energy: [world_origin[0], world_origin[1], world_origin[2], speed],
             dir_t0: [dir[0], dir[1], dir[2], self.clock],
@@ -1213,7 +1274,7 @@ impl MasonryBay {
                 },
                 spec.center_plane(),
             ],
-            params: [base_wave_speed, 9.81, 0.0, 0.0],
+            params: [base_wave_speed, 9.81, floor_y, 0.0],
         });
         self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.waves.push(FractureWave {
@@ -1530,6 +1591,10 @@ impl MasonryBay {
         self.static_generation
     }
 
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
     pub fn settled_panels(&self) -> &[Panel] {
         &self.settled_panels
     }
@@ -1550,6 +1615,307 @@ impl MasonryBay {
             .count()
     }
 
+    /// Rest-space AABBs of all released/missing bricks (and collapsed structural
+    /// fragments) consumed by the implicate `StructureField`.
+    pub fn released_voids(&self) -> Vec<([f32; 3], [f32; 3])> {
+        let mut out = Vec::new();
+        for brick in &self.bricks {
+            if brick.state != BrickState::Bound || brick.cascade_scheduled {
+                let c = brick.rest_center;
+                let h = brick.half;
+                out.push(([c[0] - h[0], c[1] - h[1], c[2] - h[2]], [c[0] + h[0], c[1] + h[1], c[2] + h[2]]));
+            }
+        }
+        for record in self.residuals.rubble() {
+            let Some(template) = self.rubble_templates.get(record.template_id as usize) else {
+                continue;
+            };
+            let c = record.rest_p;
+            let h = template.half;
+            out.push(([c[0] - h[0], c[1] - h[1], c[2] - h[2]], [c[0] + h[0], c[1] + h[1], c[2] + h[2]]));
+        }
+        out
+    }
+
+    /// Push one subtle stress dust puff at a failing structural hinge (`locus_q`).
+    pub fn push_stress_dust(&mut self, pos: [f32; 3], style: WallStyle) {
+        let color = self.laws.dust_for_style(style);
+        let seed = hash_u32(self.hits.wrapping_mul(0x9e37_79b9) ^ self.dust.len() as u32 ^ 0x57e5_5001);
+        self.dust.push(DustCloud {
+            pos,
+            vel: [0.0, -0.25, 0.0],
+            radius0: 0.34,
+            growth: 0.32,
+            density0: 0.52,
+            age: 0.0,
+            life: 1.5,
+            color,
+            seed,
+        });
+        if self.dust.len() > MAX_SCATTER_PUFFS * 2 {
+            let excess = self.dust.len() - MAX_SCATTER_PUFFS * 2;
+            self.dust.drain(..excess);
+        }
+        self.lifecycle.wake();
+        self.dirty = true;
+    }
+
+    /// Whole-building structural collapse driven by the implicate `StructureField`:
+    /// releases remaining bound bricks and unfolds intact walls/roof/chimney panels
+    /// into closed-form tumbling collapse shards radiating from `locus_q` (peak
+    /// active information `Q`) and biased along `tilt_dir` (`-∇R`).
+    pub fn collapse_structure(
+        &mut self,
+        panels: &[Panel],
+        locus_q: [f32; 3],
+        tilt_dir: [f32; 3],
+    ) -> usize {
+        if panels.is_empty() {
+            return 0;
+        }
+        let mut bmin = [f32::INFINITY; 3];
+        let mut bmax = [f32::NEG_INFINITY; 3];
+        for p in panels {
+            for k in 0..3 {
+                bmin[k] = bmin[k].min(p.min[k]);
+                bmax[k] = bmax[k].max(p.max[k]);
+            }
+        }
+        let tlen = (tilt_dir[0] * tilt_dir[0] + tilt_dir[2] * tilt_dir[2]).sqrt();
+        let (tx, tz) = if tlen > 1.0e-4 {
+            (tilt_dir[0] / tlen, tilt_dir[2] / tlen)
+        } else {
+            (0.0, -1.0)
+        };
+        let floor_y = floor_for_pos(0.5 * (bmin[0] + bmax[0]), 0.5 * (bmin[2] + bmax[2]));
+        let wave_idx = self.wave_seeds.len() as u32;
+        self.hits = self.hits.wrapping_add(1);
+        self.wave_seeds.push(WaveSeedGpu {
+            origin_energy: [locus_q[0], locus_q[1], locus_q[2], 18.0],
+            dir_t0: [tx, -0.35, tz, self.clock],
+            material_seed: [0.0, f32::from_bits(self.hits), 0.0, 0.0],
+            params: [8.0, 9.81, floor_y, 0.0],
+        });
+        let mut count = 0usize;
+        // 1. Release all remaining bound bricks inside the collapsing building footprint.
+        for brick in &mut self.bricks {
+            if brick.state != BrickState::Bound {
+                continue;
+            }
+            let c = brick.rest_center;
+            if c[0] >= bmin[0] - 0.35
+                && c[0] <= bmax[0] + 0.35
+                && c[1] >= bmin[1] - 0.35
+                && c[1] <= bmax[1] + 0.35
+                && c[2] >= bmin[2] - 0.35
+                && c[2] <= bmax[2] + 0.35
+            {
+                let d = ((c[0] - locus_q[0]).powi(2)
+                    + (c[1] - locus_q[1]).powi(2)
+                    + (c[2] - locus_q[2]).powi(2))
+                .sqrt();
+                let j = hash_f32(brick.seed ^ 0xc011_a95e);
+                brick.wave_index = wave_idx;
+                brick.cascade_scheduled = true;
+                brick.cascade_at = 0.0;
+                brick.trigger_time = (0.02 + d * 0.075 + 0.05 * j).min(0.65);
+                let out = 0.8 + 1.3 * j;
+                brick.pending_vel = [
+                    tx * out + (hash_f32(brick.seed ^ 0x31) - 0.5) * 0.8,
+                    -0.35 - 0.65 * j,
+                    tz * out + (hash_f32(brick.seed ^ 0x73) - 0.5) * 0.8,
+                ];
+                brick.pending_omega = [
+                    tz * (2.6 + 2.4 * j) + (hash_f32(brick.seed ^ 0xa9) - 0.5) * 2.5,
+                    (hash_f32(brick.seed ^ 0x5b) - 0.5) * 2.0,
+                    -tx * (2.6 + 2.4 * j) + (hash_f32(brick.seed ^ 0xdd) - 0.5) * 2.5,
+                ];
+                brick.cleave_on_release = false;
+                count += 1;
+            }
+        }
+        // 2. Break remaining intact static panels (walls, roof slab, chimney)
+        //    into coarse collapse chunks — skipping cells already carved.
+        let existing_regions = self.regions.clone();
+        for p in panels {
+            let sx = p.max[0] - p.min[0];
+            let sy = p.max[1] - p.min[1];
+            let sz = p.max[2] - p.min[2];
+            let is_roof = sy <= 0.45 && sx >= 2.0 && sz >= 2.0;
+            let style = if is_roof {
+                WallStyle::Roof
+            } else if p.material.pattern == 3 {
+                WallStyle::Brick
+            } else if p.material.metallic > 0.5 {
+                WallStyle::Metal
+            } else if p.material.transmission > 0.05 {
+                WallStyle::Glass
+            } else {
+                WallStyle::Plain
+            };
+            let law = self.laws.for_style(style);
+            let plane = if sz <= sx { WallPlane::Z } else { WallPlane::X };
+            let (nx, ny, nz) = if is_roof {
+                (
+                    (sx / 1.35).ceil().clamp(2.0, 5.0) as usize,
+                    1usize,
+                    (sz / 1.35).ceil().clamp(2.0, 4.0) as usize,
+                )
+            } else {
+                (
+                    (sx / 0.85).ceil().clamp(1.0, 4.0) as usize,
+                    (sy / 0.72).ceil().clamp(1.0, 3.0) as usize,
+                    (sz / 0.85).ceil().clamp(1.0, 4.0) as usize,
+                )
+            };
+            for iz in 0..nz {
+                let z0 = p.min[2] + sz * iz as f32 / nz as f32;
+                let z1 = p.min[2] + sz * (iz + 1) as f32 / nz as f32;
+                for iy in 0..ny {
+                    let y0 = p.min[1] + sy * iy as f32 / ny as f32;
+                    let y1 = p.min[1] + sy * (iy + 1) as f32 / ny as f32;
+                    for ix in 0..nx {
+                        let x0 = p.min[0] + sx * ix as f32 / nx as f32;
+                        let x1 = p.min[0] + sx * (ix + 1) as f32 / nx as f32;
+                        let center = [0.5 * (x0 + x1), 0.5 * (y0 + y1), 0.5 * (z0 + z1)];
+                        // Skip wall sub-chunks already covered by a carved region.
+                        if !is_roof
+                            && existing_regions.iter().any(|r| {
+                                let (u, v, along) = match r.spec.plane {
+                                    WallPlane::Z => (center[0], center[1], center[2]),
+                                    WallPlane::X => (center[2], center[1], center[0]),
+                                };
+                                along >= r.spec.plane_min() - 0.12
+                                    && along <= r.spec.plane_max() + 0.12
+                                    && u >= r.u0
+                                    && u <= r.u1
+                                    && v >= r.v0
+                                    && v <= r.v1
+                            })
+                        {
+                            continue;
+                        }
+                        let seed = hash_u32(
+                            (ix as u32).wrapping_mul(73856093)
+                                ^ (iy as u32).wrapping_mul(19349663)
+                                ^ (iz as u32).wrapping_mul(83492791)
+                                ^ self.hits.wrapping_mul(0x9e37),
+                        );
+                        let j = hash_f32(seed);
+                        let d = ((center[0] - locus_q[0]).powi(2)
+                            + (center[1] - locus_q[1]).powi(2)
+                            + (center[2] - locus_q[2]).powi(2))
+                        .sqrt();
+                        let albedo = if style == WallStyle::Brick {
+                            brick_albedo(ix as i32 + iz as i32, iy as i32)
+                        } else {
+                            wall_section(style).albedo
+                        };
+                        let half = [
+                            0.5 * (x1 - x0) * 0.96,
+                            0.5 * (y1 - y0) * 0.96,
+                            0.5 * (z1 - z0) * 0.96,
+                        ];
+                        let out = if is_roof { 1.4 + 1.1 * j } else { 0.8 + 1.2 * j };
+                        self.bricks.push(BrickHolon {
+                            center,
+                            rest_center: center,
+                            half,
+                            plane,
+                            style,
+                            wave_index: wave_idx,
+                            law,
+                            grid_col: ix as i32,
+                            grid_row: iy as i32,
+                            anchor: false,
+                            cascade_scheduled: true,
+                            cascade_at: 0.0,
+                            kick_at: 0.0,
+                            quat: [0.0, 0.0, 0.0, 1.0],
+                            vel: [0.0; 3],
+                            omega: [0.0; 3],
+                            albedo,
+                            state: BrickState::Bound,
+                            trigger_time: (0.04 + d * 0.075 + 0.06 * j).min(0.75),
+                            age: 0.0,
+                            pending_vel: [
+                                tx * out + (hash_f32(seed ^ 0x31) - 0.5) * 0.7,
+                                -0.30 - 0.5 * j,
+                                tz * out + (hash_f32(seed ^ 0x73) - 0.5) * 0.7,
+                            ],
+                            pending_omega: [
+                                tz * (2.2 + 2.0 * j) + (hash_f32(seed ^ 0xa9) - 0.5) * 1.8,
+                                (hash_f32(seed ^ 0x5b) - 0.5) * 1.4,
+                                -tx * (2.2 + 2.0 * j) + (hash_f32(seed ^ 0xdd) - 0.5) * 1.8,
+                            ],
+                            cleave_on_release: false,
+                            emission: 0.0,
+                            seed,
+                        });
+                        count += 1;
+                    }
+                }
+            }
+        }
+        // 3. Billowing collapse dust across the footprint (bounded ring).
+        let center = [
+            0.5 * (bmin[0] + bmax[0]),
+            bmin[1] + 0.85,
+            0.5 * (bmin[2] + bmax[2]),
+        ];
+        let dust_style = if panels.iter().any(|p| p.material.pattern == 3) {
+            WallStyle::Brick
+        } else {
+            WallStyle::Plain
+        };
+        let dust_color = self.laws.dust_for_style(dust_style);
+        for k in 0..2 {
+            let sign = if k == 0 { -1.0f32 } else { 1.0 };
+            self.dust.push(DustCloud {
+                pos: [center[0] + tx * sign * 0.9, center[1], center[2] + tz * sign * 0.9],
+                vel: [tx * 0.7 + sign * 0.25, 0.35, tz * 0.7],
+                radius0: 0.65,
+                growth: 0.62,
+                density0: 0.78,
+                age: 0.0,
+                life: 2.4,
+                color: dust_color,
+                seed: hash_u32(self.hits ^ (k as u32 + 1) * 0x51a7),
+            });
+        }
+        if self.dust.len() > MAX_SCATTER_PUFFS * 2 {
+            let excess = self.dust.len() - MAX_SCATTER_PUFFS * 2;
+            self.dust.drain(..excess);
+        }
+        // Ensure `gpu_fracture()` stays active even if no prior region existed.
+        if self.regions.is_empty() {
+            self.regions.push(CarvedRegion {
+                spec: WallSpec {
+                    plane: WallPlane::Z,
+                    front: bmin[2],
+                    inward: 1.0,
+                    depth: BRICK_D,
+                    u0: bmin[0],
+                    u1: bmax[0],
+                    v0: bmin[1],
+                    v1: bmax[1],
+                    style: dust_style,
+                    portal_cut: false,
+                },
+                u0: bmin[0],
+                u1: bmax[0],
+                v0: bmin[1],
+                v1: bmax[1],
+            });
+        }
+        self.last_cascade_clock = self.clock;
+        self.lifecycle.wake();
+        self.gpu_generation = self.gpu_generation.wrapping_add(1);
+        self.generation = self.generation.wrapping_add(1);
+        self.dirty = true;
+        count
+    }
+
     fn rebuild_settled_panels(&mut self) {
         use super::scene::{ROOM_MAX, ROOM_MIN};
         self.settled_panels.clear();
@@ -1558,18 +1924,32 @@ impl MasonryBay {
                 continue;
             };
             let (min, max) = residual_aabb(record, template);
-            let mut lo = [0.0; 3];
-            let mut hi = [0.0; 3];
-            for axis in 0..3 {
-                lo[axis] = min[axis].max(ROOM_MIN[axis]);
-                hi[axis] = max[axis].min(ROOM_MAX[axis]);
+            let cx = 0.5 * (min[0] + max[0]);
+            let cz = 0.5 * (min[2] + max[2]);
+            let inside_room = cx >= ROOM_MIN[0]
+                && cx <= ROOM_MAX[0]
+                && cz >= ROOM_MIN[2]
+                && cz <= ROOM_MAX[2];
+            let (mut lo, mut hi) = (min, max);
+            if inside_room {
+                for axis in 0..3 {
+                    lo[axis] = min[axis].max(ROOM_MIN[axis]);
+                    hi[axis] = max[axis].min(ROOM_MAX[axis]);
+                }
+            } else {
+                let ground = floor_for_pos(cx, cz);
+                if lo[1] < ground {
+                    let lift = ground - lo[1];
+                    lo[1] += lift;
+                    hi[1] += lift;
+                }
             }
             if (0..3).any(|axis| hi[axis] - lo[axis] < 1.0e-3) {
                 continue;
             }
-            // Share the canonical wall materials instead of minting a unique
-            // material slot per settled brick; the renderer's material pool
-            // stays bounded and glass/metal rubble keeps its record.
+            // Share canonical wall materials instead of minting a unique
+            // material slot per settled brick; exterior rubble stays visible
+            // where it landed on the terrace/plinth.
             let section = wall_section(template.style);
             let mut panel = Panel::new(
                 lo,
@@ -1614,6 +1994,7 @@ impl MasonryBay {
                 WallStyle::Plain => 2,
                 WallStyle::Metal => 3,
                 WallStyle::Glass => 4,
+                WallStyle::Roof => 5,
             };
             self.residuals.push_rubble(RubbleRecord {
                 template_id,
@@ -1816,7 +2197,7 @@ impl MasonryBay {
                     brick.vel = brick.pending_vel;
                     brick.omega = brick.pending_omega;
                     brick.age = 0.0;
-                    brick.emission = 0.42;
+                    brick.emission = 0.14;
                     any_moved = true;
                     released_any = true;
                     if brick.cascade_scheduled {
@@ -1882,7 +2263,7 @@ impl MasonryBay {
             brick.age += dt;
             let law = brick.law;
             let flash = law.fracture[3] * (-brick.age * 2.5).exp();
-            brick.emission = (0.42 * (1.0 - brick.age * 2.8).clamp(0.0, 1.0)).max(flash);
+            brick.emission = (0.14 * (1.0 - brick.age * 2.8).clamp(0.0, 1.0)).max(flash);
             brick.vel[1] -= 9.81 * law.motion[0] * dt;
             let drag = (-law.motion[1].max(0.0) * dt).exp();
             brick.vel[0] *= drag;
@@ -1892,23 +2273,34 @@ impl MasonryBay {
             brick.center[2] += brick.vel[2] * dt;
             brick.quat = quat_integrate(brick.quat, brick.omega, dt);
 
-            // Keep rubble inside the room side walls.
-            if brick.center[0] < -7.75 {
-                brick.center[0] = -7.75;
-                brick.vel[0] = -brick.vel[0] * 0.35;
-            }
-            if brick.center[2] > 23.65 {
-                brick.center[2] = 23.65;
-                brick.vel[2] = -brick.vel[2] * 0.32;
+            // Keep rubble inside the room side walls when inside the hall;
+            // exterior terrace rubble tumbles freely over the heightfield.
+            let inside_hall = brick.rest_center[2] <= 24.0
+                && brick.rest_center[0] >= -8.0
+                && brick.rest_center[0] <= 8.0;
+            if inside_hall {
+                if brick.center[0] < -7.75 {
+                    brick.center[0] = -7.75;
+                    brick.vel[0] = -brick.vel[0] * 0.35;
+                }
+                if brick.center[2] > 23.65 {
+                    brick.center[2] = 23.65;
+                    brick.vel[2] = -brick.vel[2] * 0.32;
+                }
             }
 
-            // Analytic floor contact using rotated box lowest extent `hy`.
+            // Analytic floor/terrain contact using rotated box lowest extent `hy`.
+            let floor_y = if inside_hall {
+                0.0
+            } else {
+                floor_for_pos(brick.center[0], brick.center[2])
+            };
             let basis = quat_basis(brick.quat);
             let hy = basis[0][1].abs() * brick.half[0]
                 + basis[1][1].abs() * brick.half[1]
                 + basis[2][1].abs() * brick.half[2];
-            if brick.center[1] - hy < 0.0 {
-                brick.center[1] = hy;
+            if brick.center[1] - hy < floor_y {
+                brick.center[1] = floor_y + hy;
                 if brick.vel[1] < 0.0 {
                     if brick.vel[1].abs() > 0.75 {
                         brick.vel[1] = -brick.vel[1] * 0.26;
@@ -1943,11 +2335,19 @@ impl MasonryBay {
                     brick.vel = [0.0; 3];
                     brick.omega = [0.0; 3];
                     brick.emission = 0.0;
-                    // Snap to a broad-face flat yaw so the settled AABB maps
-                    // exactly onto its re-enfolded static panel.
+                    // Snap to a broad-face flat orientation (thin sheets pitch
+                    // 90° flat onto the ground instead of standing upright).
                     let yaw = (hash_f32(brick.seed ^ 0x555) * 4.0).floor()
                         * std::f32::consts::FRAC_PI_2;
-                    brick.quat = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
+                    let q_yaw = [0.0, (yaw * 0.5).sin(), 0.0, (yaw * 0.5).cos()];
+                    let thin_sheet = brick.half[0].min(brick.half[2]) < brick.half[1] * 0.5;
+                    brick.quat = if thin_sheet {
+                        let s = std::f32::consts::FRAC_PI_4.sin();
+                        let c = std::f32::consts::FRAC_PI_4.cos();
+                        quat_mul(q_yaw, [s, 0.0, 0.0, c])
+                    } else {
+                        q_yaw
+                    };
                     brick.state = BrickState::Settled;
                 }
             }
@@ -2018,6 +2418,7 @@ impl MasonryBay {
                 WallStyle::Plain => mats.plain,
                 WallStyle::Metal => mats.metal,
                 WallStyle::Glass => mats.glass,
+                WallStyle::Roof => mats.roof,
             };
             let law = brick.law;
             let law_index = if let Some(index) = laws.iter().position(|l| *l == law) {
@@ -2033,6 +2434,7 @@ impl MasonryBay {
                 WallStyle::Plain => 2.0,
                 WallStyle::Metal => 3.0,
                 WallStyle::Glass => 4.0,
+                WallStyle::Roof => 5.0,
             };
             let plane = match brick.plane {
                 WallPlane::Z => 0.0,
@@ -2117,6 +2519,7 @@ impl MasonryBay {
                 WallStyle::Plain => mats.plain,
                 WallStyle::Metal => mats.metal,
                 WallStyle::Glass => mats.glass,
+                WallStyle::Roof => mats.roof,
             };
             let normal_w = mat.map_or(-1.0, |idx| -2.0 - idx as f32);
             let use_rest = mat.is_some();

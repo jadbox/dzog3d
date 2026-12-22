@@ -4322,7 +4322,8 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
     // measured form; the streak, fine-rib and paint grain (q·4, q·13, q·31) and
     // the 9-10 mm panel seams are sub-pixel at range and alias under motion —
     // each resolves to its mean (the region integral), the same law as concrete.
-    let foot = fwidth(q);
+    let px_foot = pixel_footprint(p, n);
+    let foot = px_foot / pitch;
     let ridge = smoothstep(-0.6, 0.6, sin(q * 6.2831853));
     let streak = (value_noise2(vec2<f32>(q * 4.0, p.y * 0.7)) - 0.5)
         * detail_fade(foot * 4.0);
@@ -4330,10 +4331,10 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
         * (0.35 + 0.65 * value_noise2(vec2<f32>(q * 1.7, p.y * 1.3)));
     // Vertical and horizontal panel joints: one bolted techbase sheet. A joint is
     // a line — widen by the footprint and fade its darkening when sub-pixel.
-    let seam_foot = fwidth(u / 2.4);
+    let seam_foot = px_foot / 2.4;
     let seam_d = min(fract(u / 2.4), 1.0 - fract(u / 2.4));
     let seam = 1.0 - smoothstep(0.0, 0.009 + seam_foot, seam_d);
-    let panel_foot = fwidth(p.y / 1.25);
+    let panel_foot = px_foot / 1.25;
     let panel_d = min(fract(p.y / 1.25), 1.0 - fract(p.y / 1.25));
     let hseam = 1.0 - smoothstep(0.0, 0.010 + panel_foot, panel_d);
     let joint = max(seam, hseam)
@@ -4343,15 +4344,22 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
     let wear = clamp(material.form.w, 0.0, 1.0);
     let scuff = smoothstep(0.74, 0.92, value_noise2(vec2<f32>(q * 2.2, p.y * 0.8)))
         * detail_fade(foot * 2.2);
-    var color = material.base.rgb * (0.84 + 0.18 * ridge + 0.06 * streak);
+    var color = material.base.rgb * (0.76 + 0.28 * ridge + 0.09 * streak);
     color = mix(
         color,
         material.accent.rgb,
-        (0.06 + 0.28 * grime + 0.20 * joint) * wear,
+        (0.08 + 0.28 * grime + 0.28 * joint) * wear,
     );
-    color = color * (1.0 - 0.18 * joint);
-    color = mix(color, color * 1.30 + vec3<f32>(0.02), bevel * 0.35);
-    color = mix(color, color * 1.22 + vec3<f32>(0.02), scuff * wear * 0.20);
+    color = color * (1.0 - 0.24 * joint);
+    color = mix(color, color * 1.38 + vec3<f32>(0.03), bevel * 0.45);
+    color = mix(color, color * 1.26 + vec3<f32>(0.025), scuff * wear * 0.24);
+    // Bolted rivets along horizontal sheet seams.
+    let rivet_u = min(fract(u / 0.48), 1.0 - fract(u / 0.48));
+    let rivet_v = abs(fract(p.y / 1.25) - 0.045);
+    let rivet = (1.0 - smoothstep(0.018, 0.032, rivet_u))
+        * (1.0 - smoothstep(0.016, 0.030, rivet_v))
+        * detail_fade(panel_foot * 24.0);
+    color = mix(color, vec3<f32>(0.76, 0.80, 0.84), rivet * 0.55);
     // Paint/aggregate micro-texture rides on the measured broad pitch. The form's
     // scale sets the corrugation; these octaves set the surface grain, each faded
     // at its own rate so no sub-pixel octave survives to alias.
@@ -4361,7 +4369,44 @@ fn corrugated_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> ve
         * detail_fade(foot * 13.0);
     let micro = (value_noise2(vec2<f32>(q * 31.0, p.y * 9.0)) - 0.5)
         * detail_fade(foot * 31.0);
-    color = color * (1.0 + 0.08 * fine_rib + 0.08 * fine + 0.04 * micro);
+    color = color * (1.0 + 0.12 * fine_rib + 0.09 * fine + 0.04 * micro);
+    return color;
+}
+
+/// Analytic ridge normal for corrugated sheet metal (`form_kind == 5u`),
+/// evaluated in rest space so ribs catch specular highlights sharply on both
+/// intact panels and curling/dented shards.
+fn corrugated_normal(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let pitch = max(material.form.z, 0.02);
+    let axis = corrugation_axis(n);
+    let u = dot(p.xz, axis);
+    let q = u / pitch;
+    let depth = clamp(material.form.y, 0.0, 1.0);
+    let foot = pixel_footprint(p, n) / pitch;
+    let slope = cos(q * 6.2831853) * depth * 0.62 * detail_fade(foot * 1.4);
+    let tangent = vec3<f32>(axis.x, 0.0, axis.y);
+    return normalize(n - tangent * slope);
+}
+
+/// Troweled mineral plaster / stucco for exterior plain walls that opt in
+/// via `form.depth > 0.0` (leaving fixture `PanelKind::Plain` bit-identical).
+fn stucco_surface(material: SynthMaterial, p: vec3<f32>, n: vec3<f32>) -> vec3<f32> {
+    let u = select(p.x, p.z, abs(n.x) > 0.5);
+    let foot = pixel_footprint(p, n);
+    let broad = (value_noise2(vec2<f32>(u * 1.6, p.y * 1.6)) - 0.5)
+        * detail_fade(foot * 1.6);
+    let trowel = (value_noise2(vec2<f32>(u * 6.5, p.y * 9.0 + u * 1.7)) - 0.5)
+        * detail_fade(foot * 6.5);
+    let grit = (value_noise2(vec2<f32>(u * 28.0, p.y * 28.0)) - 0.5)
+        * detail_fade(foot * 28.0);
+    let grime = (1.0 - smoothstep(0.0, 0.65, p.y)) * 0.16;
+    let warp = 0.08 * (value_noise2(vec2<f32>(u * 0.9, p.y * 0.9)) - 0.5);
+    let crack_d = abs(fract((u * 0.43 + p.y * 0.19) + warp) - 0.5);
+    let crack = (1.0 - smoothstep(0.0, 0.008, crack_d))
+        * (1.0 - smoothstep(0.008, 0.025, foot));
+    var color = material.base.rgb * (1.0 + 0.14 * broad + 0.10 * trowel + 0.07 * grit);
+    color = mix(color, material.accent.rgb, grime + 0.20 * max(broad, 0.0));
+    color = color * (1.0 - 0.16 * crack);
     return color;
 }
 
@@ -4448,8 +4493,8 @@ fn fresh_cut_color(material: SynthMaterial, p: vec3<f32>) -> vec3<f32> {
     }
     // Plaster / drywall / stone: gypsum chalk face with fine powder grain.
     let grain = hash21(floor(p.xy * 44.0) + floor(p.z * 44.0) * vec2<f32>(0.6, 1.7));
-    let chalk = mix(base, vec3<f32>(0.78, 0.76, 0.70), 0.86);
-    return chalk * (0.86 + 0.24 * grain);
+    let chalk = mix(base, vec3<f32>(0.84, 0.82, 0.76), 0.78);
+    return chalk * (0.86 + 0.22 * grain);
 }
 
 fn material_pattern_color(
@@ -4516,7 +4561,8 @@ fn material_pattern_color(
         return pattern(color, uv, scale, accent, 0.82);
     }
     if (kind == 2u) {
-        return pattern(base, uv, scale, accent, 0.82);
+        let plain_base = select(base, stucco_surface(material, p, n), form_kind == 0u && material.form.y > 0.0);
+        return pattern(plain_base, uv, scale, accent, 0.82);
     }
     if (kind == 8u && u32(material.form.x + 0.5) == 1u) {
         // One board: the same wander as the relief, no plank divisions.
@@ -5375,12 +5421,17 @@ fn evaluate_micro_surface(
             }
             if (hit.fresh_cut) {
                 albedo = clamp(fresh_cut_color(material, pat_p), vec3<f32>(0.0), vec3<f32>(1.5));
+                normal = n;
             } else {
                 albedo = clamp(material_pattern_color(material, hit.tex_uv, pat_p, pat_n), vec3<f32>(0.0), vec3<f32>(1.5));
+                // Corrugated metal keeps its analytic rib normal so specular
+                // bands track the sheet steel; other patterns keep flat n.
+                if (u32(material.form.x + 0.5) == 5u) {
+                    normal = corrugated_normal(material, pat_p, n);
+                } else {
+                    normal = n;
+                }
             }
-            // The authored material pattern owns its own mortar/relief shading;
-            // do not stack the generic band-lattice normal on top of it.
-            normal = n;
         }
     }
     let observed_support = hit_is_observed_support(hit, form);
@@ -6666,7 +6717,7 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
     let dispersion = max(material.extra.x, 0.0);
     let density = max(material.medium.z, 0.0);
     let absorption = material.absorption.rgb;
-    let roughness = material.absorption.w;
+    let roughness = select(material.absorption.w, 0.0, material.absorption.w < 0.03);
     var normal = rough_normal(hit.p, roughness, hit.n, 0.0);
     if (hit.water > 0.5) {
         normal = water_form_normal(hit.p, normal);
@@ -6723,7 +6774,17 @@ fn observed_glass(hit: Hit, dir: vec3<f32>) -> GlassResult {
         }
     }
     if (!valid) {
-        return result;
+        // Tumbling thin glass shards can miss exit or hit TIR; keep them
+        // glossy dielectric Fresnel reflections instead of opaque fallback cards.
+        let cosv_fb = clamp(dot(-dir, normal), 0.0, 1.0);
+        let fr_fb = clamp(fresnel_dielectric(cosv_fb, 1.0, ior) + 0.22, 0.25, 1.0);
+        let rdir = clifford_reflect(dir, normal);
+        var refl = background_radiance(rdir);
+        let rhit = trace(hit.p + normal * SURFACE_EPSILON, rdir);
+        if (rhit.valid) {
+            refl = surface_linear(rhit, rdir);
+        }
+        return GlassResult(true, refl * fr_fb + vec3<f32>(0.12, 0.22, 0.24) * (1.0 - fr_fb));
     }
     absorb = exp(-absorption * density * path);
     let cosv = clamp(dot(-dir, normal), 0.0, 1.0);
@@ -7046,6 +7107,15 @@ fn boundary_relief_normal(hit: Hit) -> vec3<f32> {
     if (hit.kind != 9u) {
         return hit.n;
     }
+    if (hit.synth < MAX_MATERIAL_INDICES) {
+        let slot = material_slot(hit.synth);
+        if (slot < SYNTH_MATERIALS) {
+            let material = synth_materials[slot];
+            if (!hit.fresh_cut && u32(material.form.x + 0.5) == 5u) {
+                return corrugated_normal(material, hit.p, hit.n);
+            }
+        }
+    }
     let form = surface_form_for_hit(hit);
     if (form.relief.y <= 0.0 || camera.terrain_near_albedo.w <= 0.0) {
         return hit.n;
@@ -7064,10 +7134,20 @@ fn metal_response(
     roughness: f32,
 ) -> vec3<f32> {
     let normal = boundary_relief_normal(hit);
+    var tinted_f0 = f0_rgb;
+    if (hit.kind == 9u && hit.synth < MAX_MATERIAL_INDICES) {
+        let slot = material_slot(hit.synth);
+        if (slot < SYNTH_MATERIALS) {
+            let material = synth_materials[slot];
+            if (u32(material.form.x + 0.5) == 5u && !hit.fresh_cut) {
+                tinted_f0 = clamp(corrugated_surface(material, hit.p, hit.n), vec3<f32>(0.0), vec3<f32>(1.2));
+            }
+        }
+    }
     let reflected_dir = clifford_reflect(rd, normal);
     let reflect_origin = hit.p + normal * SURFACE_EPSILON;
     let reflected_hit = trace(reflect_origin, reflected_dir);
-    var reflection = vec3<f32>(0.015);
+    var reflection = background_radiance(reflected_dir);
     if (reflected_hit.valid) {
         let fog = atmosphere(
             reflect_origin,
@@ -7078,10 +7158,10 @@ fn metal_response(
         reflection = surface_linear(reflected_hit, reflected_dir) * fog.transmittance + fog.color;
     }
     let cosv = clamp(dot(-rd, normal), 0.0, 1.0);
-    let f0 = mix(vec3<f32>(DIELECTRIC_F0), f0_rgb, metallic);
+    let f0 = mix(vec3<f32>(DIELECTRIC_F0), tinted_f0, metallic);
     let fresnel = f0 + (1.0 - f0) * pow(1.0 - cosv, 5.0);
     let sharp = reflection * fresnel;
-    let dull = f0_rgb * (gi_at(hit.p) * holon_params.arch7.x + vec3<f32>(0.01));
+    let dull = tinted_f0 * (gi_at(hit.p) * holon_params.arch7.x + vec3<f32>(0.03));
     return mix(sharp, dull, roughness);
 }
 

@@ -332,9 +332,15 @@ pub struct Scene {
     /// Synthetic material slots matching shell brick & plain stone walls.
     masonry_shell_material: usize,
     masonry_plain_material: usize,
-    /// Synthetic material slots matching the metal sheet & glass pane walls.
+    /// Synthetic material slots matching the metal sheet, glass pane & roof slate.
     masonry_metal_material: usize,
     masonry_glass_material: usize,
+    masonry_roof_material: usize,
+    /// Implicate structural coherence field powering whole-building collapse.
+    pub structure: Option<super::structure::StructureField>,
+    pub structure_states: Vec<super::structure::StructureState>,
+    structure_last_gen: u64,
+    structure_last_stress: Vec<(bool, f32)>,
     /// Authored static panel/portal counts for complex rebuild on lazy carving.
     authored_portals: usize,
     /// Articulated paneled oak double door in `PORTAL_MIN..PORTAL_MAX` (showcase).
@@ -384,9 +390,9 @@ fn cloth_material() -> MaterialSection {
 
 /// Brittle brick: much stiffer than the fabric and a low fracture energy, so
 /// the ball opens a hole at the contact and the crack does not run the wall.
-/// Canonical material records for the five carvable wall styles: interior
-/// brick, shell brick, plain plaster, corrugated metal, and glass.
-fn masonry_wall_sections() -> [MaterialSection; 5] {
+/// Canonical material records for the six carvable/collapse wall styles:
+/// interior brick, shell brick, plain stucco plaster, corrugated metal, glass, and roof slate.
+fn masonry_wall_sections() -> [MaterialSection; 6] {
     use super::masonry::{WallStyle, wall_section};
     [
         wall_section(WallStyle::Brick),
@@ -394,6 +400,7 @@ fn masonry_wall_sections() -> [MaterialSection; 5] {
         wall_section(WallStyle::Plain),
         wall_section(WallStyle::Metal),
         wall_section(WallStyle::Glass),
+        wall_section(WallStyle::Roof),
     ]
 }
 
@@ -429,18 +436,20 @@ fn masonry_dust_albedo(section: &MaterialSection) -> [f32; 3] {
 
 /// Cleavage laws projected from the canonical wall material records.
 fn masonry_cleavage_laws() -> super::masonry::CleavageLaws {
-    let [brick, shell, plain, metal, glass] = masonry_wall_sections();
+    let [brick, shell, plain, metal, glass, roof] = masonry_wall_sections();
     super::masonry::CleavageLaws {
         brick: FractureLawGpu::from_material(&brick),
         shell: FractureLawGpu::from_material(&shell),
         plain: FractureLawGpu::from_material(&plain),
         metal: FractureLawGpu::from_material(&metal),
         glass: FractureLawGpu::from_material(&glass),
+        roof: FractureLawGpu::from_material(&roof),
         dust_brick: masonry_dust_albedo(&brick),
         dust_shell: masonry_dust_albedo(&shell),
         dust_plain: masonry_dust_albedo(&plain),
         dust_metal: masonry_dust_albedo(&metal),
         dust_glass: masonry_dust_albedo(&glass),
+        dust_roof: [0.34, 0.32, 0.30],
     }
 }
 
@@ -1070,6 +1079,11 @@ impl Scene {
             masonry_plain_material: usize::MAX,
             masonry_metal_material: usize::MAX,
             masonry_glass_material: usize::MAX,
+            masonry_roof_material: usize::MAX,
+            structure: None,
+            structure_states: Vec::new(),
+            structure_last_gen: 0,
+            structure_last_stress: Vec::new(),
             door: None,
             door_wood_material: usize::MAX,
             grand_hall: None,
@@ -1986,6 +2000,7 @@ impl Scene {
         if let Some(masonry) = &mut self.masonry {
             masonry.step(dt);
         }
+        self.sync_structure_field();
         self.sync_masonry_static()?;
         if let Some(door) = &mut self.door {
             if door.step(dt) {
@@ -2780,6 +2795,66 @@ impl Scene {
             .map_or(0, |complex| complex.scene.field_frame().epoch)
     }
 
+    /// Re-evaluate the implicate structural coherence field when masonry
+    /// changes; sheds warning dust at peak active-information `locus_q` when
+    /// stressed and triggers whole-building collapse when compromised.
+    fn sync_structure_field(&mut self) {
+        let (Some(masonry), Some(structure)) = (&mut self.masonry, &mut self.structure) else {
+            return;
+        };
+        let masonry_gen = masonry.generation();
+        if masonry_gen == self.structure_last_gen {
+            return;
+        }
+        self.structure_last_gen = masonry_gen;
+        let voids = masonry.released_voids();
+        if voids.is_empty() {
+            return;
+        }
+        let states = structure.evaluate(&voids);
+        let building_panels = super::outbuildings::panels();
+        for state in &states {
+            if state.collapsed {
+                continue;
+            }
+            if state.compromised {
+                structure.mark_collapsed(state.id);
+                let comp_panels: Vec<Panel> = state
+                    .panel_indices
+                    .iter()
+                    .filter_map(|&idx| building_panels.get(idx).cloned())
+                    .collect();
+                masonry.collapse_structure(&comp_panels, state.locus_q, state.tilt_dir);
+                self.complex = None;
+            } else if state.stressed {
+                let prev = self
+                    .structure_last_stress
+                    .get(state.id)
+                    .copied()
+                    .unwrap_or((false, 1.0));
+                let newly_stressed = !prev.0 || prev.1 - state.support_ratio > 0.03;
+                if newly_stressed {
+                    let style = if state
+                        .panel_indices
+                        .iter()
+                        .any(|&i| building_panels.get(i).is_some_and(|p| p.material.pattern == 3))
+                    {
+                        super::masonry::WallStyle::Brick
+                    } else {
+                        super::masonry::WallStyle::Plain
+                    };
+                    masonry.push_stress_dust(state.locus_q, style);
+                }
+            }
+        }
+        self.structure_states = structure.evaluate(&voids);
+        self.structure_last_stress = self
+            .structure_states
+            .iter()
+            .map(|s| (s.stressed, s.support_ratio))
+            .collect();
+    }
+
     /// Project bounded re-enfolded masonry rubble into the static physics support
     /// and the one `HolonComplex` (walkable static geometry, GI/shadows active).
     fn sync_masonry_static(&mut self) -> Result<bool, String> {
@@ -2929,7 +3004,7 @@ impl Scene {
                 .push_synthetic_material(SyntheticMaterial::from_section(&self.brick.material));
             // Exact match to `Panel::new(..., PanelKind::Brick, ...)` so
             // rest-anchored `MasonryBay` bricks blend seamlessly (0 px seam).
-            let [masonry_brick, masonry_shell, masonry_plain, masonry_metal, masonry_glass] =
+            let [masonry_brick, masonry_shell, masonry_plain, masonry_metal, masonry_glass, masonry_roof] =
                 masonry_wall_sections();
             self.masonry_material = complex
                 .push_synthetic_material(SyntheticMaterial::from_section(&masonry_brick));
@@ -2941,6 +3016,8 @@ impl Scene {
                 .push_synthetic_material(SyntheticMaterial::from_section(&masonry_metal));
             self.masonry_glass_material = complex
                 .push_synthetic_material(SyntheticMaterial::from_section(&masonry_glass));
+            self.masonry_roof_material = complex
+                .push_synthetic_material(SyntheticMaterial::from_section(&masonry_roof));
             let mut oak = table_wood_section();
             oak.albedo = [0.34, 0.20, 0.10];
             oak.accent = [0.22, 0.12, 0.06];
@@ -3102,6 +3179,8 @@ impl Scene {
                     .then_some(self.masonry_metal_material),
                 glass: (self.masonry_glass_material != usize::MAX)
                     .then_some(self.masonry_glass_material),
+                roof: (self.masonry_roof_material != usize::MAX)
+                    .then_some(self.masonry_roof_material),
             };
             let showcase_gpu_fracture = self.showcase.is_some();
             if !masonry.is_empty() {
@@ -3478,6 +3557,12 @@ impl Scene {
         self.rubble_prior_support.clear();
         self.rubble_prior_holon.clear();
         self.masonry = Some(masonry);
+        let building_panels = super::outbuildings::panels();
+        let structure = super::structure::StructureField::from_panels(&building_panels);
+        self.structure_states = structure.evaluate(&[]);
+        self.structure = Some(structure);
+        self.structure_last_gen = 0;
+        self.structure_last_stress.clear();
         self.door = Some(super::door::ArticulatedDoor::new());
         self.grand_hall = Some(super::architecture::GrandHall::new());
         self.outdoor_open = false;
@@ -3678,9 +3763,18 @@ impl Scene {
                 // impacted local wall regions once a projectile hits them.
                 panels.remove(0);
                 if self.showcase.is_some() {
-                    // Destructible outbuildings and material targets on the
-                    // terrace share the same wall/panel/carving path.
-                    panels.extend(super::outbuildings::panels());
+                    // Destructible outbuildings (filtering any component collapsed
+                    // by the implicate StructureField) and framed material targets.
+                    let building_panels = super::outbuildings::panels();
+                    if let Some(structure) = &self.structure {
+                        for (idx, panel) in building_panels.into_iter().enumerate() {
+                            if !structure.is_panel_collapsed(idx) {
+                                panels.push(panel);
+                            }
+                        }
+                    } else {
+                        panels.extend(building_panels);
+                    }
                     panels.extend(super::targets::panels());
                 }
                 if let Some(masonry) = &self.masonry {

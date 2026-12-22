@@ -14,6 +14,7 @@ mod door;
 mod light_tof;
 mod masonry;
 mod outbuildings;
+mod structure;
 mod targets;
 mod scene;
 pub mod showcase;
@@ -575,19 +576,26 @@ impl Phase2Director {
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        // Three low cannonballs cut a strip across the west outbuilding front:
-        // the upper span loses its support anchors and cascades.
-        for (slot, (threshold, x)) in [(0.43, -7.85), (0.448, -6.95), (0.466, -6.05)]
-            .into_iter()
-            .enumerate()
+        // Low strip across the west outbuilding front + corner shot on the
+        // west side wall: the implicate `StructureField` loses its front-west
+        // load path, active information `Q` spikes, and the whole building
+        // tips toward `-∇R` and collapses (walls, roof slab, and chimney).
+        for (slot, (threshold, target)) in [
+            (0.415, [-7.85, base_w + 0.55, specs[0].z0]),
+            (0.432, [-6.95, base_w + 0.55, specs[0].z0]),
+            (0.448, [-6.05, base_w + 0.55, specs[0].z0]),
+            (0.462, [specs[0].x0, base_w + 0.65, specs[0].z0 + 1.2]),
+        ]
+        .into_iter()
+        .enumerate()
         {
             if self.due(3 + slot, u >= threshold) {
-                scene.aim([x, base_w + 0.55, specs[0].z0]);
+                scene.aim(target);
                 scene.shoot_immediate(true);
                 scene.aim(look);
             }
         }
-        if self.due(6, u >= 0.565) {
+        if self.due(12, u >= 0.565) {
             scene.aim([15.2, base_e + 1.35, specs[1].z0]);
             scene.shoot_immediate(true);
             scene.aim(look);
@@ -707,8 +715,24 @@ fn run_phase2_check() -> Result<(), String> {
                     .filter(|r| r.spec.style == style)
                     .count()
             };
+        let state_summary: String = scene
+                .structure_states
+                .iter()
+                .map(|s| {
+                    format!(
+                        "b{}(a={:.2},r={:.2},c={:.2},q={:.2},{})",
+                        s.id,
+                        s.anchor_ratio,
+                        s.support_ratio,
+                        s.corner_support,
+                        s.peak_q,
+                        if s.collapsed { "COLLAPSED" } else if s.compromised { "COMP" } else if s.stressed { "STRESS" } else { "OK" }
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
             println!(
-                "phase2-check {label}: regions={} brick={} plain={} metal={} glass={} bound={} free={} residual={} dust={} bricks_hits={}",
+                "phase2-check {label}: regions={} brick={} plain={} metal={} glass={} bound={} free={} residual={} dust={} bricks_hits={} {state_summary}",
                 state.regions.len(),
                 styles(crate::demo3d::masonry::WallStyle::Brick),
                 styles(crate::demo3d::masonry::WallStyle::Plain),
@@ -803,6 +827,14 @@ fn run_phase2_check() -> Result<(), String> {
         })
         .count();
     let refolds = masonry.lifecycle.refolds;
+    let west_collapsed = scene
+        .structure_states
+        .first()
+        .is_some_and(|s| s.collapsed);
+    let east_collapsed = scene
+        .structure_states
+        .get(1)
+        .is_some_and(|s| s.collapsed);
     let end_unfold = scene.unfold_telemetry();
     let end_ms = {
         let (room, frame) = scene.prepare_room()?;
@@ -826,7 +858,7 @@ fn run_phase2_check() -> Result<(), String> {
         t0.elapsed().as_secs_f64() * 1000.0 / 5.0
     };
     println!(
-        "phase2-check result: cloth_failed={cloth_failed} wood_debris={wood_debris} wood_pieces={wood_pieces} clay_region={clay_region} west_region={west_region} east_region={east_region} metal_region={metal_region} glass_region={glass_region} pillar_region={pillar_region} west_fallen={west_fallen} metal_residual={metal_residual} glass_residual={glass_residual} pillar_residual={pillar_residual} pillar_fallen={pillar_fallen} active_debris={active_debris} residual={residual} refolds={refolds} unfolded={} max_dust={max_dust} max_shards={max_shards} max_free={max_free} end_ms={end_ms:.2} ({:.1} FPS)",
+        "phase2-check result: cloth_failed={cloth_failed} wood_debris={wood_debris} wood_pieces={wood_pieces} clay_region={clay_region} west_region={west_region} east_region={east_region} metal_region={metal_region} glass_region={glass_region} pillar_region={pillar_region} west_collapsed={west_collapsed} east_collapsed={east_collapsed} west_fallen={west_fallen} metal_residual={metal_residual} glass_residual={glass_residual} pillar_residual={pillar_residual} pillar_fallen={pillar_fallen} active_debris={active_debris} residual={residual} refolds={refolds} unfolded={} max_dust={max_dust} max_shards={max_shards} max_free={max_free} end_ms={end_ms:.2} ({:.1} FPS)",
         end_unfold.unfolded,
         1000.0 / end_ms.max(1.0e-6),
     );
@@ -858,7 +890,7 @@ fn run_phase2_check() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1438_demo3d_phase2_destruction_30s.mp4".into());
+        .unwrap_or_else(|_| "out/1439_demo3d_phase2_implicate_destruction_30s.mp4".into());
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())

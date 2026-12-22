@@ -59,7 +59,7 @@ struct FractureLaw {
     radial: vec4<f32>,    // rad_u, rad_v, forward_scale, radial_scale
     motion: vec4<f32>,    // gravity_scale, drag_coeff, spin_scale, wave_speed_scale
     fracture: vec4<f32>,  // threshold_base, threshold_jitter, corner_jitter, flash
-    shape: vec4<f32>,     // corner_u, corner_v, corner_w, reserved
+    shape: vec4<f32>,     // corner_u, corner_v, corner_w, mode (0 brick, 1 metal dent, 2 glass wedge, 3 plaster)
 };
 
 @group(0) @binding(0) var<storage, read> waves: array<WaveSeed>;
@@ -192,11 +192,17 @@ fn shard_pose(k: u32) -> ShardPose {
             let ts = cage - t_land;
             let blend = smoothstep(0.0, 0.35, ts);
             let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
-            let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            let thin_sheet = min(sh.half.x, sh.half.z) < sh.half.y * 0.5;
+            let q_flat = select(
+                q_yaw,
+                quat_mul(q_yaw, quat_axis_angle(vec3<f32>(1.0, 0.0, 0.0), 1.5707963)),
+                thin_sheet,
+            );
             quat = normalize(mix(quat, q_flat, blend));
         }
         let flash = law.fracture.w * exp(-cage * 2.5);
-        let emission = max(0.42 * clamp(1.0 - cage * 2.8, 0.0, 1.0), flash);
+        let emission = max(0.14 * clamp(1.0 - cage * 2.8, 0.0, 1.0), flash);
         return ShardPose(pos, quat, emission, 1.0);
     }
 
@@ -242,7 +248,13 @@ fn shard_pose(k: u32) -> ShardPose {
             let ts = cage - t_land;
             let blend = smoothstep(0.0, 0.35, ts);
             let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
-            let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            let thin_sheet = min(sh.half.x, sh.half.z) < sh.half.y * 0.5;
+            let q_flat = select(
+                q_yaw,
+                quat_mul(q_yaw, quat_axis_angle(vec3<f32>(1.0, 0.0, 0.0), 1.5707963)),
+                thin_sheet,
+            );
             quat = normalize(mix(quat, q_flat, blend));
         }
         let flash = law.fracture.w * exp(-cage * 2.5);
@@ -271,7 +283,10 @@ fn shard_pose(k: u32) -> ShardPose {
 
     let delay = aniso_r / wave_speed;
     let age = clock_t - wave.dir_t0.w - delay;
+    let mode = law.shape.w;
     if (aniso_r > threshold_r || age <= 0.0) {
+        // Glass outer ring retains a crisp static radial hairline glow right
+        // as the fracture front passes, then rests intact inside the frame.
         return ShardPose(rest, vec4<f32>(0.0, 0.0, 0.0, 1.0), glow, 0.0);
     }
 
@@ -279,6 +294,40 @@ fn shard_pose(k: u32) -> ShardPose {
     let ux = rx / rlen;
     let uy = ry / rlen;
     let core_w = pow(clamp(1.0 - aniso_r / threshold_r, 0.0, 1.0), 0.85);
+    let u_dir = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), is_x);
+    let n_dir = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), is_x);
+    let n_speed = dot(wave.dir_t0.xyz, n_dir);
+    let n_sign = select(1.0, -1.0, n_speed < 0.0);
+
+    // Mode 1: Ductile sheet metal plastic dent + curled petal rim.
+    // The outer plastic zone stays attached and caves inward along the shot
+    // direction while tilting toward the impact core — only the inner core
+    // punches through into tumbling curled steel petals.
+    if (mode > 0.5 && mode < 1.5 && aniso_r > threshold_r * 0.42) {
+        let dent_ramp = smoothstep(0.0, 0.22, age);
+        let dent_depth = 0.16 * core_w * dent_ramp;
+        let pos = rest + n_dir * (n_sign * dent_depth);
+        let hinge_axis = normalize(vec3<f32>(0.0, 1.0, 0.0) * (-ux) + u_dir * uy + vec3<f32>(1.0e-5, 0.0, 0.0));
+        let curl = (0.20 + 0.34 * core_w) * dent_ramp * n_sign;
+        let quat = quat_axis_angle(hinge_axis, curl);
+        let flash = 0.10 * exp(-age * 4.0) * core_w;
+        return ShardPose(pos, quat, max(glow * 0.35, flash), 1.0);
+    }
+
+    // Mode 2: Framed radial glass shatter — outer rim stays cracked & slightly
+    // canted inside the window frame with gleaming edges while inner wedges
+    // blast outward spinning.
+    if (mode > 1.5 && mode < 2.5 && aniso_r > threshold_r * 0.72) {
+        let settle = smoothstep(0.0, 0.18, age);
+        let shift = (hash01(seed_bits ^ 0x71u) - 0.5) * 0.06 * settle;
+        let pos = rest + n_dir * (n_sign * shift);
+        let crack_axis = normalize(u_dir * (-uy) + vec3<f32>(0.0, 1.0, 0.0) * ux + vec3<f32>(1.0e-5, 0.0, 0.0));
+        let tilt = (0.04 + 0.12 * hash01(seed_bits ^ 0x33u)) * settle * n_sign;
+        let quat = quat_axis_angle(crack_axis, tilt);
+        let flash = law.fracture.w * exp(-age * 3.0) * 0.65;
+        return ShardPose(pos, quat, max(glow * 0.7, flash), 1.0);
+    }
+
     let back_spill = aniso_r > 0.46 && j > 0.56;
     let z_sign = select(1.0, -1.0, back_spill);
     let shot_scale = clamp(wave.origin_energy.w / 17.0, 0.6, 1.8);
@@ -289,10 +338,6 @@ fn shard_pose(k: u32) -> ShardPose {
     ) * law.radial.z;
     let radial = (1.0 + 2.4 * core_w) * (0.65 + 0.7 * j) * shot_scale * law.radial.w;
 
-    let u_dir = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 0.0, 1.0), is_x);
-    let n_dir = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(1.0, 0.0, 0.0), is_x);
-    let n_speed = dot(wave.dir_t0.xyz, n_dir);
-    let n_sign = select(1.0, -1.0, n_speed < 0.0);
     let forward = wave.dir_t0.xyz * thru * z_sign;
     let vel = forward
         + u_dir * (ux * radial)
@@ -322,15 +367,21 @@ fn shard_pose(k: u32) -> ShardPose {
 
     let wlen = length(omega);
     var quat = quat_axis_angle(omega, wlen * tf);
-    if (age > t_land) {
-        let ts = age - t_land;
-        let blend = smoothstep(0.0, 0.35, ts);
-        let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
-        let q_flat = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
-        quat = normalize(mix(quat, q_flat, blend));
-    }
+        if (age > t_land) {
+            let ts = age - t_land;
+            let blend = smoothstep(0.0, 0.35, ts);
+            let yaw = f32(u32(hash01(seed_bits ^ 0x555u) * 4.0)) * 1.5707963;
+            let q_yaw = quat_axis_angle(vec3<f32>(0.0, 1.0, 0.0), yaw);
+            let thin_sheet = min(sh.half.x, sh.half.z) < sh.half.y * 0.5;
+            let q_flat = select(
+                q_yaw,
+                quat_mul(q_yaw, quat_axis_angle(vec3<f32>(1.0, 0.0, 0.0), 1.5707963)),
+                thin_sheet,
+            );
+            quat = normalize(mix(quat, q_flat, blend));
+        }
     let flash = law.fracture.w * exp(-age * 2.5);
-    let emission = max(glow, max(0.42 * clamp(1.0 - age * 2.8, 0.0, 1.0), flash));
+    let emission = max(glow, max(0.14 * clamp(1.0 - age * 2.8, 0.0, 1.0), flash));
     return ShardPose(pos, quat, emission, 1.0);
 }
 
@@ -380,18 +431,41 @@ fn box_corner(i: u32, h: vec3<f32>) -> vec3<f32> {
 /// Shaped, optionally jagged corner for a released shard under its cleavage
 /// law: anisotropy/splinter scaling along the wall axes plus deterministic
 /// corner jitter (concrete chunks, drywall flakes, glass shards).
-fn box_corner_law(i: u32, h: vec3<f32>, law: FractureLaw, is_x: bool, seed_bits: u32) -> vec3<f32> {
+fn box_corner_law(
+    i: u32,
+    h: vec3<f32>,
+    law: FractureLaw,
+    is_x: bool,
+    seed_bits: u32,
+    radial_uv: vec2<f32>,
+) -> vec3<f32> {
     let c = box_corner(i, h);
-    let u = select(c.x, c.z, is_x) * law.shape.x;
-    let v = c.y * law.shape.y;
-    let w = select(c.z, c.x, is_x) * law.shape.z;
+    var u = select(c.x, c.z, is_x) * law.shape.x;
+    var v = c.y * law.shape.y;
+    var w = select(c.z, c.x, is_x) * law.shape.z;
+    let mode = law.shape.w;
     let j = law.fracture.z;
     let ju = 1.0 - j * hash01(seed_bits ^ (i * 0x9e3779b9u) ^ 0x11u);
     let jv = 1.0 - j * hash01(seed_bits ^ (i * 0x85ebca6bu) ^ 0x37u);
     let jw = 1.0 - j * hash01(seed_bits ^ (i * 0xc2b2ae35u) ^ 0x59u);
-    let uj = u * ju;
-    let vj = v * jv;
+    var uj = u * ju;
+    var vj = v * jv;
     let wj = w * jw;
+    // Mode 2: radial angular glass wedge — taper the corner pointing back
+    // toward the impact locus so shards become sharp glass daggers, not cards.
+    if (mode > 1.5 && mode < 2.5) {
+        let rlen = max(length(radial_uv), 1.0e-4);
+        let rdir = radial_uv / rlen;
+        let tdir = vec2<f32>(-rdir.y, rdir.x);
+        let pu = dot(vec2<f32>(uj, vj), rdir);
+        let pv = dot(vec2<f32>(uj, vj), tdir);
+        let inner = select(0.0, 1.0, pu < 0.0);
+        let taper = mix(1.0, 0.22 + 0.18 * hash01(seed_bits ^ 0x91e1u), inner);
+        let skew = (hash01(seed_bits ^ 0x4711u) - 0.5) * 0.45 * abs(pu);
+        let puv = rdir * pu + tdir * (pv * taper + skew);
+        uj = puv.x;
+        vj = puv.y;
+    }
     return select(vec3<f32>(uj, vj, wj), vec3<f32>(wj, vj, uj), is_x);
 }
 
@@ -448,9 +522,16 @@ fn expand_fracture_shards(@builtin(global_invocation_id) gid: vec3<u32>) {
     var lb = box_corner(b, h);
     var lc = box_corner(c, h);
     if (released) {
-        la = box_corner_law(a, h, law, is_x, seed_bits);
-        lb = box_corner_law(b, h, law, is_x, seed_bits);
-        lc = box_corner_law(c, h, law, is_x, seed_bits);
+        var radial_uv = vec2<f32>(1.0, 0.0);
+        if (arrayLength(&waves) > 0u) {
+            let wi = min(u32(sh.params.z), arrayLength(&waves) - 1u);
+            let wv = waves[wi];
+            let du = select(sh.rest.x - wv.origin_energy.x, sh.rest.z - wv.origin_energy.z, is_x);
+            radial_uv = vec2<f32>(du, sh.rest.y - wv.origin_energy.y);
+        }
+        la = box_corner_law(a, h, law, is_x, seed_bits, radial_uv);
+        lb = box_corner_law(b, h, law, is_x, seed_bits, radial_uv);
+        lc = box_corner_law(c, h, law, is_x, seed_bits, radial_uv);
     }
     let wa = pos.pos + quat_rotate(pos.quat, la);
     let wb = pos.pos + quat_rotate(pos.quat, lb);
