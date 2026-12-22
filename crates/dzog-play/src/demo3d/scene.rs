@@ -265,6 +265,8 @@ pub struct Scene {
     pub cannon_hits: u32,
     wood: Shell,
     ceiling: Shell,
+    cloth_lifecycle: super::unfold::UnfoldHandle,
+    canvas_lifecycle: super::unfold::UnfoldHandle,
     wood_falls: Vec<ComponentFall>,
     brick_falls: Vec<ComponentFall>,
     /// V3 P4: emitted dynamic pieces cached by content generation. A resting
@@ -1043,6 +1045,8 @@ impl Scene {
             cannon_hits: 0,
             wood,
             ceiling,
+            cloth_lifecycle: super::unfold::UnfoldHandle::new(1.25),
+            canvas_lifecycle: super::unfold::UnfoldHandle::new(1.25),
             wood_falls: Vec::new(),
             brick_falls: Vec::new(),
             wood_mesh_cache: None,
@@ -2051,7 +2055,10 @@ impl Scene {
                     Some(&self.projections.support),
                 );
             }
-            self.step_wood(dt);
+            if self.showcase.is_none() {
+                self.step_wood(dt);
+            }
+            self.tick_banner_lifecycles(dt);
             self.step_brick(dt)?;
             return Ok(());
         };
@@ -2136,27 +2143,33 @@ impl Scene {
                     .expect("the scene carries one shell projection");
                 let showcase_on = self.showcase.is_some();
                 let first_cloth_contact = !flying.contacted;
+                let (strike_energy, strike_reaction) = if showcase_on {
+                    (0.0, [0.0; 3])
+                } else {
+                    (energy, reaction)
+                };
                 strike_shell(
                     cloth,
                     &mut projections.support,
-                    energy,
+                    strike_energy,
                     radius,
                     previous,
                     position,
-                    reaction,
+                    strike_reaction,
                     None,
                     false,
                     dt,
                 );
                 if showcase_on && first_cloth_contact {
-                    // One clean elastic Verlet wave pulse + compact slit rip on
-                    // crossing (no repeated hammering across substeps).
-                    let wave_r = if flying.heavy { 1.35 } else { 1.08 };
-                    let wave_v = if flying.heavy { 15.0 } else { 12.5 };
-                    cloth.impulse_wave(hit, flying.direction, wave_r, wave_v, dt);
-                    let slit = if flying.heavy { 0.58 } else { 0.38 };
-                    let seed = self.cloth_hits.wrapping_mul(17) + 3;
-                    cloth.nucleate_tear(hit, flying.direction, [0.18, 1.0, 0.0], slit, seed, dt);
+                    strike_fabric_active(
+                        cloth,
+                        &mut self.cloth_lifecycle,
+                        hit,
+                        flying.direction,
+                        flying.heavy,
+                        self.cloth_hits.wrapping_mul(17) + 3,
+                        dt,
+                    );
                 }
                 if !flying.contacted {
                     flying.contacted = true;
@@ -2176,6 +2189,58 @@ impl Scene {
                         self.push_arrow_at(position, flying.direction);
                     }
                     stopped = true;
+                }
+            }
+        }
+        // Showcase left red/white banner: same implicate hanging-fabric `Shell`
+        // law as the right cyan banner — sways, ripples, and tears along the
+        // sheet's active-information seam on arrow contact.
+        if self.showcase.is_some() {
+            let near_left_banner = (position[2] - WOOD_MIN[2]).abs() <= reach
+                || crossing(previous[2], position[2], WOOD_MIN[2]);
+            if near_left_banner {
+                let t = plane_t(previous, position, WOOD_MIN[2])
+                    .unwrap_or(1.0)
+                    .clamp(0.0, 1.0);
+                let hit = [
+                    previous[0] + (position[0] - previous[0]) * t,
+                    previous[1] + (position[1] - previous[1]) * t,
+                    WOOD_MIN[2],
+                ];
+                if in_rect(hit, WOOD_MIN, WOOD_MAX) {
+                    let section_radius = self.projectile_at(flying.heavy).cross_section;
+                    let first_contact = !flying.contacted;
+                    strike_shell(
+                        &mut self.wood,
+                        &mut self.projections.support,
+                        0.0,
+                        section_radius,
+                        previous,
+                        position,
+                        [0.0; 3],
+                        None,
+                        false,
+                        dt,
+                    );
+                    if first_contact {
+                        strike_fabric_active(
+                            &mut self.wood,
+                            &mut self.canvas_lifecycle,
+                            hit,
+                            flying.direction,
+                            flying.heavy,
+                            self.wood_hits.wrapping_mul(19) + 7,
+                            dt,
+                        );
+                        flying.contacted = true;
+                        self.wood_hits += 1;
+                    }
+                    if flying.speed < 2.0 {
+                        if !flying.heavy {
+                            self.push_arrow_at(position, flying.direction);
+                        }
+                        stopped = true;
+                    }
                 }
             }
         }
@@ -2226,7 +2291,8 @@ impl Scene {
                 .projectile_at(heavy)
                 .cross_section
                 .max(self.projections.support.cell);
-            if in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX)
+            if self.showcase.is_none()
+                && in_rect([position[0], position[1], WOOD_MIN[2]], WOOD_MIN, WOOD_MAX)
                 && (position[2] - WOOD_MIN[2]).abs() <= layer
             {
                 // The same UniaxialState the cloth reads: the impact energy
@@ -2452,7 +2518,17 @@ impl Scene {
             self.last_impact = Some(flying.position);
         }
         self.flying = if stopped { None } else { Some(flying) };
-        self.step_wood(dt);
+        if self.showcase.is_some() {
+            self.wood.step_in_field(
+                dt,
+                self.projections.gravity,
+                &self.flow,
+                Some(&self.projections.support),
+            );
+        } else {
+            self.step_wood(dt);
+        }
+        self.tick_banner_lifecycles(dt);
         // A brick step that cannot advance is not a frame-wide failure, but it is
         // not nothing either: say so rather than dropping the error on the floor.
         if let Err(error) = self.step_brick(dt) {
@@ -2766,7 +2842,24 @@ impl Scene {
             t.wakes += hall.lifecycle.wakes;
             t.refolds += hall.lifecycle.refolds;
         }
+        if self.showcase.is_some() {
+            for life in [&self.cloth_lifecycle, &self.canvas_lifecycle] {
+                t.unfolded += usize::from(life.is_unfolded());
+                t.wakes += life.wakes;
+                t.refolds += life.refolds;
+            }
+        }
         t
+    }
+
+    fn tick_banner_lifecycles(&mut self, dt: f32) {
+        if self.showcase.is_none() {
+            return;
+        }
+        let cloth_active = self.cloth().peak_speed(dt) > 0.14;
+        self.cloth_lifecycle.tick(cloth_active, dt);
+        let canvas_active = self.wood.peak_speed(dt) > 0.14;
+        self.canvas_lifecycle.tick(canvas_active, dt);
     }
 
     /// Build or reuse the one structural complex, advance its active set, and
@@ -3594,6 +3687,81 @@ impl Scene {
             }
             self.holon_pack = Some(std::sync::Arc::new(world.pack()));
             self.holons = Some(world);
+        }
+        // Upgrade the left red/white banner in showcase mode to the exact same
+        // implicate hanging-fabric `Shell` law as the right cyan banner (top
+        // edge clamped, free swaying canvas, active-information ripple & tear).
+        // Non-showcase `Scene::new()` keeps its rigid wood slab bit-identical.
+        {
+            let mut red_fabric_mat = cloth_material();
+            red_fabric_mat.albedo = [0.76, 0.72, 0.66];
+            red_fabric_mat.accent = [0.68, 0.14, 0.10];
+            red_fabric_mat.back_albedo = [0.42, 0.36, 0.32];
+            let mut banner = Shell::hanging_rect(
+                red_fabric_mat,
+                [48, 40],
+                [WOOD_MAX[0] - WOOD_MIN[0], WOOD_MAX[1] - WOOD_MIN[1]],
+            );
+            for point in banner
+                .positions
+                .iter_mut()
+                .chain(banner.previous.iter_mut())
+                .chain(banner.rest.iter_mut())
+            {
+                point[0] += WOOD_MIN[0];
+                point[1] += WOOD_MIN[1];
+                // Hang 4 cm clear in front of the trim plane so edge waves
+                // never z-clip against the wooden border frame.
+                point[2] += WOOD_MIN[2] - 0.04;
+            }
+            // Clear the old rigid wood slab's blocked cells from `FieldSupport`
+            // and `HolonComplex` so arrows fly into the swaying canvas and
+            // light passes through tears.
+            let s_cell = self.projections.support.cell;
+            let s_origin = self.projections.support.origin;
+            let s_dims = self.projections.support.dims;
+            for p in &self.wood.positions {
+                let cx = ((p[0] - s_origin[0]) / s_cell).floor() as i32;
+                let cy = ((p[1] - s_origin[1]) / s_cell).floor() as i32;
+                let cz = ((p[2] - s_origin[2]) / s_cell).floor() as i32;
+                if cx >= 0
+                    && cy >= 0
+                    && cz >= 0
+                    && (cx as usize) < s_dims[0]
+                    && (cy as usize) < s_dims[1]
+                    && (cz as usize) < s_dims[2]
+                {
+                    let idx = (cz as usize * s_dims[1] + cy as usize) * s_dims[0] + cx as usize;
+                    self.projections.support.cells[idx] =
+                        rheo_dzog::projection::Occupancy::Free;
+                }
+            }
+            if let Some(holons) = &mut self.holons {
+                holons.clear_shell_component(
+                    &self.wood,
+                    &(0..self.wood.positions.len()).collect::<Vec<_>>(),
+                );
+            }
+            // Apply the exact same showcase fabric law (damping, friction,
+            // top edge + spaced side/corner grommets) before settling.
+            banner.damping = 0.38;
+            banner.material.damping = 0.38;
+            banner.material.friction = 2.4;
+            let b_cols = banner.cols;
+            let b_rows = banner.rows;
+            for row in 0..b_rows {
+                if row % 6 == 0 || row == 0 {
+                    banner.clamped[row * b_cols] = true;
+                    banner.clamped[row * b_cols + (b_cols - 1)] = true;
+                }
+            }
+            let dt_settle = self.projections.clock.dt;
+            let grav = self.projections.gravity;
+            for _ in 0..120 {
+                banner.step_in_field(dt_settle, grav, &self.flow, Some(&self.projections.support));
+            }
+            self.wood = banner;
+            self.wood_mesh_cache = None;
         }
         // Keep optical crystal lens and mirror chrome bright and jewel-like.
         if let Some(lens) = self.spheres.first_mut() {
@@ -4830,6 +4998,98 @@ impl Scene {
             .collect()
     }
     fn wood_mesh(&self, material_index: usize) -> Vec<rheo_dzog_render::field_scene::DynamicPiece> {
+        if self.showcase.is_some() {
+            // Showcase left red/white banner is a swaying hanging canvas: map
+            // bullseye UVs from rest coordinates so rings ride the ripples and
+            // torn flaps with zero texture swimming.
+            let shell = &self.wood;
+            let extent = [
+                (WOOD_MAX[0] - WOOD_MIN[0]).max(1.0e-6),
+                (WOOD_MAX[1] - WOOD_MIN[1]).max(1.0e-6),
+            ];
+            let strain_form = shell.strain_form();
+            let mut form_at: std::collections::HashMap<[u32; 3], [f32; 3]> =
+                std::collections::HashMap::with_capacity(strain_form.len());
+            for (point, value) in shell.positions.iter().zip(&strain_form) {
+                let bits = |v: f32| if v == 0.0 { 0 } else { v.to_bits() };
+                form_at
+                    .entry([bits(point[0]), bits(point[1]), bits(point[2])])
+                    .or_insert(*value);
+            }
+            let form_for = |point: [f32; 3]| -> [f32; 3] {
+                let bits = |v: f32| if v == 0.0 { 0 } else { v.to_bits() };
+                *form_at
+                    .get(&[bits(point[0]), bits(point[1]), bits(point[2])])
+                    .unwrap_or(&[0.0; 3])
+            };
+            let generation = shell.content_generation();
+            return shell
+                .piece_rest_tris_keyed()
+                .into_iter()
+                .filter_map(|(key, faces, (bounds_min, bounds_max))| {
+                    if faces.is_empty() {
+                        return None;
+                    }
+                    let mut triangles = Vec::with_capacity(faces.len());
+                    for (corners, rest) in faces {
+                        let e1 = [
+                            corners[1][0] - corners[0][0],
+                            corners[1][1] - corners[0][1],
+                            corners[1][2] - corners[0][2],
+                        ];
+                        let e2 = [
+                            corners[2][0] - corners[0][0],
+                            corners[2][1] - corners[0][1],
+                            corners[2][2] - corners[0][2],
+                        ];
+                        let n = [
+                            e1[1] * e2[2] - e1[2] * e2[1],
+                            e1[2] * e2[0] - e1[0] * e2[2],
+                            e1[0] * e2[1] - e1[1] * e2[0],
+                        ];
+                        let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2])
+                            .sqrt()
+                            .max(1.0e-9);
+                        let uv = rest.map(|r| {
+                            [
+                                (r[0] - WOOD_MIN[0]) / extent[0],
+                                (r[1] - WOOD_MIN[1]) / extent[1],
+                            ]
+                        });
+                        let cf = corners.map(form_for);
+                        triangles.push(rheo_dzog_render::room::ObservedTriangle {
+                            p0: [corners[0][0], corners[0][1], corners[0][2], 0.0],
+                            p1: [corners[1][0], corners[1][1], corners[1][2], 0.0],
+                            p2: [corners[2][0], corners[2][1], corners[2][2], -1.0],
+                            normal: [
+                                n[0] / len,
+                                n[1] / len,
+                                n[2] / len,
+                                -2.0 - material_index as f32,
+                            ],
+                            albedo: [
+                                shell.material.albedo[0],
+                                shell.material.albedo[1],
+                                shell.material.albedo[2],
+                                0.0,
+                            ],
+                            uv0: [cf[0][0], cf[0][1], uv[0][0], uv[0][1]],
+                            uv1: [cf[1][0], cf[1][1], uv[1][0], uv[1][1]],
+                            uv2: [cf[2][0], cf[2][1], uv[2][0], uv[2][1]],
+                            corner_normals: [[0.0; 4]; 3],
+                        });
+                    }
+                    Some(rheo_dzog_render::field_scene::DynamicPiece {
+                        body: ((material_index as u64 + 1) << 40) ^ key as u64,
+                        key: key as u64,
+                        triangles,
+                        bounds_min,
+                        bounds_max,
+                        generation,
+                    })
+                })
+                .collect();
+        }
         self.matter_mesh(
             &self.wood,
             material_index,
@@ -4932,6 +5192,28 @@ impl Scene {
 /// exchange (zero for a section the support simply stops). Per-target code
 /// states only where the section sits (its rect test), its reaction, whether
 /// it breaches or opens the support, and its counters.
+/// One implicate-order strike law for every hanging fabric membrane: wakes
+/// the membrane's shared `UnfoldHandle`, injects an elastic Verlet wave pulse,
+/// and parts a woven seam oriented by degree-0 Bohm–Hiley active information
+/// `Q = -∇²R / R`.
+fn strike_fabric_active(
+    shell: &mut Shell,
+    lifecycle: &mut super::unfold::UnfoldHandle,
+    hit: [f32; 3],
+    direction: [f32; 3],
+    heavy: bool,
+    seed: u32,
+    dt: f32,
+) {
+    lifecycle.wake();
+    let wave_r = if heavy { 1.48 } else { 1.30 };
+    let wave_v = if heavy { 17.8 } else { 16.0 };
+    shell.impulse_wave(hit, direction, wave_r, wave_v, dt);
+    let slit = if heavy { 0.32 } else { 0.16 };
+    let tear_axis = shell.active_information_tear_axis(hit);
+    shell.nucleate_tear(hit, direction, tear_axis, slit, seed, dt);
+}
+
 fn strike_shell(
     shell: &mut Shell,
     support: &mut FieldSupport,

@@ -676,50 +676,160 @@ impl Shell {
         touched
     }
 
-    /// Nucleate a jagged stress rip across a tensioned membrane centered at
-    /// `center`, oriented along `axis` in the shell plane, parting the lips
-    /// slightly so the rip reads as an open tear with curling flaps.
+    /// Peak Verlet sample speed (m/s) across unclamped nodes. Used by the
+    /// unified `Enfolded ⇄ Unfolded` lifecycle to detect honest rest state.
+    pub fn peak_speed(&self, dt: f32) -> f32 {
+        if dt <= 1.0e-6 {
+            return 0.0;
+        }
+        let mut max_d2 = 0.0f32;
+        for i in 0..self.positions.len().min(self.previous.len()) {
+            if self.clamped.get(i).copied().unwrap_or(false) {
+                continue;
+            }
+            let p = self.positions[i];
+            let q = self.previous[i];
+            let dx = p[0] - q[0];
+            let dy = p[1] - q[1];
+            let dz = p[2] - q[2];
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if d2 > max_d2 {
+                max_d2 = d2;
+            }
+        }
+        max_d2.sqrt() / dt
+    }
+
+    /// Compute the dominant tear seam direction from degree-0 Bohm–Hiley active
+    /// information `Q = -∇²R / R` over the sheet's local coherence amplitude
+    /// `R(x) = 1 / (1 + 20 * strain(x))` (the same Laplacian potential law as
+    /// `StructureField::active_information_q`). Projects onto the sheet's own
+    /// woven warp/weft axes so rips part cleanly along fibers rather than
+    /// carving stair-stepped diagonal blocks across the mesh.
+    pub fn active_information_tear_axis(&self, center: [f32; 3]) -> [f32; 3] {
+        let cols = self.cols;
+        let rows = self.rows;
+        if cols < 4 || rows < 4 || self.positions.len() < cols * rows {
+            return [0.0, 1.0, 0.0];
+        }
+        let n = self.positions.len();
+        let mut r = vec![1.0f32; n];
+        for link in &self.links {
+            if link.failed || link.kind == LinkKind::Bending {
+                continue;
+            }
+            let atten = 1.0 / (1.0 + 20.0 * link.state.strain.abs());
+            if link.a < n {
+                r[link.a] = r[link.a].min(atten);
+            }
+            if link.b < n {
+                r[link.b] = r[link.b].min(atten);
+            }
+        }
+        // Evaluate degree-0 Bohm–Hiley quantum potential Q = -∇²R / R on interior nodes.
+        let mut q = vec![0.0f32; n];
+        for row in 1..rows - 1 {
+            for col in 1..cols - 1 {
+                let i = row * cols + col;
+                let avg = 0.25 * (r[i - 1] + r[i + 1] + r[i - cols] + r[i + cols]);
+                let laplacian = avg - r[i];
+                q[i] = -laplacian / r[i].max(1.0e-3);
+            }
+        }
+        // Accumulate |∂Q/∂u| vs |∂Q/∂v| weighted near the impact locus.
+        let radius2 = (self.spacing * 5.0).powi(2).max(0.05);
+        let mut q_u = 0.0f32;
+        let mut q_v = 0.0f32;
+        for row in 2..rows - 2 {
+            for col in 2..cols - 2 {
+                let i = row * cols + col;
+                let p = self.positions[i];
+                let d2 = (p[0] - center[0]).powi(2)
+                    + (p[1] - center[1]).powi(2)
+                    + (p[2] - center[2]).powi(2);
+                if d2 > radius2 {
+                    continue;
+                }
+                let du = (q[i + 1] - q[i - 1]).abs();
+                let dv = (q[i + cols] - q[i - cols]).abs();
+                let w = 1.0 - d2 / radius2;
+                q_u += du * w;
+                q_v += dv * w;
+            }
+        }
+        // Pick the sheet's woven axis aligned with the steepest active-information
+        // gradient `|∇Q|` (zero arbitrary bias: intact sheets follow tension,
+        // while rippled sheets couple successive tears through the one field).
+        if q_v > q_u {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        }
+    }
+
+    /// Nucleate a clean woven stress rip across a tensioned membrane centered
+    /// at `center`, oriented along the active-information seam `axis`. Snaps
+    /// strictly to a single woven column/row seam (zero zig-zag Z-tetris
+    /// holes) and parts the fabric lips into a billowing almond opening via
+    /// smooth Verlet inertia.
     pub fn nucleate_tear(
         &mut self,
         center: [f32; 3],
         direction: [f32; 3],
         axis: [f32; 3],
         slit_half_len: f32,
-        seed: u32,
+        _seed: u32,
         dt: f32,
     ) -> usize {
         if slit_half_len <= 1.0e-6 {
             return 0;
         }
-        let alen = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2])
-            .sqrt()
-            .max(1.0e-9);
-        let ax = [axis[0] / alen, axis[1] / alen, axis[2] / alen];
-        let n = self.rest_normal();
-        let perp = [
-            n[1] * ax[2] - n[2] * ax[1],
-            n[2] * ax[0] - n[0] * ax[2],
-            n[0] * ax[1] - n[1] * ax[0],
-        ];
-        let plen = (perp[0] * perp[0] + perp[1] * perp[1] + perp[2] * perp[2])
-            .sqrt()
-            .max(1.0e-9);
-        let perp = [perp[0] / plen, perp[1] / plen, perp[2] / plen];
         let dlen = (direction[0] * direction[0]
             + direction[1] * direction[1]
             + direction[2] * direction[2])
             .sqrt()
             .max(1.0e-9);
         let dir = [direction[0] / dlen, direction[1] / dlen, direction[2] / dlen];
+        let vertical = axis[1].abs() >= axis[0].abs();
+        let (ax, perp) = if vertical {
+            ([0.0f32, 1.0, 0.0], [1.0f32, 0.0, 0.0])
+        } else {
+            ([1.0f32, 0.0, 0.0], [0.0f32, 1.0, 0.0])
+        };
 
-        let side_of = |p: [f32; 3]| -> (f32, f32) {
-            let rx = p[0] - center[0];
-            let ry = p[1] - center[1];
-            let rz = p[2] - center[2];
-            let along = rx * ax[0] + ry * ax[1] + rz * ax[2];
-            let phase = (along * 6.5 + (seed as f32) * 0.73).sin() * self.spacing * 0.35;
-            let across = rx * perp[0] + ry * perp[1] + rz * perp[2] - phase;
-            (along, across)
+        // Pick the single cell seam that brackets `center` so the impact point
+        // lies strictly inside the slit opening (zero off-by-one jog).
+        let mut best_col = 1usize;
+        let mut best_row = 1usize;
+        let mut best_d2 = f32::INFINITY;
+        for row in 1..self.rows.saturating_sub(2) {
+            for col in 1..self.cols.saturating_sub(2) {
+                let a = self.positions[row * self.cols + col];
+                let d = self.positions[(row + 1) * self.cols + col + 1];
+                let mx = 0.5 * (a[0] + d[0]) - center[0];
+                let my = 0.5 * (a[1] + d[1]) - center[1];
+                let mz = 0.5 * (a[2] + d[2]) - center[2];
+                let d2 = mx * mx + my * my + mz * mz;
+                if d2 < best_d2 {
+                    best_d2 = d2;
+                    best_col = col;
+                    best_row = row;
+                }
+            }
+        }
+        let seam_coord = if vertical {
+            let a = self.positions[best_row * self.cols + best_col][0];
+            let b = self.positions[best_row * self.cols + best_col + 1][0];
+            0.5 * (a + b)
+        } else {
+            let a = self.positions[best_row * self.cols + best_col][1];
+            let b = self.positions[(best_row + 1) * self.cols + best_col][1];
+            0.5 * (a + b)
+        };
+        let seam_center = if vertical {
+            [seam_coord, center[1], center[2]]
+        } else {
+            [center[0], seam_coord, center[2]]
         };
 
         let mut failed = 0usize;
@@ -727,38 +837,55 @@ impl Shell {
             if link.failed || link.kind == LinkKind::Bending {
                 continue;
             }
-            let (sa, ca) = side_of(self.positions[link.a]);
-            let (sb, cb) = side_of(self.positions[link.b]);
-            let mid_along = (sa + sb) * 0.5;
-            if mid_along.abs() > slit_half_len {
+            let (lo, hi) = (link.a.min(link.b), link.a.max(link.b));
+            let c_lo = lo % self.cols;
+            let r_lo = lo / self.cols;
+            let c_hi = hi % self.cols;
+            let r_hi = hi / self.cols;
+            let crosses_seam = if vertical {
+                c_lo == best_col && c_hi == best_col + 1 && (r_lo == r_hi || r_lo.abs_diff(r_hi) == 1)
+            } else {
+                r_lo == best_row && r_hi == best_row + 1 && (c_lo == c_hi || c_lo.abs_diff(c_hi) == 1)
+            };
+            if !crosses_seam {
                 continue;
             }
-            // Sever only links actually crossing the jagged slit line so no
-            // wide comb of orphan vertices forms or stretches into ribbons.
-            if ca * cb <= 0.0 && (ca.abs() + cb.abs()) <= self.spacing * 2.2 {
+            let mid = [
+                0.5 * (self.positions[lo][0] + self.positions[hi][0]) - seam_center[0],
+                0.5 * (self.positions[lo][1] + self.positions[hi][1]) - seam_center[1],
+                0.5 * (self.positions[lo][2] + self.positions[hi][2]) - seam_center[2],
+            ];
+            let along = mid[0] * ax[0] + mid[1] * ax[1] + mid[2] * ax[2];
+            if along.abs() <= slit_half_len {
                 link.failed = true;
                 link.state.failed = true;
                 link.state.damage = 1.0;
                 failed += 1;
             }
         }
-        // Gentle lip separation purely through Verlet inertia — the taut
-        // membrane's own constraint solver pulls the slit smoothly open into
-        // an almond-shaped rip without stretching any strip to the floor.
-        let lip_cap = 0.14 * self.spacing.max(1.0e-4);
+        // Smooth Gaussian-bell Verlet lip opening + curling tent billow so the
+        // puncture blossoms organically and ripples outward across the sheet.
+        let along_span = (slit_half_len * 1.85).max(self.spacing * 2.4);
+        let across_span = (self.spacing * 4.8).max(0.22);
+        let lip_cap = 0.46 * self.spacing.max(1.0e-4);
         for index in 0..self.positions.len() {
             if self.clamped[index] {
                 continue;
             }
-            let (along, across) = side_of(self.positions[index]);
-            if along.abs() > slit_half_len * 1.15 || across.abs() > self.spacing * 3.0 {
+            let rx = self.positions[index][0] - seam_center[0];
+            let ry = self.positions[index][1] - seam_center[1];
+            let rz = self.positions[index][2] - seam_center[2];
+            let along = rx * ax[0] + ry * ax[1] + rz * ax[2];
+            let across = rx * perp[0] + ry * perp[1] + rz * perp[2];
+            if along.abs() > along_span || across.abs() > across_span {
                 continue;
             }
-            let along_w = (1.0 - (along.abs() / (slit_half_len * 1.15)).min(1.0)).max(0.0);
-            let across_w = (1.0 - (across.abs() / (self.spacing * 3.0)).min(1.0)).max(0.0);
+            let aw = 1.0 - (along.abs() / along_span).min(1.0);
+            let cw = 1.0 - (across.abs() / across_span).min(1.0);
+            let bell = aw * aw * (3.0 - 2.0 * aw) * cw * cw;
             let sign = if across >= 0.0 { 1.0 } else { -1.0 };
-            let sep = lip_cap * along_w * along_w * across_w;
-            let billow = (1.1 * dt * along_w * across_w).min(0.18 * self.spacing);
+            let sep = lip_cap * bell;
+            let billow = (3.8 * dt * bell).min(0.45 * self.spacing);
             for axis_i in 0..3 {
                 self.previous[index][axis_i] -=
                     perp[axis_i] * sign * sep + dir[axis_i] * billow;
@@ -2946,5 +3073,27 @@ mod tests {
             multi_vertex >= 4,
             "expected multiple connected masonry chunks detached, got {multi_vertex}"
         );
+    }
+
+    #[test]
+    fn active_information_q_tear_axis_and_peak_speed_couple_through_one_field() {
+        let mut sheet = Shell::hanging_rect(cloth(), [24, 20], [3.0, 2.5]);
+        let center = [1.5, 1.25, 0.0];
+        let dt = 1.0 / 120.0;
+        assert!(sheet.peak_speed(dt) < 1.0e-4, "rest sheet starts calm");
+        // Seed an anisotropic horizontal strain ridge so Q = -∇²R/R varies
+        // steeply along vertical v (dv > du) -> selects horizontal weft seam.
+        for link in &mut sheet.links {
+            if link.kind != LinkKind::Bending {
+                let py = 0.5 * (sheet.positions[link.a][1] + sheet.positions[link.b][1]);
+                if (py - center[1]).abs() < 0.20 {
+                    link.state.strain = 0.18;
+                }
+            }
+        }
+        let axis = sheet.active_information_tear_axis(center);
+        assert_eq!(axis, [1.0, 0.0, 0.0], "horizontal Q ridge parts weft seam");
+        sheet.impulse_wave(center, [0.0, 0.0, 1.0], 0.8, 12.0, dt);
+        assert!(sheet.peak_speed(dt) > 0.5, "impact wakes kinetic speed");
     }
 }
