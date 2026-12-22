@@ -125,14 +125,17 @@ It does not claim quantum simulation.
 ./demo3d.sh
 
 # Record the scripted Phase 2 multi-material destruction showcase video
-# (cloth arrow rip, arrows into wood target, brick breach, live implicate
-#  building collapse, stucco punch, metal dent, glass shatter, pillar collapse)
+# (1920x1080 @ 30 fps, 34 s -> out/1443_demo3d_phase2_cinema_1080p_34s.mp4:
+#  cloth arrow rip, arrows into wood target, brick breach, live implicate
+#  building collapse, stucco punch, metal dent, glass shatter, pillar collapse,
+#  lower-third beat captions + live UNFOLDED/REFOLDS HUD)
 ./demo3d.sh --showcase-video
 ./demo3d.sh --phase2-check     # dry-run checklist stills in /tmp/opencode/phase2_check
 
-# Optional overrides for video output path, length, and resolution:
-DEMO3D_SHOWCASE_MP4=out/my_demo.mp4 DEMO3D_SHOWCASE_FRAMES=816 \
-  DEMO3D_SHOWCASE_W=1280 DEMO3D_SHOWCASE_H=720 ./demo3d.sh --showcase-video
+# Optional overrides for video output path, length, frame rate, and resolution:
+DEMO3D_SHOWCASE_MP4=out/my_demo.mp4 DEMO3D_SHOWCASE_FPS=24 \
+  DEMO3D_SHOWCASE_FRAMES=816 DEMO3D_SHOWCASE_W=1280 DEMO3D_SHOWCASE_H=720 \
+  ./demo3d.sh --showcase-video
 
 # Probes (each prints its measured verdict)
 cargo run -p dzog-play --profile fast --bin demo3d -- --bench    # GPU-timestamp p95

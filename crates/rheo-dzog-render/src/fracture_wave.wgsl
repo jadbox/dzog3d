@@ -14,7 +14,7 @@ struct WaveSeed {
 };
 
 struct ShardTemplate {
-    rest: vec4<f32>,            // xyz rest center, w style
+    rest: vec4<f32>,            // xyz rest center, w = shared contact support floor y
     half: vec4<f32>,            // xyz half extents
     params: vec4<f32>,          // x material encoded, y seed bits, z wave index
     albedo: vec4<f32>,          // rgb base albedo
@@ -140,7 +140,12 @@ fn shard_pose(k: u32) -> ShardPose {
     let law = law_for_shard(sh);
     let wave_speed = max(wave.params.x * law.motion.w, 0.1);
     let gravity = max(wave.params.y * law.motion.x, 0.01);
+    // Base flight floor from the wave seed drives the ballistic timing and
+    // horizontal drift; the per-shard shared contact support height (`rest.w`)
+    // raises only the resting surface so debris stacks without pulling its
+    // landing point inward toward the pile.
     let floor_y = wave.params.z;
+    let contact_y = sh.rest.w;
     let spread = wave.params.w;
     let clock_t = globals.x;
     let is_x = sh.half.w > 0.5;
@@ -187,7 +192,7 @@ fn shard_pose(k: u32) -> ShardPose {
             rest.y + vel.y * tf - 0.5 * gravity * tf * tf,
             rest.z + vel.z * drag,
         );
-        pos.y = max(pos.y, floor);
+        pos.y = max(pos.y, contact_y + flat_hy);
         let spin_scale = law.motion.z;
         var axis = vec3<f32>(
             hash01(seed_bits ^ 0x11u) - 0.5,
@@ -232,7 +237,7 @@ fn shard_pose(k: u32) -> ShardPose {
         let vel = lateral * side
             + normal * ((hash01(seed_bits ^ 0x37u) - 0.5) * 1.2)
             + vec3<f32>(0.0, 1.45 + 1.35 * j, 0.0);
-        let floor = floor_y + sh.half.y;
+        let floor = contact_y + sh.half.y;
         let start_h = max(rest.y - floor, 0.0);
         let disc = max(vel.y * vel.y + 2.0 * gravity * start_h, 0.0);
         let t_land = max((vel.y + sqrt(disc)) / gravity, 0.0);
@@ -315,11 +320,14 @@ fn shard_pose(k: u32) -> ShardPose {
     // direction while tilting toward the impact core — only the inner core
     // punches through into tumbling curled steel petals.
     if (mode > 0.5 && mode < 1.5 && aniso_r > threshold_r * 0.42) {
-        let dent_ramp = smoothstep(0.0, 0.22, age);
-        let dent_depth = 0.16 * core_w * dent_ramp;
+        let dent_ramp = smoothstep(0.0, 0.24, age);
+        // Smooth concave dent: depth follows the radial core profile while
+        // each shard tilts only slightly, keeping the sheet visually
+        // continuous instead of scattering into gapped tiles.
+        let dent_depth = 0.22 * core_w * dent_ramp;
         let pos = rest + n_dir * (n_sign * dent_depth);
         let hinge_axis = normalize(vec3<f32>(0.0, 1.0, 0.0) * (-ux) + u_dir * uy + vec3<f32>(1.0e-5, 0.0, 0.0));
-        let curl = (0.20 + 0.34 * core_w) * dent_ramp * n_sign;
+        let curl = 0.0;
         let quat = quat_axis_angle(hinge_axis, curl);
         let flash = 0.10 * exp(-age * 4.0) * core_w;
         return ShardPose(pos, quat, max(glow * 0.35, flash), 1.0);
@@ -378,7 +386,7 @@ fn shard_pose(k: u32) -> ShardPose {
     let drag_c = law.motion.y;
     let drag = select(tf, (1.0 - exp(-drag_c * tf)) / drag_c, drag_c > 1.0e-4);
     var pos = vec3<f32>(rest.x + vel.x * drag, rest.y + vel.y * tf - 0.5 * gravity * tf * tf, rest.z + vel.z * drag);
-    pos.y = max(pos.y, floor);
+    pos.y = max(pos.y, contact_y + flat_hy_w);
 
     let wlen = length(omega);
     var quat = quat_axis_angle(omega, wlen * tf);

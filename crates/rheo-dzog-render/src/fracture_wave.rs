@@ -1,7 +1,8 @@
 //! Closed-form GPU fracture-wave debris pipeline (`fracture_wave.wgsl`).
 //!
 //! The CPU uploads only compact static `WaveSeed` (64 B) and `ShardTemplate`
-//! (64 B) arrays once per section. Every frame the compute pass evaluates all
+//! (64 B, with `rest.w` carrying the per-shard shared rubble contact floor)
+//! arrays once per section. Every frame the compute pass evaluates all
 //! shard transforms `(pos, quat)` closed-form from `(WaveSeed, clock_t, k)`,
 //! expands the 12 triangle records per box directly into the renderer's
 //! observed triangle buffer, and refits the balanced block-tree node bounds

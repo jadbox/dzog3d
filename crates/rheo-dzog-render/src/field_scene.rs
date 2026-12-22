@@ -952,7 +952,7 @@ pub struct WaveSeedGpu {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct ShardTemplateGpu {
-    /// xyz rest center, w = wall style (0 brick, 1 shell brick, 2 plain stone).
+    /// xyz rest center, w = shared rubble contact support floor y.
     pub rest: [f32; 4],
     /// xyz half extents, w = wall plane (0 = Z, 1 = X).
     pub half: [f32; 4],

@@ -3523,6 +3523,27 @@ impl Scene {
     /// warm-vs-cool lighting, and clean volumetric shafts.
     pub fn enable_showcase(&mut self) {
         self.showcase = Some(super::showcase::ShowcaseState::new());
+        // Cinematic golden-hour exterior sky + richer meadow terrain for the
+        // showcase (fixture `Scene::new()` keeps its original sky/terrain).
+        // Sun sits front-right of the terrace so the active facades and targets
+        // catch warm raking light while the hall's north wall stays in cool shade.
+        self.sky = Sky {
+            sun_direction: [0.68, 0.64, -0.36],
+            sun_color: [1.0, 0.87, 0.68],
+            sun_intensity: 3.1,
+            horizon_color: [0.56, 0.52, 0.47],
+            zenith_color: [0.028, 0.085, 0.30],
+            ground_color: [0.14, 0.18, 0.12],
+            haze: 0.0026,
+            radiance_scale: 1.0,
+        };
+        let lush = [0.13, 0.205, 0.085];
+        self.terrain.far.albedo = lush;
+        self.terrain.far.roughness = 0.88;
+        if let Some(near) = self.terrain.near.as_mut() {
+            near.albedo = lush;
+            near.roughness = 0.88;
+        }
         // Keep optical crystal lens and mirror chrome bright and jewel-like.
         if let Some(lens) = self.spheres.first_mut() {
             lens.material.albedo = [0.46, 0.94, 0.62];
@@ -3796,6 +3817,8 @@ impl Scene {
                         panels.extend(building_panels);
                     }
                     panels.extend(super::targets::panels());
+                    panels.extend(super::targets::terrace_panels());
+                    panels.extend(super::targets::hall_facade_panels());
                 }
                 if let Some(masonry) = &self.masonry {
                     panels = masonry.carve_static_panels(panels);
@@ -5041,8 +5064,7 @@ fn terrain_height_at(x: f32, z: f32) -> f32 {
     height * (1.0 - basin)
 }
 
-fn terrain_layer(min: [f32; 3], max: [f32; 3]) -> TerrainLayer {
-    let [nx, nz] = [256usize, 256usize];
+fn terrain_layer(min: [f32; 3], max: [f32; 3], nx: usize, nz: usize) -> TerrainLayer {
     let mut heights = vec![0.0f32; nx * nz];
     for j in 0..nz {
         let z = min[2] + (j as f32 / (nz - 1) as f32) * (max[2] - min[2]);
@@ -5088,11 +5110,16 @@ fn glass_caustic_chart(spot: &RoomLight) -> RefractiveChart {
 }
 
 fn outdoor_terrain() -> Terrain {
+    // Layer resolution is fixed at TERRAIN_DIMS = 256x256; keep the near
+    // terrace footprint tight so cells stay sub-metre around the buildings
+    // and shadows read as smooth silhouettes rather than jagged facets.
     Terrain {
-        far: terrain_layer(TERRACE_MIN, TERRACE_MAX),
+        far: terrain_layer(TERRACE_MIN, TERRACE_MAX, 256, 256),
         near: Some(terrain_layer(
-            [-400.0, -4.0, TERRACE_MIN[2]],
-            [400.0, 30.0, 280.0],
+            [-140.0, -4.0, TERRACE_MIN[2]],
+            [140.0, 30.0, 190.0],
+            256,
+            256,
         )),
     }
 }

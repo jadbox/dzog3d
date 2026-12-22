@@ -506,6 +506,108 @@ pub fn hud_screen_layers_with_unfold(
     Ok(layers)
 }
 
+/// Cinematic lower-third HUD for the recorded Phase 2 showcase video:
+/// stable title, live Enfolded/Unfolded state, optional optics tag, and beat
+/// captions instead of interactive control hints. Strips are rasterized at
+/// native video resolution for crisp text at 1080p.
+pub fn video_screen_layers(
+    overlay_on: bool,
+    unfold: Option<(usize, u64)>,
+    beat: Option<(usize, &str, &str, [u8; 3])>,
+    width: u32,
+    height: u32,
+) -> Result<Vec<PresentationRecord>, String> {
+    let prov = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
+    let form = presentation_form_placeholder(prov, 0, 0.0)?;
+    let scale = (width as f32 / 1280.0).max(0.5);
+    let strip = |rect: [f32; 4],
+                 text: &str,
+                 font: f32,
+                 text_rgb: [u8; 3],
+                 accent: [u8; 3],
+                 accent_bar: bool,
+                 alpha: f32| {
+        let pw = (((rect[2] - rect[0]) * width as f32).round().max(1.0)) as u32;
+        let ph = (((rect[3] - rect[1]) * height as f32).round().max(1.0)) as u32;
+        let rgba = draw_hud_strip(pw, ph, text, font * scale, text_rgb, accent, accent_bar);
+        PresentationRecord::screen(
+            rect,
+            pw,
+            ph,
+            rgba,
+            alpha,
+            CompositionRelation::Blend,
+            prov,
+            form.clone(),
+        )
+    };
+
+    let mut layers = Vec::new();
+    layers.push(strip(
+        [0.018, 0.022, 0.378, 0.073],
+        "DZOG  ·  ONE FIELD  ·  IMPLICATE DESTRUCTION",
+        14.0,
+        [242, 248, 255],
+        [242, 178, 72],
+        true,
+        0.95,
+    )?);
+    if overlay_on {
+        layers.push(strip(
+            [0.018, 0.080, 0.190, 0.120],
+            "OPTICS  ·  CLOTH STRAIN  ON",
+            11.5,
+            [198, 255, 236],
+            [40, 232, 184],
+            true,
+            0.92,
+        )?);
+    }
+    if let Some((unfolded, refolds)) = unfold {
+        let state_text = format!("UNFOLDED {unfolded}  ·  REFOLDS {refolds}");
+        let state_accent = if unfolded > 0 {
+            [40u8, 232, 184]
+        } else {
+            [242u8, 178, 72]
+        };
+        layers.push(strip(
+            [0.796, 0.022, 0.982, 0.065],
+            &state_text,
+            12.0,
+            if unfolded > 0 {
+                [198, 255, 236]
+            } else {
+                [240, 232, 212]
+            },
+            state_accent,
+            true,
+            0.93,
+        )?);
+    }
+    if let Some((index, title, subtitle, accent)) = beat {
+        let title_text = format!("{index:02}  ·  {title}");
+        layers.push(strip(
+            [0.018, 0.800, 0.430, 0.855],
+            &title_text,
+            17.0,
+            [245, 250, 255],
+            accent,
+            true,
+            0.94,
+        )?);
+        layers.push(strip(
+            [0.018, 0.862, 0.400, 0.904],
+            subtitle,
+            12.5,
+            [206, 224, 230],
+            accent,
+            true,
+            0.90,
+        )?);
+    }
+    Ok(layers)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -97,8 +97,8 @@ pub fn panels() -> Vec<Panel> {
             [spec.x0 - 0.08, plinth_bottom, spec.z0 - 0.08],
             [spec.x1 + 0.08, base, spec.z1 + 0.08],
             PanelKind::Plain,
-            [0.16, 0.15, 0.14],
-            [0.16, 0.15, 0.14],
+            [0.31, 0.28, 0.24],
+            [0.31, 0.28, 0.24],
             0.0,
         );
         plinth.solid = true;

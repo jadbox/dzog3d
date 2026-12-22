@@ -139,11 +139,11 @@ pub fn wall_section(style: WallStyle) -> MaterialSection {
             section
         }
         WallStyle::Metal => MaterialSection {
-            albedo: [0.54, 0.58, 0.63],
-            accent: [0.22, 0.25, 0.29],
+            albedo: [0.36, 0.44, 0.54],
+            accent: [0.12, 0.16, 0.22],
             pattern: 6,
-            metallic: 0.90,
-            roughness: 0.20,
+            metallic: 0.92,
+            roughness: 0.16,
             form: MaterialForm {
                 kind: MaterialForm::CORRUGATED,
                 depth: 0.78,
@@ -531,6 +531,11 @@ struct BrickHolon {
     pending_omega: [f32; 3],
     /// Core bricks cleave into 2-3 chipped half-bricks on release.
     cleave_on_release: bool,
+    /// Shared rubble support height at this shard's landing footprint (one
+    /// contact field; set before release so the closed-form landing rests on
+    /// already-settled neighbours instead of clipping through them).
+    contact_y: f32,
+    contact_assigned: bool,
     emission: f32,
     seed: u32,
 }
@@ -565,6 +570,7 @@ struct RubbleTemplate {
     wave_index: u32,
     cascade_at: f32,
     kick_at: f32,
+    contact_y: f32,
 }
 
 fn template_visual_half(template: &RubbleTemplate) -> [f32; 3] {
@@ -617,6 +623,7 @@ pub struct MasonryBay {
     laws: CleavageLaws,
     clock: f32,
     gpu_generation: u64,
+    /// Bounded rubble-velocity wave seeds, one per impact.
     wave_seeds: Vec<WaveSeedGpu>,
     bricks: Vec<BrickHolon>,
     waves: Vec<FractureWave>,
@@ -628,11 +635,83 @@ pub struct MasonryBay {
     residuals: ResidualStore,
     rubble_templates: Vec<RubbleTemplate>,
     settled_panels: Vec<Panel>,
+    /// Static foundation/plinth plates stamped into the shared rubble contact
+    /// field (`[x0, z0]`, `[x1, z1]`, top y).
+    support_plates: Vec<([f32; 2], [f32; 2], f32)>,
     static_generation: u64,
     cleaved_events: usize,
     generation: u64,
     dirty: bool,
     hits: u32,
+}
+
+/// Shared rubble contact support grid (one height field over the play area).
+/// Debris lands on this field and raises it; overlapping shards stack instead
+/// of clipping through each other. No per-object collision registry.
+const SUPPORT_CELL: f32 = 0.15;
+const SUPPORT_MIN: [f32; 2] = [-16.0, 0.0];
+const SUPPORT_NX: usize = 240;
+const SUPPORT_NZ: usize = 280;
+
+struct SupportGrid {
+    heights: Vec<f32>,
+}
+
+impl SupportGrid {
+    fn cell_range(x: f32, z: f32, ex: f32, ez: f32) -> (usize, usize, usize, usize) {
+        let x0 = (((x - ex - SUPPORT_MIN[0]) / SUPPORT_CELL).floor() as i32).clamp(0, SUPPORT_NX as i32 - 1) as usize;
+        let x1 = (((x + ex - SUPPORT_MIN[0]) / SUPPORT_CELL).floor() as i32).clamp(0, SUPPORT_NX as i32 - 1) as usize;
+        let z0 = (((z - ez - SUPPORT_MIN[1]) / SUPPORT_CELL).floor() as i32).clamp(0, SUPPORT_NZ as i32 - 1) as usize;
+        let z1 = (((z + ez - SUPPORT_MIN[1]) / SUPPORT_CELL).floor() as i32).clamp(0, SUPPORT_NZ as i32 - 1) as usize;
+        (x0.min(x1), x0.max(x1), z0.min(z1), z0.max(z1))
+    }
+
+    fn query(&self, x: f32, z: f32, ex: f32, ez: f32) -> f32 {
+        let (x0, x1, z0, z1) = Self::cell_range(x, z, ex, ez);
+        let mut h = f32::NEG_INFINITY;
+        for iz in z0..=z1 {
+            for ix in x0..=x1 {
+                h = h.max(self.heights[iz * SUPPORT_NX + ix]);
+            }
+        }
+        h
+    }
+
+    fn stamp(&mut self, x: f32, z: f32, ex: f32, ez: f32, top: f32) {
+        let (x0, x1, z0, z1) = Self::cell_range(x, z, ex, ez);
+        for iz in z0..=z1 {
+            for ix in x0..=x1 {
+                let slot = &mut self.heights[iz * SUPPORT_NX + ix];
+                *slot = slot.max(top);
+            }
+        }
+    }
+}
+
+fn pose_extents(quat: [f32; 4], half: [f32; 3]) -> (f32, f32, f32) {
+    let b = quat_basis(quat);
+    let ex = (b[0][0] * half[0]).abs() + (b[1][0] * half[1]).abs() + (b[2][0] * half[2]).abs();
+    let ey = (b[0][1] * half[0]).abs() + (b[1][1] * half[1]).abs() + (b[2][1] * half[2]).abs();
+    let ez = (b[0][2] * half[0]).abs() + (b[1][2] * half[1]).abs() + (b[2][2] * half[2]).abs();
+    (ex, ey, ez)
+}
+
+fn flat_half_height(half: [f32; 3]) -> f32 {
+    let thin_x = half[0] < half[2] && half[0] < half[1] * 0.5;
+    let thin_z = !thin_x && half[2] < half[1] * 0.5;
+    if thin_x || thin_z {
+        half[0].min(half[2])
+    } else {
+        half[1]
+    }
+}
+
+fn visual_half(plane: WallPlane, half: [f32; 3], law: FractureLawGpu) -> [f32; 3] {
+    let s = law.shape;
+    match plane {
+        WallPlane::Z => [half[0] * s[0], half[1] * s[1], half[2] * s[2]],
+        WallPlane::X => [half[0] * s[2], half[1] * s[1], half[2] * s[0]],
+    }
 }
 
 fn push_circle_out_aabb_xz(
@@ -674,14 +753,16 @@ fn push_circle_out_aabb_xz(
     xz
 }
 
-/// Exact CPU mirror of `fracture_wave.wgsl::shard_pose()` evaluated at rest
-/// (`t >= t_land`), returning `(pos, quat, done_elapsed)` where `done_elapsed`
-/// is the closed-form time (`t_land + 0.36`) after which the GPU shard is
-/// completely motionless at `(pos, quat)` — zero visual snap on re-enfold.
-fn settled_state_matching_gpu(
+/// Closed-form landing state mirroring `fracture_wave.wgsl::shard_pose()`.
+/// Returns `(pos, quat, t_land, done_elapsed)`; `floor_y` is the shared
+/// rubble contact support height. `force_cascade` evaluates a scheduled
+/// collapse shard's landing before its release clock has ticked.
+fn closed_form_settled_with_floor(
     brick: &BrickHolon,
     wave: Option<&WaveSeedGpu>,
-) -> ([f32; 3], [f32; 4], f32) {
+    floor_y: f32,
+    force_cascade: bool,
+) -> ([f32; 3], [f32; 4], f32, f32) {
     let rest = brick.rest_center;
     let seed = brick.seed;
     let law = brick.law;
@@ -692,7 +773,6 @@ fn settled_state_matching_gpu(
         .map_or(9.81, |w| w.params[1])
         .mul_add(law.motion[0], 0.0)
         .max(0.01);
-    let floor_y = wave.map_or_else(|| floor_for_pos(rest[0], rest[2]), |w| w.params[2]);
     let thin_x = brick.half[0] < brick.half[2] && brick.half[0] < brick.half[1] * 0.5;
     let thin_z = !thin_x && brick.half[2] < brick.half[1] * 0.5;
     let thin_sheet = thin_x || thin_z;
@@ -701,9 +781,12 @@ fn settled_state_matching_gpu(
     } else {
         brick.half[1]
     };
-    let floor = floor_y + flat_hy;
+    let is_kick = brick.kick_at > 0.0 && !force_cascade && brick.cascade_at <= 0.0;
+    let base_floor = wave.map_or_else(|| floor_for_pos(rest[0], rest[2]), |w| w.params[2]) + flat_hy;
+    let contact_floor = floor_y + flat_hy;
+    let floor = if is_kick { contact_floor } else { base_floor };
 
-    let vel = if brick.cascade_at > 0.0 {
+    let vel = if brick.cascade_at > 0.0 || force_cascade {
         let j = hash_f32(seed ^ 0xca5c_ade1);
         let side = (hash_f32(seed ^ 0x91) - 0.5) * 0.85;
         let (gx, gz) = if let Some(w) = wave
@@ -767,7 +850,7 @@ fn settled_state_matching_gpu(
             w.dir_t0[2] * thru * z_sign + lateral[2] * (ux * radial),
         ]
     } else {
-        return (brick.center, brick.quat, 0.0);
+        return (brick.center, brick.quat, 0.0, 0.0);
     };
 
     let t_land = if rest[1] > floor {
@@ -782,9 +865,11 @@ fn settled_state_matching_gpu(
     } else {
         t_land
     };
+    let raw_y = rest[1] + vel[1] * t_land - 0.5 * gravity * t_land * t_land;
+    let rest_floor = contact_floor;
     let pos = [
         rest[0] + vel[0] * drag,
-        (rest[1] + vel[1] * t_land - 0.5 * gravity * t_land * t_land).max(floor),
+        raw_y.max(rest_floor),
         rest[2] + vel[2] * drag,
     ];
     let yaw = (hash_f32(seed ^ 0x555) * 4.0).floor() * std::f32::consts::FRAC_PI_2;
@@ -797,7 +882,25 @@ fn settled_state_matching_gpu(
     } else {
         q_yaw
     };
-    (pos, quat, t_land + 0.36)
+    (pos, quat, t_land, t_land + 0.36)
+}
+
+/// Exact CPU mirror of `fracture_wave.wgsl::shard_pose()` evaluated at rest
+/// (`t >= t_land`), returning `(pos, quat, done_elapsed)` where `done_elapsed`
+/// is the closed-form time (`t_land + 0.36`) after which the GPU shard is
+/// completely motionless at `(pos, quat)` — zero visual snap on re-enfold.
+fn settled_state_matching_gpu(
+    brick: &BrickHolon,
+    wave: Option<&WaveSeedGpu>,
+) -> ([f32; 3], [f32; 4], f32) {
+    let rest = brick.rest_center;
+    let floor_y = if brick.contact_assigned {
+        brick.contact_y
+    } else {
+        wave.map_or_else(|| floor_for_pos(rest[0], rest[2]), |w| w.params[2])
+    };
+    let (pos, quat, _, done) = closed_form_settled_with_floor(brick, wave, floor_y, false);
+    (pos, quat, done)
 }
 
 fn settled_pose_matching_gpu(brick: &BrickHolon, wave: Option<&WaveSeedGpu>) -> ([f32; 3], [f32; 4]) {
@@ -985,6 +1088,7 @@ impl MasonryBay {
             residuals: ResidualStore::new(MAX_RESIDUAL_RUBBLE),
             rubble_templates: Vec::new(),
             settled_panels: Vec::new(),
+            support_plates: Vec::new(),
             static_generation: 1,
             cleaved_events: 0,
             generation: 1,
@@ -998,6 +1102,166 @@ impl MasonryBay {
             && self.bricks.is_empty()
             && self.waves.is_empty()
             && self.dust.is_empty()
+    }
+
+    fn base_floor_at(&self, x: f32, z: f32) -> f32 {
+        let mut height = floor_for_pos(x, z);
+        for &(lo, hi, top) in &self.support_plates {
+            if x >= lo[0] && x <= hi[0] && z >= lo[1] && z <= hi[1] {
+                height = height.max(top);
+            }
+        }
+        height
+    }
+
+    fn support_grid(&self) -> SupportGrid {
+        let mut heights = Vec::with_capacity(SUPPORT_NX * SUPPORT_NZ);
+        for iz in 0..SUPPORT_NZ {
+            let z = SUPPORT_MIN[1] + (iz as f32 + 0.5) * SUPPORT_CELL;
+            for ix in 0..SUPPORT_NX {
+                let x = SUPPORT_MIN[0] + (ix as f32 + 0.5) * SUPPORT_CELL;
+                heights.push(self.base_floor_at(x, z));
+            }
+        }
+        SupportGrid { heights }
+    }
+
+    /// Assign the shared rubble contact height to newly scheduled shards.
+    /// Existing residual rubble and already-landed shards raise one 2D support
+    /// field; pending shards land in chronological order on top of it, so
+    /// debris stacks instead of clipping through neighbours.
+    fn assign_pending_contacts(&mut self) {
+        let pending: Vec<usize> = self
+            .bricks
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| {
+                !b.contact_assigned
+                    && (b.state != BrickState::Bound
+                        || b.cascade_scheduled
+                        || b.trigger_time.is_finite())
+            })
+            .map(|(i, _)| i)
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let mut grid = self.support_grid();
+        for record in self.residuals.rubble() {
+            let Some(template) = self.rubble_templates.get(record.template_id as usize) else {
+                continue;
+            };
+            let quat = [
+                record.pose[3],
+                record.pose[4],
+                record.pose[5],
+                record.pose[6],
+            ];
+            let vh = visual_half(template.plane, template.half, template.law);
+            let (ex, ey, ez) = pose_extents(quat, vh);
+            grid.stamp(
+                record.pose[0],
+                record.pose[2],
+                ex,
+                ez,
+                record.pose[1] + ey,
+            );
+        }
+        for brick in &self.bricks {
+            if !brick.contact_assigned {
+                continue;
+            }
+            let wave = self.wave_seeds.get(brick.wave_index as usize).copied();
+            let (pos, quat, _, _) =
+                closed_form_settled_with_floor(brick, wave.as_ref(), brick.contact_y, false);
+            let vh = visual_half(brick.plane, brick.half, brick.law);
+            let (ex, ey, ez) = pose_extents(quat, vh);
+            grid.stamp(pos[0], pos[2], ex, ez, pos[1] + ey);
+        }
+        let mut order: Vec<(f32, u32, usize)> = pending
+            .iter()
+            .map(|&i| {
+                let brick = &self.bricks[i];
+                let wave = self.wave_seeds.get(brick.wave_index as usize).copied();
+                let force_cascade =
+                    brick.cascade_scheduled && brick.cascade_at <= 0.0 && brick.kick_at <= 0.0;
+                let floor = self.base_floor_at(brick.rest_center[0], brick.rest_center[2]);
+                let (_, _, t_land, _) =
+                    closed_form_settled_with_floor(brick, wave.as_ref(), floor, force_cascade);
+                let release = if brick.kick_at > 0.0 {
+                    brick.kick_at
+                } else if brick.cascade_at > 0.0 {
+                    brick.cascade_at
+                } else if brick.cascade_scheduled {
+                    self.clock + brick.trigger_time.max(0.0)
+                } else {
+                    wave.map_or(self.clock, |w| w.dir_t0[3])
+                };
+                (release + t_land, brick.seed, i)
+            })
+            .collect();
+        order.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then(a.1.cmp(&b.1))
+                .then(a.2.cmp(&b.2))
+        });
+        for (_, _, idx) in order {
+            let mut brick = self.bricks[idx];
+            let wave = self.wave_seeds.get(brick.wave_index as usize).copied();
+            let force_cascade =
+                brick.cascade_scheduled && brick.cascade_at <= 0.0 && brick.kick_at <= 0.0;
+            let mut contact = self.base_floor_at(brick.rest_center[0], brick.rest_center[2]);
+            let vh = visual_half(brick.plane, brick.half, brick.law);
+            // Landing xz is fixed by the base flight floor; the support field
+            // only raises the resting height, so stacking never pulls the
+            // shard back toward the pile (no inward column collapse). Kicked
+            // rubble is the exception: its flight starts from the settled pose
+            // and lands on the new contact support, so solve that floor first.
+            let is_kick =
+                brick.kick_at > 0.0 && !force_cascade && brick.cascade_at <= 0.0;
+            let (landing, quat) = if is_kick {
+                let mut guess = contact;
+                for _ in 0..4 {
+                    let (pos, quat, _, _) =
+                        closed_form_settled_with_floor(&brick, wave.as_ref(), guess, false);
+                    let (ex, _, ez) = pose_extents(quat, vh);
+                    let next = grid
+                        .query(pos[0], pos[2], ex, ez)
+                        .max(self.base_floor_at(pos[0], pos[2]));
+                    if (next - guess).abs() < 0.002 {
+                        contact = next;
+                        break;
+                    }
+                    guess = next;
+                    contact = next;
+                }
+                let (pos, quat, _, _) =
+                    closed_form_settled_with_floor(&brick, wave.as_ref(), contact, false);
+                (pos, quat)
+            } else {
+                let (pos, quat, _, _) =
+                    closed_form_settled_with_floor(&brick, wave.as_ref(), 0.0, force_cascade);
+                let (ex, _, ez) = pose_extents(quat, vh);
+                // Core-overlap query: save the whole footprint lift from one
+                // edge contact so piles spread instead of building towers.
+                contact = grid
+                    .query(pos[0], pos[2], ex * 0.35, ez * 0.35)
+                    .max(self.base_floor_at(pos[0], pos[2]));
+                let cap = (brick.rest_center[1] - flat_half_height(brick.half))
+                    .max(self.base_floor_at(pos[0], pos[2]));
+                contact = contact.min(cap);
+                (pos, quat)
+            };
+            let _ = landing;
+            brick.contact_y = contact;
+            brick.contact_assigned = true;
+            self.bricks[idx] = brick;
+            let (pos, quat, _, _) =
+                closed_form_settled_with_floor(&brick, wave.as_ref(), contact, force_cascade);
+            let (ex, ey, ez) = pose_extents(quat, vh);
+            grid.stamp(pos[0], pos[2], ex, ez, pos[1] + ey);
+        }
+        self.gpu_generation = self.gpu_generation.wrapping_add(1);
     }
 
     /// Bound bricks carrying load to the floor or intact ledge beneath their
@@ -1129,6 +1393,8 @@ impl MasonryBay {
                     pending_vel: [0.0; 3],
                     pending_omega: [0.0; 3],
                     cleave_on_release: false,
+                    contact_y: 0.0,
+                    contact_assigned: false,
                     emission: 0.0,
                     seed: vertex_seed,
                 });
@@ -1577,6 +1843,7 @@ impl MasonryBay {
             self.dust.drain(..excess);
         }
         self.dirty = true;
+        self.assign_pending_contacts();
         scheduled
     }
 
@@ -1851,6 +2118,8 @@ impl MasonryBay {
             0.5 * (bmin[0] + bmax[0]),
             0.5 * (bmin[2] + bmax[2]),
         ));
+        self.support_plates
+            .push(([bmin[0] - 0.05, bmin[2] - 0.05], [bmax[0] + 0.05, bmax[2] + 0.05], floor_y));
         let wave_idx = self.wave_seeds.len() as u32;
         self.hits = self.hits.wrapping_add(1);
         self.wave_seeds.push(WaveSeedGpu {
@@ -2013,6 +2282,8 @@ impl MasonryBay {
                                 -tx * (2.2 + 2.0 * j) + (hash_f32(seed ^ 0xdd) - 0.5) * 1.8,
                             ],
                             cleave_on_release: false,
+                            contact_y: 0.0,
+                            contact_assigned: false,
                             emission: 0.0,
                             seed,
                         });
@@ -2033,16 +2304,50 @@ impl MasonryBay {
             WallStyle::Plain
         };
         let dust_color = self.laws.dust_for_style(dust_style);
-        for k in 0..2 {
-            let sign = if k == 0 { -1.0f32 } else { 1.0 };
+        let lateral = [-tz, 0.0, tx];
+        let puffs: [([f32; 3], [f32; 3], f32, f32, f32, f32); 4] = [
+            (
+                [center[0] - tx * 0.85, center[1], center[2] - tz * 0.85],
+                [-tx * 0.55, 0.28, -tz * 0.55],
+                0.72,
+                0.64,
+                0.95,
+                2.7,
+            ),
+            (
+                [center[0] + tx * 0.85, center[1], center[2] + tz * 0.85],
+                [tx * 0.60, 0.34, tz * 0.60],
+                0.68,
+                0.60,
+                0.94,
+                2.8,
+            ),
+            (
+                [center[0] + lateral[0] * 0.95, center[1] + 0.30, center[2] + lateral[2] * 0.95],
+                [lateral[0] * 0.38, 0.45, lateral[2] * 0.38],
+                0.62,
+                0.58,
+                0.86,
+                2.5,
+            ),
+            (
+                [center[0], center[1] + 0.92, center[2]],
+                [tx * 0.25, -0.10, tz * 0.25],
+                0.80,
+                0.74,
+                1.05,
+                3.1,
+            ),
+        ];
+        for (k, (pos, vel, radius0, growth, density0, life)) in puffs.into_iter().enumerate() {
             self.dust.push(DustCloud {
-                pos: [center[0] + tx * sign * 0.9, center[1], center[2] + tz * sign * 0.9],
-                vel: [tx * 0.7 + sign * 0.25, 0.35, tz * 0.7],
-                radius0: 0.65,
-                growth: 0.62,
-                density0: 0.78,
+                pos,
+                vel,
+                radius0,
+                growth,
+                density0,
                 age: 0.0,
-                life: 2.4,
+                life,
                 color: dust_color,
                 seed: hash_u32(self.hits ^ (k as u32 + 1) * 0x51a7),
             });
@@ -2074,6 +2379,7 @@ impl MasonryBay {
         }
         self.last_cascade_clock = self.clock;
         self.lifecycle.wake();
+        self.assign_pending_contacts();
         self.gpu_generation = self.gpu_generation.wrapping_add(1);
         self.generation = self.generation.wrapping_add(1);
         self.dirty = true;
@@ -2157,6 +2463,7 @@ impl MasonryBay {
                 wave_index: brick.wave_index,
                 cascade_at: brick.cascade_at,
                 kick_at: brick.kick_at,
+                contact_y: brick.contact_y,
             });
             let material_id = match brick.style {
                 WallStyle::Brick => 0,
@@ -2283,6 +2590,8 @@ impl MasonryBay {
                 pending_vel: [0.0; 3],
                 pending_omega: [0.0; 3],
                 cleave_on_release: false,
+                contact_y: 0.0,
+                contact_assigned: false,
                 emission: 0.14,
                 seed: template.seed,
             });
@@ -2311,6 +2620,7 @@ impl MasonryBay {
             self.hits = self.hits.wrapping_add(1);
             self.lifecycle.wake();
             self.last_cascade_clock = self.clock;
+            self.assign_pending_contacts();
             self.rebuild_settled_panels();
             self.gpu_generation = self.gpu_generation.wrapping_add(1);
             self.generation = self.generation.wrapping_add(1);
@@ -2415,6 +2725,10 @@ impl MasonryBay {
                             shard.albedo = shard.albedo.map(|c| (c * 0.86).max(0.05));
                             cleaved.push(shard);
                             self.cleaved_events = self.cleaved_events.wrapping_add(1);
+                            brick.contact_assigned = false;
+                            if let Some(last) = cleaved.last_mut() {
+                                last.contact_assigned = false;
+                            }
                         }
                         brick.cleave_on_release = false;
                     }
@@ -2432,6 +2746,9 @@ impl MasonryBay {
         if released_any {
             self.detach_unsupported();
             any_moved = true;
+        }
+        if released_any || had_cleaved {
+            self.assign_pending_contacts();
         }
 
         // 2. Integrate free 3D bricks with analytic floor bounce & broad-face settle.
@@ -2614,7 +2931,8 @@ impl MasonryBay {
                               wave_index: u32,
                               albedo: [f32; 3],
                               cascade_at: f32,
-                              kick_at: f32| {
+                              kick_at: f32,
+                              contact_y: f32| {
             let slot = match style {
                 WallStyle::Brick => mats.brick,
                 WallStyle::ShellBrick => mats.shell,
@@ -2630,14 +2948,6 @@ impl MasonryBay {
                 (laws.len() - 1) as f32
             };
             let encoded = slot.map_or(-1.0, |idx| -2.0 - idx as f32);
-            let style_code = match style {
-                WallStyle::Brick => 0.0,
-                WallStyle::ShellBrick => 1.0,
-                WallStyle::Plain => 2.0,
-                WallStyle::Metal => 3.0,
-                WallStyle::Glass => 4.0,
-                WallStyle::Roof => 5.0,
-            };
             let plane_code = match plane {
                 WallPlane::Z => 0.0,
                 WallPlane::X => 1.0,
@@ -2650,13 +2960,18 @@ impl MasonryBay {
                 0.0
             };
             shards.push(ShardTemplateGpu {
-                rest: [rest_center[0], rest_center[1], rest_center[2], style_code],
+                rest: [rest_center[0], rest_center[1], rest_center[2], contact_y],
                 half: [half[0], half[1], half[2], plane_code],
                 params: [encoded, f32::from_bits(seed), wave_index as f32, law_index],
                 albedo: [albedo[0], albedo[1], albedo[2], mode_clock],
             });
         };
         for brick in &self.bricks {
+            let contact_y = if brick.contact_assigned {
+                brick.contact_y
+            } else {
+                self.base_floor_at(brick.rest_center[0], brick.rest_center[2])
+            };
             push_shard(
                 brick.rest_center,
                 brick.half,
@@ -2668,6 +2983,7 @@ impl MasonryBay {
                 brick.albedo,
                 brick.cascade_at,
                 brick.kick_at,
+                contact_y,
             );
         }
         // Re-enfolded residual rubble stays in the exact same GPU template
@@ -2687,6 +3003,7 @@ impl MasonryBay {
                 template.albedo,
                 template.cascade_at,
                 template.kick_at,
+                template.contact_y,
             );
         }
         let latest_t0 = self
@@ -3146,5 +3463,49 @@ mod tests {
             "re-enfolded exterior rubble sits cleanly on wave floor_y={expected_floor}, got y={}",
             first.pose[1]
         );
+    }
+
+    #[test]
+    fn shared_contact_support_stacks_collapse_rubble_without_sinking() {
+        let mut bay = MasonryBay::new();
+        let west = &crate::demo3d::outbuildings::buildings()[0];
+        let base_w = crate::demo3d::outbuildings::floor_height(west);
+        let west_panels: Vec<Panel> = crate::demo3d::outbuildings::panels()
+            .into_iter()
+            .filter(|p| p.max[0] < 2.0)
+            .collect();
+        let count = bay.collapse_structure(
+            &west_panels,
+            [-5.0, base_w + 0.7, west.z0],
+            [0.0, 0.0, -1.0],
+        );
+        assert!(count > 20, "west collapse should release shards: {count}");
+        let mut peak_stack = 0.0f32;
+        for _ in 0..900 {
+            bay.step(1.0 / 120.0);
+            for record in bay.residual_rubble() {
+                let Some(t) = bay.rubble_templates.get(record.template_id as usize) else {
+                    continue;
+                };
+                peak_stack = peak_stack.max(t.contact_y - bay.base_floor_at(record.pose[0], record.pose[2]));
+            }
+        }
+        assert!(bay.residual_count() > 20);
+        assert!(
+            peak_stack > 0.05,
+            "some rubble must land on previously settled neighbours: stack={peak_stack}"
+        );
+        for record in bay.residual_rubble() {
+            let t = &bay.rubble_templates[record.template_id as usize];
+            assert!(t.contact_y.is_finite());
+            let hy = flat_half_height(t.half);
+            assert!(
+                record.pose[1] >= t.contact_y + hy - 1.0e-3,
+                "settled shard {:.3} sank below shared contact floor {:.3} + {:.3}",
+                record.pose[1],
+                t.contact_y,
+                hy
+            );
+        }
     }
 }

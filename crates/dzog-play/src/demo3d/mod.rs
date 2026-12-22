@@ -486,11 +486,39 @@ impl Phase2Director {
         (0.07..0.125).contains(&u) || (0.25..0.32).contains(&u)
     }
 
+    /// Lower-third beat caption for the cinematic showcase video.
+    fn caption(u: f32) -> (usize, &'static str, &'static str, [u8; 3]) {
+        const AMBER: [u8; 3] = [242, 178, 72];
+        const EMERALD: [u8; 3] = [40, 232, 184];
+        if u < 0.07 {
+            (1, "GRAND HALL", "One field · light & matter", AMBER)
+        } else if u < 0.14 {
+            (2, "CLOTH", "Soliton arrow rip · active strain", AMBER)
+        } else if u < 0.22 {
+            (3, "WOOD", "Arrow shafts · splinter & spall", AMBER)
+        } else if u < 0.31 {
+            (4, "BRICK", "Cannonball breach · one wall only", AMBER)
+        } else if u < 0.55 {
+            (5, "STRUCTURAL COLLAPSE", "Implicate active information · −∇R", EMERALD)
+        } else if u < 0.63 {
+            (6, "STUCCO", "Plaster punch · jagged gypsum", AMBER)
+        } else if u < 0.72 {
+            (7, "METAL", "Corrugated steel · ductile dent", AMBER)
+        } else if u < 0.82 {
+            (8, "GLASS", "Radial wedges · caustic flash", AMBER)
+        } else if u < 0.91 {
+            (9, "LOAD-BEARING PILLAR", "Anchor cut · cascade", AMBER)
+        } else {
+            (10, "RE-ENFOLDED", "One representation · zero snap", EMERALD)
+        }
+    }
+
     fn step_frame(
         &mut self,
         scene: &mut Scene,
         frame: u32,
         total: u32,
+        steps_per_frame: u32,
         dt: f32,
     ) -> Result<(), String> {
         let u = frame as f32 / total.max(1) as f32;
@@ -526,24 +554,28 @@ impl Phase2Director {
             (0.00, [1.05, 1.98, 8.4], [2.75, 2.55, 19.2], 60.0),
             (0.05, [2.1, 2.2, 11.0], [2.75, 2.65, 19.2], 60.0),
             (0.11, [2.85, 2.35, 12.8], [2.75, 2.65, 19.2], 60.0),
-            (0.15, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
-            (0.20, [-5.2, 2.25, 14.4], [-2.5, 2.4, 19.5], 60.0),
+            // Wood station left of the green lens sphere so the target stays clear.
+            (0.15, [-6.55, 2.32, 14.7], [-2.7, 2.4, 19.5], 60.0),
+            (0.20, [-6.35, 2.3, 14.85], [-2.7, 2.4, 19.5], 60.0),
             (0.23, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
-            (0.30, [-4.55, 2.15, 12.6], [-6.3, 1.9, 19.96], 62.0),
-            // Dedicated 3/4 establishing & collapse view of the intact west brick outbuilding.
-            (0.33, [-13.2, 3.25, 23.6], [-5.8, base_w + 1.5, 29.8], 62.0),
-            (0.44, [-13.2, 3.25, 23.6], [-5.8, base_w + 1.5, 29.8], 62.0),
-            (0.54, [-12.2, 3.6, 25.0], [-5.6, base_w + 0.9, 30.2], 64.0),
-            (0.57, [19.2, 2.75, 24.9], [13.6, base_e + 1.3, 29.2], 64.0),
-            (0.625, [19.2, 2.85, 25.3], [13.6, base_e + 1.3, 29.2], 64.0),
-            (0.65, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
-            (0.71, [0.0, base_m + 1.4, 24.5], [-0.2, base_m + 1.15, 27.45], 58.0),
-            (0.74, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
-            (0.81, [2.05, base_g + 1.4, 24.8], [2.1, base_g + 1.05, 27.55], 58.0),
-            (0.84, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
-            (0.91, [3.8, base_p + 1.4, 24.5], [4.45, base_p + 0.95, 27.45], 60.0),
-            (0.95, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
-            (1.00, [5.4, 5.2, 46.0], [5.2, 1.5, 31.5], 62.0),
+            (0.30, [-4.5, 2.15, 12.65], [-6.3, 1.9, 19.96], 62.0),
+            // West outbuilding hero: clear of the glowing hall, slow push during collapse.
+            (0.33, [-10.9, 2.65, 24.9], [-5.5, base_w + 1.35, 29.6], 56.0),
+            (0.40, [-10.9, 2.65, 24.9], [-5.5, base_w + 1.35, 29.6], 56.0),
+            (0.54, [-9.85, 2.52, 25.65], [-5.4, base_w + 0.95, 29.8], 55.0),
+            (0.57, [19.4, 2.75, 24.8], [13.4, base_e + 1.3, 29.2], 63.0),
+            (0.625, [18.75, 2.85, 25.2], [13.4, base_e + 1.3, 29.2], 62.0),
+            (0.65, [0.05, base_m + 1.45, 24.95], [-0.2, base_m + 1.15, 27.45], 58.0),
+            (0.71, [-0.10, base_m + 1.32, 24.15], [-0.2, base_m + 1.15, 27.45], 56.0),
+            (0.74, [2.05, base_g + 1.42, 24.95], [2.1, base_g + 1.05, 27.55], 58.0),
+            (0.81, [2.08, base_g + 1.3, 24.25], [2.1, base_g + 1.05, 27.55], 56.0),
+            (0.84, [3.35, base_p + 1.55, 24.55], [4.45, base_p + 0.90, 27.45], 58.0),
+            (0.91, [3.55, base_p + 1.45, 24.95], [4.45, base_p + 0.85, 27.45], 57.0),
+            // Final tableau from the centre terrace: targets in front, west
+            // rubble and stone path mid-ground, hall backdrop, east stucco at
+            // the edge — slow push, no building blocking the lens.
+            (0.95, [0.60, 3.70, 41.5], [0.30, 1.55, 29.4], 55.0),
+            (1.00, [0.10, 3.55, 40.3], [0.30, 1.45, 29.3], 54.0),
         ];
         let mut pos = keys[0].1;
         let mut look = keys[0].2;
@@ -630,8 +662,8 @@ impl Phase2Director {
             scene.shoot_immediate(true);
             scene.aim(look);
         }
-        // Five fixed steps per 24fps frame = real-time 1x (5/120 = 1/24s).
-        for _ in 0..5 {
+        // Fixed steps per rendered frame keep the script real-time 1x.
+        for _ in 0..steps_per_frame {
             scene.step(dt)?;
         }
         Ok(())
@@ -685,7 +717,7 @@ fn run_phase2_check() -> Result<(), String> {
         let u = f as f32 / total as f32;
         let overlay = Phase2Director::overlay_on(u);
         scene.set_active_info(overlay);
-        director.step_frame(&mut scene, f, total, dt)?;
+        director.step_frame(&mut scene, f, total, 5, dt)?;
         if let Some(masonry) = &scene.masonry {
             max_dust = max_dust.max(masonry.dust_puffs().len());
             max_shards = max_shards.max(
@@ -906,24 +938,30 @@ fn run_phase2_check() -> Result<(), String> {
 fn run_showcase_video() -> Result<(), String> {
     use rheo_dzog_render::room::PresentationUpload;
     let out_mp4 = rheo_env::var("DEMO3D_SHOWCASE_MP4")
-        .unwrap_or_else(|_| "out/1442_demo3d_phase2_zero_snap_34s.mp4".into());
+        .unwrap_or_else(|_| "out/1443_demo3d_phase2_cinema_1080p_34s.mp4".into());
+    let fps: u32 = rheo_env::var("DEMO3D_SHOWCASE_FPS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(30);
     let total_frames: u32 = rheo_env::var("DEMO3D_SHOWCASE_FRAMES")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(816); // 34 s @ 24 fps
+        .unwrap_or(fps * 34);
+    let steps_per_frame = ((120.0 / fps.max(1) as f32).round().max(1.0)) as u32;
     let width: u32 = rheo_env::var("DEMO3D_SHOWCASE_W")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(1280);
+        .unwrap_or(1920);
     let height: u32 = rheo_env::var("DEMO3D_SHOWCASE_H")
         .ok()
         .and_then(|v| v.parse().ok())
-        .unwrap_or(720);
+        .unwrap_or(1080);
     if let Some(parent) = std::path::Path::new(&out_mp4).parent() {
         if !parent.as_os_str().is_empty() {
             std::fs::create_dir_all(parent).map_err(|e| format!("out dir: {e}"))?;
         }
     }
+    let fps_arg = fps.to_string();
     let mut ffmpeg = Command::new("ffmpeg")
         .args([
             "-y",
@@ -936,7 +974,7 @@ fn run_showcase_video() -> Result<(), String> {
             "-s",
             &format!("{width}x{height}"),
             "-r",
-            "24",
+            &fps_arg,
             "-i",
             "-",
             "-f",
@@ -946,9 +984,9 @@ fn run_showcase_video() -> Result<(), String> {
             "-c:v",
             "libsvtav1",
             "-preset",
-            "8",
+            "7",
             "-crf",
-            "26",
+            "22",
             "-pix_fmt",
             "yuv420p",
             "-c:a",
@@ -982,36 +1020,39 @@ fn run_showcase_video() -> Result<(), String> {
         LOCAL_SCATTER_DIMS,
     )?;
     renderer.set_render_calibration(&queue, showcase::ShowcaseState::render_calibration());
-    let mut last_hud: Option<(bool, usize, u64)> = None;
+    let mut last_hud: Option<(bool, usize, u64, usize)> = None;
     let mut target = FrameTarget::new(&device, wgpu::TextureFormat::Rgba8UnormSrgb, width, height);
     let dt = 1.0 / 120.0;
     let mut director = Phase2Director::new();
     for f in 0..total_frames {
         let u = f as f32 / total_frames.max(1) as f32;
-        // Phase 2 destruction showcase (30 s):
-        //   0..13%    cloth arrow rip
-        //  13..24%    wood target splinter
-        //  24..37%    interior brick-wall cannonball breach + dust
-        //  37..51%    west outbuilding: low strip cut -> structural collapse
-        //  51..60%    east outbuilding: plaster/drywall punch-through
-        //  60..70%    metal sheet dent
-        //  70..80%    glass pane shatter
-        //  80..92%    load-bearing brick pillar base cut -> collapse
-        //  92..100%   wide re-enfolded overview
+        // Phase 2 destruction showcase (34 s):
+        //   0..11%    Grand Hall reveal + optics rays + cloth arrow rip
+        //  11..21%    wood target arrows
+        //  21..31%    interior brick-wall cannonball breach (stops at first wall)
+        //  31..55%    west outbuilding: intact -> corner cut -> full collapse
+        //  55..63%    east outbuilding: plaster/drywall punch-through
+        //  63..72%    metal sheet dent
+        //  72..82%    glass pane shatter
+        //  82..91%    load-bearing brick pillar base cut -> collapse
+        //  91..100%   wide re-enfolded final tableau
         let overlay_on = Phase2Director::overlay_on(u);
         scene.set_active_info(overlay_on);
-        director.step_frame(&mut scene, f, total_frames, dt)?;
+        director.step_frame(&mut scene, f, total_frames, steps_per_frame, dt)?;
         let ut = scene.unfold_telemetry();
-        let hud_key = (overlay_on, ut.unfolded, ut.refolds);
+        let caption = Phase2Director::caption(u);
+        let hud_key = (overlay_on, ut.unfolded, ut.refolds, caption.0);
         let toggled = last_hud != Some(hud_key);
         let (room, frame) = scene.prepare_room()?;
         renderer.set_pulse(None);
         renderer.update_with_frame(&queue, &room, &frame.field)?;
         if toggled {
-            let layers = showcase::hud_screen_layers_with_unfold(
+            let layers = showcase::video_screen_layers(
                 overlay_on,
-                None,
                 Some((ut.unfolded, ut.refolds)),
+                Some((caption.0, caption.1, caption.2, caption.3)),
+                width,
+                height,
             )?;
             renderer.set_presentation(
                 &device,
@@ -1054,7 +1095,7 @@ fn run_showcase_video() -> Result<(), String> {
     if !status.success() {
         return Err(format!("ffmpeg failed with {status}"));
     }
-    println!("demo3d showcase-video: {total_frames} frames ({width}x{height}) -> {out_mp4}");
+    println!("demo3d showcase-video: {total_frames} frames ({width}x{height} @ {fps} fps) -> {out_mp4}");
     Ok(())
 }
 

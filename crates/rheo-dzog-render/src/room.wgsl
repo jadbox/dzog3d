@@ -6318,25 +6318,39 @@ fn specular_ggx(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, roughness: f32, f0: f3
     return d * g * f / max(4.0 * ndl * ndv, 1.0e-4) * ndl;
 }
 
-/// The field's contribution, before any emitter: the GI boundary and the
-/// receiver caustic. Under `gi_moment` on primary pixels, solid-angle contact
-/// darkness and dominant-emitter cast shadows are resolved directly against
-/// the single `ObservedTri` BVH (zero separate AO pass, zero shadow maps, zero
-/// coarse-voxel smears).
-fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, cast_shadows: bool) -> vec3<f32> {
-    // Exterior terrace buildings, frames, and rubble live outside the
-    // room-bounded GI volume: light them from the outdoor sky + shadowed sun
-    // instead of clamping to the glowing interior hall border.
-    let outside_room = p.z > camera.room_max.z + 0.05
-        || p.x < camera.room_min.x - 0.05
-        || p.x > camera.room_max.x + 0.05;
-    if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5 && outside_room) {
-        let sun_dir = normalize(camera.sky_sun.xyz);
-        let ndotl = max(dot(n, sun_dir), 0.0);
+/// Four-tap aperture integration of the outdoor boundary sun moment against
+/// the shared `ObservedTri` contact carrier — the same classical-limit
+/// visibility operator the interior field's dominant emitters use. A single
+/// hard ray leaves sawtooth aliasing along silhouettes; four taps over the
+/// boundary's finite aperture resolve the contact edge.
+fn field_boundary_visibility(p: vec3<f32>, n: vec3<f32>, sun_dir: vec3<f32>, max_t: f32) -> f32 {
+    let origin = p + n * 0.10;
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(sun_dir.y) > 0.92);
+    let tx = normalize(cross(up, sun_dir));
+    let ty = cross(sun_dir, tx);
+    let r = 0.036;
+    var vis = 0.0;
+    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (tx * 0.95 + ty * 0.31) * r), max_t));
+    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (-tx * 0.59 + ty * 0.81) * r), max_t));
+    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (tx * -0.31 - ty * 0.95) * r), max_t));
+    vis += select(1.0, 0.0, trace_observed_any(origin, normalize(sun_dir + (tx * 0.81 - ty * 0.59) * r), max_t));
+    return vis * 0.25;
+}
+
+/// The outdoor boundary moment of the one transport field: the sky dome's
+/// diffuse irradiance and the sun's directional flux projected through the
+/// shared contact visibility carrier. Hosts with a projected field moment
+/// (`gi_moment`) read the unified boundary; the classical-limit fallback
+/// (`moment` off) is the same boundary with no aperture integration, keeping
+/// fixtures bit-identical. Geometry and light are dual projections of one
+/// field: the boundary is an emitter record, not a second lighting pipeline.
+fn field_boundary_flux(p: vec3<f32>, n: vec3<f32>, cast_shadows: bool) -> vec3<f32> {
+    let sun_dir = normalize(camera.sky_sun.xyz);
+    let ndotl = max(dot(n, sun_dir), 0.0);
+    if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5) {
         var sun_vis = 0.0;
         if (ndotl > 0.0) {
-            let blocked = select(false, trace_observed_any(p + n * 0.04, sun_dir, 48.0), cast_shadows);
-            sun_vis = select(1.0, 0.0, blocked);
+            sun_vis = select(1.0, field_boundary_visibility(p, n, sun_dir, 48.0), cast_shadows);
         }
         let sun = camera.sky_sun_color.rgb * (camera.sky_sun_color.w * ndotl * sun_vis * 0.72);
         let sky_up = 0.5 + 0.5 * n.y;
@@ -6346,6 +6360,33 @@ fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, cast_shadows: bo
             sky_up,
         );
         return sun + sky;
+    }
+    let sun = camera.sky_sun_color.rgb * (camera.sky_sun_color.w * ndotl);
+    let sky = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
+    return sun + sky;
+}
+
+/// The field's contribution, before any emitter: the GI boundary and the
+/// receiver caustic. Under `gi_moment` on primary pixels, solid-angle contact
+/// darkness and dominant-emitter cast shadows are resolved directly against
+/// the single `ObservedTri` BVH (zero separate AO pass, zero shadow maps, zero
+/// coarse-voxel smears).
+fn ambient_field(p: vec3<f32>, n: vec3<f32>, albedo: vec3<f32>, cast_shadows: bool) -> vec3<f32> {
+    // Exterior terrace buildings, frames, and rubble live outside the
+    // room-bounded GI volume: light them from the outdoor sky + shadowed sun
+    // instead of clamping to the glowing interior hall border. Also include
+    // outward-facing shell faces sitting exactly on room_min/room_max.
+    let outward_face = (p.z >= camera.room_max.z - 0.015 && n.z > 0.25)
+        || (p.x >= camera.room_max.x - 0.015 && n.x > 0.25)
+        || (p.x <= camera.room_min.x + 0.015 && n.x < -0.25);
+    let outside_room = p.z > camera.room_max.z + 0.02
+        || p.x < camera.room_min.x - 0.02
+        || p.x > camera.room_max.x + 0.02
+        || outward_face;
+    if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5 && outside_room) {
+        // The interior support domain ends at the shell; the outdoor boundary
+        // page supplies the same transport operator's sky/sun boundary moment.
+        return field_boundary_flux(p, n, cast_shadows);
     }
     // One field measure for every surface: the trilinear global support
     // carries the bounce without a style switch or cell-sized patches.
@@ -6633,6 +6674,29 @@ fn sky_color(rd: vec3<f32>) -> vec3<f32> {
     let disk = smoothstep(0.9993, 0.9997, cosv);
     let halo = pow(cosv, 48.0) * 0.18;
     color += camera.sky_sun_color.rgb * camera.sky_sun_color.w * (disk + halo);
+    // Showcase golden-hour ambiance: warm sun-side horizon glow and soft lit
+    // cloud veil, guarded on the moment flag so fixtures stay exact.
+    if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5) {
+        let sun_az = normalize(vec3<f32>(sun_dir.x, 0.0, sun_dir.z) + vec3<f32>(1.0e-5, 0.0, 0.0));
+        let rd_az = normalize(vec3<f32>(rd.x, 0.0, rd.z) + vec3<f32>(1.0e-5, 0.0, 0.0));
+        let az_glow = pow(max(dot(rd_az, sun_az), 0.0), 2.2) * (1.0 - smoothstep(0.0, 0.46, up));
+        color = mix(color, vec3<f32>(1.0, 0.54, 0.26), az_glow * 0.52);
+        if (rd.y > 0.004) {
+            let dome = rd.xz / (rd.y + 0.16) * 0.52;
+            let warp = value_noise2(dome * 0.7 + vec2<f32>(1.3, 5.1));
+            let c0 = value_noise2(dome * vec2<f32>(1.15, 0.85) + vec2<f32>(4.3 + warp * 0.7, 1.7));
+            let c1 = value_noise2(dome * vec2<f32>(2.9, 1.9) + vec2<f32>(7.1, 9.2));
+            let cloud = smoothstep(0.40, 0.74, c0 * 0.70 + c1 * 0.30)
+                * smoothstep(0.004, 0.06, rd.y);
+            let sun_side = pow(max(dot(rd_az, sun_az), 0.0), 1.6);
+            let lit = mix(
+                vec3<f32>(0.72, 0.80, 0.95),
+                vec3<f32>(1.0, 0.82, 0.62),
+                sun_side * 0.8,
+            );
+            color = mix(color, lit, cloud * 0.66);
+        }
+    }
     // The observed radiance anchor (1.0 keeps the model): the sky's own mean,
     // measured against this model at build time. It corrects the regional
     // exposure split that no global exposure can (measured on film: sky 0.81-0.96
@@ -6907,17 +6971,10 @@ fn surface_split_mode(hit: Hit, rd: vec3<f32>, cheap: bool) -> Shade {
             let dust = terrain_concavity(hit.p.xz);
             albedo = mix(albedo, DUST_TINT, holon_params.arch7.y * dust);
         }
-        let sun_dir = normalize(camera.sky_sun.xyz);
-        let ndotl = max(dot(normal, sun_dir), 0.0);
-        var sun_vis = 1.0;
-        if (camera.moment_params.x > 0.5 && camera.sky_sun.w > 0.5 && ndotl > 0.0) {
-            let blocked = trace_observed_any(hit.p + normal * 0.05, sun_dir, 48.0);
-            sun_vis = select(1.0, 0.18, blocked);
-        }
-        let sun = camera.sky_sun_color.rgb * (camera.sky_sun_color.w * ndotl * sun_vis);
-        let sky = camera.sky_horizon.rgb * 0.35 + camera.sky_zenith.rgb * 0.20;
-        let caustic = albedo * receiver_caustic(hit.p);
-        return Shade(albedo * (sun + sky) + caustic, vec3<f32>(0.0));
+        // The terrain boundary resolves through the same field_boundary_flux
+        // operator as every exterior surface; no private sun/sky formula.
+        let field = field_boundary_flux(hit.p, normal, true);
+        return Shade(albedo * field + albedo * receiver_caustic(hit.p), vec3<f32>(0.0));
     }
     let form = surface_form_for_hit(hit);
     let micro = evaluate_micro_surface(hit, form, normal, rd);

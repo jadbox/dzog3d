@@ -143,6 +143,12 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - Updated `settled_rubble_reenfolds_into_static_holons_and_reunfolds` to assert re-enfolded rubble lives in `gpu_fracture.shards`.
   - **Verified:** `demo3d::*` **47/47**, `fracture_wave` **5/5**, `./demo3d.sh --phase2-check` (`west_collapsed=true east_collapsed=false west_fallen=88 active_debris=0 residual=384 refolds=6 unfolded=0`); recorded `out/1442_demo3d_phase2_zero_snap_34s.mp4` (816 frames, 1280×720, AV1/AAC, 34.0 s, 7.5 MB, ends `UNFOLDED 0 · REFOLDS 6`); single-frame diff on former pillar snap fell `p99.5 106.67 → 0.000` (`mean 0.001`) and glass dagger morph eliminated (`p99.5 50.00 → 11.00`).
 
+- [x] **P2.12 — One-field boundary lighting, shared rubble contact support, and showcase polish (2026-12-22)**
+  - `room.wgsl`: consolidated exterior lighting into `field_boundary_flux()` / `field_boundary_visibility()` (sky/sun boundary moment of the one transport operator, 4-tap contact aperture over the shared `ObservedTri` carrier, classical-limit fallback); terrain (`hit.kind == 8u`) now resolves through the same boundary operator instead of a private formula.
+  - `masonry.rs` + `fracture_wave.wgsl`: added one shared 2D `SupportGrid` rubble contact support field. `assign_pending_contacts()` schedules chronological landing contact heights over terrain/hall floor, collapse plinth plates, and re-enfolded residuals; `ShardTemplateGpu.rest.w` carries `contact_y` per shard and the shader clamps resting height to it while flight xz stays anchored to the wave base floor (no inward stacking chain). Prevents settled debris clipping/stacking towers; `RubbleTemplate` preserves `contact_y` across Enfold ⇄ Unfold.
+  - Showcase: golden-hour sky/cloud boundary polish, warm stone terrace path, finished hall facade with veneer/stone base/cornice/door surround/garden walls, cooler steel, seam-free dent, finer near-terrain support, cleaner pillar framing + centred final tableau, native 1080p30 video HUD (`video_screen_layers`) with lower-third beat captions and live `UNFOLDED · REFOLDS` state.
+  - **Verified:** `demo3d::*` **48/48** (new `shared_contact_support_stacks_collapse_rubble_without_sinking`), `fracture_wave` **5/5**, `rheo-dzog-render` **297/297**, `./demo3d.sh --phase2-check` green, `--fixture` parity **0 px / 0 chroma 0**; recorded `out/1443_demo3d_phase2_cinema_1080p_34s.mp4` (1020 frames, 1920×1080, 30 fps, AV1/AAC).
+
 ---
 
 ## Parked / Baseline Debt
