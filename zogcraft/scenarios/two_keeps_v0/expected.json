@@ -1,0 +1,35 @@
+{
+  "schema": "zogcraft-expected/1",
+  "ticks": 400,
+  "seed_digest": "393f2b0f93049556caa4f1df10f734bf9357d64525fd2c2f7570964f7f771faf",
+  "world_digest": "07a610cdc7f1736b7712fcc67a53b0c5d894a2b88093bc1f5d3056f8058e25a2",
+  "script_digest": "be0f8358136e53b5762a0a0f79187541318097107f58f0a8791a9f4510de2a52",
+  "final_digest": "0ddab559bbb604daab01cc7d83a32bf3d5c94c38a51887c53486cd1ab9f86527",
+  "outcome": {
+    "winner": "cobalt",
+    "loser": "amber",
+    "reason": "Amber's Hearth fell",
+    "tick": 1
+  },
+  "required_events": [
+    "cut",
+    "support_delta",
+    "hinge_moved",
+    "collapse",
+    "refold",
+    "guidance_update",
+    "defeat",
+    "unit_dissolved"
+  ],
+  "causal_order": [
+    "cut",
+    "support_delta",
+    "hinge_moved",
+    "collapse",
+    "defeat",
+    "refold"
+  ],
+  "expected_collapses": 1,
+  "expected_refolds": 1,
+  "expected_residual_rubble": 8
+}

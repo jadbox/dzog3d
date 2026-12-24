@@ -7051,6 +7051,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
+name = "zogcraft"
+version = "0.2.0"
+dependencies = [
+ "image",
+ "pollster",
+ "rheo-dzog",
+ "rheo-dzog-render",
+ "serde",
+ "serde_json",
+ "sha2",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "zstd"
 version = "0.13.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

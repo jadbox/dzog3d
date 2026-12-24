@@ -2933,7 +2933,7 @@ impl Scene {
             if state.compromised {
                 structure.mark_collapsed(state.id);
                 let comp_panels: Vec<Panel> = state
-                    .panel_indices
+                    .member_indices
                     .iter()
                     .filter_map(|&idx| building_panels.get(idx).cloned())
                     .collect();
@@ -2948,7 +2948,7 @@ impl Scene {
                 let newly_stressed = !prev.0 || prev.1 - state.support_ratio > 0.03;
                 if newly_stressed {
                     let style = if state
-                        .panel_indices
+                        .member_indices
                         .iter()
                         .any(|&i| building_panels.get(i).is_some_and(|p| p.material.pattern == 3))
                     {

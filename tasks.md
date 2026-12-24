@@ -174,6 +174,16 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
 
 ---
 
+## Phase 4 — ZogCraft game crate & engine seams *(2026-12-24)*
+
+- [x] **P4.0 — Z0.2 engine seam extraction + ZogCraft living-war vertical slice**
+  - Extracted `StructureField` / `StructuralMember` / `StructureState` / `active_information_q` into `crates/rheo-dzog/src/structure_field.rs` (no `Panel`/renderer dependency; `demo3d/structure.rs` is a thin panel adapter using `member_indices`).
+  - Extracted `FoldState` / `UnfoldHandle` / `UnfoldTelemetry` into `crates/rheo-dzog/src/unfold.rs` (`demo3d/unfold.rs` re-exports).
+  - Added workspace member `zogcraft/crates/zogcraft` (game law, scenario seed, deterministic replay, guidance, field-interference combat, minimal window, CLI) with no `demo3d` imports; `zogcraft/ENGINE_SEAMS.md` and `zogcraft/zogtasks.md` document the API charter and Z0 evidence (`out/1448..1451_zogcraft_*.png`).
+  - **Verified:** `rheo-dzog` `structure_field` 2/2 + `unfold` 1/1, `demo3d` adapter test pass, `cargo test -p zogcraft` **16/16**, `python3 zogcraft/scripts/zogate.py` **pass** (all 8 checks; report `/mnt/storage/opencode/zogcraft/foundations_gate.json`).
+
+---
+
 ## Parked / Baseline Debt
 - [ ] Fix pre-existing `HEAD` failure in `target/fast/demo3d --bot` (`GI cascade changed only 0 pixels`).
 - [ ] Resume/prioritize open HV2 / real-video reconstruction items from [`docs/tasks-archive-2026-12-21.md`](docs/tasks-archive-2026-12-21.md) as needed (Q2 chroma regression from `3991eb9d`, G3 paired observed counterfactuals, HM5–HM8 debt).

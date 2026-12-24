@@ -76,12 +76,14 @@ pub mod shell;
 mod slot_compact;
 pub mod single_world;
 pub mod snapshot;
+pub mod structure_field;
 pub mod support_planes;
 pub mod teacher;
 pub mod topology;
 pub mod transition;
 pub mod transport_moment;
 pub mod tuning;
+pub mod unfold;
 pub mod unfoldment;
 pub mod volumetric;
 

@@ -232,6 +232,10 @@ cargo run -p dzog-play --profile fast --bin demo3d -- --fixture  # frozen parity
 # Procedural night forest from a holon blueprint (renders out/1049_forest.mp4)
 ./forest.sh
 
+# ZogCraft: living two-keeps diorama over the one field (game crate under zogcraft/)
+cargo run -p zogcraft --profile fast --bin zogcraft -- --window
+python3 zogcraft/scripts/zogate.py    # Z0 foundation gate + stills/bench report
+
 # Breakout: Bevy window over the same field renderer
 cargo run -p dzog-play --profile fast --bin rheo-breakout
 ```
@@ -325,6 +329,7 @@ pipes, so the real script exit code is preserved.
 crates/rheo-dzog          field state and equations: GPE/Madelung, shells, material process
 crates/rheo-dzog-render   the renderer: observed pages, BVH, GI cascade, GPU cloth expansion/refit
 crates/dzog-play          player binaries: demo3d range, rheo-breakout, dzog-play, dzog-gen
+zogcraft/                 ZogCraft game law, scenarios and gate over the one field (no engine deps)
 crates/rheo-{evidence,bundle,ingest,track,motion,geometry,relations,metrics,cli,bench}
                           offline evidence pipeline (video → observed pages/support)
 ```

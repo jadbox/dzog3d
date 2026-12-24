@@ -1,0 +1,46 @@
+{
+  "schema": "zogcraft-valley/1",
+  "seed": 1,
+  "bounds_min": [-24.0, -1.0, -24.0],
+  "bounds_max": [24.0, 12.0, 24.0],
+  "ground_y": 0.0,
+  "bridge": {
+    "center": [0.0, 0.0],
+    "half_extent": [1.5, 3.0],
+    "thickness": 0.4,
+    "deck_y": 0.0,
+    "material": "timber"
+  },
+  "castles": [
+    {
+      "faction": "amber",
+      "center": [-14.0, 0.0],
+      "half_extent": [3.0, 3.0],
+      "wall_height": 4.0,
+      "wall_thickness": 0.5,
+      "roof_thickness": 0.35,
+      "roof_overhang": 0.3,
+      "material": "stone",
+      "facing": [1.0, 0.0],
+      "hearth_size": [2.5, 2.5],
+      "hearth_height": 0.9,
+      "loom_size": [1.5, 1.5],
+      "spawn_offset": 2.0
+    },
+    {
+      "faction": "cobalt",
+      "center": [14.0, 0.0],
+      "half_extent": [3.0, 3.0],
+      "wall_height": 4.0,
+      "wall_thickness": 0.5,
+      "roof_thickness": 0.35,
+      "roof_overhang": 0.3,
+      "material": "brick",
+      "facing": [-1.0, 0.0],
+      "hearth_size": [2.5, 2.5],
+      "hearth_height": 0.9,
+      "loom_size": [1.5, 1.5],
+      "spawn_offset": 2.0
+    }
+  ]
+}

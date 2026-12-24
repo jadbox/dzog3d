@@ -18,6 +18,7 @@ members = [
     "crates/rheo-track",
     "crates/rheo-solver",
     "crates/dzog-seed",
+    "zogcraft/crates/zogcraft",
 ]
 
 [workspace.package]

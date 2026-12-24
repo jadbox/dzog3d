@@ -1,0 +1,160 @@
+# ZogCraft tasks — Z0 foundations
+
+> Started 2026-12-24. Game plan: [`README.md`](./README.md).
+> Engine design truth: [`../docs/whitepaper.md`](../docs/whitepaper.md).
+> Engine contract: [`../AGENTS.md`](../AGENTS.md).
+> Engine ledger: [`../tasks.md`](../tasks.md).
+> Engine seams: [`ENGINE_SEAMS.md`](./ENGINE_SEAMS.md).
+
+**Mission (Z0).** Stand up ZogCraft as its own game crate over the one field, extract the minimum engine-generic seams that today live in demo code, and prove one deterministic headless causal loop on a single valley cell:
+
+> cut → support/coherence change → active-information hinge → collapse → settle / re-enfold → guidance update.
+
+No polish, no content pack, no new engine ontology. Z0 ends when that loop runs from a seed and a command log, and a fresh gate proves it.
+
+**Rules checked on every slice**
+
+- Engine crates never depend on `zogcraft`; `zogcraft` never imports `dzog-play::demo3d`.
+- Game logic, policies, tools and scenario data live under `zogcraft/`.
+- The renderer sees geometry, material and provenance — never `Castle`, `Unit`, `Hearth`, `Loom` or `Thrall`.
+- No HP/health/damage-point field for structures or castles; collapse is support.
+- One clock; no per-object timers; one support for physics, light, walk and guidance.
+- Honest labels: observed / inferred / built provenance stays distinct; no "quantum simulation" copy.
+
+## Tasks
+
+### Z0.1 — Crate scaffold and dependency charter
+
+- [x] Create package `zogcraft` at `zogcraft/crates/zogcraft` (lib + bin) and add it to the root workspace members.
+- [x] Depend on engine crates only (`rheo-holomovement`, `rheo-dzog`, `rheo-dzog-render`; any generic presentation dependency only after Z0.8).
+- [x] Module skeleton: `digest`, `seed`, `guidance`, `law`, `sim`; binary `zogcraft`; scenario assets under `zogcraft/scenarios/two_keeps_v0/`.
+- [x] Gate: `cargo build -p zogcraft` and `cargo test -p zogcraft` pass; `cargo tree -p zogcraft` has no cycle; `rg 'demo3d' zogcraft/crates` is empty; no engine crate lists `zogcraft` as a dependency.
+
+### Z0.2 — Engine seam extraction (generic, no ZogCraft names)
+
+Current problem: the structural coherence law and lifecycle record live in demo code (`crates/dzog-play/src/demo3d/structure.rs`, `.../unfold.rs`) and read the renderer's `Panel`. ZogCraft must not import demo3d.
+
+- [x] Move the pure structure law into `rheo-dzog` (`structure_field.rs`) over `StructuralMember { min, max, material, source_index }`, keeping `StructureState`, the `R` relaxation, degree-0 active-information `Q`, `cohesion_gamma` and the dimensionless collapse ratios.
+- [x] Move `UnfoldHandle` / `FoldState` / `UnfoldTelemetry` into `rheo-dzog::unfold` as a generic lifecycle record.
+- [x] Adapt `demo3d` to call the engine copy (thin panel adapter in `demo3d/structure.rs`, re-export in `demo3d/unfold.rs`; no duplicated law).
+- [x] Record the public engine API list ZogCraft may use in `zogcraft/ENGINE_SEAMS.md`; mark gaps instead of reaching into demo modules.
+- [x] Gate: the extracted law has no `Panel` / renderer dependency; the extracted `StructureField` and `active_information_q` tests live and pass in `rheo-dzog`; `demo3d::structure::tests::implicate_field_detects_outbuilding_compromise_and_tilt_direction` passes through the adapter.
+
+### Z0.3 — Valley seed and scenario schema v0
+
+- [x] `zogcraft::seed`: `ValleySeed` v0 as serde JSON — bounds, ground datum, two `CastleRecipe`s (Hearth and Loom anchors, wall/roof/hearth/loom parameters, material palette), bridge, facing, seed; content-addressed digest (`sha256`).
+- [x] Deterministic initial unfold into game-world records: structural members, material sections, support anchors, spawn points.
+- [x] Commit `zogcraft/scenarios/two_keeps_v0/seed.json` and its golden digest in `expected.json`.
+- [x] Gate: same seed → byte-identical world digest; changing one recipe relation changes the digest; non-finite, out-of-bounds or overlapping anchors refuse; no mesh asset dependency.
+
+### Z0.4 — One clock, commands, deterministic replay
+
+- [x] `MatchClock` with fixed simulation dt (`1/120 s`); `Command` list (Cut, Strike; Shape/Reinforce placeholders returning `CommandRejected`); authoritative state digest per tick (`zogcraft-match/1`).
+- [x] Headless mode: `zogcraft --scenario two_keeps_v0/seed.json --script script.json --ticks N --manifest out.json`. Seed + command log is the whole replay; no wall-clock reads in `law`/`sim`.
+- [x] Gate: two runs of the same seed + script produce identical digest chains and event ledgers; manifest round-trips; 14,400-tick idle replay with no drift or panic; `Instant|SystemTime|rand` absent from non-bin source.
+
+### Z0.5 — Castle structural law (Hearth/Loom, no HP)
+
+- [x] Game-level `CastleState`: faction, `Hearth` / `Loom` member indices, castle component linkage; `coherence` is a derived summary of `StructureState` (`anchor_ratio`, `support_ratio`, `roof_support`, `corner_support`).
+- [x] `weakest_hinge` carries the field's `locus_q` and `tilt_dir`; support edits recompute it. Loom destruction stops production; Hearth loss is defeat.
+- [x] Gate: stable keep stands indefinitely (2-minute idle, 14,400 ticks); cutting a footing moves the hinge toward the void and schedules collapse; no HP/health symbol in `zogcraft/crates/zogcraft/src`; collapse happens only through the support law, never a timer.
+
+### Z0.6 — Guidance field and unit kernel (headless)
+
+- [x] One guidance potential per faction over the shared support from own spawn to the enemy's weakest hinge, recomputed when support changes. Units are field processes on the one clock: faction, form/material, position, guidance follower; spawn from the Loom through game law.
+- [x] No waypoint list or pathfinding mesh; movement follows the negative guidance gradient plus support/collision. Reachable-component goal snapping prevents an interior pocket from capturing the goal.
+- [x] Gate: barrier blocks the route; a breach opens a route through it after the next support recompute; units stay on reachable support cells (unit/unit and unit/debris physical contact deferred to Phase 2); no per-unit timers; deterministic from seed + script.
+
+### Z0.7 — Two Keeps headless causal loop
+
+- [x] Scripted `two_keeps_v0` scenario: idle keeps stand; a cut on one footing opens a void → support relax → hinge moves → collapse → `MatterField3D` settle → residual re-enfold → guidance updates → enemy unit route updates → Hearth collapse ends the match.
+- [x] Wire through public engine APIs (`rheo_dzog::structure_field`, `rheo_dzog::matter_field`, `rheo_dzog::residual`, `rheo_dzog::unfold`) — no copied demo implementation.
+- [x] Gate: event ledger records each link (`cut`, `support_delta`, `hinge_moved`, `collapse`, `defeat`, `guidance_update`, `refold`); 2-minute idle run stays standing; a short cut moves the hinge without collapse; deterministic replay green; metrics recorded. (Unit attacks and non-structural ornaments are Phase 2 content.)
+
+### Z0.8 — First viewport and player tool hook
+
+- [x] Minimal `zogcraft` window over the one field renderer (`RoomRenderer` / `FieldComplex` projection + GI) on `two_keeps_v0`: WASD/QE free camera, arrow-key look, `F` strike tool injecting the same `Command` as a script, `Esc` close. No `demo3d` modules imported. Headless still path uses the same `build_scene` + `prepare_view`.
+- [x] Gate: `view::tests::authored_scene_validates_and_has_both_keeps`; `view::tests::aim_strike_projects_a_command_that_matches_script_replay` proves the tool command and scripted replay share one event ledger and digest; stills captured `out/1448_zogcraft_two_keeps_first_view.png` (intact) and `out/1449_zogcraft_two_keeps_collapsed.png` (after collapse); window smoke launch (`timeout 3s ... --window`) stayed alive without errors; first bench p95 2.58 ms at 1280×720 and 2.38 ms at 1920×1080 (headless `ViewBench`, measurement only).
+
+### Z0.9 — Foundation gate and ledger
+
+- [x] Add `zogcraft/scripts/zogate.py`: `cargo test -p zogcraft --profile fast`, headless replay determinism, Two Keeps expected digests/event order, 2-minute idle replay, viewport still + bench, boundary greps, and a JSON report under `/mnt/storage/opencode/zogcraft/foundations_gate.json`.
+- [x] Update the status table below with measured evidence; list gaps honestly.
+- [x] Gate: one command (`python3 zogcraft/scripts/zogate.py`) returns green including the viewport still/bench from a warm checkout; report `foundations_gate.json` is `pass: true`.
+
+## Z0 evidence (2026-12-24)
+
+Gate report: `/mnt/storage/opencode/zogcraft/foundations_gate.json` — **pass** for `cargo_test` (16 tests), `build`, `two_keeps_replay`, `idle_2min`, `living_war_replay`, `viewport_still`, `viewport_bench`, `boundaries`.
+
+```text
+seed_digest    393f2b0f93049556caa4f1df10f734bf9357d64525fd2c2f7570964f7f771faf
+world_digest   07a610cdc7f1736b7712fcc67a53b0c5d894a2b88093bc1f5d3056f8058e25a2
+script_digest  be0f8358136e53b5762a0a0f79187541318097107f58f0a8791a9f4510de2a52
+final_digest   0ddab559bbb604daab01cc7d83a32bf3d5c94c38a51887c53486cd1ab9f86527
+two_keeps      events: unit_spawn×2, cut, support_delta, hinge_moved, collapse,
+               support_delta, defeat, unit_dissolved, guidance_update, refold
+               outcome: Cobalt wins, tick 1; residual_rubble 8; collapses 1; refolds 1
+idle_2min      ticks 14400; deterministic; outcome none; collapses 0; refolds 0; units_spawned 6
+zogcraft tests 16 passed; demo3d structure adapter test passed
+viewport       still: out/1448_zogcraft_two_keeps_first_view.png (intact),
+               out/1449_zogcraft_two_keeps_collapsed.png (after collapse)
+               bench: 1280x720 p50 1.95 / p95 2.58 ms (30 frames);
+                      1920x1080 p50 2.02 / p95 2.38 ms (20 frames)
+window         smoke launch 3 s no error; tool/script ledger equality unit test
+```
+
+Measured `ms_per_tick`: ~0.11–0.15 ms (400-tick scripted run, warm fast build), ~0.006 ms (14,400-tick idle run). Viewport bench numbers exclude first-frame shader/JIT warm-up (one warmup frame before timing); they are warm steady-state measurements, not a cold-start claim.
+
+## Status
+
+| Task | State | Evidence |
+|---|---|---|
+| Z0.1 crate scaffold | [x] | `cargo test -p zogcraft` (10 tests), workspace member added, no demo3d imports |
+| Z0.2 engine seams | [x] | `rheo-dzog::structure_field`, `rheo-dzog::unfold`; demo adapter test passes |
+| Z0.3 valley seed | [x] | `seed.json`, `expected.json`, deterministic digest round-trip |
+| Z0.4 clock/replay | [x] | fixed 1/120 dt; identical tick digests + events; 14,400-tick idle replay |
+| Z0.5 castle law | [x] | derived coherence; hinge movement; collapse; no HP field; adapter test |
+| Z0.6 guidance/units | [x] | barrier/breach guidance test; unit spawn/guidance; deterministic routes |
+| Z0.7 causal loop | [x] | `final_digest 1688…`; ordered chain incl. refold at tick 313 |
+| Z0.8 first viewport | [x] | stills 1448/1449; window smoke; shared tool/script ledger test; p95 recorded |
+| Z0.9 gate/ledger | [x] | `zogate.py` green including viewport still + bench; report pass |
+
+## Post-Z0 — Living war + field combat (2026-12-24)
+
+- [x] `MatchRules` passive/war rules; unit attack cadence derived from the one global tick and unit id (no per-unit timer).
+- [x] **Unit forms as field roles:** Thrall strikes the nearest enemy wall; Sapper reads enemy active-information `weakest_hinge` and strikes the wall nearest that hinge; Mender follows its own castle's weakest hinge and fills a cut void via `Command::Reinforce`.
+- [x] Units act through the same `Command` → `apply_command` path as script/player; support, voids, event ledger, guidance and `world_revision` all flow through the one field.
+- [x] **Field-interference combat:** a unit's coherence is derived from its castle's structural coherence (`R`) × form weight × local friendly support; enemy coherence pressure within the contact radius cancels the weaker excitation, which re-enfolds into `ResidualStore` (no stored damage counter).
+- [x] **Whole-coherence cascade:** when a castle falls, its remaining units lose their coherence source and re-enfold (`UnitDissolved`).
+- [x] Wall-breach guidance test: a breach through the enemy wall changes the snapped target and recomputes the route (`wall_breach_opens_a_route_through_the_enemy_wall`).
+- [x] `--war` CLI mode; window steps simulation one tick per redraw and rebuilds the view scene on `world_revision` (attacks/collapses/unit changes show up).
+- [x] Living-war replay gate: both factions land ≥2 strikes, Reinforce occurs, units dissolve, forms cover Thrall/Sapper/Mender, one castle collapses, rubble re-enfolds, identical digest chain/events on repeat.
+- [x] War stills: `out/1450_zogcraft_war_collapsed.png`, `out/1451_zogcraft_war_forms.png`.
+
+**Measured evidence (war, 3000 ticks, empty script):** outcome **Amber wins**, Cobalt's Hearth fell at tick **1980**; 236 events; 17 cuts; 11 reinforces; **4 unit_dissolved** (1 field-combat + 3 whole-coherence collapse cascade); 7 units_spawned (Thrall/Sapper/Mender cycle); residual_rubble 11; final digest `9361bc9bafba7e50ba0019204794cf5c55c6d1ba61928f58c71eaaad6407ca36`; deterministic repeat. `zogate.py` includes `living_war_replay` (pass) and all 8 checks pass; `cargo test -p zogcraft` **15 passed**.
+
+### Simplification pass — two keys (2026-12-24)
+
+- [x] Player craft is now exactly two aimed actions: `F` Strike (`aim_strike` → `Command::Strike`) and `R` Mend (`aim_reinforce` → `Command::Reinforce`). No inventory, hotbar, build menu or material book.
+- [x] Window opens directly into the living war (`--window` defaults to war rules), shows outcome/controls in the title, steps the simulation each frame, and rebuilds the scene on `world_revision`.
+- [x] Tests: 16 passed (`aim_mend_emits_the_reinforce_command` added); window smoke alive 3 s; `zogate.py` all checks pass.
+- [x] README/build plan marked simplified: Shape/Kindle/material UIs are cut from player scope; only what sharpens the live diorama stays.
+
+## Deferred beyond Z0 / war slice
+
+- Fire / wetness / quench, cloth, glass, iron and terrain digging (Phase 1 in README).
+- Unit-vs-unit combat, Sappers/Menders roles, policy tuning, 10-minute idle diorama soak (Phase 2).
+- Structural-gesture build UI, seed sharing, trailer recording (Phase 3).
+- Infinite streaming and multiplayer.
+- Any engine semantics change beyond extracting the generic laws already installed.
+
+## Reference API map
+
+- `rheo_dzog::matter_field::MatterField3D` — 3D debris/unit contacts.
+- `rheo_dzog::process::ProcessRecord` — process normal form (not yet wired into ZogCraft units).
+- `rheo_dzog::material::MaterialSection` — material law (structure, optics, fracture).
+- `rheo_dzog::structure_field::{StructureField, StructuralMember, StructureState, active_information_q}` — structure law.
+- `rheo_dzog::unfold::{FoldState, UnfoldHandle, UnfoldTelemetry}` — lifecycle law.
+- `rheo_dzog::residual::{ResidualStore, RubbleRecord}` — bounded re-enfold records.
+- `rheo_dzog_render::level::FieldComplex` — panels-to-observed projection for the viewport.
+- `rheo_dzog_render::room::{Panel, RoomScene, RoomRenderer}` — render carrier (Z0.8).

@@ -9183,6 +9183,12 @@ glazing right. The bay remains low-poly; P5 retell pending.
 - `fracture_spall(center, direction, hole_radius, spall_radius, push, eject_speed, seed, dt)` clears a radial-modulated jagged inner aperture, fails radial/concentric seams across the spall ring, unclamps those connected components, and seeds their Verlet momentum; `step_falls` then carries each rigid masonry chunk through the one support and floor law. `matter_mesh` skips phantom gap-spanning triangles and includes fall offsets in `DynamicPiece::generation` so GPU carriers update with the falling chunks.
 This keeps geometry, damage, and presentation on one shell record: the showcase only supplies impact position/energy, never authored tear shapes or wall holes.
 
+**Engine seam extraction — generic structure law, lifecycle and ZogCraft (2026-12-24, Z0.2).** The pure structural coherence law and the Enfold ⇄ Unfold lifecycle record moved out of demo code into the engine so game crates can consume them without reaching into `demo3d`:
+- `crates/rheo-dzog/src/structure_field.rs`: `StructureField`, `StructuralMember { min, max, material, source_index }`, `StructureState`, `R` relaxation, degree-0 active information `Q = -∇²R / R`, `cohesion_gamma` and collapse ratios — zero renderer or game types. `crates/dzog-play/src/demo3d/structure.rs` is now a thin `Panel` → `StructuralMember` adapter over the engine copy (`panel_indices` → `member_indices`), with no duplicated law.
+- `crates/rheo-dzog/src/unfold.rs`: generic `FoldState`, `UnfoldHandle`, `UnfoldTelemetry`; `demo3d/unfold.rs` re-exports them.
+- `zogcraft/crates/zogcraft`: first game crate built on the public seams (`rheo_dzog::structure_field`, `matter_field`, `residual`, `unfold`) — valley seed with digest, fixed-clock command replay, Hearth/Loom structural castles, guidance units and field-interference combat, plus a minimal window and `zogcraft/scripts/zogate.py` foundation gate (all 8 checks pass; `cargo test -p zogcraft` 16/16). Engine crates never depend on `zogcraft`.
+- **Verified:** `rheo_dzog::structure_field` 2/2, `rheo_dzog::unfold` 1/1, `demo3d::structure` adapter test pass, `zogcraft` 16/16, `python3 zogcraft/scripts/zogate.py` **pass** (`two_keeps_replay`, `idle_2min`, `living_war_replay`, `viewport_still`, `viewport_bench`, `boundaries`).
+
 **Full-journey observed field (2026-12-13).** The 96-view all-views bundle
 hangs in the current renderer (density-only carrier, first frame never
 returns). Packing the solvefield mesh into it
