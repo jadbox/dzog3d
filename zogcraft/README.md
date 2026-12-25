@@ -2,7 +2,7 @@
 
 *A living-world sandbox built on the Dzog implicate-order (Holomovement) field engine.*
 
-**Status:** playable living diorama (2026-12-24): two keeps at war, field-combat and unit forms (Thrall/Sapper/Mender), Phase 1 destructibles (timber roofs, cloth banners, iron gates, glass windows, diggable earth), and a two-key player craft — `F` Strike, `R` Mend. Z0 foundations, window viewport, GPU fracture debris and unit capsules are complete. See [`zogtasks.md`](./zogtasks.md) and [`ENGINE_SEAMS.md`](./ENGINE_SEAMS.md). This folder is a dedicated home for game logic; the engine crates stay general purpose.
+**Status:** playable living diorama (2026-12-24): two keeps at war under a golden-hour sky on a rolling valley terrain; field-combat and unit forms (Thrall/Sapper/Mender), Phase 1 destructibles (timber roofs, cloth banners, iron gates, glass windows, diggable earth), roof battlements, GPU fracture debris, presenter HUD and two-key player craft (`F` Strike, `R` Mend). Z0 foundations, window viewport, headless 1080p60 video with procedural soundtrack are complete. See [`zogtasks.md`](./zogtasks.md) and [`ENGINE_SEAMS.md`](./ENGINE_SEAMS.md). This folder is a dedicated home for game logic; the engine crates stay general purpose.
 
 ## Charter
 
@@ -59,13 +59,13 @@ That is the whole player toolset: no inventory, no hotbar, no build menu, no mat
 
 Open the window and the two castles are already at war: Thralls break walls, Sappers strike the active-information hinge, Menders refill cuts, and opposing fields dissolve outnumbered units back into residual matter. You move, aim, and choose what to break or preserve.
 
-Record the living war headlessly (30 fps, 4 ticks/frame, AV1 + silent AAC):
+Record the living war headlessly (1080p60, 2 ticks/frame, AV1 + procedural soundtrack):
 
 ```bash
 cargo run -p zogcraft --profile fast --bin zogcraft -- \
   --scenario zogcraft/scenarios/two_keeps_v0/seed.json \
   --script zogcraft/scenarios/two_keeps_v0/war_showcase_script.json \
-  --video out/1453_zogcraft_living_war.mp4 --frames 720 --fps 30 --width 1920 --height 1080
+  --video out/1454_zogcraft_living_war_1080p60.mp4 --frames 1440 --fps 60 --width 1920 --height 1080
 ```
 
 ## How Dzog carries it

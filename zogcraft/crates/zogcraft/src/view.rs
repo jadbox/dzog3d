@@ -9,7 +9,6 @@ use crate::law::aabb_intersects;
 use crate::process::{FORM_LOOM, process_set};
 use crate::seed::{Faction, MaterialKind, World};
 use crate::sim::{Command, Match};
-use rheo_dzog::material::MaterialSection;
 use rheo_dzog::observed_world::ObjectAttachment;
 use rheo_dzog::process::ProcessSet;
 use rheo_dzog_render::field_scene::{
@@ -19,7 +18,7 @@ use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::presentation_transport::PresentationRecord;
 use rheo_dzog_render::room::{
     Capsule, Panel, PresentationUpload, RenderReport, RoomCamera, RoomLight, RoomOptions,
-    RoomRenderer, RoomScene, Sky,
+    RoomRenderer, RoomScene, Sky, TERRAIN_DIMS, Terrain, TerrainLayer,
 };
 
 fn unit_color(faction: Faction) -> [f32; 3] {
@@ -278,28 +277,73 @@ pub fn camera_looking_at(position: [f32; 3], target: [f32; 3], fov_deg: f32) -> 
     }
 }
 
+/// Deterministic valley surround: exact `ground_y` inside the playable valley
+/// bounds so units and debris rest on a flat datum, rolling hills beyond the
+/// bounds that rise into a soft horizon behind the keeps.
+fn valley_height(x: f32, z: f32, ground_y: f32) -> f32 {
+    let r = x.abs().max(z.abs());
+    if r <= 24.5 {
+        return ground_y;
+    }
+    let t = ((r - 24.5) / 52.0).clamp(0.0, 1.0);
+    let s = t * t * (3.0 - 2.0 * t);
+    let hills = 3.4
+        + 2.3 * (x * 0.047 + 0.8).sin()
+        + 1.9 * (z * 0.055 + 1.7).sin()
+        + 1.2 * ((x + z) * 0.081).sin();
+    let lift = s * hills.max(0.0) + t * 5.2;
+    ground_y + lift
+}
+
+fn valley_layer(
+    min: [f32; 3],
+    max: [f32; 3],
+    ground_y: f32,
+    albedo: [f32; 3],
+    roughness: f32,
+) -> TerrainLayer {
+    let [nx, nz] = TERRAIN_DIMS;
+    let mut heights = vec![ground_y; nx * nz];
+    for j in 0..nz {
+        let z = min[2] + (j as f32 / (nz - 1) as f32) * (max[2] - min[2]);
+        for i in 0..nx {
+            let x = min[0] + (i as f32 / (nx - 1) as f32) * (max[0] - min[0]);
+            heights[j * nx + i] = valley_height(x, z, ground_y);
+        }
+    }
+    TerrainLayer {
+        min,
+        max,
+        dims: TERRAIN_DIMS,
+        heights,
+        albedo,
+        roughness,
+    }
+}
+
+fn valley_terrain(ground_y: f32) -> Terrain {
+    Terrain {
+        far: valley_layer(
+            [-150.0, -3.0, -150.0],
+            [150.0, 18.0, 150.0],
+            ground_y,
+            [0.15, 0.25, 0.11],
+            0.90,
+        ),
+        near: Some(valley_layer(
+            [-52.0, -2.5, -52.0],
+            [52.0, 14.0, 52.0],
+            ground_y,
+            [0.16, 0.27, 0.11],
+            0.88,
+        )),
+    }
+}
+
 /// The first viewport projection of the game state through the engine renderer.
 pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
     let world = &game.world;
-    let ground_material = MaterialSection {
-        albedo: [0.26, 0.33, 0.17],
-        accent: [0.18, 0.24, 0.12],
-        pattern: 2,
-        roughness: 0.92,
-        ..Default::default()
-    };
-    let ground = Panel {
-        min: [
-            world.bounds_min[0],
-            world.ground_y - 0.40,
-            world.bounds_min[2],
-        ],
-        max: [world.bounds_max[0], world.ground_y, world.bounds_max[2]],
-        material: ground_material,
-        sample: None,
-        solid: true,
-    };
-    let mut panels = vec![ground];
+    let mut panels = Vec::new();
     for member in &world.members {
         if let Some(owner) = member.owner {
             if game.castle(owner).collapsed {
@@ -393,7 +437,7 @@ pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
             haze: 0.004,
             radiance_scale: 1.0,
         }),
-        terrain: None,
+        terrain: Some(valley_terrain(world.ground_y)),
         page_snapshot: None,
     }
 }
@@ -935,8 +979,9 @@ mod tests {
         let camera = establishing_camera(&game.world);
         let scene = build_scene(&game, camera);
         scene.validate().expect("first viewport scene validates");
-        // 1 ground + world members; units are dynamic capsules, not panels.
-        assert_eq!(scene.panels.len(), 1 + game.world.members.len());
+        // World members only; the ground is the valley terrain heightfield.
+        assert_eq!(scene.panels.len(), game.world.members.len());
+        assert!(scene.terrain.is_some(), "valley terrain carries the ground");
         assert_eq!(scene.lights.len(), 2);
         assert!(scene.sky.is_some());
         assert!(

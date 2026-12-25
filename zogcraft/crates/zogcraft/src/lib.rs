@@ -5,6 +5,7 @@
 //! castles, units, guidance, tools and replay evidence; it reads the one field
 //! through public engine APIs only.
 
+pub mod audio;
 pub mod digest;
 pub mod guidance;
 pub mod hud;

@@ -8,6 +8,7 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::time::Instant;
+use zogcraft::audio;
 use zogcraft::hud::{caption as hud_caption, video_layers};
 use zogcraft::seed::ValleySeed;
 use zogcraft::sim::{
@@ -115,6 +116,33 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
             std::fs::create_dir_all(parent).map_err(|e| format!("out dir: {e}"))?;
         }
     }
+    let duration_s = frames as f32 / fps;
+    // First pass: run the deterministic match to collect the event ledger for
+    // the procedural soundtrack on the same timeline.
+    let mut sim = Match::new_with_rules(seed.clone(), MatchRules::war())?;
+    let steps_per_frame = ((1.0 / sim.dt as f64) / f64::from(fps))
+        .round()
+        .max(1.0) as u64;
+    for _ in 0..frames as u64 * steps_per_frame {
+        let commands: Vec<MatchCommand> = script
+            .commands
+            .iter()
+            .filter(|c| c.at_tick == sim.tick)
+            .map(|c| c.command.clone())
+            .collect();
+        sim.step(&commands);
+    }
+    let pcm = audio::showcase_pcm(&sim.events, duration_s);
+    let wav_path = std::env::temp_dir().join(format!(
+        "zogcraft_showcase_{}.wav",
+        std::process::id()
+    ));
+    audio::write_wav(&wav_path, &pcm)?;
+    let wav_arg = wav_path.to_string_lossy().to_string();
+    let fade_out = (duration_s - 0.9).max(0.0);
+    let video_filter = format!(
+        "fade=t=in:st=0:d=0.6,fade=t=out:st={fade_out:.2}:d=0.9"
+    );
     let fps_arg = fps.to_string();
     let mut ffmpeg = ProcessCommand::new("ffmpeg")
         .args([
@@ -131,10 +159,10 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
             &fps_arg,
             "-i",
             "-",
-            "-f",
-            "lavfi",
             "-i",
-            "anullsrc=r=44100:cl=stereo",
+            &wav_arg,
+            "-vf",
+            &video_filter,
             "-c:v",
             "libsvtav1",
             "-preset",
@@ -146,7 +174,7 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
             "-c:a",
             "aac",
             "-b:a",
-            "96k",
+            "128k",
             "-ar",
             "44100",
             "-ac",
@@ -165,9 +193,6 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
         .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
 
     let mut game = Match::new_with_rules(seed, MatchRules::war())?;
-    let steps_per_frame = ((1.0 / game.dt as f64) / f64::from(fps))
-        .round()
-        .max(1.0) as u64;
     let camera0 = showcase_camera(&game.world, 0.0);
     let mut view = VideoView::new(&game, camera0, width, height)?;
     let mut last_layer_key = u64::MAX;
@@ -236,6 +261,7 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
     }
     drop(stdin);
     let status = ffmpeg.wait().map_err(|e| format!("ffmpeg wait: {e}"))?;
+    let _ = std::fs::remove_file(&wav_path);
     if !status.success() {
         return Err(format!("ffmpeg failed with {status}"));
     }

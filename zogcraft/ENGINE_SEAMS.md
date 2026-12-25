@@ -22,6 +22,7 @@ Game logic stays under `zogcraft/`; engine crates never depend on it.
 - `zogcraft::law` — Hearth/Loom castle state and unit records.
 - `zogcraft::process` — projects units and Loom sources into engine `ProcessSet` records.
 - `zogcraft::hud` — observer-viewport presenter screen layers for video capture.
+- `zogcraft::audio` — deterministic procedural soundtrack synthesized from the event ledger.
 - `zogcraft::sim` — fixed clock, command log, causal event ledger, replay evidence.
 - `zogcraft::view` — `RoomScene` / `FieldComplex` projection, ProcessSet capsules,
   GPU fracture wave section, headless still, `ViewBench`, `VideoView`, and the
