@@ -177,6 +177,13 @@ pub enum Event {
         max: [f32; 3],
         voids_removed: usize,
     },
+    PropBroken {
+        tick: u64,
+        member: usize,
+        role: crate::seed::MemberRole,
+        pos: [f32; 3],
+        shards: usize,
+    },
     UnitDissolved {
         tick: u64,
         unit: u32,
@@ -215,12 +222,32 @@ pub enum Event {
     },
 }
 
+/// One deterministic fracture wave seed (projected to the renderer's wave
+/// table by the view). `origin` is the impact/shatter locus, `direction` the
+/// guided break direction, `t0` the impact clock in seconds.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FractureWave {
+    pub origin: [f32; 3],
+    pub direction: [f32; 3],
+    pub t0: f32,
+    pub speed: f32,
+    pub seed: u32,
+}
+
+/// Render/provenance metadata for one dynamic debris body (exposed so the view
+/// projects the one matter field into GPU shard templates without duplicating
+/// game state).
 #[derive(Clone, Debug)]
-struct DebrisMeta {
-    owner: Faction,
-    material_id: u32,
-    rest_p: [f32; 3],
-    albedo: [f32; 3],
+pub struct DebrisMeta {
+    pub owner: Option<Faction>,
+    pub material_id: u32,
+    pub kind: MaterialKind,
+    pub rest_p: [f32; 3],
+    pub spawn_center: [f32; 3],
+    pub albedo: [f32; 3],
+    pub wave_index: u32,
+    pub seed: u32,
+    pub spawn_tick: u64,
 }
 
 pub struct Match {
@@ -239,7 +266,9 @@ pub struct Match {
     pub next_body_id: u32,
     pub matter: MatterField3D,
     pub bodies: Vec<MatterBody>,
-    debris_meta: Vec<DebrisMeta>,
+    pub debris_meta: Vec<DebrisMeta>,
+    pub fracture_waves: Vec<FractureWave>,
+    props_broken: Vec<bool>,
     pub residual: ResidualStore,
     pub guidance: [Option<GuidanceField>; 2],
     pub mender_guidance: [Option<GuidanceField>; 2],
@@ -255,6 +284,7 @@ impl Match {
     pub fn new_with_rules(seed: ValleySeed, rules: MatchRules) -> Result<Self, String> {
         seed.validate()?;
         let world = seed.unfold()?;
+        let world_member_count = world.members.len();
         let structural = world.structural_members();
         let structure = StructureField::from_members(&structural);
         let mut castles = Vec::with_capacity(world.castles.len());
@@ -278,6 +308,8 @@ impl Match {
             matter: MatterField3D::new(0.5, 9.8),
             bodies: Vec::new(),
             debris_meta: Vec::new(),
+            fracture_waves: Vec::new(),
+            props_broken: vec![false; world_member_count],
             residual: ResidualStore::new(512),
             guidance: [None, None],
             mender_guidance: [None, None],
@@ -304,7 +336,7 @@ impl Match {
 
     /// Owner faction of a debris body by its body index / id.
     pub fn debris_owner(&self, index: usize) -> Option<Faction> {
-        self.debris_meta.get(index).map(|m| m.owner)
+        self.debris_meta.get(index).and_then(|m| m.owner)
     }
 
     /// Original material albedo of a debris body, so rubble keeps its material.
@@ -349,6 +381,9 @@ impl Match {
     /// Re-evaluate castle coils/structure after void changes.
     pub fn recompute_structure(&mut self, announce: bool) {
         let tick = self.tick;
+        if announce {
+            self.break_hit_props();
+        }
         let prev: Vec<(Faction, f32, f32, f32, f32, [f32; 3])> = self
             .castles
             .iter()
@@ -573,7 +608,26 @@ impl Match {
             return;
         };
         let ground = self.world.ground_y;
-        for (order, member_idx) in castle.members.all().into_iter().enumerate() {
+        let member_indices: Vec<usize> = castle
+            .members
+            .all()
+            .into_iter()
+            .chain(castle.ornaments.iter().copied())
+            .collect();
+        let wave_index = self.fracture_waves.len() as u32;
+        let wave_seed = mix_u32(
+            (self.tick as u32).wrapping_mul(0x9e37_79b9)
+                ^ (faction_index(faction) as u32).wrapping_mul(0x85eb_ca6b)
+                ^ 0x51a7_0f0f,
+        );
+        self.fracture_waves.push(FractureWave {
+            origin: locus,
+            direction: tilt,
+            t0: self.tick as f32 * self.dt,
+            speed: 9.2,
+            seed: wave_seed,
+        });
+        for (order, member_idx) in member_indices.into_iter().enumerate() {
             let Some(member) = self.world.members.get(member_idx) else {
                 continue;
             };
@@ -585,6 +639,7 @@ impl Match {
             let id = self.next_body_id;
             self.next_body_id += 1;
             let volume = member.volume();
+            let kind = MaterialKind::from_section(&member.material);
             let mass = (volume * member.material.density.max(100.0) * 0.01).max(1.0);
             let mut body = MatterBody::dynamic_box(
                 id,
@@ -612,24 +667,218 @@ impl Match {
                 0.10 * (order as f32 + 1.0),
                 0.12 * (order as f32 + 1.0),
             ];
-            let material_id = match member.role {
-                crate::seed::MemberRole::WallNorth
-                | crate::seed::MemberRole::WallSouth
-                | crate::seed::MemberRole::WallWest
-                | crate::seed::MemberRole::WallEast => 1,
-                crate::seed::MemberRole::Roof => 2,
-                crate::seed::MemberRole::Hearth => 3,
-                crate::seed::MemberRole::Loom => 4,
-                crate::seed::MemberRole::Bridge => 5,
-            };
+            // Contact/material response comes from the one material record.
+            body.restitution = member.material.restitution.clamp(0.05, 0.45);
+            body.friction = member.material.friction.clamp(0.2, 0.95);
+            body.drag = (0.16 + member.material.damping).min(0.7);
+            if kind == MaterialKind::Cloth {
+                body.gravity_scale = 0.35;
+                body.drag = 1.4;
+            }
             self.debris_meta.push(DebrisMeta {
-                owner: faction,
-                material_id,
+                owner: Some(faction),
+                material_id: role_material_id(member.role),
+                kind,
                 rest_p: [center[0], ground + half[1], center[2]],
+                spawn_center: center,
                 albedo: member.material.albedo,
+                wave_index,
+                seed: mix_u32(
+                    (member_idx as u32).wrapping_mul(0x9e37_79b9)
+                        ^ (self.tick as u32).wrapping_mul(0x85eb_ca6b)
+                        ^ 0x31,
+                ),
+                spawn_tick: self.tick,
             });
             self.bodies.push(body);
         }
+    }
+
+    /// Shatter every non-structural ornament/earth member first hit by a cut
+    /// void into material-law debris; deterministic, once per member.
+    fn break_hit_props(&mut self) {
+        let hits: Vec<(usize, [f32; 3])> = self
+            .world
+            .members
+            .iter()
+            .enumerate()
+            .filter(|(i, m)| !m.structural && !self.props_broken[*i])
+            .filter_map(|(i, m)| {
+                let (vmin, vmax) = self
+                    .voids
+                    .iter()
+                    .find(|&&(vmin, vmax)| aabb_intersects((m.min, m.max), (vmin, vmax)))?;
+                Some((
+                    i,
+                    [
+                        0.5 * (vmin[0] + vmax[0]),
+                        0.5 * (vmin[1] + vmax[1]),
+                        0.5 * (vmin[2] + vmax[2]),
+                    ],
+                ))
+            })
+            .collect();
+        let tick = self.tick;
+        for (idx, impact) in hits {
+            self.props_broken[idx] = true;
+            let shards = self.spawn_prop_debris(idx, impact);
+            let (pos, role) = {
+                let member = &self.world.members[idx];
+                (member.center(), member.role)
+            };
+            self.events.push(Event::PropBroken {
+                tick,
+                member: idx,
+                role,
+                pos,
+                shards,
+            });
+        }
+    }
+
+    fn spawn_prop_debris(&mut self, member_idx: usize, impact: [f32; 3]) -> usize {
+        let Some(member) = self.world.members.get(member_idx).cloned() else {
+            return 0;
+        };
+        let ground = self.world.ground_y;
+        let kind = MaterialKind::from_section(&member.material);
+        let dims = [
+            member.max[0] - member.min[0],
+            member.max[1] - member.min[1],
+            member.max[2] - member.min[2],
+        ];
+        // Subdivision along axes ordered longest -> shortest by material law.
+        let mut order = [0usize, 1, 2];
+        order.sort_by(|&a, &b| dims[b].total_cmp(&dims[a]));
+        let mut counts = [1usize; 3];
+        match kind {
+            MaterialKind::Glass => {
+                counts[order[0]] = 3;
+                counts[order[1]] = 2;
+            }
+            MaterialKind::Cloth => {
+                counts[order[0]] = 3;
+            }
+            MaterialKind::Iron => {
+                counts[order[0]] = 2;
+                counts[order[1]] = 2;
+            }
+            MaterialKind::Earth => {
+                counts[order[0]] = 2;
+                counts[order[1]] = 2;
+                if dims[order[2]] > 0.35 {
+                    counts[order[2]] = 2;
+                }
+            }
+            MaterialKind::Timber => {
+                counts[order[0]] = 2;
+            }
+            _ => {
+                counts[order[0]] = 2;
+            }
+        }
+        let mut out_dir = [0.0f32; 3];
+        let c = member.center();
+        for k in 0..3 {
+            out_dir[k] = c[k] - impact[k];
+        }
+        let olen = (out_dir[0] * out_dir[0] + out_dir[1] * out_dir[1] + out_dir[2] * out_dir[2])
+            .sqrt()
+            .max(1.0e-4);
+        out_dir = [out_dir[0] / olen, out_dir[1] / olen, out_dir[2] / olen];
+        let wave_seed = mix_u32(
+            (member_idx as u32).wrapping_mul(0x9e37_79b9)
+                ^ (self.tick as u32).wrapping_mul(0x85eb_ca6b)
+                ^ 0x7d0f_4a11,
+        );
+        let wave_index = self.fracture_waves.len() as u32;
+        self.fracture_waves.push(FractureWave {
+            origin: impact,
+            direction: [out_dir[0], 0.0, out_dir[2]],
+            t0: self.tick as f32 * self.dt,
+            speed: 9.2,
+            seed: wave_seed,
+        });
+        let mut shards = 0usize;
+        for ix in 0..counts[0] {
+            for iy in 0..counts[1] {
+                for iz in 0..counts[2] {
+                    let cell = [
+                        ix as f32 / counts[0] as f32,
+                        iy as f32 / counts[1] as f32,
+                        iz as f32 / counts[2] as f32,
+                    ];
+                    let cell_hi = [
+                        (ix + 1) as f32 / counts[0] as f32,
+                        (iy + 1) as f32 / counts[1] as f32,
+                        (iz + 1) as f32 / counts[2] as f32,
+                    ];
+                    let mut center = [0.0f32; 3];
+                    let mut half = [0.0f32; 3];
+                    for k in 0..3 {
+                        let lo = member.min[k] + dims[k] * cell[k];
+                        let hi = member.min[k] + dims[k] * cell_hi[k];
+                        center[k] = 0.5 * (lo + hi);
+                        half[k] = (hi - lo) * 0.5;
+                    }
+                    let id = self.next_body_id;
+                    self.next_body_id += 1;
+                    let volume = 8.0 * half[0] * half[1] * half[2];
+                    let mass = (volume * member.material.density * 0.01).clamp(0.3, 18.0);
+                    let h = mix_u32(wave_seed ^ (shards as u32).wrapping_mul(0x9e37_79b9));
+                    let r = |shift: u32| -> f32 {
+                        (mix_u32(h ^ shift) & 0x00ff_ffff) as f32 / 16_777_216.0
+                    };
+                    let push = match kind {
+                        MaterialKind::Glass => 1.15,
+                        MaterialKind::Cloth => 0.28,
+                        MaterialKind::Iron => 0.45,
+                        MaterialKind::Earth => 0.55,
+                        _ => 0.55,
+                    };
+                    let vel = [
+                        out_dir[0] * push + (r(0x11) - 0.5) * 0.5,
+                        0.25 + push * 0.35 + r(0x37) * 0.35,
+                        out_dir[2] * push + (r(0x59) - 0.5) * 0.5,
+                    ];
+                    let omega = [
+                        (r(0x71) - 0.5) * 5.0,
+                        (r(0x83) - 0.5) * 4.0,
+                        (r(0xa7) - 0.5) * 5.0,
+                    ];
+                    let mut body = MatterBody::dynamic_box(
+                        id,
+                        center,
+                        [0.0, 0.0, 0.0, 1.0],
+                        vel,
+                        omega,
+                        half,
+                        mass,
+                    );
+                    body.restitution = member.material.restitution.clamp(0.05, 0.45);
+                    body.friction = member.material.friction.clamp(0.2, 0.95);
+                    body.drag = (0.16 + member.material.damping).min(0.7);
+                    if kind == MaterialKind::Cloth {
+                        body.gravity_scale = 0.35;
+                        body.drag = 1.4;
+                    }
+                    self.debris_meta.push(DebrisMeta {
+                        owner: member.owner,
+                        material_id: role_material_id(member.role),
+                        kind,
+                        rest_p: [center[0], ground + half[1], center[2]],
+                        spawn_center: center,
+                        albedo: member.material.albedo,
+                        wave_index,
+                        seed: h,
+                        spawn_tick: self.tick,
+                    });
+                    self.bodies.push(body);
+                    shards += 1;
+                }
+            }
+        }
+        shards
     }
 
     /// Rebuild each faction's guidance potential from the current support.
@@ -894,7 +1143,6 @@ impl Match {
                 rest_p: meta.rest_p,
                 material_id: meta.material_id,
             });
-            let _ = meta.owner;
         }
         // Advance each castle's re-enfold lifecycle on the one clock.
         for fi in 0..self.castles.len() {
@@ -906,14 +1154,14 @@ impl Match {
                 .debris_meta
                 .iter()
                 .enumerate()
-                .any(|(i, meta)| meta.owner == faction && !self.bodies[i].sleeping);
+                .any(|(i, meta)| meta.owner == Some(faction) && !self.bodies[i].sleeping);
             let refolded = self.castles[fi].lifecycle.tick(any_active, dt);
             if refolded {
                 let c = &self.castles[fi];
                 let rubble = self
                     .debris_meta
                     .iter()
-                    .filter(|m| m.owner == faction)
+                    .filter(|m| m.owner == Some(faction))
                     .count();
                 self.events.push(Event::Refold {
                     tick,
@@ -1266,6 +1514,30 @@ fn route_changed(before: Option<f32>, after: Option<f32>) -> bool {
 fn dist3(a: [f32; 3], b: [f32; 3]) -> f32 {
     let d = [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
+}
+
+fn mix_u32(mut x: u32) -> u32 {
+    x ^= x >> 16;
+    x = x.wrapping_mul(0x7feb_352d);
+    x ^= x >> 15;
+    x = x.wrapping_mul(0x846c_a68b);
+    x ^= x >> 16;
+    x
+}
+
+fn role_material_id(role: crate::seed::MemberRole) -> u32 {
+    use crate::seed::MemberRole::*;
+    match role {
+        WallNorth | WallSouth | WallWest | WallEast => 1,
+        Roof => 2,
+        Hearth => 3,
+        Loom => 4,
+        Bridge => 5,
+        Banner => 6,
+        Window => 7,
+        Gate => 8,
+        Earth => 9,
+    }
 }
 
 /// Deterministic evidence of one replay: digests and events, no wall-clock.
@@ -1685,5 +1957,167 @@ mod tests {
             .events
             .iter()
             .any(|e| matches!(e, Event::Collapse { .. })));
+    }
+
+    fn scenario_seed() -> ValleySeed {
+        serde_json::from_str(include_str!("../../../scenarios/two_keeps_v0/seed.json"))
+            .expect("two_keeps_v0 seed parses")
+    }
+
+    #[test]
+    fn destructible_materials_shatter_and_earth_dig_opens_route() {
+        use crate::seed::MemberRole;
+        let seed = scenario_seed();
+        seed.validate().unwrap();
+        let world = seed.unfold().unwrap();
+        let field = StructureField::from_members(&world.structural_members());
+        assert_eq!(field.evaluate(&[]).len(), 2, "ornaments/earth are non-structural");
+        assert!(world
+            .members
+            .iter()
+            .any(|m| m.role == MemberRole::Earth && !m.structural));
+        assert!(world
+            .members
+            .iter()
+            .any(|m| m.role == MemberRole::Window && !m.structural));
+        assert!(world
+            .members
+            .iter()
+            .any(|m| m.role == MemberRole::Roof && MaterialKind::from_section(&m.material) == MaterialKind::Timber));
+
+        let mut game = Match::new_with_rules(seed.clone(), MatchRules::passive()).unwrap();
+        let cobalt_spawn = world.castle(Faction::Cobalt).unwrap().spawn;
+        let goal = [0.0, world.ground_y, 0.0];
+        let intact = GuidanceField::build(&world, &[], &[], goal, cobalt_spawn);
+        let route_before = intact
+            .remaining_cost(cobalt_spawn)
+            .expect("intact route around the earth berm");
+        assert!(game.apply_command(&Command::Strike {
+            at: [6.5, 0.6, 0.0],
+            radius: 0.9,
+        }));
+        let dug = GuidanceField::build(&world, &game.voids, &[], goal, cobalt_spawn);
+        let route_after = dug
+            .remaining_cost(cobalt_spawn)
+            .expect("route through the dug earth");
+        assert!(
+            route_after < route_before - 0.5,
+            "digging the earth berm must open the route: {route_before} -> {route_after}"
+        );
+        assert!(
+            !game.guidance[1].as_ref().unwrap().remaining_cost(cobalt_spawn).is_none(),
+            "game guidance still resolves after the earth cut"
+        );
+
+        assert!(game.apply_command(&Command::Strike {
+            at: [-11.54, 0.9, 0.0],
+            radius: 0.5,
+        }));
+        assert!(game.apply_command(&Command::Strike {
+            at: [-11.53, 2.8, -0.4],
+            radius: 0.7,
+        }));
+        assert!(game.apply_command(&Command::Strike {
+            at: [-15.3, 2.1, -3.04],
+            radius: 0.6,
+        }));
+
+        let broken: Vec<(MemberRole, usize)> = game
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                Event::PropBroken { role, shards, .. } => Some((*role, *shards)),
+                _ => None,
+            })
+            .collect();
+        assert!(broken
+            .iter()
+            .any(|(r, n)| *r == MemberRole::Earth && *n >= 4));
+        assert!(broken.iter().any(|(r, n)| *r == MemberRole::Gate && *n == 4));
+        assert!(broken.iter().any(|(r, n)| *r == MemberRole::Banner && *n == 3));
+        assert!(broken.iter().any(|(r, n)| *r == MemberRole::Window && *n == 6));
+
+        let kinds: Vec<MaterialKind> = game.debris_meta.iter().map(|m| m.kind).collect();
+        for kind in [
+            MaterialKind::Earth,
+            MaterialKind::Iron,
+            MaterialKind::Cloth,
+            MaterialKind::Glass,
+        ] {
+            assert!(kinds.contains(&kind), "missing {kind:?} debris");
+        }
+        for (body, meta) in game.bodies.iter().zip(&game.debris_meta) {
+            let section = meta.kind.section();
+            assert!((body.restitution - section.restitution.clamp(0.05, 0.45)).abs() < 1.0e-5);
+            assert!((body.friction - section.friction.clamp(0.2, 0.95)).abs() < 1.0e-5);
+        }
+
+        let commands = [
+            Command::Strike {
+                at: [6.5, 0.6, 0.0],
+                radius: 0.9,
+            },
+            Command::Strike {
+                at: [-11.54, 0.9, 0.0],
+                radius: 0.5,
+            },
+            Command::Strike {
+                at: [-11.53, 2.8, -0.4],
+                radius: 0.7,
+            },
+            Command::Strike {
+                at: [-15.3, 2.1, -3.04],
+                radius: 0.6,
+            },
+        ];
+        for _ in 0..600 {
+            game.step(&[]);
+        }
+        assert!(
+            game.residual.rubble_len() >= 14,
+            "props settle into residual rubble: {}",
+            game.residual.rubble_len()
+        );
+        let digest_a = game.state_digest();
+        let mut game_b = Match::new_with_rules(seed, MatchRules::passive()).unwrap();
+        for command in &commands {
+            assert!(game_b.apply_command(command));
+        }
+        for _ in 0..600 {
+            game_b.step(&[]);
+        }
+        assert_eq!(digest_a, game_b.state_digest());
+    }
+
+    #[test]
+    fn collapse_debris_carries_roof_and_ornament_materials() {
+        let seed = scenario_seed();
+        let mut game = Match::new_with_rules(seed, MatchRules::passive()).unwrap();
+        assert!(game.apply_command(&guided_opening_cut_cmd()));
+        let kinds: Vec<MaterialKind> = game.debris_meta.iter().map(|m| m.kind).collect();
+        for kind in [
+            MaterialKind::Stone,
+            MaterialKind::Timber,
+            MaterialKind::Iron,
+            MaterialKind::Cloth,
+            MaterialKind::Glass,
+        ] {
+            assert!(kinds.contains(&kind), "collapse debris missing {kind:?}");
+        }
+        assert_eq!(
+            game.events
+                .iter()
+                .filter(|e| matches!(e, Event::PropBroken { .. }))
+                .count(),
+            0,
+            "castles collapse through StructureField, not prop hits"
+        );
+    }
+
+    fn guided_opening_cut_cmd() -> Command {
+        Command::Cut {
+            min: [-17.2, 0.0, 1.4],
+            max: [-11.0, 2.0, 3.1],
+        }
     }
 }

@@ -349,6 +349,12 @@ impl WindowState {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let mut level_frame = self.prepared.complex.prepare_at(self.camera.position, None);
+        let capsules = crate::view::dynamic_capsules(&self.game);
+        self.prepared
+            .complex
+            .set_dynamic(&mut level_frame, &capsules);
+        level_frame.field.gpu_fracture =
+            crate::view::fracture_section(&self.game, &self.prepared.material_slots);
         level_frame
             .field
             .set_lights(&self.prepared.scene.lights, self.camera.position);

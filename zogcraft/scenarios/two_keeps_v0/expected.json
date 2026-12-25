@@ -1,10 +1,10 @@
 {
   "schema": "zogcraft-expected/1",
   "ticks": 400,
-  "seed_digest": "393f2b0f93049556caa4f1df10f734bf9357d64525fd2c2f7570964f7f771faf",
-  "world_digest": "07a610cdc7f1736b7712fcc67a53b0c5d894a2b88093bc1f5d3056f8058e25a2",
+  "seed_digest": "d9f8790b4bea00797cef6adb50df92188cb075ea9c6ba08ee6391b12db3b876d",
+  "world_digest": "d1c1c04684ba238a6012ba523d0c51728a24a492142877bf6d20a1ab141fa623",
   "script_digest": "be0f8358136e53b5762a0a0f79187541318097107f58f0a8791a9f4510de2a52",
-  "final_digest": "0ddab559bbb604daab01cc7d83a32bf3d5c94c38a51887c53486cd1ab9f86527",
+  "final_digest": "2d025cc85d97e57631425194876f30939c2f84778cb9c2823d95208fa2ddb8c1",
   "outcome": {
     "winner": "cobalt",
     "loser": "amber",
@@ -31,5 +31,5 @@
   ],
   "expected_collapses": 1,
   "expected_refolds": 1,
-  "expected_residual_rubble": 8
+  "expected_residual_rubble": 11
 }

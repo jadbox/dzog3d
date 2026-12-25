@@ -182,6 +182,12 @@ Goal: apply the exact same `Enfolded ⇄ Unfolded → Re-enfolded` lifecycle to 
   - Added workspace member `zogcraft/crates/zogcraft` (game law, scenario seed, deterministic replay, guidance, field-interference combat, minimal window, CLI) with no `demo3d` imports; `zogcraft/ENGINE_SEAMS.md` and `zogcraft/zogtasks.md` document the API charter and Z0 evidence (`out/1448..1451_zogcraft_*.png`).
   - **Verified:** `rheo-dzog` `structure_field` 2/2 + `unfold` 1/1, `demo3d` adapter test pass, `cargo test -p zogcraft` **16/16**, `python3 zogcraft/scripts/zogate.py` **pass** (all 8 checks; report `/mnt/storage/opencode/zogcraft/foundations_gate.json`).
 
+- [x] **P4.1 — ZogCraft viewport depth, Phase 1 destructibles & living-war showcase video (2026-12-24)**
+  - `zogcraft::process` projects units + Loom sources into one engine `ProcessSet` on `ProcessClock` (explicit `NewInstance`/`TemplateGrammar` provenance); `view::capsules_from_processes` renders humanoid unit capsules (Thrall spear, Sapper maul, Mender glowing staff) and Loom orbs; units/debris leave static panels.
+  - `view::fracture_section` renders debris through GPU `fracture_wave` with authoritative `MatterField3D` poses (`ShardPoseGpu`), per-material `FractureLawGpu`, synthetic palette slots and thin-axis plane codes; `VideoView` + `showcase_camera` + `zogcraft --video` pipes AV1/yuv420p + AAC frames.
+  - Phase 1 destructibles: `MaterialKind::{Iron, Glass, Cloth, Earth}`; seed schema optional `roof_material`, non-structural `ornaments` (`banner`/`window`/`gate`/`earth`) and valley `earth`; `two_keeps_v0` now has timber roofs, 3 ornaments per keep and 2 earth berms; cut voids shatter ornaments into material-law shards (`PropBroken`), earth digging opens guidance routes, collapse debris carries roof/ornament materials with material-derived contact properties.
+  - **Verified:** `cargo test -p zogcraft` **20/20**, `zogate.py` **pass** (all 8 checks; `living_war_replay` Amber wins tick 1980 `ea2e463b…`, 640×360 p95 2.41 ms); recorded `out/1452_zogcraft_living_war.mp4` (720 frames, 1920×1080 @ 30 fps, 24 s, AV1 + AAC, 9.1 MB; 8 `prop_broken`, 1 collapse tick 1980, 1 refold, 52 bodies, final digest `19ffb01d…`; inspected `t0.2`/`t11.5`/`t16.6`/`t23.5`).
+
 ---
 
 ## Parked / Baseline Debt

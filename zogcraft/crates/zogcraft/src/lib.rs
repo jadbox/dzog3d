@@ -8,6 +8,7 @@
 pub mod digest;
 pub mod guidance;
 pub mod law;
+pub mod process;
 pub mod seed;
 pub mod sim;
 pub mod view;

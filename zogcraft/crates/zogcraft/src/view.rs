@@ -5,13 +5,19 @@
 //! members disappear, units and debris become capsules, and the engine's
 //! `RoomRenderer` renders the result. No scene pixels are authored here.
 
-use crate::law::{UnitForm, aabb_intersects};
+use crate::law::aabb_intersects;
+use crate::process::{FORM_LOOM, process_set};
 use crate::seed::{Faction, MaterialKind, World};
 use crate::sim::{Command, Match};
 use rheo_dzog::material::MaterialSection;
-use rheo_dzog_render::level::FieldComplex;
+use rheo_dzog::observed_world::ObjectAttachment;
+use rheo_dzog::process::ProcessSet;
+use rheo_dzog_render::field_scene::{
+    FractureLawGpu, GpuFractureSection, ShardPoseGpu, ShardTemplateGpu, WaveSeedGpu,
+};
+use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
 use rheo_dzog_render::room::{
-    Panel, RenderReport, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene, Sky,
+    Capsule, Panel, RenderReport, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene, Sky,
 };
 
 fn unit_color(faction: Faction) -> [f32; 3] {
@@ -19,6 +25,229 @@ fn unit_color(faction: Faction) -> [f32; 3] {
         Faction::Amber => [1.0, 0.58, 0.20],
         Faction::Cobalt => [0.30, 0.58, 1.0],
     }
+}
+
+/// Project one `ProcessSet` onto the renderer's dynamic capsule carrier:
+/// humanoid silhouettes for free unit processes (gait phase from the one
+/// process clock) and pulsing Loom excitation orbs for surface processes.
+/// The renderer sees only capsules and material records.
+pub fn capsules_from_processes(set: &ProcessSet) -> Vec<Capsule> {
+    let mut out = Vec::new();
+    for process in &set.processes {
+        let state = set.clock.state_at(process);
+        if !state.visible {
+            continue;
+        }
+        let p = process.support_transform.translation;
+        let extent = process.support_transform.scale;
+        if process.attachment == ObjectAttachment::Free {
+            let mat_idx = process.material;
+            let faction = if mat_idx < 3 {
+                Faction::Amber
+            } else {
+                Faction::Cobalt
+            };
+            let form_code = u32::from(mat_idx % 3);
+            let base = unit_color(faction);
+            let color = if form_code == 2 {
+                [base[0] * 0.55, base[1] * 0.95, base[2] * 0.55]
+            } else {
+                base
+            };
+            let emission = process.emission;
+            let s = (extent[1] * 2.0 / 1.36).clamp(0.4, 3.0);
+            let phase = std::f32::consts::TAU * state.phase;
+            let gait = phase.sin() * 0.07 * s;
+            let up = |dx: f32, dy: f32, dz: f32| -> [f32; 3] {
+                [
+                    p[0] + dx * s,
+                    p[1] + dy * s,
+                    p[2] + dz * s,
+                ]
+            };
+            let mut torso = Capsule::new(
+                up(0.0, 0.42, 0.0),
+                up(0.0, 0.98, 0.0),
+                0.17 * s,
+                color,
+                emission * 0.55,
+            );
+            torso.radius_b = 0.15 * s;
+            torso.material.roughness = 0.70;
+            if form_code == 1 {
+                torso.radius = 0.20 * s;
+                torso.radius_b = 0.17 * s;
+                torso.material.metallic = 0.45;
+                torso.material.roughness = 0.35;
+            }
+            out.push(torso);
+            let head = up(0.0, 1.17 + gait * 0.35, 0.0);
+            out.push(Capsule::new(head, head, 0.115 * s, color, emission));
+            let leg_l = Capsule::new(
+                up(-0.09, 0.44, 0.0),
+                up(-0.11, 0.05 + gait, 0.0),
+                0.075 * s,
+                [color[0] * 0.72, color[1] * 0.72, color[2] * 0.72],
+                emission * 0.25,
+            );
+            let leg_r = Capsule::new(
+                up(0.09, 0.44, 0.0),
+                up(0.11, 0.05 - gait, 0.0),
+                0.075 * s,
+                [color[0] * 0.72, color[1] * 0.72, color[2] * 0.72],
+                emission * 0.25,
+            );
+            out.push(leg_l);
+            out.push(leg_r);
+            let arm_l = Capsule::new(
+                up(-0.20, 0.95, 0.0),
+                up(-0.27, 0.62 - gait * 0.6, 0.04),
+                0.06 * s,
+                color,
+                emission * 0.4,
+            );
+            let arm_r = Capsule::new(
+                up(0.20, 0.95, 0.0),
+                up(0.27, 0.62 + gait * 0.6, 0.04),
+                0.06 * s,
+                color,
+                emission * 0.4,
+            );
+            out.push(arm_l);
+            out.push(arm_r);
+            match form_code {
+                0 => {
+                    let mut spear = Capsule::new(
+                        up(0.25, 0.52, 0.04),
+                        up(0.28, 1.58, 0.16),
+                        0.032 * s,
+                        [0.36, 0.26, 0.16],
+                        0.0,
+                    );
+                    spear.material.metallic = 0.5;
+                    out.push(spear);
+                }
+                1 => {
+                    let mut maul = Capsule::new(
+                        up(0.22, 0.52, 0.18),
+                        up(0.30, 1.06, 0.34),
+                        0.065 * s,
+                        [0.30, 0.31, 0.35],
+                        emission * 0.4,
+                    );
+                    maul.material.metallic = 0.7;
+                    maul.material.roughness = 0.35;
+                    out.push(maul);
+                }
+                2 => {
+                    let mut staff = Capsule::new(
+                        up(0.26, 0.08, 0.02),
+                        up(0.26, 1.32, 0.06),
+                        0.032 * s,
+                        [0.28, 0.22, 0.14],
+                        0.0,
+                    );
+                    staff.material.pattern = 0;
+                    out.push(staff);
+                    let orb = up(0.26, 1.40, 0.08);
+                    out.push(Capsule::new(orb, orb, 0.09 * s, [0.35, 0.95, 0.55], 0.9));
+                }
+                _ => {}
+            }
+        } else if process.form == FORM_LOOM {
+            let r = extent[0].max(0.12);
+            let emission = process.emission * state.alpha;
+            out.push(Capsule::new(p, p, r, [1.0, 0.72, 0.42], emission));
+        }
+    }
+    out
+}
+
+/// Dynamic capsules for the current game state through the process projection.
+pub fn dynamic_capsules(game: &Match) -> Vec<Capsule> {
+    process_set(game)
+        .map(|set| capsules_from_processes(&set))
+        .unwrap_or_default()
+}
+
+/// Build the GPU fracture-wave debris section from the authoritative
+/// `MatterField3D` bodies (poses) and the material palette's cleavage laws.
+pub fn fracture_section(game: &Match, material_slots: &[usize]) -> Option<GpuFractureSection> {
+    if game.bodies.is_empty() || game.debris_meta.len() < game.bodies.len() {
+        return None;
+    }
+    let laws: Vec<FractureLawGpu> = MaterialKind::ALL
+        .iter()
+        .map(|kind| FractureLawGpu::from_material(&kind.section()))
+        .collect();
+    let waves: Vec<WaveSeedGpu> = if game.fracture_waves.is_empty() {
+        vec![WaveSeedGpu {
+            origin_energy: [0.0, game.world.ground_y, 0.0, 17.0],
+            dir_t0: [0.0, 0.0, 1.0, 0.0],
+            material_seed: [0.0, 0.0, 0.0, 0.0],
+            params: [9.2, 9.81, game.world.ground_y, 0.0],
+        }]
+    } else {
+        game.fracture_waves
+            .iter()
+            .map(|wave| WaveSeedGpu {
+                origin_energy: [wave.origin[0], wave.origin[1], wave.origin[2], 17.0],
+                dir_t0: [wave.direction[0], wave.direction[1], wave.direction[2], wave.t0],
+                material_seed: [0.0, f32::from_bits(wave.seed), 0.0, 0.0],
+                params: [wave.speed, 9.81, game.world.ground_y, 0.0],
+            })
+            .collect()
+    };
+    let clock_t = game.tick as f32 * game.dt;
+    let max_wave = waves.len().saturating_sub(1) as u32;
+    let mut shards = Vec::with_capacity(game.bodies.len());
+    let mut poses = Vec::with_capacity(game.bodies.len());
+    let mut active = false;
+    for (index, body) in game.bodies.iter().enumerate() {
+        let meta = &game.debris_meta[index];
+        let kind = meta.kind;
+        let slot = material_slots.get(kind.index()).copied().unwrap_or(0);
+        let encoded = -2.0 - slot as f32;
+        let law_index = kind.index() as f32;
+        let wave_index = meta.wave_index.min(max_wave) as f32;
+        let age_s = game.tick.saturating_sub(meta.spawn_tick) as f32 * game.dt;
+        let moving = !body.sleeping;
+        active |= moving;
+        let emission = if moving {
+            (0.14 * (1.0 - age_s * 2.8).clamp(0.0, 1.0)).max(0.0)
+        } else {
+            -1.0
+        };
+        // Wall-facing material faces follow the shard's thin axis (plane code
+        // 0 = thin Z, 1 = thin X), so rest-anchored patterns stay on the big
+        // exterior faces instead of turning into fresh-cut salmon slabs.
+        let thin_x = body.half[0] < body.half[2] && body.half[0] < body.half[1] * 0.5;
+        let plane_code = if thin_x { 1.0 } else { 0.0 };
+        shards.push(ShardTemplateGpu {
+            rest: [
+                meta.spawn_center[0],
+                meta.spawn_center[1],
+                meta.spawn_center[2],
+                game.world.ground_y,
+            ],
+            half: [body.half[0], body.half[1], body.half[2], plane_code],
+            params: [encoded, f32::from_bits(meta.seed), wave_index, law_index],
+            albedo: [meta.albedo[0], meta.albedo[1], meta.albedo[2], 0.0],
+        });
+        poses.push(ShardPoseGpu {
+            pos_emission: [body.pos[0], body.pos[1], body.pos[2], emission],
+            quat: body.quat,
+        });
+    }
+    Some(GpuFractureSection {
+        waves,
+        shards,
+        laws,
+        poses,
+        clock_t,
+        active,
+        generation: game.bodies.len() as u64 + 1,
+    })
 }
 
 /// Default establishing camera: both keeps and the bridge in one view.
@@ -116,61 +345,10 @@ pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
         });
     }
 
-    // Units and debris project as solid boxes (the one panel carrier); a
-    // projected dynamic section for capsules arrives with the richer viewport.
-    for unit in &game.units {
-        let p = unit.pos;
-        let base = unit_color(unit.faction);
-        let material = match unit.form {
-            UnitForm::Thrall => MaterialSection {
-                albedo: base,
-                emission: 0.35,
-                ..Default::default()
-            },
-            UnitForm::Sapper => MaterialSection {
-                albedo: [base[0] * 0.78, base[1] * 0.78, base[2] * 0.78],
-                metallic: 0.45,
-                roughness: 0.4,
-                emission: 0.18,
-                ..Default::default()
-            },
-            UnitForm::Mender => MaterialSection {
-                albedo: [base[0] * 0.55, base[1] * 0.95, base[2] * 0.55],
-                emission: 0.45,
-                ..Default::default()
-            },
-        };
-        panels.push(Panel {
-            min: [p[0] - 0.28, p[1], p[2] - 0.28],
-            max: [p[0] + 0.28, p[1] + 1.15, p[2] + 0.28],
-            material,
-            sample: None,
-            solid: true,
-        });
-    }
-    for (idx, body) in game.bodies.iter().enumerate() {
-        let color = game
-            .debris_albedo(idx)
-            .unwrap_or([0.45, 0.42, 0.38]);
-        panels.push(Panel {
-            min: [
-                body.pos[0] - body.half[0],
-                body.pos[1] - body.half[1],
-                body.pos[2] - body.half[2],
-            ],
-            max: [
-                body.pos[0] + body.half[0],
-                body.pos[1] + body.half[1],
-                body.pos[2] + body.half[2],
-            ],
-            material: MaterialSection {
-                albedo: color,
-                ..Default::default()
-            },
-            sample: None,
-            solid: true,
-        });
-    }
+    // Units and debris are one dynamic projection: unit actors through the
+    // ProcessSet capsule carrier, debris through the GPU fracture section
+    // authored per frame from the one MatterField3D bodies.
+    let capsules = dynamic_capsules(game);
 
     RoomScene {
         residual: None,
@@ -194,7 +372,7 @@ pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
             ..RoomOptions::default()
         },
         spheres: Vec::new(),
-        capsules: Vec::new(),
+        capsules,
         side_room: None,
         portal: None,
         sectors: Vec::new(),
@@ -209,6 +387,8 @@ pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
 pub struct PreparedView {
     pub scene: RoomScene,
     pub complex: FieldComplex,
+    /// Synthetic material slot per `MaterialKind::ALL` entry, for debris shards.
+    pub material_slots: Vec<usize>,
 }
 
 /// Build the game projection and the one observed complex for it.
@@ -216,10 +396,19 @@ pub fn prepare_view(game: &Match, camera: RoomCamera) -> Result<PreparedView, St
     let mut scene = build_scene(game, camera);
     scene.validate()?;
     let mut complex = FieldComplex::from_scene_sections(&scene, 16.0, 12, [24, 10, 30])?;
+    let mut material_slots = Vec::with_capacity(MaterialKind::ALL.len());
+    for kind in MaterialKind::ALL {
+        material_slots.push(
+            complex.push_synthetic_material(SyntheticMaterial::from_section(&kind.section())),
+        );
+    }
     for _ in 0..4 {
         complex.update(camera.position, camera.forward(), 64.0);
     }
     let mut level_frame = complex.prepare_at(camera.position, None);
+    let capsules = dynamic_capsules(game);
+    complex.set_dynamic(&mut level_frame, &capsules);
+    level_frame.field.gpu_fracture = fracture_section(game, &material_slots);
     level_frame.field.set_lights(&scene.lights, camera.position);
     let observed = complex.observed_geometry_pages(&level_frame);
     scene.observed = Some(observed);
@@ -227,7 +416,11 @@ pub fn prepare_view(game: &Match, camera: RoomCamera) -> Result<PreparedView, St
     scene.capsules.clear();
     scene.spheres.clear();
     scene.page_snapshot = None;
-    Ok(PreparedView { scene, complex })
+    Ok(PreparedView {
+        scene,
+        complex,
+        material_slots,
+    })
 }
 
 fn ray_aabb(origin: [f32; 3], dir: [f32; 3], min: [f32; 3], max: [f32; 3]) -> Option<f32> {
@@ -337,7 +530,7 @@ pub fn render_still(
     height: u32,
     path: &std::path::Path,
 ) -> Result<RenderReport, String> {
-    let prepared = prepare_view(game, camera)?;
+    let mut prepared = prepare_view(game, camera)?;
     let (device, queue) = headless_device()?;
     let format = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut renderer = RoomRenderer::new_sparse(
@@ -364,7 +557,10 @@ pub fn render_still(
         view_formats: &[],
     });
     let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    let capsules = dynamic_capsules(game);
     let mut level_frame = prepared.complex.prepare_at(camera.position, None);
+    prepared.complex.set_dynamic(&mut level_frame, &capsules);
+    level_frame.field.gpu_fracture = fracture_section(game, &prepared.material_slots);
     level_frame.field.set_lights(&prepared.scene.lights, camera.position);
     renderer.update_with_frame(&queue, &prepared.scene, &level_frame.field)?;
     let report = renderer.render(&device, &queue, &view, width, height, &prepared.scene)?;
@@ -434,11 +630,15 @@ pub struct ViewBench {
     view: wgpu::TextureView,
     width: u32,
     height: u32,
+    capsules: Vec<Capsule>,
+    fracture: Option<GpuFractureSection>,
 }
 
 impl ViewBench {
     pub fn new(game: &Match, camera: RoomCamera, width: u32, height: u32) -> Result<Self, String> {
         let prepared = prepare_view(game, camera)?;
+        let capsules = dynamic_capsules(game);
+        let fracture = fracture_section(game, &prepared.material_slots);
         let (device, queue) = headless_device()?;
         let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let renderer = RoomRenderer::new_sparse(
@@ -474,12 +674,18 @@ impl ViewBench {
             view,
             width,
             height,
+            capsules,
+            fracture,
         })
     }
 
     pub fn render(&mut self, camera: RoomCamera) -> Result<RenderReport, String> {
         self.prepared.scene.camera = camera;
         let mut level_frame = self.prepared.complex.prepare_at(camera.position, None);
+        self.prepared
+            .complex
+            .set_dynamic(&mut level_frame, &self.capsules);
+        level_frame.field.gpu_fracture = self.fracture.clone();
         level_frame
             .field
             .set_lights(&self.prepared.scene.lights, camera.position);
@@ -496,6 +702,194 @@ impl ViewBench {
     }
 }
 
+/// Smooth deterministic camera path for the living-war showcase: valley
+/// approach → Amber keep front (earth/ornaments) → bridge and Cobalt keep →
+/// collapse tableau pull-back.
+pub fn showcase_camera(world: &World, u: f32) -> RoomCamera {
+    let t = u.clamp(0.0, 1.0);
+    let keys: [(f32, [f32; 3], [f32; 3], f32); 8] = [
+        (0.00, [-1.5, 5.2, -13.5], [-4.0, 2.0, -1.0], 58.0),
+        (0.16, [-1.5, 4.0, -9.0], [-9.0, 2.0, -0.5], 56.0),
+        (0.32, [2.5, 4.2, -8.5], [6.0, 1.6, 0.0], 56.0),
+        (0.48, [7.5, 3.4, -6.5], [13.0, 2.0, 0.0], 54.0),
+        (0.64, [4.0, 4.6, -8.5], [8.0, 1.8, 0.0], 56.0),
+        (0.80, [-2.0, 5.6, -11.5], [-4.0, 1.8, 0.0], 56.0),
+        (0.93, [0.0, 8.4, -18.0], [0.0, 1.8, 0.0], 54.0),
+        (1.00, [0.0, 8.8, -19.5], [0.0, 1.6, 0.0], 54.0),
+    ];
+    let smooth = |x: f32| {
+        let x = x.clamp(0.0, 1.0);
+        x * x * (3.0 - 2.0 * x)
+    };
+    let lerp3 = |a: [f32; 3], b: [f32; 3], k: f32| {
+        [
+            a[0] + (b[0] - a[0]) * k,
+            a[1] + (b[1] - a[1]) * k,
+            a[2] + (b[2] - a[2]) * k,
+        ]
+    };
+    let mut pos = keys[0].1;
+    let mut look = keys[0].2;
+    let mut fov = keys[0].3;
+    for pair in keys.windows(2) {
+        let (u0, p0, l0, f0) = pair[0];
+        let (u1, p1, l1, f1) = pair[1];
+        if t >= u0 && t <= u1 {
+            let k = smooth((t - u0) / (u1 - u0).max(1.0e-6));
+            pos = lerp3(p0, p1, k);
+            look = lerp3(l0, l1, k);
+            fov = f0 + (f1 - f0) * k;
+            break;
+        }
+    }
+    pos[1] = pos[1].max(world.ground_y + 0.4);
+    camera_looking_at(pos, look, fov)
+}
+
+/// Reusable offscreen video renderer over the one field: rebuilds the static
+/// observed complex only when the world revision changes, then prepares each
+/// frame with live ProcessSet capsules and the GPU fracture section.
+pub struct VideoView {
+    prepared: PreparedView,
+    last_revision: u64,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    renderer: RoomRenderer,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    width: u32,
+    height: u32,
+    padded: u32,
+}
+
+impl VideoView {
+    pub fn new(game: &Match, camera: RoomCamera, width: u32, height: u32) -> Result<Self, String> {
+        let prepared = prepare_view(game, camera)?;
+        let (device, queue) = headless_device()?;
+        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+        let renderer = RoomRenderer::new_sparse(
+            &device,
+            &queue,
+            format,
+            [24, 10, 30],
+            [16, 8, 16],
+            [24, 12, 24],
+            [32, 32, 32],
+        )?;
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("zogcraft video"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let padded = (width * 4).div_ceil(256) * 256;
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("zogcraft video readback"),
+            size: u64::from(padded * height),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        Ok(Self {
+            prepared,
+            last_revision: game.world_revision,
+            device,
+            queue,
+            renderer,
+            texture,
+            view,
+            readback,
+            width,
+            height,
+            padded,
+        })
+    }
+
+    pub fn render_frame(
+        &mut self,
+        game: &Match,
+        camera: RoomCamera,
+    ) -> Result<Vec<u8>, String> {
+        if game.world_revision != self.last_revision {
+            self.last_revision = game.world_revision;
+            self.prepared = prepare_view(game, camera)?;
+        }
+        self.prepared.scene.camera = camera;
+        let capsules = dynamic_capsules(game);
+        let mut level_frame = self.prepared.complex.prepare_at(camera.position, None);
+        self.prepared
+            .complex
+            .set_dynamic(&mut level_frame, &capsules);
+        level_frame.field.gpu_fracture =
+            fracture_section(game, &self.prepared.material_slots);
+        level_frame
+            .field
+            .set_lights(&self.prepared.scene.lights, camera.position);
+        self.renderer
+            .update_with_frame(&self.queue, &self.prepared.scene, &level_frame.field)?;
+        self.renderer.render(
+            &self.device,
+            &self.queue,
+            &self.view,
+            self.width,
+            self.height,
+            &self.prepared.scene,
+        )?;
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("zogcraft video copy"),
+            });
+        encoder.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: &self.texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &self.readback,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(self.padded),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+        self.queue.submit(Some(encoder.finish()));
+        let slice = self.readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|error| format!("GPU poll failed: {error}"))?;
+        let mapped = slice
+            .get_mapped_range()
+            .map_err(|error| format!("GPU map failed: {error}"))?;
+        let mut rgba = Vec::with_capacity((self.width * self.height * 4) as usize);
+        for row in 0..self.height as usize {
+            let start = row * self.padded as usize;
+            rgba.extend_from_slice(&mapped[start..start + (self.width * 4) as usize]);
+        }
+        drop(mapped);
+        self.readback.unmap();
+        Ok(rgba)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,10 +902,49 @@ mod tests {
         let camera = establishing_camera(&game.world);
         let scene = build_scene(&game, camera);
         scene.validate().expect("first viewport scene validates");
-        // 1 ground + 15 world members + 2 unit boxes.
-        assert_eq!(scene.panels.len(), 18);
+        // 1 ground + world members; units are dynamic capsules, not panels.
+        assert_eq!(scene.panels.len(), 1 + game.world.members.len());
         assert_eq!(scene.lights.len(), 2);
         assert!(scene.sky.is_some());
+        assert!(
+            scene.capsules.len() >= game.units.len() * 6,
+            "each unit projects a humanoid capsule set: {} capsules for {} units",
+            scene.capsules.len(),
+            game.units.len()
+        );
+        assert!(scene.capsules.len() > game.units.len() * 6, "loom orbs project too");
+    }
+
+    #[test]
+    fn fracture_section_projects_authoritative_matter_bodies_and_process_set_validates() {
+        let seed = two_keeps_seed();
+        let mut game = Match::new_with_rules(seed, crate::sim::MatchRules::war()).unwrap();
+        let camera = establishing_camera(&game.world);
+        let set = crate::process::process_set(&game).expect("process set");
+        assert_eq!(set.processes.len(), game.units.len() + 2);
+        let prepared = prepare_view(&game, camera).expect("prepared view");
+        assert_eq!(prepared.material_slots.len(), MaterialKind::ALL.len());
+        assert!(fracture_section(&game, &prepared.material_slots).is_none());
+
+        // Cut the Amber keep footing: whole-collapse bodies spawn.
+        game.apply_command(&Command::Cut {
+            min: [-17.2, 0.0, 1.4],
+            max: [-11.0, 2.0, 3.1],
+        });
+        assert!(!game.bodies.is_empty(), "collapse spawns debris bodies");
+        let section = fracture_section(&game, &prepared.material_slots)
+            .expect("fracture section for collapse bodies");
+        assert_eq!(section.shards.len(), game.bodies.len());
+        assert_eq!(section.poses.len(), game.bodies.len());
+        assert_eq!(section.laws.len(), MaterialKind::ALL.len());
+        assert!(section.active);
+        // Every shard indexes a distinct synthetic material slot encoding.
+        let encoded = section.shards[0].params[0];
+        assert!(encoded <= -2.0);
+        assert_eq!(
+            ((-encoded - 2.0) as usize),
+            prepared.material_slots[0]
+        );
     }
 
     #[test]

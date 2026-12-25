@@ -1,14 +1,19 @@
-//! ZogCraft headless runner.
+//! ZogCraft headless runner and showcase video recorder.
 //!
 //! Usage:
 //! `zogcraft --scenario <seed.json> --script <script.json> --ticks <N> [--manifest <out.json>]`
+//! `zogcraft --scenario <seed.json> [--script <script.json>] --video <out.mp4> [--frames <N>] [--fps <f32>]`
 
+use std::io::Write;
 use std::path::PathBuf;
-use std::process::ExitCode;
+use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::time::Instant;
 use zogcraft::seed::ValleySeed;
-use zogcraft::sim::{MatchManifest, MatchRules, Script, run_script_with_match_rules};
-use zogcraft::view::{ViewBench, establishing_camera, render_still};
+use zogcraft::sim::{
+    Command as MatchCommand, Match, MatchManifest, MatchRules, Script,
+    run_script_with_match_rules,
+};
+use zogcraft::view::{ViewBench, VideoView, establishing_camera, render_still, showcase_camera};
 
 #[derive(Default)]
 struct Args {
@@ -19,6 +24,9 @@ struct Args {
     still: Option<PathBuf>,
     window: bool,
     war: bool,
+    video: Option<PathBuf>,
+    fps: Option<f32>,
+    frames: Option<u32>,
     bench_frames: u32,
     width: u32,
     height: u32,
@@ -43,6 +51,21 @@ fn parse_args() -> Result<Args, String> {
             "--still" => args.still = Some(PathBuf::from(value()?)),
             "--window" => args.window = true,
             "--war" => args.war = true,
+            "--video" => args.video = Some(PathBuf::from(value()?)),
+            "--fps" => {
+                let raw = value()?;
+                args.fps = Some(
+                    raw.parse::<f32>()
+                        .map_err(|e| format!("invalid --fps {raw}: {e}"))?,
+                );
+            }
+            "--frames" => {
+                let raw = value()?;
+                args.frames = Some(
+                    raw.parse::<u32>()
+                        .map_err(|e| format!("invalid --frames {raw}: {e}"))?,
+                );
+            }
             "--bench-frames" => {
                 let raw = value()?;
                 args.bench_frames = raw
@@ -63,7 +86,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--help" | "-h" => {
                 println!(
-                    "zogcraft --scenario <seed.json> --script <script.json> --ticks <N> [--manifest <out.json>] [--still <out.png>] [--window] [--war] [--bench-frames <N>] [--width <px>] [--height <px>]"
+                    "zogcraft --scenario <seed.json> [--script <script.json>] --ticks <N> [--manifest <out.json>] [--still <out.png>] [--window] [--war] [--video <out.mp4>] [--frames <N>] [--fps <f32>] [--bench-frames <N>] [--width <px>] [--height <px>]"
                 );
                 return Err(String::new());
             }
@@ -78,6 +101,139 @@ fn load_json<T: serde::de::DeserializeOwned>(path: &PathBuf) -> Result<T, String
     serde_json::from_slice(&bytes).map_err(|e| format!("parse {}: {e}", path.display()))
 }
 
+fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) -> Result<(), String> {
+    let fps = args.fps.unwrap_or(30.0);
+    let frames = args.frames.unwrap_or(720);
+    let width = if args.width == 0 { 1280 } else { args.width };
+    let height = if args.height == 0 { 720 } else { args.height };
+    if !fps.is_finite() || fps <= 0.0 || frames == 0 {
+        return Err("video fps and frames must be positive".into());
+    }
+    if let Some(parent) = out_mp4.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(|e| format!("out dir: {e}"))?;
+        }
+    }
+    let fps_arg = fps.to_string();
+    let mut ffmpeg = ProcessCommand::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "-s",
+            &format!("{width}x{height}"),
+            "-r",
+            &fps_arg,
+            "-i",
+            "-",
+            "-f",
+            "lavfi",
+            "-i",
+            "anullsrc=r=44100:cl=stereo",
+            "-c:v",
+            "libsvtav1",
+            "-preset",
+            "7",
+            "-crf",
+            "22",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "96k",
+            "-ar",
+            "44100",
+            "-ac",
+            "2",
+            "-shortest",
+            out_mp4
+                .to_str()
+                .ok_or_else(|| "non-utf8 video path".to_string())?,
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("ffmpeg spawn: {e}"))?;
+    let mut stdin = ffmpeg
+        .stdin
+        .take()
+        .ok_or_else(|| "ffmpeg stdin unavailable".to_string())?;
+
+    let mut game = Match::new_with_rules(seed, MatchRules::war())?;
+    let steps_per_frame = ((1.0 / game.dt as f64) / f64::from(fps))
+        .round()
+        .max(1.0) as u64;
+    let camera0 = showcase_camera(&game.world, 0.0);
+    let mut view = VideoView::new(&game, camera0, width, height)?;
+    for frame in 0..frames {
+        for _ in 0..steps_per_frame {
+            let commands: Vec<MatchCommand> = script
+                .commands
+                .iter()
+                .filter(|c| c.at_tick == game.tick)
+                .map(|c| c.command.clone())
+                .collect();
+            game.step(&commands);
+        }
+        let u = if frames <= 1 {
+            1.0
+        } else {
+            frame as f32 / (frames - 1) as f32
+        };
+        let camera = showcase_camera(&game.world, u);
+        let rgba = view.render_frame(&game, camera)?;
+        stdin
+            .write_all(&rgba)
+            .map_err(|e| format!("ffmpeg pipe frame {frame}: {e}"))?;
+        if frame % 60 == 0 || frame + 1 == frames {
+            eprintln!(
+                "zogcraft video: frame {}/{} ticks={} units={} bodies={}",
+                frame + 1,
+                frames,
+                game.tick,
+                game.units.len(),
+                game.bodies.len()
+            );
+        }
+    }
+    drop(stdin);
+    let status = ffmpeg.wait().map_err(|e| format!("ffmpeg wait: {e}"))?;
+    if !status.success() {
+        return Err(format!("ffmpeg failed with {status}"));
+    }
+    let collapses = game
+        .events
+        .iter()
+        .filter(|e| matches!(e, zogcraft::sim::Event::Collapse { .. }))
+        .count();
+    let refolds = game
+        .events
+        .iter()
+        .filter(|e| matches!(e, zogcraft::sim::Event::Refold { .. }))
+        .count();
+    let outcome = game
+        .outcome
+        .as_ref()
+        .map(|o| format!("{:?} ({})", o.winner, o.reason))
+        .unwrap_or_else(|| "running".to_string());
+    println!(
+        "zogcraft video: {frames} frames ({width}x{height} @ {fps} fps, {:.1}s) -> {} | ticks={} events={} collapses={} refolds={} outcome={} final_digest={}",
+        frames as f32 / fps,
+        out_mp4.display(),
+        game.tick,
+        game.events.len(),
+        collapses,
+        refolds,
+        outcome,
+        game.state_digest(),
+    );
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args = match parse_args() {
         Ok(args) => args,
@@ -89,16 +245,8 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
     };
-    let Some(scenario) = args.scenario else {
+    let Some(scenario) = args.scenario.clone() else {
         eprintln!("zogcraft: --scenario is required");
-        return ExitCode::from(2);
-    };
-    let Some(script_path) = args.script else {
-        eprintln!("zogcraft: --script is required");
-        return ExitCode::from(2);
-    };
-    let Some(ticks) = args.ticks else {
-        eprintln!("zogcraft: --ticks is required");
         return ExitCode::from(2);
     };
     let seed: ValleySeed = match load_json(&scenario) {
@@ -108,12 +256,28 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     };
-    let script: Script = match load_json(&script_path) {
-        Ok(v) => v,
-        Err(e) => {
-            eprintln!("zogcraft: {e}");
-            return ExitCode::from(2);
-        }
+    let script: Script = match &args.script {
+        Some(path) => match load_json(path) {
+            Ok(v) => v,
+            Err(e) => {
+                eprintln!("zogcraft: {e}");
+                return ExitCode::from(2);
+            }
+        },
+        None => Script::empty(),
+    };
+    if let Some(video) = args.video.clone() {
+        return match run_video(seed, &script, &args, &video) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("zogcraft video: {e}");
+                ExitCode::from(1)
+            }
+        };
+    }
+    let Some(ticks) = args.ticks else {
+        eprintln!("zogcraft: --ticks is required");
+        return ExitCode::from(2);
     };
     let rules = if args.war || args.window {
         MatchRules::war()
@@ -121,7 +285,7 @@ fn main() -> ExitCode {
         MatchRules::default()
     };
     let start = Instant::now();
-    let (game, mut manifest): (zogcraft::sim::Match, MatchManifest) =
+    let (game, mut manifest): (Match, MatchManifest) =
         match run_script_with_match_rules(seed, &script, ticks, rules) {
             Ok(v) => v,
             Err(e) => {
@@ -143,12 +307,12 @@ fn main() -> ExitCode {
         }
         return ExitCode::SUCCESS;
     }
-    if let Some(still) = args.still {
+    if let Some(still) = &args.still {
         let width = if args.width == 0 { 1280 } else { args.width };
         let height = if args.height == 0 { 720 } else { args.height };
         let camera = establishing_camera(&game.world);
         let view_start = Instant::now();
-        match render_still(&game, camera, width, height, &still) {
+        match render_still(&game, camera, width, height, still) {
             Ok(report) => {
                 println!(
                     "zogcraft view: {width}x{height} panels={} lights={} field_on={} ms={:.1}",
@@ -196,7 +360,7 @@ fn main() -> ExitCode {
             times.last().copied().unwrap_or(0.0)
         );
     }
-    if let Some(out) = args.manifest {
+    if let Some(out) = &args.manifest {
         if let Some(parent) = out.parent() {
             if let Err(e) = std::fs::create_dir_all(parent) {
                 eprintln!("zogcraft: create {}: {e}", parent.display());
@@ -205,7 +369,7 @@ fn main() -> ExitCode {
         }
         match serde_json::to_vec_pretty(&manifest) {
             Ok(bytes) => {
-                if let Err(e) = std::fs::write(&out, bytes) {
+                if let Err(e) = std::fs::write(out, bytes) {
                     eprintln!("zogcraft: write {}: {e}", out.display());
                     return ExitCode::from(1);
                 }

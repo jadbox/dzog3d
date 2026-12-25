@@ -5,7 +5,7 @@
 //! world record of structural members and castle anchors from it.
 
 use crate::digest::json_digest;
-use rheo_dzog::material::MaterialSection;
+use rheo_dzog::material::{MaterialForm, MaterialSection};
 use serde::{Deserialize, Serialize};
 
 pub const VALLEY_SCHEMA: &str = "zogcraft-valley/1";
@@ -36,17 +36,65 @@ impl Faction {
     }
 }
 
-/// Small material palette for the foundation valley. Every property stays in
-/// one `MaterialSection`; structure, optics and fracture read that record.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// Small material palette for the valley. Every property stays in one
+/// `MaterialSection`; structure, optics and fracture read that record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MaterialKind {
     Stone,
     Brick,
     Timber,
+    Iron,
+    Glass,
+    Cloth,
+    Earth,
 }
 
 impl MaterialKind {
+    /// Fixed palette order; debris synthetic slots and fracture laws index it.
+    pub const ALL: [MaterialKind; 7] = [
+        Self::Stone,
+        Self::Brick,
+        Self::Timber,
+        Self::Iron,
+        Self::Glass,
+        Self::Cloth,
+        Self::Earth,
+    ];
+
+    pub fn index(self) -> usize {
+        match self {
+            Self::Stone => 0,
+            Self::Brick => 1,
+            Self::Timber => 2,
+            Self::Iron => 3,
+            Self::Glass => 4,
+            Self::Cloth => 5,
+            Self::Earth => 6,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Stone => "stone",
+            Self::Brick => "brick",
+            Self::Timber => "timber",
+            Self::Iron => "iron",
+            Self::Glass => "glass",
+            Self::Cloth => "cloth",
+            Self::Earth => "earth",
+        }
+    }
+
+    /// Recover the palette kind from a material record (section equality over
+    /// the fixed palette; the world stores sections, not parallel kind tags).
+    pub fn from_section(section: &MaterialSection) -> Self {
+        Self::ALL
+            .into_iter()
+            .find(|kind| kind.section() == *section)
+            .unwrap_or(Self::Stone)
+    }
+
     pub fn section(self) -> MaterialSection {
         match self {
             Self::Stone => MaterialSection {
@@ -81,7 +129,7 @@ impl MaterialKind {
                 albedo: [0.42, 0.29, 0.17],
                 accent: [0.25, 0.17, 0.10],
                 pattern: 0,
-                pattern_scale: 0.8,
+                pattern_scale: 0.0,
                 density: 650.0,
                 cohesion: 8.0e5,
                 stiffness: 1.2e10,
@@ -89,6 +137,95 @@ impl MaterialKind {
                 restitution: 0.16,
                 friction: 0.62,
                 roughness: 0.74,
+                form: MaterialForm {
+                    kind: MaterialForm::WOOD,
+                    depth: 0.65,
+                    scale: 6.0,
+                    anisotropy: 0.85,
+                },
+                ..Default::default()
+            },
+            Self::Iron => MaterialSection {
+                albedo: [0.37, 0.39, 0.43],
+                accent: [0.19, 0.21, 0.25],
+                pattern: 2,
+                pattern_scale: 0.0,
+                metallic: 0.86,
+                roughness: 0.34,
+                density: 7800.0,
+                cohesion: 3.6e7,
+                stiffness: 2.1e11,
+                damping: 0.08,
+                restitution: 0.22,
+                friction: 0.55,
+                form: MaterialForm {
+                    kind: MaterialForm::CORRUGATED,
+                    depth: 0.45,
+                    scale: 9.0,
+                    anisotropy: 0.65,
+                },
+                ..Default::default()
+            },
+            Self::Glass => MaterialSection {
+                albedo: [0.72, 0.86, 0.90],
+                accent: [0.92, 0.98, 1.0],
+                pattern: 2,
+                pattern_scale: 0.0,
+                transmission: 0.92,
+                ior: 1.5,
+                dispersion: 0.02,
+                absorption: [0.35, 0.06, 0.02],
+                optical_density: 0.35,
+                density: 2500.0,
+                cohesion: 6.0e5,
+                stiffness: 7.0e10,
+                damping: 0.03,
+                restitution: 0.14,
+                friction: 0.42,
+                roughness: 0.05,
+                two_sided: true,
+                ..Default::default()
+            },
+            Self::Cloth => MaterialSection {
+                albedo: [0.68, 0.18, 0.14],
+                accent: [0.86, 0.78, 0.66],
+                pattern: 1,
+                pattern_scale: 0.0,
+                form: MaterialForm {
+                    kind: MaterialForm::WEAVE,
+                    depth: 0.40,
+                    scale: 42.0,
+                    anisotropy: 0.60,
+                },
+                two_sided: true,
+                back_albedo: [0.42, 0.12, 0.10],
+                density: 140.0,
+                cohesion: 1.0e5,
+                stiffness: 5.0e8,
+                damping: 0.25,
+                restitution: 0.05,
+                friction: 0.60,
+                roughness: 0.90,
+                ..Default::default()
+            },
+            Self::Earth => MaterialSection {
+                albedo: [0.28, 0.22, 0.15],
+                accent: [0.20, 0.16, 0.10],
+                pattern: 2,
+                pattern_scale: 0.0,
+                form: MaterialForm {
+                    kind: MaterialForm::CONCRETE,
+                    depth: 0.85,
+                    scale: 1.0,
+                    anisotropy: 0.0,
+                },
+                density: 1600.0,
+                cohesion: 9.0e5,
+                stiffness: 4.0e8,
+                damping: 0.14,
+                restitution: 0.05,
+                friction: 0.78,
+                roughness: 0.94,
                 ..Default::default()
             },
         }
@@ -118,6 +255,13 @@ pub struct CastleRecipe {
     pub roof_thickness: f32,
     pub roof_overhang: f32,
     pub material: MaterialKind,
+    /// Optional roof material (defaults to the wall material).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roof_material: Option<MaterialKind>,
+    /// Optional non-structural ornaments (banners, windows, gates) attached to
+    /// this castle's ledger; cut voids shatter them into material-law debris.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ornaments: Vec<OrnamentRecipe>,
     /// Unit direction from this castle toward the enemy (x/z).
     pub facing: [f32; 2],
     /// Full footprint of the Hearth foundation slab (must meet the walls).
@@ -127,6 +271,42 @@ pub struct CastleRecipe {
     pub loom_size: [f32; 2],
     /// Distance outside the facing outer wall where units condense.
     pub spawn_offset: f32,
+}
+
+/// One optional ornament recipe (non-structural cloth/glass/iron/earth).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct OrnamentRecipe {
+    pub role: OrnamentRole,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+    pub material: MaterialKind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OrnamentRole {
+    Banner,
+    Window,
+    Gate,
+    Earth,
+}
+
+impl OrnamentRole {
+    pub fn member_role(self) -> MemberRole {
+        match self {
+            Self::Banner => MemberRole::Banner,
+            Self::Window => MemberRole::Window,
+            Self::Gate => MemberRole::Gate,
+            Self::Earth => MemberRole::Earth,
+        }
+    }
+}
+
+/// One optional valley earth block (diggable terrain / berm).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct EarthRecipe {
+    pub min: [f32; 3],
+    pub max: [f32; 3],
 }
 
 /// One valley seed (`zogcraft-valley/1`).
@@ -139,6 +319,9 @@ pub struct ValleySeed {
     pub ground_y: f32,
     pub bridge: BridgeRecipe,
     pub castles: Vec<CastleRecipe>,
+    /// Optional diggable valley earth blocks (not part of any castle).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub earth: Vec<EarthRecipe>,
 }
 
 impl ValleySeed {
@@ -178,6 +361,16 @@ impl ValleySeed {
         for castle in &self.castles {
             validate_castle(castle, self)?;
         }
+        for block in &self.earth {
+            if block.min.iter().chain(block.max.iter()).any(|v| !v.is_finite())
+                || (0..3).any(|k| block.min[k] >= block.max[k])
+            {
+                return Err("earth block bounds are invalid".into());
+            }
+            if !inside_bounds(block.min, block.max, self) {
+                return Err("earth block falls outside valley bounds".into());
+            }
+        }
         let a = basement(&self.castles[0], self.ground_y);
         let b = basement(&self.castles[1], self.ground_y);
         if aabb_overlap(a, b) {
@@ -197,6 +390,7 @@ impl ValleySeed {
         let mut castles: Vec<CastleSeedData> = Vec::new();
         for recipe in &self.castles {
             let material = recipe.material.section();
+            let roof_material = recipe.roof_material.unwrap_or(recipe.material).section();
             let cx = recipe.center[0];
             let cz = recipe.center[1];
             let hx = recipe.half_extent[0];
@@ -210,21 +404,27 @@ impl ValleySeed {
             let t = recipe.wall_thickness;
             let owner = Some(recipe.faction);
 
-            let mut push = |min: [f32; 3], max: [f32; 3], role: MemberRole| -> usize {
+            let mut push = |min: [f32; 3],
+                            max: [f32; 3],
+                            role: MemberRole,
+                            mat: MaterialSection,
+                            structural: bool|
+             -> usize {
                 let index = members.len();
                 members.push(WorldMember {
                     min,
                     max,
-                    material,
+                    material: mat,
                     role,
                     owner,
+                    structural,
                 });
                 index
             };
-            let wall_n = push([x0, y0, z0], [x1, y1, z0 + t], MemberRole::WallNorth);
-            let wall_s = push([x0, y0, z1 - t], [x1, y1, z1], MemberRole::WallSouth);
-            let wall_w = push([x0, y0, z0 + t], [x0 + t, y1, z1 - t], MemberRole::WallWest);
-            let wall_e = push([x1 - t, y0, z0 + t], [x1, y1, z1 - t], MemberRole::WallEast);
+            let wall_n = push([x0, y0, z0], [x1, y1, z0 + t], MemberRole::WallNorth, material, true);
+            let wall_s = push([x0, y0, z1 - t], [x1, y1, z1], MemberRole::WallSouth, material, true);
+            let wall_w = push([x0, y0, z0 + t], [x0 + t, y1, z1 - t], MemberRole::WallWest, material, true);
+            let wall_e = push([x1 - t, y0, z0 + t], [x1, y1, z1 - t], MemberRole::WallEast, material, true);
             let roof = push(
                 [
                     x0 - recipe.roof_overhang,
@@ -237,19 +437,36 @@ impl ValleySeed {
                     z1 + recipe.roof_overhang,
                 ],
                 MemberRole::Roof,
+                roof_material,
+                true,
             );
             let hs = [recipe.hearth_size[0] * 0.5, recipe.hearth_size[1] * 0.5];
             let hearth = push(
                 [cx - hs[0], y0, cz - hs[1]],
                 [cx + hs[0], y0 + recipe.hearth_height, cz + hs[1]],
                 MemberRole::Hearth,
+                material,
+                true,
             );
             let ls = [recipe.loom_size[0] * 0.5, recipe.loom_size[1] * 0.5];
             let loom = push(
                 [cx - ls[0], y0 + recipe.hearth_height, cz - ls[1]],
                 [cx + ls[0], y1, cz + ls[1]],
                 MemberRole::Loom,
+                material,
+                true,
             );
+            let mut ornaments = Vec::with_capacity(recipe.ornaments.len());
+            for ornament in &recipe.ornaments {
+                let index = push(
+                    ornament.min,
+                    ornament.max,
+                    ornament.role.member_role(),
+                    ornament.material.section(),
+                    false,
+                );
+                ornaments.push(index);
+            }
             let flen = (recipe.facing[0] * recipe.facing[0] + recipe.facing[1] * recipe.facing[1])
                 .sqrt()
                 .max(1.0e-6);
@@ -277,6 +494,7 @@ impl ValleySeed {
                     hearth,
                     loom,
                 },
+                ornaments,
             });
         }
         let bridge_index = members.len();
@@ -294,7 +512,18 @@ impl ValleySeed {
             material: self.bridge.material.section(),
             role: MemberRole::Bridge,
             owner: None,
+            structural: true,
         });
+        for block in &self.earth {
+            members.push(WorldMember {
+                min: block.min,
+                max: block.max,
+                material: MaterialKind::Earth.section(),
+                role: MemberRole::Earth,
+                owner: None,
+                structural: false,
+            });
+        }
         Ok(World {
             schema: WORLD_SCHEMA.to_string(),
             seed: self.seed,
@@ -427,6 +656,16 @@ fn validate_castle(castle: &CastleRecipe, seed: &ValleySeed) -> Result<(), Strin
     {
         return Err(format!("{}: spawn point falls outside valley bounds", castle.faction.as_str()));
     }
+    for ornament in &castle.ornaments {
+        if ornament.min.iter().chain(ornament.max.iter()).any(|v| !v.is_finite())
+            || (0..3).any(|k| ornament.min[k] >= ornament.max[k])
+        {
+            return Err(format!("{}: ornament bounds are invalid", castle.faction.as_str()));
+        }
+        if !inside_bounds(ornament.min, ornament.max, seed) {
+            return Err(format!("{}: ornament falls outside valley bounds", castle.faction.as_str()));
+        }
+    }
     Ok(())
 }
 
@@ -465,6 +704,18 @@ pub enum MemberRole {
     Hearth,
     Loom,
     Bridge,
+    Banner,
+    Window,
+    Gate,
+    Earth,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn is_true(value: &bool) -> bool {
+    *value
 }
 
 /// One unfolded solid member in game-world coordinates.
@@ -475,6 +726,9 @@ pub struct WorldMember {
     pub material: MaterialSection,
     pub role: MemberRole,
     pub owner: Option<Faction>,
+    /// Whether this member carries structural load (ornaments and earth do not).
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub structural: bool,
 }
 
 impl WorldMember {
@@ -532,6 +786,8 @@ pub struct CastleSeedData {
     pub facing: [f32; 2],
     pub spawn: [f32; 3],
     pub members: CastleMembers,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub ornaments: Vec<usize>,
 }
 
 /// Deterministic unfolded valley record.
@@ -560,11 +816,12 @@ impl World {
         self.members.get(index)
     }
 
-    /// Map world members into the engine structural-member law.
+    /// Map structural world members into the engine structural-member law.
     pub fn structural_members(&self) -> Vec<rheo_dzog::structure_field::StructuralMember> {
         self.members
             .iter()
             .enumerate()
+            .filter(|(_, m)| m.structural)
             .map(|(source_index, m)| rheo_dzog::structure_field::StructuralMember {
                 min: m.min,
                 max: m.max,
@@ -593,6 +850,7 @@ pub mod tests {
                 deck_y: 0.0,
                 material: MaterialKind::Timber,
             },
+            earth: Vec::new(),
             castles: vec![
                 CastleRecipe {
                     faction: Faction::Amber,
@@ -603,6 +861,8 @@ pub mod tests {
                     roof_thickness: 0.35,
                     roof_overhang: 0.3,
                     material: MaterialKind::Stone,
+                    roof_material: None,
+                    ornaments: Vec::new(),
                     facing: [1.0, 0.0],
                     hearth_size: [2.5, 2.5],
                     hearth_height: 0.9,
@@ -618,6 +878,8 @@ pub mod tests {
                     roof_thickness: 0.35,
                     roof_overhang: 0.3,
                     material: MaterialKind::Brick,
+                    roof_material: None,
+                    ornaments: Vec::new(),
                     facing: [-1.0, 0.0],
                     hearth_size: [2.5, 2.5],
                     hearth_height: 0.9,

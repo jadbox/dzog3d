@@ -12,7 +12,8 @@ Game logic stays under `zogcraft/`; engine crates never depend on it.
 | 3D matter field (`MatterField3D`, `MatterBody`, `BoundaryContact`) | `crates/rheo-dzog/src/matter_field.rs` | Debris/unit contacts; floor boundary closure supplied by the game. |
 | Residual rubble store (`ResidualStore`, `RubbleRecord`) | `crates/rheo-dzog/src/residual.rs` | Bounded re-enfold records. |
 | Material law (`MaterialSection`) | `rheo_dzog::material` (re-export of `rheo-algebra`) | One record for structure, optics, density and fracture. |
-| Process normal form (`ProcessRecord`, `ProcessClock`) | `crates/rheo-dzog/src/process.rs` | Game unit records are still local `law::Unit`; moving them through this normal form is a later step. |
+| Process normal form (`ProcessRecord`, `ProcessSet`, `ProcessClock`) | `crates/rheo-dzog/src/process.rs` | ZogCraft units and Loom sources project into one `ProcessSet`; `view` derives humanoid capsules from it. |
+| GPU fracture wave (`GpuFractureSection`, `ShardTemplateGpu`, `ShardPoseGpu`, `FractureLawGpu`) | `crates/rheo-dzog-render/src/field_scene.rs` + `fracture_wave.wgsl` | ZogCraft debris renders through the one compute wave with authoritative `MatterField3D` poses. |
 
 ## Game-law owned (not engine)
 
@@ -40,11 +41,18 @@ Engine API used by the viewport: `rheo_dzog_render::level::FieldComplex::from_sc
   through `Command::Reinforce`. Combat is field-interference coherence (castle
   `R` × form × local friendly support vs enemy pressure); losing units
   re-enfold into `ResidualStore`. A fallen castle dissolves its remaining units.
-  Finer tactical policies/formations and visual unit capsules are next.
-- Units and debris project as solid panels; a projected `FieldScene` dynamic
-  section for capsules arrives with the richer viewport.
-- `ProcessRecord` integration for units and castles is not wired yet.
-- Fracture visuals / GPU fracture wave are not wired into the loop yet;
-  collapse uses `MatterField3D` bodies + `ResidualStore` re-enfold.
+  Finer tactical policies/formations and unit-vs-unit physical contact through
+  `MatterField3D` are next.
+- Phase 1 destructibles are in: `MaterialKind::{Iron, Glass, Cloth, Earth}`
+  sections; castles carry optional timber `roof_material` and non-structural
+  `ornaments` (banner/window/gate/earth) shattered by cut voids into material-law
+  sub-shards; valley `earth` blocks are diggable and carve guidance routes.
+  Fire/wetness/quench and shared `Shell` cloth deformation remain open.
+- Units project through the `ProcessSet` capsule carrier (one `ProcessRecord`
+  per free unit and Loom source); debris projects through the GPU
+  `fracture_wave` compute section with authoritative `MatterField3D` poses.
+  Static observed topology still rebuilds on `world_revision` rather than
+  incremental carving.
 - Window tool smoke is manual; automated gate covers the shared tool/script
-  command ledger and headless still/bench.
+  command ledger, headless still/bench and the `--video` recorder path via a
+  recorded showcase clip.

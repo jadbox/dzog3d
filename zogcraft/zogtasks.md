@@ -84,26 +84,25 @@ Current problem: the structural coherence law and lifecycle record live in demo 
 
 ## Z0 evidence (2026-12-24)
 
-Gate report: `/mnt/storage/opencode/zogcraft/foundations_gate.json` — **pass** for `cargo_test` (16 tests), `build`, `two_keeps_replay`, `idle_2min`, `living_war_replay`, `viewport_still`, `viewport_bench`, `boundaries`.
+Gate report: `/mnt/storage/opencode/zogcraft/foundations_gate.json` — **pass** for `cargo_test` (20 tests), `build`, `two_keeps_replay`, `idle_2min`, `living_war_replay`, `viewport_still`, `viewport_bench`, `boundaries`.
 
 ```text
-seed_digest    393f2b0f93049556caa4f1df10f734bf9357d64525fd2c2f7570964f7f771faf
-world_digest   07a610cdc7f1736b7712fcc67a53b0c5d894a2b88093bc1f5d3056f8058e25a2
+seed_digest    d9f8790b4bea00797cef6adb50df92188cb075ea9c6ba08ee6391b12db3b876d
+world_digest   d1c1c04684ba238a6012ba523d0c51728a24a492142877bf6d20a1ab141fa623
 script_digest  be0f8358136e53b5762a0a0f79187541318097107f58f0a8791a9f4510de2a52
-final_digest   0ddab559bbb604daab01cc7d83a32bf3d5c94c38a51887c53486cd1ab9f86527
+final_digest   2d025cc85d97e57631425194876f30939c2f84778cb9c2823d95208fa2ddb8c1
 two_keeps      events: unit_spawn×2, cut, support_delta, hinge_moved, collapse,
                support_delta, defeat, unit_dissolved, guidance_update, refold
-               outcome: Cobalt wins, tick 1; residual_rubble 8; collapses 1; refolds 1
+               outcome: Cobalt wins, tick 1; residual_rubble 11; collapses 1; refolds 1
 idle_2min      ticks 14400; deterministic; outcome none; collapses 0; refolds 0; units_spawned 6
-zogcraft tests 16 passed; demo3d structure adapter test passed
+zogcraft tests 20 passed; demo3d structure adapter test passed
 viewport       still: out/1448_zogcraft_two_keeps_first_view.png (intact),
                out/1449_zogcraft_two_keeps_collapsed.png (after collapse)
-               bench: 1280x720 p50 1.95 / p95 2.58 ms (30 frames);
-                      1920x1080 p50 2.02 / p95 2.38 ms (20 frames)
+               bench: 640x360 p50 2.09 / p95 2.41 ms (10 frames)
 window         smoke launch 3 s no error; tool/script ledger equality unit test
 ```
 
-Measured `ms_per_tick`: ~0.11–0.15 ms (400-tick scripted run, warm fast build), ~0.006 ms (14,400-tick idle run). Viewport bench numbers exclude first-frame shader/JIT warm-up (one warmup frame before timing); they are warm steady-state measurements, not a cold-start claim.
+Measured `ms_per_tick`: ~0.11–0.16 ms (400-tick scripted run, warm fast build), ~0.006 ms (14,400-tick idle run). Viewport bench numbers exclude first-frame shader/JIT warm-up; they are warm steady-state measurements, not a cold-start claim.
 
 ## Status
 
@@ -140,12 +139,19 @@ Measured `ms_per_tick`: ~0.11–0.15 ms (400-tick scripted run, warm fast build)
 - [x] Tests: 16 passed (`aim_mend_emits_the_reinforce_command` added); window smoke alive 3 s; `zogate.py` all checks pass.
 - [x] README/build plan marked simplified: Shape/Kindle/material UIs are cut from player scope; only what sharpens the live diorama stays.
 
+### Viewport depth, Phase 1 destructibles & showcase video (2026-12-24)
+
+- [x] **ProcessRecord integration + capsule viewport:** `zogcraft::process` projects every unit (free actor, `Moving`, deterministic gait phase from `ProcessClock`) and each intact castle's Loom (`Animated` emitter) into one validated `ProcessSet` with explicit built provenance (`NewInstance`/`TemplateGrammar`). `view::capsules_from_processes` paints humanoid capsule silhouettes (Thrall spear, Sapper maul, Mender glowing staff) plus Loom orbs; units/debris leave the static panel list. `ProcessSet` encode/decode/replay test passes.
+- [x] **GPU `fracture_wave` debris in the loop:** `view::fracture_section` builds one `GpuFractureSection` from authoritative `MatterBody` poses (`ShardPoseGpu`), `ShardTemplateGpu` per body (spawn rest center, material-law index, synthetic material slot, thin-axis plane code so rest-anchored patterns stay on wall faces), `WaveSeedGpu` per shatter/collapse and `FractureLawGpu::from_material` for the palette. Sleeping bodies use bound rest poses (zero snap).
+- [x] **Phase 1 destructibles (one material record):** `MaterialKind` adds `Iron`, `Glass`, `Cloth`, `Earth` sections (metal, dielectric, weave, concrete forms); seed schema adds optional `roof_material`, non-structural `ornaments` (`banner`/`window`/`gate`/`earth`) and valley `earth` blocks. `two_keeps_v0` now has timber roofs, 3 ornaments per keep and 2 earth berms. Any cut void hitting a non-structural prop shatters it once into material-law sub-shards (`PropBroken` event; `spawn_prop_debris`: glass 6 wedges, cloth 3 strips, iron 4 chunks, earth 8 chunks) with material-derived restitution/friction/drag; earth digging carves the guidance blocker and opens the route. Collapse bodies include roof/ornaments and read the same material contact fields.
+- [x] **Showcase video recorder:** `zogcraft --scenario ... --script ... --video out.mp4 [--frames N] [--fps 30] [--width W] [--height H]` renders headless frames through `VideoView` (ProcessSet capsules + GPU fracture, rebuilds static complex only on world revision) with a smooth 8-key `showcase_camera` and pipes AV1/yuv420p + silent AAC to ffmpeg. Script `scenarios/two_keeps_v0/war_showcase_script.json` adds 8 player strikes (2 earth, 2 windows, 2 gates, 2 banners).
+- [x] **Verified:** `cargo test -p zogcraft` **20/20** (new `process_projection_validates_encodes_and_replays_deterministically`, `fracture_section_projects_authoritative_matter_bodies_and_process_set_validates`, `destructible_materials_shatter_and_earth_dig_opens_route`, `collapse_debris_carries_roof_and_ornament_materials`), `python3 zogcraft/scripts/zogate.py` **pass** (all 8 checks; `two_keeps` final digest `2d025cc8…`, `living_war_replay` Amber wins tick 1980 final digest `ea2e463b…`, 640×360 p95 2.41 ms). Recorded `out/1452_zogcraft_living_war.mp4` (720 frames, 1920×1080 @ 30 fps, 24.0 s, AV1 Main yuv420p + AAC stereo, 9.1 MB; ticks 2880, 331 events, 8 `prop_broken` — earth×2, window×2, gate×2, banner×2 — 1 collapse at tick 1980 Cobalt falls / Amber wins, 1 refold, 52 bodies, final digest `19ffb01d…`; frames `t0.2`, `t3.0`, `t4.6`, `t8.0`, `t11.5`, `t15.5`, `t16.6`, `t17.2`, `t23.5` inspected).
+
 ## Deferred beyond Z0 / war slice
 
-- Fire / wetness / quench, cloth, glass, iron and terrain digging (Phase 1 in README).
-- Unit-vs-unit combat, Sappers/Menders roles, policy tuning, 10-minute idle diorama soak (Phase 2).
-- Structural-gesture build UI, seed sharing, trailer recording (Phase 3).
-- Infinite streaming and multiplayer.
+- Fire / wetness / quench, shared cloth-shell deformation and wetness residuals.
+- Unit-vs-unit physical contact through `MatterField3D`, finer tactical policies/formations, 10-minute idle diorama soak (Phase 2).
+- Structural-gesture build UI, seed sharing, multiplayer, infinite streaming (Phase 2/3).
 - Any engine semantics change beyond extracting the generic laws already installed.
 
 ## Reference API map
