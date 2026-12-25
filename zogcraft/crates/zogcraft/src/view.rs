@@ -16,8 +16,10 @@ use rheo_dzog_render::field_scene::{
     FractureLawGpu, GpuFractureSection, ShardPoseGpu, ShardTemplateGpu, WaveSeedGpu,
 };
 use rheo_dzog_render::level::{FieldComplex, SyntheticMaterial};
+use rheo_dzog_render::presentation_transport::PresentationRecord;
 use rheo_dzog_render::room::{
-    Capsule, Panel, RenderReport, RoomCamera, RoomLight, RoomOptions, RoomRenderer, RoomScene, Sky,
+    Capsule, Panel, PresentationUpload, RenderReport, RoomCamera, RoomLight, RoomOptions,
+    RoomRenderer, RoomScene, Sky,
 };
 
 fn unit_color(faction: Faction) -> [f32; 3] {
@@ -280,10 +282,10 @@ pub fn camera_looking_at(position: [f32; 3], target: [f32; 3], fov_deg: f32) -> 
 pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
     let world = &game.world;
     let ground_material = MaterialSection {
-        albedo: [0.31, 0.35, 0.22],
-        accent: [0.23, 0.27, 0.16],
+        albedo: [0.26, 0.33, 0.17],
+        accent: [0.18, 0.24, 0.12],
         pattern: 2,
-        roughness: 0.9,
+        roughness: 0.92,
         ..Default::default()
     };
     let ground = Panel {
@@ -365,9 +367,10 @@ pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
         options: RoomOptions {
             no_shell: true,
             sky_emitter: true,
+            gi_moment: true,
             gi_threshold: 0.006,
-            exposure: 1.0,
-            field_gain: 1.0,
+            exposure: 0.95,
+            field_gain: 1.02,
             bloom: true,
             ..RoomOptions::default()
         },
@@ -377,7 +380,19 @@ pub fn build_scene(game: &Match, camera: RoomCamera) -> RoomScene {
         portal: None,
         sectors: Vec::new(),
         portals: Vec::new(),
-        sky: Some(Sky::from_time_of_day(15.0)),
+        sky: Some(Sky {
+            // Late-afternoon sun from the camera side: warm front light on the
+            // south faces with long shadows behind the keeps and a cloud veil
+            // through the one moment/grade-1 field path.
+            sun_direction: [0.15, 0.44, -0.88],
+            sun_color: [1.0, 0.74, 0.46],
+            sun_intensity: 2.55,
+            horizon_color: [0.60, 0.44, 0.33],
+            zenith_color: [0.10, 0.22, 0.50],
+            ground_color: [0.16, 0.18, 0.12],
+            haze: 0.004,
+            radiance_scale: 1.0,
+        }),
         terrain: None,
         page_snapshot: None,
     }
@@ -708,14 +723,14 @@ impl ViewBench {
 pub fn showcase_camera(world: &World, u: f32) -> RoomCamera {
     let t = u.clamp(0.0, 1.0);
     let keys: [(f32, [f32; 3], [f32; 3], f32); 8] = [
-        (0.00, [-1.5, 5.2, -13.5], [-4.0, 2.0, -1.0], 58.0),
-        (0.16, [-1.5, 4.0, -9.0], [-9.0, 2.0, -0.5], 56.0),
-        (0.32, [2.5, 4.2, -8.5], [6.0, 1.6, 0.0], 56.0),
-        (0.48, [7.5, 3.4, -6.5], [13.0, 2.0, 0.0], 54.0),
-        (0.64, [4.0, 4.6, -8.5], [8.0, 1.8, 0.0], 56.0),
-        (0.80, [-2.0, 5.6, -11.5], [-4.0, 1.8, 0.0], 56.0),
-        (0.93, [0.0, 8.4, -18.0], [0.0, 1.8, 0.0], 54.0),
-        (1.00, [0.0, 8.8, -19.5], [0.0, 1.6, 0.0], 54.0),
+        (0.00, [1.0, 6.5, -21.5], [-1.0, 2.4, 0.0], 52.0),
+        (0.14, [-3.8, 4.6, -10.5], [-13.0, 2.8, 0.0], 48.0),
+        (0.28, [0.5, 4.2, -11.0], [3.0, 1.8, -0.5], 52.0),
+        (0.42, [6.2, 4.4, -9.6], [13.2, 2.6, 0.0], 46.0),
+        (0.56, [2.0, 5.4, -12.5], [5.0, 2.0, 0.0], 50.0),
+        (0.70, [5.5, 4.6, -9.0], [13.0, 1.6, 0.0], 50.0),
+        (0.84, [0.5, 6.8, -15.0], [2.0, 1.3, 0.0], 52.0),
+        (1.00, [0.0, 8.2, -20.0], [0.0, 1.5, 0.0], 50.0),
     ];
     let smooth = |x: f32| {
         let x = x.clamp(0.0, 1.0);
@@ -752,6 +767,7 @@ pub fn showcase_camera(world: &World, u: f32) -> RoomCamera {
 pub struct VideoView {
     prepared: PreparedView,
     last_revision: u64,
+    last_layer_key: u64,
     device: wgpu::Device,
     queue: wgpu::Queue,
     renderer: RoomRenderer,
@@ -802,6 +818,7 @@ impl VideoView {
         Ok(Self {
             prepared,
             last_revision: game.world_revision,
+            last_layer_key: 0,
             device,
             queue,
             renderer,
@@ -818,6 +835,8 @@ impl VideoView {
         &mut self,
         game: &Match,
         camera: RoomCamera,
+        layers: Option<&[PresentationRecord]>,
+        layer_key: u64,
     ) -> Result<Vec<u8>, String> {
         if game.world_revision != self.last_revision {
             self.last_revision = game.world_revision;
@@ -836,6 +855,20 @@ impl VideoView {
             .set_lights(&self.prepared.scene.lights, camera.position);
         self.renderer
             .update_with_frame(&self.queue, &self.prepared.scene, &level_frame.field)?;
+        if let Some(layers) = layers
+            && layer_key != self.last_layer_key
+        {
+            self.renderer.set_presentation(
+                &self.device,
+                &self.queue,
+                PresentationUpload {
+                    billboards: None,
+                    screen_layers: Some(layers),
+                    process_metadata: None,
+                },
+            )?;
+            self.last_layer_key = layer_key;
+        }
         self.renderer.render(
             &self.device,
             &self.queue,

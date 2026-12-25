@@ -250,7 +250,15 @@ impl MatterField3D {
         }
         self.static_heads.clear();
         self.static_flat.clear();
-        for list in self.static_bodies.values() {
+        // Sorted body-id order: HashMap iteration order is randomized per
+        // process, and static entry order changes contact resolution order
+        // (nondeterministic replay across runs).
+        let mut ids: Vec<u32> = self.static_bodies.keys().copied().collect();
+        ids.sort_unstable();
+        for id in ids {
+            let Some(list) = self.static_bodies.get(&id) else {
+                continue;
+            };
             for &entry in list {
                 let key = self.cell_of(entry.pos);
                 let idx = self.static_flat.len() as u32;
@@ -1060,6 +1068,52 @@ mod tests {
             max_speed_after <= impact_speed * 1.15,
             "floor contact amplified speed: {max_speed_after:.3} > impact {impact_speed:.3}"
         );
+    }
+
+    #[test]
+    fn static_rebuild_is_order_independent() {
+        let mut a = MatterField3D::new(0.16, 9.81);
+        let mut b = MatterField3D::new(0.16, 9.81);
+        let statics: Vec<MatterBody> = (1..=6u32)
+            .map(|id| MatterBody {
+                sleeping: true,
+                ..MatterBody::dynamic_box(
+                    id,
+                    [(id as f32 - 3.5) * 0.18, 0.3, 0.0],
+                    [0.0, 0.0, 0.0, 1.0],
+                    [0.0; 3],
+                    [0.0; 3],
+                    [0.14, 0.14, 0.14],
+                    2.0,
+                )
+            })
+            .collect();
+        for body in &statics {
+            a.enfold_static(body);
+        }
+        for body in statics.iter().rev() {
+            b.enfold_static(body);
+        }
+        let start = || {
+            MatterBody::dynamic_box(
+                99,
+                [0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+                [0.4, 0.0, 0.25],
+                [0.2, -0.3, 0.1],
+                [0.16, 0.16, 0.16],
+                2.0,
+            )
+        };
+        let mut body_a = [start()];
+        let mut body_b = [start()];
+        for _ in 0..240 {
+            a.step(&mut body_a, 1.0 / 120.0, flat_floor);
+            b.step(&mut body_b, 1.0 / 120.0, flat_floor);
+        }
+        assert_eq!(body_a[0].pos, body_b[0].pos);
+        assert_eq!(body_a[0].quat, body_b[0].quat);
+        assert_eq!(body_a[0].vel, body_b[0].vel);
     }
 
     #[test]

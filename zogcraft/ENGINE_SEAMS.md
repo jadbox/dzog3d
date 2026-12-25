@@ -20,15 +20,19 @@ Game logic stays under `zogcraft/`; engine crates never depend on it.
 - `zogcraft::seed` — valley recipe schema and deterministic unfold.
 - `zogcraft::guidance` — per-faction guidance potential over the shared support.
 - `zogcraft::law` — Hearth/Loom castle state and unit records.
+- `zogcraft::process` — projects units and Loom sources into engine `ProcessSet` records.
+- `zogcraft::hud` — observer-viewport presenter screen layers for video capture.
 - `zogcraft::sim` — fixed clock, command log, causal event ledger, replay evidence.
-- `zogcraft::view` — `RoomScene` / `FieldComplex` projection, headless still,
-  `ViewBench`, and the `aim_strike` tool command.
+- `zogcraft::view` — `RoomScene` / `FieldComplex` projection, ProcessSet capsules,
+  GPU fracture wave section, headless still, `ViewBench`, `VideoView`, and the
+  `aim_strike` / `aim_reinforce` tools.
 - `zogcraft::window` — minimal winit window over `RoomRenderer`, free camera,
-  `F` strike tool.
+  `F` strike / `R` mend tools.
 
 Engine API used by the viewport: `rheo_dzog_render::level::FieldComplex::from_scene_sections`,
-`FieldComplex::observed_geometry_pages`, `RoomRenderer::new_sparse`,
-`RoomRenderer::update_with_frame`, `RoomRenderer::render`.
+`FieldComplex::observed_geometry_pages`, `FieldComplex::set_dynamic`,
+`RoomRenderer::new_sparse`, `RoomRenderer::update_with_frame`,
+`RoomRenderer::set_presentation`, `RoomRenderer::render`.
 
 ## Deliberate gaps after Z0
 

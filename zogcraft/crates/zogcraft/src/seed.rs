@@ -289,6 +289,8 @@ pub enum OrnamentRole {
     Window,
     Gate,
     Earth,
+    Cornice,
+    Merlon,
 }
 
 impl OrnamentRole {
@@ -298,6 +300,8 @@ impl OrnamentRole {
             Self::Window => MemberRole::Window,
             Self::Gate => MemberRole::Gate,
             Self::Earth => MemberRole::Earth,
+            Self::Cornice => MemberRole::Cornice,
+            Self::Merlon => MemberRole::Merlon,
         }
     }
 }
@@ -708,6 +712,8 @@ pub enum MemberRole {
     Window,
     Gate,
     Earth,
+    Cornice,
+    Merlon,
 }
 
 fn default_true() -> bool {

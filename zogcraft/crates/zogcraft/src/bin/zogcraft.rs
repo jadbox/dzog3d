@@ -8,9 +8,10 @@ use std::io::Write;
 use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::time::Instant;
+use zogcraft::hud::{caption as hud_caption, video_layers};
 use zogcraft::seed::ValleySeed;
 use zogcraft::sim::{
-    Command as MatchCommand, Match, MatchManifest, MatchRules, Script,
+    Command as MatchCommand, Event, Match, MatchManifest, MatchRules, Script,
     run_script_with_match_rules,
 };
 use zogcraft::view::{ViewBench, VideoView, establishing_camera, render_still, showcase_camera};
@@ -169,6 +170,8 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
         .max(1.0) as u64;
     let camera0 = showcase_camera(&game.world, 0.0);
     let mut view = VideoView::new(&game, camera0, width, height)?;
+    let mut last_layer_key = u64::MAX;
+    let mut layers = Vec::new();
     for frame in 0..frames {
         for _ in 0..steps_per_frame {
             let commands: Vec<MatchCommand> = script
@@ -185,7 +188,38 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
             frame as f32 / (frames - 1) as f32
         };
         let camera = showcase_camera(&game.world, u);
-        let rgba = view.render_frame(&game, camera)?;
+        let collapses = game
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::Collapse { .. }))
+            .count();
+        let refolds = game
+            .events
+            .iter()
+            .filter(|e| matches!(e, Event::Refold { .. }))
+            .count();
+        let beat = hud_caption(u);
+        let stat_tick = game.tick / 15 * 15;
+        let layer_key = ((beat.0 as u64) << 60)
+            ^ ((collapses as u64) << 52)
+            ^ ((stat_tick / 15) << 40)
+            ^ ((game.units.len() as u64) << 24)
+            ^ ((game.bodies.len() as u64) << 8)
+            ^ (refolds as u64);
+        if layer_key != last_layer_key {
+            layers = video_layers(
+                beat,
+                stat_tick,
+                game.units.len(),
+                game.bodies.len(),
+                collapses,
+                refolds,
+                width,
+                height,
+            )?;
+            last_layer_key = layer_key;
+        }
+        let rgba = view.render_frame(&game, camera, Some(&layers), layer_key)?;
         stdin
             .write_all(&rgba)
             .map_err(|e| format!("ffmpeg pipe frame {frame}: {e}"))?;

@@ -1537,6 +1537,8 @@ fn role_material_id(role: crate::seed::MemberRole) -> u32 {
         Window => 7,
         Gate => 8,
         Earth => 9,
+        Cornice => 10,
+        Merlon => 11,
     }
 }
 
