@@ -2,23 +2,23 @@
   "schema": "zogcraft-script/1",
   "commands": [
     {
-      "at_tick": 90,
+      "at_tick": 120,
       "command": { "op": "strike", "at": [6.5, 0.6, 0.0], "radius": 0.9 }
     },
     {
-      "at_tick": 180,
+      "at_tick": 220,
       "command": { "op": "strike", "at": [-6.5, 0.6, 0.0], "radius": 0.9 }
     },
     {
-      "at_tick": 300,
+      "at_tick": 420,
       "command": { "op": "strike", "at": [-15.3, 2.1, -3.04], "radius": 0.6 }
     },
     {
-      "at_tick": 380,
+      "at_tick": 520,
       "command": { "op": "strike", "at": [-11.54, 0.9, 0.0], "radius": 0.5 }
     },
     {
-      "at_tick": 460,
+      "at_tick": 600,
       "command": { "op": "strike", "at": [-11.53, 2.8, -0.4], "radius": 0.7 }
     },
     {

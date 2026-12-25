@@ -65,7 +65,7 @@ Record the living war headlessly (1080p60, 2 ticks/frame, AV1 + procedural sound
 cargo run -p zogcraft --profile fast --bin zogcraft -- \
   --scenario zogcraft/scenarios/two_keeps_v0/seed.json \
   --script zogcraft/scenarios/two_keeps_v0/war_showcase_script.json \
-  --video out/1454_zogcraft_living_war_1080p60.mp4 --frames 1440 --fps 60 --width 1920 --height 1080
+  --video out/1455_zogcraft_living_war_trailer.mp4 --frames 1440 --fps 60 --width 1920 --height 1080
 ```
 
 ## How Dzog carries it

@@ -235,11 +235,11 @@ cargo run -p dzog-play --profile fast --bin demo3d -- --fixture  # frozen parity
 # ZogCraft: living two-keeps diorama over the one field (game crate under zogcraft/)
 cargo run -p zogcraft --profile fast --bin zogcraft -- --window
 python3 zogcraft/scripts/zogate.py    # Z0 foundation gate + stills/bench report
-# Record the living-war showcase (1440 frames, 1080p60, AV1 + procedural soundtrack -> out/1454_zogcraft_living_war_1080p60.mp4)
+# Record the living-war trailer (1440 frames, 1080p60, AV1 + procedural soundtrack -> out/1455_zogcraft_living_war_trailer.mp4)
 cargo run -p zogcraft --profile fast --bin zogcraft -- \
   --scenario zogcraft/scenarios/two_keeps_v0/seed.json \
   --script zogcraft/scenarios/two_keeps_v0/war_showcase_script.json \
-  --video out/1454_zogcraft_living_war_1080p60.mp4 --frames 1440 --fps 60 --width 1920 --height 1080
+  --video out/1455_zogcraft_living_war_trailer.mp4 --frames 1440 --fps 60 --width 1920 --height 1080
 
 # Breakout: Bevy window over the same field renderer
 cargo run -p dzog-play --profile fast --bin rheo-breakout

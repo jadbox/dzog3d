@@ -216,7 +216,15 @@ pub fn showcase_pcm(events: &[Event], duration_s: f32) -> Vec<f32> {
     let mut buf = vec![0.0f32; frames * 2];
 
     // Ambient meadow bed: soft wind (one-pole low-passed deterministic noise)
-    // under a slow low-fifth drone.
+    // under a slow four-chord pad progression and a soft low pulse.
+    const CHORDS: [[f32; 4]; 4] = [
+        [110.0, 164.81, 220.0, 261.63],
+        [87.31, 130.81, 174.61, 220.0],
+        [130.81, 196.0, 261.63, 329.63],
+        [98.0, 146.83, 196.0, 246.94],
+    ];
+    let chord_len = (duration_s / 4.0).max(1.0);
+    let xfade = 1.5f32.min(chord_len * 0.4);
     let mut n_l = 0.0f32;
     let mut n_r = 0.0f32;
     for i in 0..frames {
@@ -227,14 +235,48 @@ pub fn showcase_pcm(events: &[Event], duration_s: f32) -> Vec<f32> {
         n_l = n_l * 0.992 + wl * 0.008;
         n_r = n_r * 0.992 + wr * 0.008;
         let wind = 0.22 * (0.62 + 0.38 * (TAU * 0.055 * t + 0.4).sin());
-        let pad = 0.052 * (TAU * 55.0 * t).sin() * (0.72 + 0.28 * (TAU * 0.034 * t).sin())
-            + 0.034 * (TAU * 82.5 * t + 0.5).sin() * (0.65 + 0.35 * (TAU * 0.027 * t + 1.0).sin())
-            + 0.022 * (TAU * 110.0 * t).sin()
-            + 0.011 * (TAU * 220.0 * t).sin() * (0.5 + 0.5 * (TAU * 0.021 * t).sin());
-        let shimmer = 0.005 * (TAU * 440.0 * t + (TAU * 0.08 * t).sin()).sin()
+        let seg = ((t / chord_len).floor() as usize).min(3);
+        let local = t - seg as f32 * chord_len;
+        let next = (seg + 1) % 4;
+        let blend = if seg < 3 && local > chord_len - xfade {
+            let u = ((local - (chord_len - xfade)) / xfade).clamp(0.0, 1.0);
+            0.5 - 0.5 * (std::f32::consts::PI * u).cos()
+        } else {
+            0.0
+        };
+        let tone = |chord: &[f32; 4], idx: usize| -> f32 {
+            let f = chord[idx];
+            let amp = if idx == 0 {
+                0.032
+            } else {
+                0.017 + 0.003 * idx as f32
+            };
+            let vibrato = 1.0 + 0.0018 * (TAU * (0.17 + 0.03 * idx as f32) * t).sin();
+            (TAU * f * vibrato * t).sin() * amp
+                + (TAU * f * 1.003 * t).sin() * amp * 0.35
+                + (TAU * f * 2.0 * t).sin() * amp * 0.10
+        };
+        let mut pad = 0.0f32;
+        for v in 0..4 {
+            let a = tone(&CHORDS[seg], v);
+            let b = tone(&CHORDS[next], v);
+            pad += a * (1.0 - blend) + b * blend;
+        }
+        let swell = 0.82 + 0.18 * (TAU * 0.04 * t + 0.5).sin();
+        let shimmer = 0.004 * (TAU * 440.0 * t + (TAU * 0.08 * t).sin()).sin()
             * (0.5 + 0.5 * (TAU * 0.095 * t).sin());
-        buf[i * 2] = n_l * wind * 5.0 + pad + shimmer;
-        buf[i * 2 + 1] = n_r * wind * 5.0 + pad * 0.97 - shimmer * 0.6;
+        // Soft low pulse gives rhythm from the first beat through the collapse,
+        // then drops out for the re-enfolded tableau.
+        let pulse = if t > 1.6 && t < 19.8 {
+            let beat = 0.75f32;
+            let ph = (t % beat) / beat;
+            let env = (-9.0 * ph).exp() * (1.0 - ph).clamp(0.0, 1.0);
+            (TAU * (56.0 - 16.0 * ph) * (ph * beat)).sin() * 0.055 * env
+        } else {
+            0.0
+        };
+        buf[i * 2] = n_l * wind * 5.0 + pad * swell + shimmer + pulse;
+        buf[i * 2 + 1] = n_r * wind * 5.0 + pad * 0.97 * swell - shimmer * 0.6 + pulse;
     }
 
     // Event voices on the one tick timeline.

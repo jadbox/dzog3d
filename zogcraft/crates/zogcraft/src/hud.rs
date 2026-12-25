@@ -57,6 +57,160 @@ pub fn caption(u: f32) -> (usize, &'static str, &'static str, [u8; 3]) {
     }
 }
 
+fn font_bytes() -> Option<&'static [u8]> {
+    static FONT: OnceLock<Option<Vec<u8>>> = OnceLock::new();
+    FONT.get_or_init(|| std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf").ok())
+        .as_deref()
+}
+
+/// Draw one line of glyphs horizontally centred in `width` at baseline centre.
+fn draw_centered_text(
+    pixels: &mut [u8],
+    width: u32,
+    height: u32,
+    text: &str,
+    font_size: f32,
+    center_y: f32,
+    rgb: [u8; 3],
+    letter_spacing: f32,
+) {
+    let Some(data) = font_bytes() else {
+        return;
+    };
+    let Ok(font) = FontRef::try_from_slice(data) else {
+        return;
+    };
+    let scale = PxScale::from(font_size);
+    let scaled = font.as_scaled(scale);
+    let mut total_w = 0.0f32;
+    let chars: Vec<char> = text.chars().collect();
+    for &ch in &chars {
+        total_w += scaled.h_advance(font.glyph_id(ch)) + letter_spacing;
+    }
+    total_w -= letter_spacing;
+    let mut x = ((width as f32 - total_w) * 0.5).max(6.0);
+    let y = center_y + scaled.ascent() * 0.5;
+    for ch in chars {
+        let id = font.glyph_id(ch);
+        let glyph = id.with_scale_and_position(scale, point(x, y));
+        if let Some(outline) = font.outline_glyph(glyph) {
+            let bounds = outline.px_bounds();
+            outline.draw(|gx, gy, coverage| {
+                if coverage < 0.08 {
+                    return;
+                }
+                let px = bounds.min.x as i32 + gx as i32;
+                let py = bounds.min.y as i32 + gy as i32;
+                if px < 0 || py < 0 || px >= width as i32 || py >= height as i32 {
+                    return;
+                }
+                let idx = ((py as u32 * width + px as u32) * 4) as usize;
+                let a = coverage.clamp(0.0, 1.0);
+                for (c, &fg) in rgb.iter().enumerate() {
+                    let bg = pixels[idx + c] as f32;
+                    pixels[idx + c] = (bg * (1.0 - a) + fg as f32 * a).round() as u8;
+                }
+            });
+        }
+        x += scaled.h_advance(id) + letter_spacing;
+    }
+}
+
+fn draw_title_card(width: u32, height: u32) -> Vec<u8> {
+    let mut pixels = vec![0u8; (width * height * 4) as usize];
+    let cx = width as f32 * 0.5;
+    let cy = height as f32 * 0.56;
+    let glow_r = height as f32 * 0.52;
+    for y in 0..height {
+        let fy = y as f32 / height as f32;
+        let base = if fy < 0.55 { fy / 0.55 } else { (1.0 - fy) / 0.45 };
+        let r = 6.0 + 7.0 * base;
+        let g = 8.0 + 9.0 * base;
+        let b = 13.0 + 13.0 * base;
+        for x in 0..width {
+            let dx = x as f32 - cx;
+            let dy = y as f32 - cy;
+            let d = (dx * dx + dy * dy).sqrt();
+            let glow = (-(d / glow_r).powi(2)).exp();
+            let idx = ((y * width + x) * 4) as usize;
+            pixels[idx] = (r + 26.0 * glow).min(255.0) as u8;
+            pixels[idx + 1] = (g + 15.0 * glow).min(255.0) as u8;
+            pixels[idx + 2] = (b + 9.0 * glow).min(255.0) as u8;
+            pixels[idx + 3] = 255;
+        }
+    }
+    let scale = (width as f32 / 1920.0).max(0.5);
+    draw_centered_text(
+        &mut pixels,
+        width,
+        height,
+        "ZOGCRAFT",
+        86.0 * scale,
+        height as f32 * 0.42,
+        [246, 248, 252],
+        9.0 * scale,
+    );
+    // Amber rule under the title.
+    let rule_w = (width as f32 * 0.10).round() as i32;
+    let rule_y = (height as f32 * 0.52).round() as i32;
+    for y in rule_y..(rule_y + (3.0 * scale).round().max(1.0) as i32) {
+        if y < 0 || y >= height as i32 {
+            continue;
+        }
+        for x in ((width as i32 - rule_w) / 2)..((width as i32 + rule_w) / 2) {
+            if x < 0 || x >= width as i32 {
+                continue;
+            }
+            let idx = ((y as u32 * width + x as u32) * 4) as usize;
+            pixels[idx] = AMBER[0];
+            pixels[idx + 1] = AMBER[1];
+            pixels[idx + 2] = AMBER[2];
+        }
+    }
+    draw_centered_text(
+        &mut pixels,
+        width,
+        height,
+        "ONE FIELD  ·  TWO KEEPS",
+        22.0 * scale,
+        height as f32 * 0.585,
+        [232, 212, 178],
+        5.0 * scale,
+    );
+    draw_centered_text(
+        &mut pixels,
+        width,
+        height,
+        "implicate destruction  ·  one projected field",
+        14.0 * scale,
+        height as f32 * 0.645,
+        [156, 166, 178],
+        1.5 * scale,
+    );
+    pixels
+}
+
+/// Full-frame opening title card as one observer-viewport screen layer.
+pub fn title_layers(
+    alpha: f32,
+    width: u32,
+    height: u32,
+) -> Result<Vec<PresentationRecord>, String> {
+    let prov = ProvenanceRecord::new(Origin::Observed, ProducerRelation::ObserverViewport, 0);
+    let form = presentation_form_placeholder(prov, 0, 0.0)?;
+    let rgba = draw_title_card(width, height);
+    Ok(vec![PresentationRecord::screen(
+        [0.0, 0.0, 1.0, 1.0],
+        width,
+        height,
+        rgba,
+        alpha.clamp(0.0, 1.0),
+        CompositionRelation::Blend,
+        prov,
+        form,
+    )?])
+}
+
 /// Draw one translucent HUD badge with anti-aliased text and an accent bar.
 fn draw_hud_strip(
     width: u32,
@@ -90,11 +244,7 @@ fn draw_hud_strip(
             }
         }
     }
-    let font_data = {
-        static FONT: OnceLock<Option<Vec<u8>>> = OnceLock::new();
-        FONT.get_or_init(|| std::fs::read("/usr/share/fonts/TTF/DejaVuSans.ttf").ok())
-    };
-    let Some(data) = font_data.as_deref() else {
+    let Some(data) = font_bytes() else {
         return pixels;
     };
     let Ok(font) = FontRef::try_from_slice(data) else {
@@ -243,5 +393,17 @@ mod tests {
             assert_eq!(layer.provenance.producer, ProducerRelation::ObserverViewport);
             assert_eq!(layer.width * layer.height * 4, layer.rgba.len() as u32);
         }
+    }
+
+    #[test]
+    fn title_card_covers_the_full_frame_and_validates() {
+        let layers = title_layers(0.75, 1280, 720).expect("title layer builds");
+        assert_eq!(layers.len(), 1);
+        let layer = &layers[0];
+        layer.validate().expect("valid title record");
+        assert_eq!(layer.rect, [0.0, 0.0, 1.0, 1.0]);
+        assert_eq!(layer.width, 1280);
+        assert_eq!(layer.height, 720);
+        assert!((layer.alpha - 0.75).abs() < 1.0e-6);
     }
 }

@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::process::{Command as ProcessCommand, ExitCode, Stdio};
 use std::time::Instant;
 use zogcraft::audio;
-use zogcraft::hud::{caption as hud_caption, video_layers};
+use zogcraft::hud::{caption as hud_caption, title_layers, video_layers};
 use zogcraft::seed::ValleySeed;
 use zogcraft::sim::{
     Command as MatchCommand, Event, Match, MatchManifest, MatchRules, Script,
@@ -141,7 +141,7 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
     let wav_arg = wav_path.to_string_lossy().to_string();
     let fade_out = (duration_s - 0.9).max(0.0);
     let video_filter = format!(
-        "fade=t=in:st=0:d=0.6,fade=t=out:st={fade_out:.2}:d=0.9"
+        "eq=contrast=1.07:brightness=-0.015:saturation=1.28,vignette=angle=PI/5.5,fade=t=in:st=0:d=0.6,fade=t=out:st={fade_out:.2}:d=0.9"
     );
     let fps_arg = fps.to_string();
     let mut ffmpeg = ProcessCommand::new("ffmpeg")
@@ -195,6 +195,9 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
     let mut game = Match::new_with_rules(seed, MatchRules::war())?;
     let camera0 = showcase_camera(&game.world, 0.0);
     let mut view = VideoView::new(&game, camera0, width, height)?;
+    let title_hold = 1.05f32;
+    let title_fade = 0.55f32;
+    let title_end = title_hold + title_fade;
     let mut last_layer_key = u64::MAX;
     let mut layers = Vec::new();
     for frame in 0..frames {
@@ -225,14 +228,24 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
             .count();
         let beat = hud_caption(u);
         let stat_tick = game.tick / 15 * 15;
+        let t_sec = frame as f32 / fps;
+        let title_alpha = if t_sec < title_hold {
+            1.0
+        } else if t_sec < title_end {
+            1.0 - (t_sec - title_hold) / title_fade
+        } else {
+            0.0
+        };
+        let title_q = (title_alpha.clamp(0.0, 1.0) * 24.0).round() as u64;
         let layer_key = ((beat.0 as u64) << 60)
-            ^ ((collapses as u64) << 52)
-            ^ ((stat_tick / 15) << 40)
+            ^ (title_q << 54)
+            ^ ((collapses as u64) << 48)
+            ^ ((stat_tick / 15) << 39)
             ^ ((game.units.len() as u64) << 24)
             ^ ((game.bodies.len() as u64) << 8)
             ^ (refolds as u64);
         if layer_key != last_layer_key {
-            layers = video_layers(
+            let mut next = video_layers(
                 beat,
                 stat_tick,
                 game.units.len(),
@@ -242,6 +255,12 @@ fn run_video(seed: ValleySeed, script: &Script, args: &Args, out_mp4: &PathBuf) 
                 width,
                 height,
             )?;
+            if title_alpha > 0.0 {
+                // Title card renders last (topmost): it hides the HUD while
+                // opaque and reveals the live HUD as it fades out.
+                next.extend(title_layers(title_q as f32 / 24.0, width, height)?);
+            }
+            layers = next;
             last_layer_key = layer_key;
         }
         let rgba = view.render_frame(&game, camera, Some(&layers), layer_key)?;
